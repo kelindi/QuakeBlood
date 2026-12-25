@@ -1,0 +1,341 @@
+/// The parts of be_ai_move.c that walk, jump, swim and climb along a reachability.
+namespace bot
+
+/// The horizontal direction and distance between two points
+priv fn toward(from: q.Vec3, to: q.Vec3) -> (q.Vec3, f32) {
+    let dir = flat(to.sub(from))
+    let dist = normalize(mut dir)
+    (dir, dist)
+}
+
+/// BotGapDistance: how far ahead the ground drops away, or 0 when it does not.
+priv fn gap_distance<N: Nav>(s: MoveState, mut nav: N, origin: q.Vec3, dir: q.Vec3) -> i32 {
+    let ground = nav.trace_client_bbox(origin, raised(origin, -60.0), PRESENCE_CROUCH, s.entity)
+    if ground.fraction >= 1.0 { return 1 }
+    let level = ground.end.z + 1.0
+    for n in 1..=12i32 {
+        let start = origin.ma((n * 8).to_f32(), dir)
+        start.z = level + 24.0
+        let end = start
+        end.z -= 48.0 + s.rules.max_barrier
+        let hit = nav.trace_client_bbox(start, end, PRESENCE_CROUCH, s.entity)
+        if hit.start_solid { continue }
+        if hit.end.z < level - s.rules.max_step - 8.0 {
+            // A gap filled with water is no danger.
+            if (nav.contents_at(raised(hit.end, -20.0)) & CONTENTS_WATER) != 0 { return 0 }
+            return n * 8
+        }
+        level = hit.end.z
+    }
+    0
+}
+
+/// BotCheckBarrierJump: jumps when there is something in the way that can be jumped on.
+priv fn barrier_jump<N: Nav>(mut s: MoveState, mut a: Actions, mut nav: N, dir: q.Vec3, speed: f32) -> bool {
+    let above = nav.trace_client_bbox(s.origin, raised(s.origin, s.rules.max_barrier), PRESENCE_NORMAL, s.entity)
+    if above.start_solid || above.end.z - s.origin.z < s.rules.max_step { return false }
+    let ahead = flat(dir)
+    normalize(mut ahead)
+    let end = ma_double(s.origin, (s.think_time * speed).to_f64() * 0.5, ahead)
+    end.z = above.end.z
+    let across = nav.trace_client_bbox(above.end, end, PRESENCE_NORMAL, s.entity)
+    if across.start_solid { return false }
+    end = across.end
+    end.z = s.origin.z
+    let down = nav.trace_client_bbox(across.end, end, PRESENCE_NORMAL, s.entity)
+    if down.start_solid || down.fraction >= 1.0 || down.end.z - s.origin.z < s.rules.max_step { return false }
+    a.jump(s.client)
+    a.move_to(s.client, ahead, speed)
+    s.flags |= MFL_BARRIERJUMP
+    true
+}
+
+/// BotWalkInDirection
+priv fn walk_in_direction<N: Nav>(mut s: MoveState, mut a: Actions, mut nav: N, dir: q.Vec3, speed: f32, how: i32) -> bool {
+    if nav.on_ground(s.origin, s.presence_type, s.entity) { s.flags |= MFL_ONGROUND }
+    if (s.flags & MFL_ONGROUND) == 0 {
+        if (s.flags & MFL_BARRIERJUMP) != 0 && s.velocity.z < 50.0 { a.move_to(s.client, dir, speed) }
+        return true
+    }
+    if barrier_jump(mut s, mut a, mut nav, dir, speed) { return true }
+    s.flags &= ~MFL_BARRIERJUMP
+    let crouch = (how & MOVE_CROUCH) != 0
+    let jump = (how & MOVE_JUMP) != 0
+    let presence = if crouch && !jump { PRESENCE_CROUCH } else { PRESENCE_NORMAL }
+    let ahead = flat(dir)
+    normalize(mut ahead)
+    if !jump { jump = gap_distance(s, mut nav, s.origin, ahead) > 0 }
+    let command = ahead.scale(speed)
+    if jump { command.z = 400.0 }
+    let frames: i32 = if jump { 30 } else { 2 }
+    let harm = SE_HITGROUNDDAMAGE | SE_ENTERWATER | SE_ENTERSLIME | SE_ENTERLAVA
+    let moved = nav.predict_client_movement(MovePlan {
+        ent: s.entity, origin: raised(s.origin, 0.5), presence_type: presence, on_ground: true, velocity: s.velocity,
+        cmd_move: command, cmd_frames: if jump { 1 } else { 2 }, max_frames: frames, frame_time: 0.1,
+        stop_event: if jump { harm | SE_HITGROUND } else { harm }
+    })
+    if jump && moved.frames >= frames { return false }
+    if (moved.stop_event & (SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE)) != 0 { return false }
+    if (moved.stop_event & SE_HITGROUND) != 0 {
+        let onward = moved.velocity
+        normalize(mut onward)
+        if gap_distance(s, mut nav, moved.end, onward) > 0 { return false }
+        if gap_distance(s, mut nav, moved.end, ahead) > 0 { return false }
+    }
+    // Stuck when it would not get half as far as it should.
+    if flat(moved.end.sub(s.origin)).length().to_f64() < (speed * s.think_time).to_f64() * 0.5 { return false }
+    if jump { a.jump(s.client) }
+    if crouch { a.act(s.client, ACTION_CROUCH) }
+    a.move_to(s.client, ahead, speed)
+    true
+}
+
+/// BotCheckBlocked: whether an entity is in front of the bot or, with `below`, under it.
+priv fn check_blocked<N: Nav>(s: MoveState, mut nav: N, dir: q.Vec3, below: bool, mut result: MoveResult) {
+    let (mins, maxs) = presence_box(s.presence_type)
+    let mask = CONTENTS_SOLID | CONTENTS_PLAYERCLIP
+    if size_of(dir.dot(q.Vec3.new(0.0, 0.0, 1.0))).to_f64() < 0.7 {
+        mins.z += s.rules.max_step
+        maxs.z -= 10.0
+    }
+    let hit = nav.trace_box(s.origin, mins, maxs, s.origin.ma(3.0, dir), s.entity, mask | CONTENTS_BODY)
+    if !hit.start_solid && hit.entity != ENTITYNUM_WORLD && hit.entity != ENTITYNUM_NONE {
+        result.blocked = 1
+        result.block_entity = hit.entity
+    } else if below && nav.area_reachability(s.area) == 0 {
+        let (low, high) = presence_box(s.presence_type)
+        let under = nav.trace_box(s.origin, low, high, raised(s.origin, -3.0), s.entity, mask)
+        if !under.start_solid && under.entity != ENTITYNUM_WORLD && under.entity != ENTITYNUM_NONE {
+            result.blocked = 1
+            result.block_entity = under.entity
+            result.flags |= MOVERESULT_ONTOPOFOBSTACLE
+        }
+    }
+}
+
+/// BotTravel_Walk
+priv fn travel_walk<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    let (dir, dist) = toward(s.origin, r.start)
+    check_blocked(s, mut nav, dir, true, mut result)
+    // Close to the start: go to the end.
+    if dist < 10.0 {
+        let next = toward(s.origin, r.end)
+        dir = next.0
+        dist = next.1
+    }
+    if (nav.area_presence_type(r.area) & PRESENCE_NORMAL) == 0 && dist < 20.0 { a.act(s.client, ACTION_CROUCH) }
+    let gap = gap_distance(s, mut nav, s.origin, dir).to_f32()
+    let speed: f32 = 400.0
+    if (s.flags & MFL_WALK) != 0 {
+        speed = if gap > 0.0 { 200.0 - (180.0 - gap) } else { 200.0 }
+        a.act(s.client, ACTION_WALK)
+    } else if gap > 0.0 { speed = 400.0 - (360.0 - 2.0 * gap) }
+    a.move_to(s.client, dir, speed)
+    result.move_dir = dir
+    result
+}
+
+/// BotTravel_Crouch
+priv fn travel_crouch<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    let (dir, _) = toward(s.origin, r.end)
+    check_blocked(s, mut nav, dir, true, mut result)
+    a.act(s.client, ACTION_CROUCH)
+    a.move_to(s.client, dir, 400.0)
+    result.move_dir = dir
+    result
+}
+
+/// BotTravel_BarrierJump
+priv fn travel_barrier_jump<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    let (dir, dist) = toward(s.origin, r.start)
+    check_blocked(s, mut nav, dir, true, mut result)
+    if dist < 9.0 { a.jump(s.client) } else { a.move_to(s.client, dir, slowing(360.0, 6.0, dist, 60.0)) }
+    result.move_dir = dir
+    result
+}
+
+/// The speed for getting somewhere: `top` from `far` units away, and `rate` less for each unit
+/// closer. Written out as in C, so that it rounds the same.
+priv fn slowing(top: f32, rate: f32, dist: f32, far: f32) -> f32 {
+    let d = if dist > far { far } else { dist }
+    top - (top - rate * d)
+}
+
+/// BotFinishTravel_BarrierJump
+priv fn finish_barrier_jump<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    if s.velocity.z < 250.0 {
+        // Not made unit length, as in C.
+        let dir = flat(r.end.sub(s.origin))
+        check_blocked(s, mut nav, dir, true, mut result)
+        a.move_to(s.client, dir, 400.0)
+        result.move_dir = dir
+    }
+    result
+}
+
+/// BotTravel_Swim
+priv fn travel_swim<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    let dir = r.start.sub(s.origin)
+    normalize(mut dir)
+    check_blocked(s, mut nav, dir, true, mut result)
+    a.move_to(s.client, dir, 400.0)
+    result.move_dir = dir
+    result.ideal_view_angles = angles_of(dir)
+    result.flags |= MOVERESULT_SWIMVIEW
+    result
+}
+
+/// BotTravel_WaterJump
+priv fn travel_water_jump(s: MoveState, mut a: Actions, mut rand: Rand, r: Reach) -> MoveResult {
+    let dir = r.end.sub(s.origin)
+    let level = flat(dir)
+    dir.z = (dir.z.to_f64() + (15.0 + rand.signed() * 40.0)).to_f32()
+    normalize(mut dir)
+    let dist = normalize(mut level)
+    a.act(s.client, ACTION_MOVEFORWARD)
+    if dist < 40.0 { a.act(s.client, ACTION_MOVEUP) }
+    MoveResult { ideal_view_angles: angles_of(dir), flags: MOVERESULT_MOVEMENTVIEW, move_dir: dir }
+}
+
+/// BotFinishTravel_WaterJump
+priv fn finish_water_jump<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, mut rand: Rand, r: Reach) -> MoveResult {
+    if (s.flags & MFL_WATERJUMP) != 0 { return MoveResult {} }
+    let wet = nav.contents_at(raised(s.origin, -32.0)) & (CONTENTS_LAVA | CONTENTS_SLIME | CONTENTS_WATER)
+    if wet == 0 { return MoveResult {} }
+    let dir = r.end.sub(s.origin)
+    dir.x = (dir.x.to_f64() + rand.signed() * 10.0).to_f32()
+    dir.y = (dir.y.to_f64() + rand.signed() * 10.0).to_f32()
+    dir.z = (dir.z.to_f64() + (70.0 + rand.signed() * 10.0)).to_f32()
+    a.move_to(s.client, dir, 400.0)
+    MoveResult { ideal_view_angles: angles_of(dir), flags: MOVERESULT_MOVEMENTVIEW, move_dir: dir }
+}
+
+/// BotTravel_WalkOffLedge
+priv fn travel_walk_off_ledge<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    let start_dir = r.start.sub(s.origin)
+    normalize(mut start_dir)
+    check_blocked(s, mut nav, start_dir, true, mut result)
+    let across = flat(r.end.sub(r.start)).length()
+    let (dir, dist) = toward(s.origin, r.start)
+    let speed: f32 = 400.0
+    if dist < 48.0 {
+        dir = toward(s.origin, r.end).0
+        if across < 20.0 {
+            speed = 100.0
+        } else {
+            let (possible, needed) = nav.horizontal_velocity_for_jump(0.0, r.start, r.end)
+            if possible { speed = needed }
+        }
+    } else if across < 20.0 {
+        let d: f32 = if dist > 64.0 { 64.0 } else { dist }
+        speed = 400.0 - (256.0 - 4.0 * d)
+    }
+    check_blocked(s, mut nav, dir, true, mut result)
+    a.move_to(s.client, dir, speed)
+    result.move_dir = dir
+    result
+}
+
+/// BotAirControl: the direction and speed that land the bot on `goal`, or .None when it does
+/// not get that low within 50 steps.
+priv fn air_control(s: MoveState, goal: q.Vec3) -> Option<(q.Vec3, f32)> {
+    let org = s.origin
+    let vel = ma_double(q.Vec3.ZERO, 0.1, s.velocity)
+    for _ in 0..50 {
+        vel.z = (vel.z.to_f64() - s.rules.gravity.to_f64() * 0.01).to_f32()
+        if vel.z < 0.0 && org.z + vel.z < goal.z {
+            let dir = goal.sub(org.add(vel.scale((goal.z - org.z) / vel.z)))
+            let dist = normalize(mut dir)
+            return .Some((dir, slowing(400.0, 13.0, dist, 32.0)))
+        }
+        org = org.add(vel)
+    }
+    .None
+}
+
+/// BotFinishTravel_WalkOffLedge
+priv fn finish_walk_off_ledge<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    let away = r.end.sub(s.origin)
+    check_blocked(s, mut nav, away, true, mut result)
+    let (dir, dist) = toward(s.origin, r.end)
+    let end = if dist > 16.0 { r.end.ma(16.0, dir) } else { r.end }
+    let (steer, speed) = air_control(s, end) ?? (flat(away), 400.0)
+    a.move_to(s.client, steer, speed)
+    result.move_dir = steer
+    result
+}
+
+/// BotTravel_Jump: runs up along the way back from the jump, as far as the area goes.
+priv fn travel_jump<N: Nav>(mut s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let (back, _) = toward(r.start, nav.jump_reach_run_start(r))
+    let start = raised(r.start, 1.0)
+    let run_start = r.start.ma(80.0, back)
+    for n in 0..8i32 {
+        let probe = raised(start.ma((n * 10 + 10).to_f32(), back), 1.0)
+        if nav.point_area_num(probe) != s.reach_area {
+            run_start = r.start.ma((n * 10).to_f32(), back)
+            break
+        }
+    }
+    let (dir1, dist1) = toward(r.start, s.origin)
+    let (dir2, dist2) = toward(run_start, s.origin)
+    let dir = q.Vec3.ZERO
+    if dir1.dot(dir2).to_f64() < -0.8 || dist2 < 5.0 {
+        dir = toward(s.origin, r.end).0
+        if dist1 < 24.0 { a.jump(s.client) } else if dist1 < 32.0 { a.delayed_jump(s.client) }
+        a.move_to(s.client, dir, 600.0)
+        s.jump_reach = s.last_reach
+    } else {
+        dir = toward(s.origin, run_start).0
+        a.move_to(s.client, dir, slowing(400.0, 5.0, dist2, 80.0))
+    }
+    MoveResult { move_dir: dir }
+}
+
+/// BotFinishTravel_Jump
+priv fn finish_jump(s: MoveState, mut a: Actions, r: Reach) -> MoveResult {
+    if s.jump_reach == 0 { return MoveResult {} }
+    let (dir, dist) = toward(s.origin, r.end)
+    let (along, _) = toward(r.start, r.end)
+    if dir.dot(along).to_f64() < -0.5 && dist < 24.0 { return MoveResult {} }
+    a.move_to(s.client, dir, 800.0)
+    MoveResult { move_dir: dir }
+}
+
+/// BotTravel_Ladder
+priv fn travel_ladder(s: MoveState, mut a: Actions, r: Reach) -> MoveResult {
+    let dir = r.end.sub(s.origin)
+    normalize(mut dir)
+    a.move_to(s.client, q.Vec3.ZERO, 0.0)
+    a.act(s.client, ACTION_MOVEFORWARD)
+    MoveResult {
+        ideal_view_angles: angles_of(q.Vec3.new(dir.x, dir.y, 3.0 * dir.z)), flags: MOVERESULT_MOVEMENTVIEW, move_dir: dir
+    }
+}
+
+/// BotTravel_Teleport
+priv fn travel_teleport<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    if (s.flags & MFL_TELEPORTED) != 0 { return result }
+    let (dir, dist) = swim_toward(s, r.start)
+    check_blocked(s, mut nav, dir, true, mut result)
+    a.move_to(s.client, dir, if dist < 30.0 { 200.0 } else { 400.0 })
+    if (s.flags & MFL_SWIMMING) != 0 { result.flags |= MOVERESULT_SWIMVIEW }
+    result.move_dir = dir
+    result
+}
+
+/// The direction and distance to a point; only a swimming bot also moves up and down.
+priv fn swim_toward(s: MoveState, to: q.Vec3) -> (q.Vec3, f32) {
+    let dir = to.sub(s.origin)
+    if (s.flags & MFL_SWIMMING) == 0 { dir.z = 0.0 }
+    let dist = normalize(mut dir)
+    (dir, dist)
+}

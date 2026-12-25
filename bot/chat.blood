@@ -1,0 +1,473 @@
+/// be_ai_chat.c: each bot's console messages and what it says.
+namespace bot
+
+pub const CHAT_GENDERLESS: i32 = 0
+pub const CHAT_GENDERFEMALE: i32 = 1
+pub const CHAT_GENDERMALE: i32 = 2
+pub const CHAT_TEAM: i32 = 1
+pub const CHAT_TELL: i32 = 2
+
+/// Seconds before a chat line is used again (CHATMESSAGE_RECENTTIME).
+priv const RECENT_TIME: f32 = 20.0
+
+/// bot_chatstate_t
+priv struct ChatState {
+    used: bool = false
+    gender: i32 = 0i32
+    client: i32 = 0i32
+    name: Vec<u8> = []
+    /// The C buffer the next message is built in; text ends at the first NUL.
+    message: Vec<u8> = []
+    handle: i32 = 0i32
+    queue: Vec<ConsoleMessage> = []
+    chat: Option<u64> = .None
+}
+
+/// The chat side of the library: the loaded chat files and each bot's chat state.
+pub struct Chats {
+    priv templates: Vec<Template> = []
+    priv synonyms: Vec<SynonymList> = []
+    priv randoms: Vec<RandomList> = []
+    priv replies: Vec<ReplyChat> = []
+    priv chats: Vec<InitialChat> = []
+    priv states: Vec<ChatState> = []
+    /// How many more console messages fit, over all bots.
+    priv free_messages: i32 = 0i32
+}
+
+/// BotChatStateFromHandle
+priv fn chat_state(c: Chats, mut core: Core, handle: i32) -> Option<u64> {
+    let i = handle.to_u32().to_u64()
+    check_handle(mut core, handle, i < c.states.len() && c.states[i].used, "chat state")
+}
+
+/// BotSetupChatAI. Missing files are reported and otherwise ignored.
+pub fn Chats.setup(mut c: Chats, mut core: Core) -> i32 needs { Files } {
+    let filename = core.vars.text(b"synfile", b"syn.c")
+    c.synonyms = load_synonyms(mut core, filename)
+    filename = core.vars.text(b"rndfile", b"rnd.c")
+    c.randoms = load_randoms(mut core, filename)
+    filename = core.vars.text(b"matchfile", b"match.c")
+    c.templates = load_templates(mut core, filename)
+    if core.vars.value(b"nochat", b"0") == 0.0 {
+        filename = core.vars.text(b"rchatfile", b"rchat.c")
+        c.replies = load_replies(mut core, c.randoms, filename)
+    }
+    c.free_messages = core.vars.value(b"max_messages", b"1024").to_i32()
+    BLERR_NOERROR
+}
+
+/// BotShutdownChatAI
+pub fn Chats.shutdown(mut c: Chats) { c = Chats {} }
+
+/// BotAllocChatState: 0 when all 64 are taken.
+pub fn Chats.alloc_state(mut c: Chats) -> i32 {
+    while c.states.len() < 65 { c.states.push(ChatState {}) }
+    for i in 1..65 {
+        if !c.states[i].used {
+            c.states[i] = ChatState { used: true, message: std.Vec.zeroed_u8(MAX_MESSAGE_SIZE + 1) }
+            return i.to_i32()
+        }
+    }
+    0
+}
+
+/// BotFreeChatState
+pub fn Chats.free_state(mut c: Chats, mut core: Core, state: i32) {
+    let .Some(i) = chat_state(c, mut core, state) else { return }
+    if core.vars.get_value(b"bot_reloadcharacters") != 0.0 { free_chat(mut c, i) }
+    c.free_messages += c.states[i].queue.len().to_i32()
+    c.states[i] = ChatState {}
+}
+
+/// BotFreeChatFile, except that chats other bots also use stay.
+priv fn free_chat(mut c: Chats, state: u64) {
+    if c.states[state].chat is .Some(n) {
+        if !c.chats[n].shared { c.chats[n] = InitialChat {} }
+    }
+    c.states[state].chat = .None
+}
+
+/// BotLoadChatFile: a BLERR_* code.
+pub fn Chats.load_file(mut c: Chats, mut core: Core, state: i32, filename: [u8], name: [u8]) -> i32 needs { Files } {
+    let .Some(i) = chat_state(c, mut core, state) else { return BLERR_CANNOTLOADICHAT }
+    free_chat(mut c, i)
+    let shared = core.vars.get_value(b"bot_reloadcharacters") == 0.0
+    let slot = c.chats.len()
+    for n in 0..c.chats.len() {
+        if !c.chats[n].used {
+            if slot == c.chats.len() { slot = n }
+        } else if shared && c.chats[n].shared && same(c.chats[n].filename, filename) && same(c.chats[n].name, name) {
+            c.states[i].chat = .Some(n)
+            return BLERR_NOERROR
+        }
+    }
+    let what = "chat ${text_of(name)} from ${text_of(filename)}"
+    if shared && slot >= 64 {
+        core.print(PRT_FATAL, "ichatdata table full; couldn't load $what\n")
+        return BLERR_CANNOTLOADICHAT
+    }
+    let .Some(types) = load_initial_chat(mut core, c.randoms, filename, name) else {
+        core.print(PRT_FATAL, "couldn't load $what\n")
+        return BLERR_CANNOTLOADICHAT
+    }
+    let chat = InitialChat { filename: cut(filename, 64), name: cut(name, 64), types, used: true, shared }
+    if slot == c.chats.len() { c.chats.push(move chat) } else { c.chats[slot] = move chat }
+    c.states[i].chat = .Some(slot)
+    BLERR_NOERROR
+}
+
+/// BotQueueConsoleMessage. `time` is AAS_Time().
+pub fn Chats.queue_message(mut c: Chats, mut core: Core, state: i32, kind: i32, text: [u8], time: f32) {
+    let .Some(i) = chat_state(c, mut core, state) else { return }
+    if c.free_messages <= 0 {
+        core.print(PRT_ERROR, "empty console message heap\n")
+        return
+    }
+    c.free_messages -= 1
+    let handle = c.states[i].handle + 1
+    if handle <= 0 || handle > 8192 { handle = 1 }
+    c.states[i].handle = handle
+    c.states[i].queue.push(ConsoleMessage { handle, time, kind, text: cut(text, MAX_MESSAGE_SIZE) })
+}
+
+/// BotRemoveConsoleMessage
+pub fn Chats.remove_message(mut c: Chats, mut core: Core, state: i32, handle: i32) {
+    let .Some(i) = chat_state(c, mut core, state) else { return }
+    for n in 0..c.states[i].queue.len() {
+        if c.states[i].queue[n].handle == handle {
+            let _ = c.states[i].queue.try_remove(n)
+            c.free_messages += 1
+            return
+        }
+    }
+}
+
+/// BotNextConsoleMessage: the oldest message; its handle is the C function's result.
+pub fn Chats.next_message(c: Chats, mut core: Core, state: i32) -> Option<ConsoleMessage> {
+    let i = chat_state(c, mut core, state)?
+    if c.states[i].queue.len() == 0 { return .None }
+    .Some(c.states[i].queue[0].clone())
+}
+
+/// BotNumConsoleMessages
+pub fn Chats.count_messages(c: Chats, mut core: Core, state: i32) -> i32 {
+    if chat_state(c, mut core, state) is .Some(i) { c.states[i].queue.len().to_i32() } else { 0 }
+}
+
+/// BotReplaceSynonyms: the text with synonyms replaced. It can be longer than `text`; the C
+/// function writes it over the game's string without checking for room.
+pub fn Chats.replace_synonyms(c: Chats, text: [u8], context: u32) -> Vec<u8> {
+    let out = text.to_vec()
+    replace_plain_synonyms(c.synonyms, mut out, context)
+    out
+}
+
+/// RandomString: the list and position of one of the strings of that name.
+priv fn random_string(randoms: Vec<RandomList>, mut rand: Rand, name: [u8]) -> Option<(u64, u64)> {
+    for i in 0..randoms.len() {
+        if !same(randoms[i].name, name) { continue }
+        let n: u64 = (rand.unit() * randoms[i].strings.len().to_f32()).to_u64()
+        if n < randoms[i].strings.len() { return .Some((i, n)) }
+    }
+    .None
+}
+
+/// Reads up to the next escape character and steps over it.
+priv fn escaped(text: Vec<u8>, mut at: u64) -> Vec<u8> {
+    let from = at
+    while at < text.len() && text[at] != ESCAPE_CHAR { at += 1 }
+    let out = text[from..at].to_vec()
+    if at < text.len() { at += 1 }
+    out
+}
+
+/// strcpy(&buffer[at], text)
+priv fn put_string(mut buffer: Vec<u8>, mut at: u64, text: [u8]) {
+    for b in text {
+        buffer[at] = b
+        at += 1
+    }
+    buffer[at] = 0
+}
+
+/// BotExpandChatMessage: writes `source` with its variables and random strings filled in to the
+/// state's buffer. True when it put in a random string, which may need expanding itself.
+priv fn expand_message(
+    mut c: Chats, mut core: Core, state: u64, source: Vec<u8>, context: u32, m: Match, variable_context: u32, reply: bool
+) -> bool {
+    let expansion = false
+    let len: u64 = 0
+    let at: u64 = 0
+    while at < source.len() {
+        if source[at] != ESCAPE_CHAR {
+            c.states[state].message[len] = source[at]
+            len += 1
+            at += 1
+            if len >= MAX_MESSAGE_SIZE {
+                core.print(PRT_ERROR, "BotConstructChat: message \"${text_of(source)}\" too long\n")
+                break
+            }
+            continue
+        }
+        at += 1
+        let what = byte_at(source, at)
+        if what == 'v' {
+            at += 1
+            let num: u64 = 0
+            for d in escaped(source, mut at) { num = (num * 10 + d.to_u64() - 48) & 0xffff }
+            if num >= 8 {
+                core.print(PRT_ERROR, "BotConstructChat: message ${text_of(source)} variable $num out of range\n")
+                return false
+            }
+            let v = m.variables[num]
+            if v.offset < 0 { continue }
+            let from = v.offset.to_u64()
+            let text: Vec<u8> = []
+            if v.length > 0 && from < m.text.len() {
+                text = m.text[from..std.num.min(from + v.length.to_u64(), m.text.len())].to_vec()
+            }
+            if reply {
+                replace_reply_synonyms(c.synonyms, mut text, variable_context)
+            } else {
+                replace_plain_synonyms(c.synonyms, mut text, variable_context)
+            }
+            if len + text.len() >= MAX_MESSAGE_SIZE {
+                core.print(PRT_ERROR, "BotConstructChat: message ${text_of(source)} too long\n")
+                return false
+            }
+            put_string(mut c.states[state].message, mut len, text)
+        } else if what == 'r' {
+            at += 1
+            let name = escaped(source, mut at)
+            let .Some(hit) = random_string(c.randoms, mut core.rand, name) else {
+                core.print(PRT_ERROR, "BotConstructChat: unknown random string ${text_of(name)}\n")
+                return false
+            }
+            if len + c.randoms[hit.0].strings[hit.1].len() >= MAX_MESSAGE_SIZE {
+                core.print(PRT_ERROR, "BotConstructChat: message \"${text_of(source)}\" too long\n")
+                return false
+            }
+            put_string(mut c.states[state].message, mut len, c.randoms[hit.0].strings[hit.1])
+            expansion = true
+        } else {
+            core.print(PRT_FATAL, "BotConstructChat: message \"${text_of(source)}\" invalid escape char\n")
+        }
+    }
+    c.states[state].message[len] = 0
+    let out = cut(c.states[state].message, MAX_MESSAGE_SIZE + 2)
+    replace_weighted_synonyms(c.synonyms, mut core.rand, mut out, context)
+    set_message(mut c, state, out)
+    expansion
+}
+
+/// The message built so far.
+priv fn message_of(c: Chats, state: u64) -> Vec<u8> { cut(c.states[state].message, MAX_MESSAGE_SIZE + 2) }
+
+priv fn set_message(mut c: Chats, state: u64, text: [u8]) {
+    let at: u64 = 0
+    put_string(mut c.states[state].message, mut at, text[..std.num.min(text.len(), MAX_MESSAGE_SIZE)])
+}
+
+/// BotConstructChatMessage
+priv fn construct_message(
+    mut c: Chats, mut core: Core, state: u64, move text: Vec<u8>, context: u32, m: Match, variable_context: u32, reply: bool
+) {
+    for _ in 0..10 {
+        if !expand_message(mut c, mut core, state, text, context, m, variable_context, reply) { return }
+        text = message_of(c, state)
+    }
+    core.print(PRT_WARNING, "too many expansions in chat message\n")
+    core.print(PRT_WARNING, "${text_of(message_of(c, state))}\n")
+}
+
+/// BotChooseInitialChatMessage: a line of that type not used recently, or the one that comes
+/// free first.
+priv fn choose_initial(mut chat: InitialChat, mut rand: Rand, kind: [u8], time: f32) -> Option<Vec<u8>> {
+    for t in 0..chat.types.len() {
+        if !same_ignore_case(chat.types[t].name, kind) { continue }
+        let ready: i32 = 0
+        for m in chat.types[t].messages { if !(m.time > time) { ready += 1 } }
+        if ready == 0 {
+            let best: Option<u64> = .None
+            let best_time: f32 = 0.0
+            for i in 0..chat.types[t].messages.len() {
+                let when = chat.types[t].messages[i].time
+                if best_time == 0.0 || when < best_time {
+                    best = .Some(i)
+                    best_time = when
+                }
+            }
+            let i = best?
+            return .Some(chat.types[t].messages[i].text.clone())
+        }
+        let n: i32 = (rand.unit() * ready.to_f32()).to_i32()
+        for i in 0..chat.types[t].messages.len() {
+            if chat.types[t].messages[i].time > time { continue }
+            n -= 1
+            if n < 0 {
+                chat.types[t].messages[i].time = time + RECENT_TIME
+                return .Some(chat.types[t].messages[i].text.clone())
+            }
+        }
+        return .None
+    }
+    .None
+}
+
+/// BotNumInitialChats
+pub fn Chats.count_initial(c: Chats, mut core: Core, state: i32, kind: [u8]) -> i32 {
+    let .Some(i) = chat_state(c, mut core, state) else { return 0 }
+    let .Some(chat) = c.states[i].chat else { return 0 }
+    for t in c.chats[chat].types {
+        if !same_ignore_case(t.name, kind) { continue }
+        let n = t.messages.len()
+        if core.vars.get_value(b"bot_testichat") != 0.0 {
+            core.print(PRT_MESSAGE, "${text_of(kind)} has $n chat lines\n")
+            core.print(PRT_MESSAGE, "-------------------\n")
+        }
+        return n.to_i32()
+    }
+    0
+}
+
+/// Appends the caller's variables to the match text. A missing one is .None, not "".
+priv fn add_variables(mut m: Match, variables: [Option<Vec<u8>>]) {
+    for i in 0..std.num.min(variables.len(), 8) {
+        if variables[i] is .Some(text) {
+            m.variables[i] = MatchVariable { offset: m.text.len().to_i8(), length: text.len().to_i32() }
+            m.text.push_bytes(text)
+        }
+    }
+}
+
+/// BotInitialChat: builds a line of the bot's own chat file. `variables` are var0 to var7,
+/// .None for a null pointer; `time` is AAS_Time().
+pub fn Chats.initial_chat(
+    mut c: Chats, mut core: Core, state: i32, kind: [u8], context: u32, variables: [Option<Vec<u8>>], time: f32
+) {
+    let .Some(i) = chat_state(c, mut core, state) else { return }
+    let .Some(chat) = c.states[i].chat else { return }
+    let .Some(text) = choose_initial(mut c.chats[chat], mut core.rand, kind, time) else { return }
+    let m = Match {}
+    add_variables(mut m, variables)
+    construct_message(mut c, mut core, i, move text, context, m, 0, false)
+}
+
+/// Whether a reply applies to the message.
+priv fn reply_applies(reply: ReplyChat, state: ChatState, message: [u8], mut m: Match) -> bool {
+    let found = false
+    for key in reply.keys {
+        let f = key.flags
+        let hit = false
+        if (f & RCKFL_NAME) != 0 {
+            hit = string_contains(message, state.name, false) != -1
+        } else if (f & RCKFL_BOTNAMES) != 0 {
+            hit = string_contains(key.text, state.name, false) != -1
+        } else if (f & RCKFL_GENDERFEMALE) != 0 {
+            hit = state.gender == CHAT_GENDERFEMALE
+        } else if (f & RCKFL_GENDERMALE) != 0 {
+            hit = state.gender == CHAT_GENDERMALE
+        } else if (f & RCKFL_GENDERLESS) != 0 {
+            hit = state.gender == CHAT_GENDERLESS
+        } else if (f & RCKFL_VARIABLES) != 0 {
+            hit = strings_match(key.pieces, mut m)
+        } else if (f & RCKFL_STRING) != 0 {
+            hit = find_word(message, 0, key.text).is_some()
+        }
+        if (f & RCKFL_AND) != 0 {
+            if !hit { return false }
+        } else if (f & RCKFL_NOT) != 0 {
+            if hit { return false }
+        } else if hit { found = true }
+    }
+    found
+}
+
+/// BotReplyChat: builds a reply to a message. False when no reply applies.
+pub fn Chats.reply_chat(
+    mut c: Chats, mut core: Core, state: i32, message: [u8], context: u32, variable_context: u32,
+    variables: [Option<Vec<u8>>], time: f32
+) -> bool {
+    let .Some(i) = chat_state(c, mut core, state) else { return false }
+    // One match for all replies: what an earlier one set stays set, as in C.
+    let m = Match { text: message.to_vec() }
+    let best: Option<(u64, u64)> = .None
+    let best_match = Match {}
+    let best_priority: i32 = -1
+    for r in 0..c.replies.len() {
+        if !reply_applies(c.replies[r], c.states[i], message, mut m) { continue }
+        if !(c.replies[r].priority > best_priority.to_f32()) { continue }
+        let ready: i32 = 0
+        for line in c.replies[r].messages { if !(line.time > time) { ready += 1 } }
+        // The C code counts the lines that are free but then picks among all of them.
+        let n: u64 = (core.rand.unit() * ready.to_f32()).to_u64()
+        if n < c.replies[r].messages.len() {
+            best = .Some((r, n))
+            best_match = m.clone()
+            best_priority = c.replies[r].priority.to_i32()
+        }
+    }
+    let .Some(hit) = best else { return false }
+    add_variables(mut best_match, variables)
+    if core.vars.get_value(b"bot_testrchat") != 0.0 {
+        for n in 0..c.replies[hit.0].messages.len() {
+            let text = c.replies[hit.0].messages[n].text.clone()
+            construct_message(mut c, mut core, i, move text, context, best_match, variable_context, true)
+            let plain = remove_tildes(message_of(c, i))
+            set_message(mut c, i, plain)
+            core.print(PRT_MESSAGE, "${text_of(plain)}\n")
+        }
+        return true
+    }
+    c.replies[hit.0].messages[hit.1].time = time + RECENT_TIME
+    let text = c.replies[hit.0].messages[hit.1].text.clone()
+    construct_message(mut c, mut core, i, move text, context, best_match, variable_context, true)
+    true
+}
+
+/// BotChatLength
+pub fn Chats.message_length(c: Chats, mut core: Core, state: i32) -> i32 {
+    if chat_state(c, mut core, state) is .Some(i) { message_of(c, i).len().to_i32() } else { 0 }
+}
+
+/// BotEnterChat: says the message that was built, as a console command of the bot.
+pub fn Chats.enter_chat(mut c: Chats, mut core: Core, state: i32, client_to: i32, send_to: i32) {
+    let .Some(i) = chat_state(c, mut core, state) else { return }
+    let text = message_of(c, i)
+    if text.len() == 0 { return }
+    text = remove_tildes(text)
+    let client = c.states[i].client
+    if core.vars.get_value(b"bot_testichat") != 0.0 {
+        core.print(PRT_MESSAGE, "${text_of(text)}\n")
+    } else if send_to == CHAT_TEAM {
+        core.say_team(client, text)
+    } else if send_to == CHAT_TELL {
+        command_with(mut core, client, "tell $client_to ", text)
+    } else {
+        core.say(client, text)
+    }
+    c.states[i].message[0] = 0
+}
+
+/// BotGetChatMessage: takes the message that was built. .None for a wrong handle, when the
+/// game's buffer is to be left as it is.
+pub fn Chats.take_message(mut c: Chats, mut core: Core, state: i32, size: u64) -> Option<Vec<u8>> {
+    let i = chat_state(c, mut core, state)?
+    let text = remove_tildes(message_of(c, i))
+    c.states[i].message[0] = 0
+    .Some(cut(text, size))
+}
+
+/// BotSetChatGender
+pub fn Chats.set_gender(mut c: Chats, mut core: Core, state: i32, gender: i32) {
+    let .Some(i) = chat_state(c, mut core, state) else { return }
+    c.states[i].gender = if gender == CHAT_GENDERFEMALE || gender == CHAT_GENDERMALE { gender } else { CHAT_GENDERLESS }
+}
+
+/// BotSetChatName
+pub fn Chats.set_name(mut c: Chats, mut core: Core, state: i32, name: [u8], client: i32) {
+    let .Some(i) = chat_state(c, mut core, state) else { return }
+    c.states[i].client = client
+    c.states[i].name = cut(name, 32)
+}

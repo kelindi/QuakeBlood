@@ -1,0 +1,324 @@
+/// Chat files, replies, matches, synonyms and console messages against oracle/oracle_chat.c.
+namespace bot
+
+/// One chat test: the library's parts and the lines to say.
+pub struct Talk {
+    pub r: Report = Report { digest: true }
+    pub p: Pick = Pick {}
+    pub core: Core = Core {}
+    pub chats: Chats = Chats {}
+    pub lines: Vec<Vec<u8>> = []
+    pub now: f32 = 0.0
+}
+
+priv const VARIABLES: [str; 8] = ["Sarge", "the big gun", "", "someone else", "a", "Rocket Launcher", "oa_dm1", "[clan] X"]
+
+priv fn new_talk(s: Sample, seed: u64) -> Talk {
+    let t = Talk { p: Pick { state: seed } }
+    for line in text_of(s.text("messages")).split("\n") { if !line.is_empty() { t.lines.push(std.bytes.of_str(line)) } }
+    t.core.rand.seed(seed.to_u32())
+    t.core.vars.set(b"log", b"1")
+    t.core.open_log(b"botlib.log")
+    t.core.developer = true
+    t
+}
+
+pub fn Talk.drain(mut t: Talk) { t.r.drain(mut t.core) }
+
+pub fn Talk.variables(mut t: Talk) -> Vec<Option<Vec<u8>>> {
+    let out: Vec<Option<Vec<u8>>> = []
+    for _ in 0..8 { out.push(if t.p.any(4) { .Some(std.bytes.of_str(VARIABLES[t.p.index(8)])) } else { .None }) }
+    out
+}
+
+pub fn Talk.initial(mut t: Talk, s: i32, kind: str) {
+    let variables = t.variables()
+    let context: u32 = 1u32 << t.p.next(5).to_u32()
+    t.chats.initial_chat(mut t.core, s, std.bytes.of_str(kind), context, variables, t.now)
+}
+
+/// What the state is about to say, one way or another.
+pub fn Talk.said(mut t: Talk, s: i32) {
+    t.r.out("N ${t.chats.message_length(mut t.core, s)} ")
+    if t.p.any(2) {
+        let to = t.p.next(8)
+        t.chats.enter_chat(mut t.core, s, to, t.p.next(4))
+    } else {
+        let size: u64 = if t.p.any(3) { 256 } else { 10 }
+        t.r.put_text(t.chats.take_message(mut t.core, s, size) ?? b"-".to_vec())
+    }
+    t.r.out("\n")
+    t.drain()
+}
+
+pub fn Talk.replies(mut t: Talk, s: i32, first: u64, step: u64) {
+    let i = first
+    while i < t.lines.len() {
+        let variables = t.variables()
+        let context: u32 = 1u32 << t.p.next(5).to_u32()
+        let variable_context: u32 = 1u32 << t.p.next(5).to_u32()
+        t.r.out("R ${flag(t.chats.reply_chat(mut t.core, s, t.lines[i], context, variable_context, variables, t.now))}\n")
+        t.said(s)
+        i += step
+    }
+}
+
+pub fn Talk.find(mut t: Talk, i: u64, context: u32, mut m: Match) {
+    t.r.out("M ${flag(t.chats.find_match(t.lines[i], mut m, context))} ${m.kind} ${m.subtype} ")
+    t.r.put_text(m.text)
+    for v in m.variables {
+        t.r.out(" ${v.offset}")
+        if v.offset >= 0 { t.r.out(":${v.length}") }
+    }
+    for k in -1i32..9 {
+        let part = match_variable(m, mut t.core, k, if k & 1 != 0 { 256 } else { 5 })
+        t.r.out("|")
+        t.r.put_text(part)
+    }
+    t.r.out("\n")
+}
+
+pub fn Talk.texts(mut t: Talk, mut m: Match) {
+    let n = t.lines.len()
+    for i in 0..n {
+        for k in 0u32..12 { t.find(i, if k == 0 { 0xFFFFFFFF } else { 1u32 << k }, mut m) }
+        for k in 0u32..7 {
+            t.r.put_text(t.chats.replace_synonyms(t.lines[i], if k == 0 { 0xFFFFFFFF } else { 1u32 << (k - 1) }))
+            t.r.out("\n")
+        }
+        t.r.put_text(unify_white_space(t.lines[i]))
+        t.r.out(" ${string_contains(t.lines[i], t.lines[(i * 7 + 3) % n], false)}")
+        t.r.out(" ${string_contains(t.lines[i], b"The", i & 1 == 1)}\n")
+    }
+    t.drain()
+}
+
+pub fn Talk.dump(mut t: Talk) {
+    t.chats.log_synonyms(mut t.core)
+    t.chats.log_random_strings(mut t.core)
+    t.chats.log_templates(mut t.core)
+    t.chats.log_replies(mut t.core)
+}
+
+/// The names after each `word "` in a chat file.
+priv fn names_after(text: str, word: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = text.split("$word \"")
+    for i in 1..parts.len() { out.push(parts[i].split("\"")[0].clone()) }
+    out
+}
+
+pub fn Talk.console(mut t: Talk, a: i32, b: i32) {
+    for i in 0i32..1500 {
+        let s = if t.p.any(2) { a } else { b }
+        if !t.p.any(20) { t.now = i.to_f32() * 0.05 }
+        let what = t.p.next(5)
+        if what < 2 {
+            let kind = t.p.next(3)
+            t.chats.queue_message(mut t.core, s, kind, t.lines[t.p.index(t.lines.len())], t.now)
+        }
+        if what == 2 { t.chats.remove_message(mut t.core, s, t.p.next(i.to_u64() + 1)) }
+        if what == 3 {
+            if t.chats.next_message(mut t.core, s) is .Some(m) {
+                t.r.out("Q ${m.handle} ${bits(m.time)} ${m.kind} ")
+                t.r.put_text(m.text)
+                t.r.out("\n")
+                if t.p.any(2) { t.chats.remove_message(mut t.core, s, m.handle) }
+            }
+        }
+        if what == 4 { t.r.out("Q ${t.chats.count_messages(mut t.core, s)}\n") }
+        t.drain()
+    }
+}
+
+/// Loads a bot's chats and says all of them.
+pub fn Talk.chat_file(mut t: Talk, i: u64, name: str, text: str) -> i32 needs { Files } {
+    let s = t.chats.alloc_state()
+    let path = std.bytes.of_str(name[9..name.len()])
+    let chats = names_after(text, "chat")
+    t.r.out("H $s")
+    t.r.out(" ${t.chats.load_file(mut t.core, s, path, b"nobody")}")
+    t.r.out(" ${t.chats.load_file(mut t.core, s, path, std.bytes.of_str(chats.get_cloned(0) ?? "none"))}\n")
+    t.drain()
+    t.chats.set_gender(mut t.core, s, t.p.next(4))
+    t.chats.set_name(mut t.core, s, b"Tester", s)
+    if i % 5 == 0 { t.chats.log_initial_chat(mut t.core, s) }
+    let kinds = names_after(text, "type")
+    for j in 0..kinds.len() {
+        t.now = (i * 10).to_f32() + j.to_f32() * 0.25
+        t.r.out("Y ${kinds[j]} ${t.chats.count_initial(mut t.core, s, std.bytes.of_str(kinds[j]))}\n")
+        for _ in 0..2 {
+            t.initial(s, kinds[j])
+            t.said(s)
+        }
+    }
+    t.initial(s, "no_such_type")
+    t.said(s)
+    t.replies(s, i % 4, 4)
+    t.r.mark(name)
+    s
+}
+
+priv fn check_chat(mission: bool, fixture: str)
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.Malformed, assets.BadPak, assets.FsError }
+{
+    let s = sample(mission)?
+    let names = s.names.clone()
+    names.push("botfiles/bots/none_t.c")
+    let t = new_talk(s, 9)
+    provide { SampleFiles(s) } {
+        t.core.vars.set(b"max_messages", b"100")
+        t.r.out("${t.chats.setup(mut t.core)}\n")
+        t.drain()
+        t.r.mark("setup")
+        t.dump()
+        t.drain()
+        t.r.mark("dump")
+        t.texts(mut Match {})
+        t.r.mark("texts")
+        let state: i32 = 0
+        let last: i32 = 0
+        let first_kind = ""
+        for i in 0..names.len() {
+            if !names[i].ends_with("_t.c") { continue }
+            last = state
+            let text = text_of(s.text(names[i]))
+            state = t.chat_file(i, names[i], text)
+            if names_after(text, "type").get_cloned(0) is .Some(kind) { first_kind = kind }
+        }
+        t.console(last, state)
+        t.r.mark("console")
+        t.core.vars.set(b"bot_testrchat", b"1")
+        t.replies(state, 0, 3)
+        t.core.vars.set(b"bot_testichat", b"1")
+        t.replies(state, 1, 9)
+        for _ in 0..12 {
+            t.initial(state, first_kind)
+            t.said(state)
+        }
+        t.chats.reset_replies()
+        t.r.mark("test")
+        for _ in 0..70 { t.r.out("${t.chats.alloc_state()} ") }
+        for h in [state, state, 0i32, 70] { t.chats.free_state(mut t.core, h) }
+        t.r.out("${t.chats.count_messages(mut t.core, state)}")
+        t.r.out(" ${t.chats.message_length(mut t.core, state)}\n")
+        t.drain()
+        t.chats.shutdown()
+        t.r.mark("end")
+    }
+    t.r.check(fixture)?
+}
+
+test "every bot's chats, replies, matches and console messages are those of C" {
+    provide { std.sys.Host } { check_chat(false, "chat")? }
+}
+
+test "chats of the mission pack match C" { provide { std.sys.Host } { check_chat(true, "mission_chat")? } }
+
+pub fn Talk.chat_case(mut t: Talk, name: str) needs { Files } {
+    let path = std.bytes.of_str(name)
+    let settings: [(str, str); 4] = [("synfile", "chat/syn"), ("rndfile", "chat/rnd"), ("matchfile", "chat/match"), ("rchatfile", "chat/rchat")]
+    for pair in settings {
+        t.core.vars.set(std.bytes.of_str(pair.0), std.bytes.of_str(if name.starts_with(pair.1) { name } else { "chat/none.c" }))
+    }
+    let full = name.contains("full")
+    if full {
+        t.core.vars.set(b"synfile", b"chat/syn_full.c")
+        t.core.vars.set(b"rndfile", b"chat/rnd_full.c")
+    }
+    t.r.out("${t.chats.setup(mut t.core)}\n")
+    t.drain()
+    t.dump()
+    t.drain()
+    let s = t.chats.alloc_state()
+    if name.starts_with("chat/init") {
+        t.r.out("${t.chats.load_file(mut t.core, s, path, b"tester")}\n")
+        t.drain()
+        t.chats.set_name(mut t.core, s, b"Tester", 1)
+        t.chats.set_gender(mut t.core, s, 1)
+        t.chats.log_initial_chat(mut t.core, s)
+        t.drain()
+        for k in 0..12 {
+            t.initial(s, if k & 1 == 1 { "greet" } else { "taunt" })
+            t.said(s)
+        }
+    }
+    if full {
+        t.chats.set_name(mut t.core, s, b"Tester", 1)
+        t.chats.set_gender(mut t.core, s, 2)
+        t.replies(s, 0, 1)
+        t.texts(mut Match {})
+    }
+}
+
+priv fn sizes_of(name: str, usual: [u8]) -> Vec<u8> {
+    if name.contains("few") { return b"2".to_vec() }
+    if name.contains("minus") { b"-5".to_vec() } else { usual.to_vec() }
+}
+
+/// A hand-written file, read by the part of the library that its folder names.
+pub fn Talk.case(mut t: Talk, name: str) needs { Files } {
+    let path = std.bytes.of_str(name)
+    t.drain()
+    let weights = Weights {}
+    if name.starts_with("chat/") { t.chat_case(name) }
+    if name.starts_with("weight/") {
+        let loaded = weights.load(mut t.core, path)
+        t.drain()
+        if loaded is .Some(c) { use_weights(mut t.r, mut t.p, mut weights.configs[c], mut t.core.rand) }
+    }
+    if name.starts_with("weapon/") {
+        t.core.vars.set(b"weaponconfig", path)
+        t.core.vars.set(b"max_weaponinfo", sizes_of(name, b"32"))
+        t.core.vars.set(b"max_projectileinfo", sizes_of(name, b"32"))
+        let w = Weapons {}
+        let error = w.setup(mut t.core)
+        t.r.out("$error\n")
+        t.drain()
+        if error == 0 { use_weapons(mut t.r, mut t.core, mut w, mut weights) }
+    }
+    if name.starts_with("item/") {
+        t.core.vars.set(b"itemconfig", path)
+        t.core.vars.set(b"max_iteminfo", sizes_of(name, b"256"))
+        let goals = Goals {}
+        t.r.out("${goals.setup(mut t.core)}\n")
+    }
+    if name.starts_with("char/") {
+        let characters = Characters {}
+        for skill in [1.0f32, 3.0, 5.0] {
+            let h = characters.load(mut t.core, path, skill)
+            t.r.out("$h\n")
+            t.drain()
+            if h != 0 { t.r.out("${bits(characters.float(mut t.core, h, 1))} ${characters.integer(mut t.core, h, 2)}\n") }
+            t.drain()
+        }
+    }
+    t.drain()
+    t.r.mark(name)
+}
+
+test "hand-written good and bad files give the results of C" {
+    provide { std.sys.Host } {
+        let s = sample(false)?
+        let r = Report { digest: true }
+        let cases = s.cases.clone()
+        provide { SampleFiles(s) } {
+            for path in cases {
+                if !path.starts_with("botfiles/") { continue }
+                let name = path[9..path.len()].clone()
+                let t = new_talk(s, 10)
+                t.r.digest = true
+                t.case(name)
+                if name == "chat/syn1.c" {
+                    // C reads through a null pointer here.
+                    r.text.push_str("crash $path\n")
+                    continue
+                }
+                r.text.push_bytes(t.r.text.view_of())
+                r.full.push_bytes(t.r.full.view_of())
+            }
+        }
+        r.check("cases")?
+    }
+}

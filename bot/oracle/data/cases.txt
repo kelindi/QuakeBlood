@@ -1,0 +1,955 @@
+=== entities
+{
+"classname" "worldspawn"
+}
+{
+"classname" "ammo_bullets"
+"origin" "-95 -90.5 -40"
+}
+{
+"classname" "ammo_rockets"
+"origin" "-58 -37.5 -11"
+"spawnflags" "1"
+}
+{
+"classname" "ammo_shells"
+"origin" "-21 16.5 18"
+"notfree" "1"
+}
+{
+"classname" "item_armor_body"
+"origin" "16 69.5 -33"
+"notteam" "1"
+}
+{
+"classname" "item_armor_combat"
+"origin" "53 -58.5 -4"
+"notsingle" "1"
+}
+{
+"classname" "item_armor_shard"
+"origin" "90 -5.5 25"
+"spawnflags" "1"
+"notbot" "1"
+}
+{
+"classname" "item_health"
+"origin" "-63 48.5 -26"
+}
+{
+"classname" "item_health_large"
+"origin" "-26 -79.5 3"
+}
+{
+"classname" "item_health_mega"
+"origin" "11 -26.5 32"
+}
+{
+"classname" "item_health_small"
+"origin" "48 27.5 -19"
+"spawnflags" "1"
+"notfree" "1"
+}
+{
+"classname" "weapon_bfg"
+"origin" "85 80.5 10"
+"notteam" "1"
+}
+{
+"classname" "weapon_shotgun"
+"origin" "-68 -47.5 39"
+"notsingle" "1"
+}
+{
+"classname" "weapon_railgun"
+"origin" "-31 6.5 -12"
+}
+{
+"classname" "weapon_rocketlauncher"
+"origin" "6 59.5 17"
+"spawnflags" "1"
+}
+{
+"classname" "weapon_plasmagun"
+"origin" "43 -68.5 -34"
+"notbot" "1"
+}
+{
+"classname" "item_quad"
+"origin" "80 -15.5 -5"
+}
+{
+"classname" "item_haste"
+"origin" "-73 38.5 24"
+"notfree" "1"
+}
+{
+"classname" "item_regen"
+"origin" "-36 -89.5 -27"
+"spawnflags" "1"
+"notteam" "1"
+}
+{
+"classname" "team_CTF_redflag"
+"origin" "1 -36.5 2"
+"notsingle" "1"
+}
+{
+"classname" "team_CTF_blueflag"
+"origin" "38 17.5 31"
+}
+{
+"classname" "team_CTF_neutralflag"
+"origin" "75 70.5 -20"
+}
+{
+"classname" "team_redobelisk"
+"origin" "-78 -57.5 9"
+"spawnflags" "1"
+}
+{
+"classname" "holdable_medkit"
+"origin" "-41 -4.5 38"
+}
+{
+"classname" "weapon_nailgun"
+"origin" "-4 49.5 -13"
+"notfree" "1"
+"notbot" "1"
+}
+{
+"classname" "item_health"
+"origin" "33 -78.5 16"
+"notteam" "1"
+}
+{
+"classname" "item_health"
+"origin" "70 -25.5 -35"
+"spawnflags" "1"
+"notsingle" "1"
+}
+{
+"classname" "item_armor_shard"
+"origin" "-83 28.5 -6"
+}
+{
+"classname" "item_botroam"
+"origin" "12 -30 8"
+"weight" "150"
+}
+{
+"classname" "item_botroam"
+"origin" "-60 70 0"
+"weight" "0.5"
+"notfree" "1"
+}
+{
+"classname" "item_botroam"
+"origin" "5 5 5"
+}
+{
+"classname" "item_health"
+}
+{
+"classname" "item_strange"
+"origin" "1 2 3"
+}
+{
+"origin" "4 5 6"
+}
+{
+"classname" "light"
+"origin" "7 8 9"
+"light" "300"
+}
+{
+"classname" "info_camp"
+"origin" "-50 30 4.25"
+"message" ""
+"range" "100"
+"weight" "2"
+"wait" "5"
+"random" "1"
+}
+{
+"classname" "info_camp"
+"origin" "-30 21 4.25"
+"message" "camp 1"
+"range" "100"
+"weight" "2"
+"wait" "5"
+"random" "1"
+}
+{
+"classname" "info_camp"
+"origin" "-10 12 4.25"
+"message" ""
+"range" "100"
+"weight" "2"
+"wait" "5"
+"random" "1"
+}
+{
+"classname" "info_camp"
+"origin" "10 3 4.25"
+"message" "camp 3"
+"range" "100"
+"weight" "2"
+"wait" "5"
+"random" "1"
+}
+{
+"classname" "info_camp"
+"origin" "30 -6 4.25"
+"message" ""
+"range" "100"
+"weight" "2"
+"wait" "5"
+"random" "1"
+}
+{
+"classname" "target_location"
+"origin" "10 20 30"
+"message" "Red Base"
+}
+{
+"classname" "target_location"
+"origin" "-10 -20 30"
+"message" "the pit"
+}
+{
+"classname" "target_location"
+"origin" "1 1 1"
+"message" "RED BASE"
+}
+{
+"classname" "target_location"
+"message" "nowhere"
+}
+{
+"classname" "func_plat"
+"model" "*1"
+"origin" "0 0 0"
+}
+{
+"classname" "func_bobbing"
+"model" "*2"
+"origin" "0 0 0"
+}
+{
+"classname" "func_door"
+"model" "*3"
+"origin" "0 0 0"
+}
+{
+"classname" "func_static"
+"model" "*4"
+"origin" "0 0 0"
+}
+{
+"classname" "func_button"
+"model" "*5"
+"origin" "0 0 0"
+}
+{
+"classname" "func_plat"
+"model" "*6"
+"origin" "0 0 0"
+}
+{
+"classname" "func_bobbing"
+"model" "*7"
+"origin" "0 0 0"
+}
+{
+"classname" "func_plat"
+"model" "*300"
+}
+{
+"classname" "func_door"
+}
+{
+"classname" "func_static"
+"model" "*0"
+}
+
+=== messages
+Sarge has joined the game
+Sarge is the team leader
+hello bot, how are you doing today?
+no
+nope
+politicians are bad
+(Sarge) (in the pit): help Grunt near the Rocket Launcher
+[Sarge] (The Pit): Tester get the red armour
+Tester you suck
+what is your name tester
+I love the shotgun and the shot gun and big bertha
+quad damage is mine
+take  the   machine gun ,  now  .
+   leading and trailing   
+THE quick brown fox jumps over the lazy dog
+Shotgun
+red armor yellow armour mh
+who are you
+why do you hate me?
+i will kill you with the rail gun
+does anybody want to play ctf
+where is the flag
+a
+The
+you are a cheater, tester!
+lag lag lag
+good game everyone
+is there life after death
+fight me you coward
+music
+the machinegun machinegun the machinegunner
+"quoted" text's end
+100% sure $5 #1 @home
+greetings Tester from Sarge to Sarge
+alpha beta gamma
+alpha gamma
+beta then alpha
+xx one yy two zz
+one two
+my name is Bob and I like tea
+my name is
+Tester
+hi tester hi
+kill the big gun
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+=== botfiles/chat/syn_full.c
+1
+{
+ [("shotgun", 1), ("shot gun", 0.5), ("boom stick", 0.25)]
+ [("rocket launcher", 1), ("big bertha", 1)]
+ 2
+ {
+  [("quad damage", 2), ("quad", 1), ("big gun", 3)]
+ }
+ [("the", 1), ("teh", 1)]
+}
+$evalint(4|8)
+{
+ [("alpha", 1), ("beta", 1), ("gamma", 1)]
+ [("machinegun", 1), ("machine gun", 2)]
+}
+=== botfiles/chat/syn0.c
+1 { [("one", 1)] }
+=== botfiles/chat/syn1.c
+1 { [("a", 1), ("b", 1)]
+=== botfiles/chat/syn2.c
+1 [("a",1)]
+=== botfiles/chat/syn3.c
+{ [("a",1)] }
+=== botfiles/chat/syn4.c
+1 { ["a", 1] }
+=== botfiles/chat/syn5.c
+1 { [(a, 1), ("b", 1)] }
+=== botfiles/chat/syn6.c
+1 { [("a" 1), ("b", 1)] }
+=== botfiles/chat/syn7.c
+1 { [("a", "x"), ("b", 1)] }
+=== botfiles/chat/syn8.c
+1 { [("a", 1, ("b", 1)] }
+=== botfiles/chat/syn9.c
+1 { [("a", 1) ("b", 1)] }
+=== botfiles/chat/syn10.c
+1 { [("a", 1), ("b", 1)] } }
+=== botfiles/chat/syn11.c
+1 { [("", 1), ("b", 1)] }
+=== botfiles/chat/syn12.c
+1 { word }
+=== botfiles/chat/syn13.c
+name { [("a",1),("b",1)] }
+=== botfiles/chat/syn14.c
+1 { [("a", 1), ("b", 1), ] }
+=== botfiles/chat/syn15.c
+1 { [("a", 0), ("b", 0)] }
+=== botfiles/chat/syn16.c
+1.5 { [("a", -1), ("b", 1)] }
+=== botfiles/chat/syn17.c
+1 {{{ [("a",1),("b",1)] }}}
+=== botfiles/chat/syn18.c
+
+=== botfiles/chat/rnd_full.c
+WHO = { "nobody"; "somebody ", 0; "a ", THING, " there"; }
+THING = { "rock"; "stone"; "thing of ", 1, " and ", 2; }
+LOOPED = { "again ", LOOPED; }
+EMPTY = { }
+WHO = { "second list"; }
+ONE_WORD = { THING; }
+=== botfiles/chat/rnd0.c
+A = { "a"; "b" }
+=== botfiles/chat/rnd1.c
+A { "a"; }
+=== botfiles/chat/rnd2.c
+= { "a"; }
+=== botfiles/chat/rnd3.c
+A = "a";
+=== botfiles/chat/rnd4.c
+A = { a; }
+=== botfiles/chat/rnd5.c
+A = { "a" "b"; }
+=== botfiles/chat/rnd6.c
+A = { "a", ; }
+=== botfiles/chat/rnd7.c
+A = { 1; }
+=== botfiles/chat/rnd8.c
+A = { "a";
+=== botfiles/chat/rnd9.c
+A = { "a", 1.5; }
+=== botfiles/chat/rnd10.c
+A = { 12; }
+=== botfiles/chat/rnd11.c
+"A" = { "a"; }
+=== botfiles/chat/rnd12.c
+A = { ~; }
+=== botfiles/chat/rnd13.c
+A = { "long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text "; }
+=== botfiles/chat/rnd14.c
+A = { "0123456789 0123456789 0123456789 0123456789", "0123456789 0123456789 0123456789 0123456789", "0123456789 0123456789 0123456789 0123456789", "0123456789 0123456789 0123456789 0123456789", "0123456789 0123456789 0123456789 0123456789", "0123456789 0123456789 0123456789 0123456789", "0123456789 0123456789 0123456789 0123456789", "0123456789 0123456789 0123456789 0123456789",  "x"; }
+=== botfiles/chat/rnd_long1.c
+A = { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", 1; }
+=== botfiles/chat/rnd_long2.c
+A = { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", 1; }
+=== botfiles/chat/rnd_long3.c
+A = { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", B; }
+=== botfiles/chat/rnd_long4.c
+A = { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"; }
+=== botfiles/chat/rnd15.c
+A = { "a", "b", C, 3; };
+=== botfiles/chat/rnd16.c
+
+=== botfiles/chat/match_full.c
+1
+{
+ 0, " has joined the game" = (1, 0);
+ "my name is ", 1, " and I like ", 2 = (2, 5);
+ "my name is ", 1 = (2, 6);
+ "xx "|"", "one", 3, "two"|"three", 4 = (3, 0);
+ "one"|"", " two" = (4, 1);
+}
+2
+{
+ "alpha"|"beta", 0 = (5, 0);
+ 1, "gamma" = (6, 0);
+ "(", 0, ") ", "(", 5, "): ", 2, " near "|" at ", "the "|"", 3 = (7, 9);
+}
+$evalint(4|16)
+{
+ "" = (8, 0);
+ 0 = (9, 0);
+}
+=== botfiles/chat/match0.c
+1 { 0, 1 = (1,0); }
+=== botfiles/chat/match1.c
+1 { "a" = (1,0) }
+=== botfiles/chat/match2.c
+1 { "a" = (1); }
+=== botfiles/chat/match3.c
+1 { "a" (1,0); }
+=== botfiles/chat/match4.c
+1 { 9 = (1,0); }
+=== botfiles/chat/match5.c
+1 { 8 = (1,0); }
+=== botfiles/chat/match6.c
+1 { a = (1,0); }
+=== botfiles/chat/match7.c
+1 { "a"|b = (1,0); }
+=== botfiles/chat/match8.c
+1 { "a", = (1,0); }
+=== botfiles/chat/match9.c
+1 "a" = (1,0);
+=== botfiles/chat/match10.c
+x { "a" = (1,0); }
+=== botfiles/chat/match11.c
+1 { "a" = (1,0);
+=== botfiles/chat/match12.c
+1 { "a" "b" = (1,0); }
+=== botfiles/chat/match13.c
+1 { "a"|"b", 1, "", 2 = (1,0); }
+=== botfiles/chat/match14.c
+1 { ""|"a", 1 = (1,0); }
+=== botfiles/chat/match15.c
+1 { 1, ""|"a" = (1.5,0); }
+=== botfiles/chat/match16.c
+1 { "a" = ("1",0); }
+=== botfiles/chat/match17.c
+1 { -1 = (1,0); }
+=== botfiles/chat/match18.c
+
+=== botfiles/chat/rchat_full.c
+["hello", &"bot"] = 5
+{
+ "hi ", 0;
+ "greetings from ", 1, " to ", 2;
+}
+["hello", !"bot"] = 6 { "no bot here"; }
+[name, "who"] = 7 { "my name is mentioned"; WHO; }
+[&female, "you"] = 4 { "she says"; }
+[&male, "you"] = 4 { "he says"; }
+[&it, "you"] = 4.4 { "it says"; }
+[("my name is ", 0, " and I like ", 1)] = 9 { "hello ", 0, ", have some ", 1; }
+[("i will "|"we will ", 2), !"never"] = 3 { "will you ", 2, "?"; "you ", 2, " and ", THING; MISSING_LIST; }
+[<"tester", "bob">] = 8 { "tester or bob"; }
+[<"tester">, &"suck"] = 9 { "bot name"; }
+["the"] = 0 { "low"; }
+["kill", "fight"] = 5 { LOOPED; "too ", 7; WHO, " and ", WHO; }
+["death"] = 5 { }
+=== botfiles/chat/rchat0.c
+["a"] = 5 { "x"; }
+=== botfiles/chat/rchat1.c
+["a"] = { "x"; }
+=== botfiles/chat/rchat2.c
+["a"] 5 { "x"; }
+=== botfiles/chat/rchat3.c
+"a" = 5 { "x"; }
+=== botfiles/chat/rchat4.c
+["a", ] = 5 { "x"; }
+=== botfiles/chat/rchat5.c
+[a] = 5 { "x"; }
+=== botfiles/chat/rchat6.c
+["a"] = 5 "x";
+=== botfiles/chat/rchat7.c
+["a"] = 5 { "x" }
+=== botfiles/chat/rchat8.c
+["a"] = 5 { "x";
+=== botfiles/chat/rchat9.c
+[] = 5 { "x"; }
+=== botfiles/chat/rchat10.c
+[&"a"] = 5 { "x"; }
+=== botfiles/chat/rchat11.c
+[!"a"] = 5 { "x"; }
+=== botfiles/chat/rchat12.c
+[&name, !female] = 5 { "x"; }
+=== botfiles/chat/rchat13.c
+[("a", 0] = 5 { "x"; }
+=== botfiles/chat/rchat14.c
+[(0, 1)] = 5 { "x"; }
+=== botfiles/chat/rchat15.c
+[<name>] = 5 { "x"; }
+=== botfiles/chat/rchat16.c
+[<"a" "b">] = 5 { "x"; }
+=== botfiles/chat/rchat17.c
+["a" "b"] = 5 { "x"; }
+=== botfiles/chat/rchat18.c
+["a"] = -5 { "x"; }
+=== botfiles/chat/rchat19.c
+["a"] = "5" { "x"; }
+=== botfiles/chat/rchat20.c
+["a", ("a", 0)] = 5 { 0; }
+=== botfiles/chat/rchat21.c
+[("a", 0), ("b", 1)] = 5 { "x"; }
+=== botfiles/chat/rchat22.c
+[&&"a"] = 5 { "x"; }
+=== botfiles/chat/rchat23.c
+["a"] = 5 { nothing_here; "v ", 9; }
+=== botfiles/chat/rchat24.c
+
+=== botfiles/chat/init_full.c
+chat "other" { type "greet" { "wrong"; } }
+chat "tester"
+{
+ type "greet" { "hello ", 0; "I am ", 1, "."; WHO; "shot gun or big bertha"; }
+ type "taunt" { "ha ", THING; "missing ", NO_SUCH_LIST; NO_SUCH_LIST, NO_SUCH_LIST; "loop ", LOOPED; }
+ type "none" { }
+ type "greet" { "second greet"; }
+}
+chat "tester" { type "taunt" { "never read"; } }
+=== botfiles/chat/init0.c
+chat "tester" { type "greet" { "a"; } }
+=== botfiles/chat/init1.c
+chat "tester" { type "greet" { "a" } }
+=== botfiles/chat/init2.c
+chat tester { }
+=== botfiles/chat/init3.c
+chat "tester" type
+=== botfiles/chat/init4.c
+chat "tester" { greet { "a"; } }
+=== botfiles/chat/init5.c
+chat "tester" { type greet { "a"; } }
+=== botfiles/chat/init6.c
+chat "tester" { type "greet" "a"; }
+=== botfiles/chat/init7.c
+chat "tester" { type "greet" { "a"; }
+=== botfiles/chat/init8.c
+chat "nobody" { type "greet" { "a"; } }
+=== botfiles/chat/init9.c
+chat "nobody" { type "greet" { "a"; }
+=== botfiles/chat/init10.c
+type "greet" { "a"; }
+=== botfiles/chat/init11.c
+chat "TESTER" { type "GREET" { "a"; } }
+=== botfiles/chat/init12.c
+
+=== botfiles/chat/init13.c
+chat "tester" { type "gggggggggggggggggggggggggggggggggggggggg" { "a"; } type "greet" { "b"; } }
+=== botfiles/weight/full.c
+#define W(x) return balance(x, $evalint(x/2), $evalint(x*2));
+weight "plain" { return 5; }
+weight "bare" return 6.5;
+weight "scaled" { return balance(10, 5, 20); }
+weight "one"
+{
+ switch(3)
+ {
+  case 1: return 0;
+  case 50: return balance(20, 10, 40);
+  case 100: { switch(4) { case 10: return 1; case 90: return balance(3.25, 1, 8); default: return -2; } }
+  default: return 100;
+ }
+}
+weight "two" { switch(200) { case 60: { W(100) } default: W(40) } }
+weight "zero" { switch(0) { case 10: return 1; default: return 2; } }
+weight "nodefault" { switch(5) { case 20: return balance(1, 0, 3); case 120: return balance(9, 8, 10); } }
+weight "turned" { switch(6) { case 50: return balance(5, 9, 1); case 40: return 7; default: return 8; } }
+=== botfiles/weight/0.c
+weight plain { return 5; }
+=== botfiles/weight/1.c
+weight "a" { return ; }
+=== botfiles/weight/2.c
+weight "a" { return "5"; }
+=== botfiles/weight/3.c
+weight "a" { return -5; }
+=== botfiles/weight/4.c
+weight "a" { return 5 }
+=== botfiles/weight/5.c
+weight "a" { return balance(1,2); }
+=== botfiles/weight/6.c
+weight "a" { return balance(1,2,3; }
+=== botfiles/weight/7.c
+weight "a" { switch(1) { case 5: return 1; default: return 2; default: return 3; } }
+=== botfiles/weight/8.c
+weight "a" { switch(1) { return 1; } }
+=== botfiles/weight/9.c
+weight "a" { switch(1) { case x: return 1; } }
+=== botfiles/weight/10.c
+weight "a" { switch(x) { case 1: return 1; } }
+=== botfiles/weight/11.c
+weight "a" { switch(1) { case 1 return 1; } }
+=== botfiles/weight/12.c
+weight "a" { switch(1) { case 1: { return 1; } default: return 2; } }
+=== botfiles/weight/13.c
+weight "a" { switch(1) { case 1: { return 1; default: return 2; } }
+=== botfiles/weight/14.c
+weight "a" { go; }
+=== botfiles/weight/15.c
+weigh "a" { return 1; }
+=== botfiles/weight/16.c
+weight "a" { return 1;
+=== botfiles/weight/17.c
+weight "a" { switch(1) { } }
+=== botfiles/weight/18.c
+weight "a" { switch(1) { case 1: word; } }
+=== botfiles/weight/19.c
+weight "a" { switch(1.5) { case 1.5: return 1; default: return 1; } }
+=== botfiles/weight/20.c
+weight "a" { return 1; } weight "a" { return 2; }
+=== botfiles/weight/21.c
+weight "w0" { return 0; }
+weight "w1" { return 1; }
+weight "w2" { return 2; }
+weight "w3" { return 3; }
+weight "w4" { return 4; }
+weight "w5" { return 5; }
+weight "w6" { return 6; }
+weight "w7" { return 7; }
+weight "w8" { return 8; }
+weight "w9" { return 9; }
+weight "w10" { return 10; }
+weight "w11" { return 11; }
+weight "w12" { return 12; }
+weight "w13" { return 13; }
+weight "w14" { return 14; }
+weight "w15" { return 15; }
+weight "w16" { return 16; }
+weight "w17" { return 17; }
+weight "w18" { return 18; }
+weight "w19" { return 19; }
+weight "w20" { return 20; }
+weight "w21" { return 21; }
+weight "w22" { return 22; }
+weight "w23" { return 23; }
+weight "w24" { return 24; }
+weight "w25" { return 25; }
+weight "w26" { return 26; }
+weight "w27" { return 27; }
+weight "w28" { return 28; }
+weight "w29" { return 29; }
+weight "w30" { return 30; }
+weight "w31" { return 31; }
+weight "w32" { return 32; }
+weight "w33" { return 33; }
+weight "w34" { return 34; }
+weight "w35" { return 35; }
+weight "w36" { return 36; }
+weight "w37" { return 37; }
+weight "w38" { return 38; }
+weight "w39" { return 39; }
+weight "w40" { return 40; }
+weight "w41" { return 41; }
+weight "w42" { return 42; }
+weight "w43" { return 43; }
+weight "w44" { return 44; }
+weight "w45" { return 45; }
+weight "w46" { return 46; }
+weight "w47" { return 47; }
+weight "w48" { return 48; }
+weight "w49" { return 49; }
+weight "w50" { return 50; }
+weight "w51" { return 51; }
+weight "w52" { return 52; }
+weight "w53" { return 53; }
+weight "w54" { return 54; }
+weight "w55" { return 55; }
+weight "w56" { return 56; }
+weight "w57" { return 57; }
+weight "w58" { return 58; }
+weight "w59" { return 59; }
+weight "w60" { return 60; }
+weight "w61" { return 61; }
+weight "w62" { return 62; }
+weight "w63" { return 63; }
+weight "w64" { return 64; }
+weight "w65" { return 65; }
+weight "w66" { return 66; }
+weight "w67" { return 67; }
+weight "w68" { return 68; }
+weight "w69" { return 69; }
+weight "w70" { return 70; }
+weight "w71" { return 71; }
+weight "w72" { return 72; }
+weight "w73" { return 73; }
+weight "w74" { return 74; }
+weight "w75" { return 75; }
+weight "w76" { return 76; }
+weight "w77" { return 77; }
+weight "w78" { return 78; }
+weight "w79" { return 79; }
+weight "w80" { return 80; }
+weight "w81" { return 81; }
+weight "w82" { return 82; }
+weight "w83" { return 83; }
+weight "w84" { return 84; }
+weight "w85" { return 85; }
+weight "w86" { return 86; }
+weight "w87" { return 87; }
+weight "w88" { return 88; }
+weight "w89" { return 89; }
+weight "w90" { return 90; }
+weight "w91" { return 91; }
+weight "w92" { return 92; }
+weight "w93" { return 93; }
+weight "w94" { return 94; }
+weight "w95" { return 95; }
+weight "w96" { return 96; }
+weight "w97" { return 97; }
+weight "w98" { return 98; }
+weight "w99" { return 99; }
+weight "w100" { return 100; }
+weight "w101" { return 101; }
+weight "w102" { return 102; }
+weight "w103" { return 103; }
+weight "w104" { return 104; }
+weight "w105" { return 105; }
+weight "w106" { return 106; }
+weight "w107" { return 107; }
+weight "w108" { return 108; }
+weight "w109" { return 109; }
+weight "w110" { return 110; }
+weight "w111" { return 111; }
+weight "w112" { return 112; }
+weight "w113" { return 113; }
+weight "w114" { return 114; }
+weight "w115" { return 115; }
+weight "w116" { return 116; }
+weight "w117" { return 117; }
+weight "w118" { return 118; }
+weight "w119" { return 119; }
+weight "w120" { return 120; }
+weight "w121" { return 121; }
+weight "w122" { return 122; }
+weight "w123" { return 123; }
+weight "w124" { return 124; }
+weight "w125" { return 125; }
+weight "w126" { return 126; }
+weight "w127" { return 127; }
+weight "w128" { return 128; }
+weight "w129" { return 129; }
+=== botfiles/weight/22.c
+
+=== botfiles/weapon/full.c
+projectileinfo { name "p" damage 10 model "models/p.md3" flags 3 gravity 0.5 radius 120.5 visdamage 5 damagetype 3 healthinc 1 push 2.5 detonation 1.5 bounce 0.25 bouncefric 0.125 bouncestop 0.75 }
+projectileinfo { name "q" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 level 2 model "m" weaponindex 7 flags 1 hspread 1.5 vspread 2.5 speed 900 acceleration 3 recoil {1, 2, 3} offset {4,-5,6.5} angleoffset {7,8,9} extrazvelocity 10 ammoamount 2 ammoindex 3 activate 0.5 reload 1.25 spinup 0.1 spindown 0.2 }
+weaponinfo { number 5 name "w5" projectile "q" numprojectiles 1  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 speed 5 }
+
+=== botfiles/weapon/0.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 40 name "w40" projectile "p" numprojectiles 1  }
+
+=== botfiles/weapon/1.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number -1 name "w-1" projectile "p" numprojectiles 1  }
+
+=== botfiles/weapon/2.c
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1  }
+
+=== botfiles/weapon/3.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "none" numprojectiles 1  }
+
+=== botfiles/weapon/4.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { name "x" projectile "p" }
+=== botfiles/weapon/5.c
+weaponinfo { number 1 }
+=== botfiles/weapon/6.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 number "x" }
+
+=== botfiles/weapon/7.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 speed x }
+
+=== botfiles/weapon/8.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 recoil 1 }
+
+=== botfiles/weapon/9.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 recoil {1, 2} }
+
+=== botfiles/weapon/10.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 recoil {1, 2, 3, 4} }
+
+=== botfiles/weapon/11.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 recoil {1 2 3} }
+
+=== botfiles/weapon/12.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 nofield 2 }
+
+=== botfiles/weapon/13.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 number 1.5 }
+
+=== botfiles/weapon/14.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 speed -4 flags -7 }
+
+=== botfiles/weapon/15.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 model x }
+
+=== botfiles/weapon/16.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1
+=== botfiles/weapon/17.c
+thing { }
+=== botfiles/weapon/18.c
+projectileinfo { }weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1  }
+
+=== botfiles/weapon/19.c
+
+=== botfiles/weapon/20.c
+projectileinfo { name "p" damage 10  }
+weaponinfo number 1
+=== botfiles/weapon/21.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 model "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm" }
+
+=== botfiles/weapon/22.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1 speed 5000000000 flags 4294967295 }
+
+=== botfiles/weapon/23.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 0 name "w0" projectile "p" numprojectiles 1  }
+weaponinfo { number 3 name "w3" projectile "p" numprojectiles 1  }
+
+=== botfiles/weapon/few.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1  }
+weaponinfo { number 2 name "w2" projectile "p" numprojectiles 1  }
+
+=== botfiles/weapon/few2.c
+projectileinfo { name "p" damage 10  }
+projectileinfo { name "q" damage 10  }
+projectileinfo { name "r" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1  }
+
+=== botfiles/weapon/minus.c
+projectileinfo { name "p" damage 10  }
+weaponinfo { number 1 name "w1" projectile "p" numprojectiles 1  }
+
+=== botfiles/item/0.c
+iteminfo "a" { name "N a" model "m" modelindex 3 type 1 index 2 respawntime 30 mins {-1,-2,-3} maxs {1,2,3}  }
+
+=== botfiles/item/1.c
+iteminfo "a" { name "N a" model "m" modelindex 3 type 1 index 2 respawntime 30 mins {-1,-2,-3} maxs {1,2,3} respawntime x }
+
+=== botfiles/item/2.c
+iteminfo a { }
+=== botfiles/item/3.c
+iteminfo "a" { mins {1} }
+=== botfiles/item/4.c
+info "a" { }
+=== botfiles/item/5.c
+iteminfo "a" { name 5 }
+=== botfiles/item/6.c
+
+=== botfiles/item/7.c
+iteminfo "a" {
+=== botfiles/item/few.c
+iteminfo "a" { name "N a" model "m" modelindex 3 type 1 index 2 respawntime 30 mins {-1,-2,-3} maxs {1,2,3}  }
+iteminfo "b" { name "N b" model "m" modelindex 3 type 1 index 2 respawntime 30 mins {-1,-2,-3} maxs {1,2,3}  }
+iteminfo "c" { name "N c" model "m" modelindex 3 type 1 index 2 respawntime 30 mins {-1,-2,-3} maxs {1,2,3}  }
+
+=== botfiles/item/minus.c
+iteminfo "a" { name "N a" model "m" modelindex 3 type 1 index 2 respawntime 30 mins {-1,-2,-3} maxs {1,2,3}  }
+iteminfo "b" { name "N b" model "m" modelindex 3 type 1 index 2 respawntime 30 mins {-1,-2,-3} maxs {1,2,3}  }
+
+=== botfiles/bots/default_t2.c
+
+=== botfiles/char/full.c
+skill 1 { 0 "Name" 1 0.5 2 7 79 -3 }
+skill 3 { 0 "Three" 1 -1.5 2 9 5 "text" }
+skill 5 { 0 "Five" 1 2.5 }
+=== botfiles/char/0.c
+skill 1 { 1 0.5 1 0.6 }
+=== botfiles/char/1.c
+skill 1 { 80 1 }
+=== botfiles/char/2.c
+skill 1 { 81 1 }
+=== botfiles/char/3.c
+skill 1 { -1 1 }
+=== botfiles/char/4.c
+skill 1 { x 1 }
+=== botfiles/char/5.c
+skill 1 { 1 x }
+=== botfiles/char/6.c
+skill 1 1 0.5
+=== botfiles/char/7.c
+skill x { 1 0.5 }
+=== botfiles/char/8.c
+char 1 { 1 0.5 }
+=== botfiles/char/9.c
+skill 1 { 1 0.5
+=== botfiles/char/10.c
+skill 2 { 1 0.5 { 3 4 } } skill 1 { 1 0.25 }
+=== botfiles/char/11.c
+skill 1 { 1 } }
+=== botfiles/char/12.c
+
+=== botfiles/char/13.c
+skill 1.5 { 1 0.5 }
+=== botfiles/char/14.c
+skill 1 { 1.5 0.5 2 5000000000 }
+=== botfiles/char/15.c
+skill 1 { "1" 2 }

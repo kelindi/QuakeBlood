@@ -1,0 +1,364 @@
+/// be_ai_weap.c: what each weapon does, and which one to use.
+namespace bot
+
+/// sizeof(projectileinfo_t) and sizeof(weaponinfo_t)
+priv const PROJECTILE_SIZE: u64 = 208
+pub const WEAPON_INFO_SIZE: u64 = 552
+
+/// projectileinfo_t
+@derive(Eq)
+pub struct ProjectileInfo {
+    pub name: Vec<u8> = []
+    pub model: Vec<u8> = []
+    pub flags: i32 = 0i32
+    pub gravity: f32 = 0.0
+    pub damage: i32 = 0i32
+    pub radius: f32 = 0.0
+    pub vis_damage: i32 = 0i32
+    pub damage_type: i32 = 0i32
+    pub health_inc: i32 = 0i32
+    pub push: f32 = 0.0
+    pub detonation: f32 = 0.0
+    pub bounce: f32 = 0.0
+    pub bounce_fric: f32 = 0.0
+    pub bounce_stop: f32 = 0.0
+}
+
+/// weaponinfo_t
+@derive(Eq)
+pub struct WeaponInfo {
+    pub valid: i32 = 0i32
+    pub number: i32 = 0i32
+    pub name: Vec<u8> = []
+    pub model: Vec<u8> = []
+    pub level: i32 = 0i32
+    pub weapon_index: i32 = 0i32
+    pub flags: i32 = 0i32
+    pub projectile: Vec<u8> = []
+    pub num_projectiles: i32 = 0i32
+    pub h_spread: f32 = 0.0
+    pub v_spread: f32 = 0.0
+    pub speed: f32 = 0.0
+    pub acceleration: f32 = 0.0
+    pub recoil: q.Vec3 = q.Vec3.ZERO
+    pub offset: q.Vec3 = q.Vec3.ZERO
+    pub angle_offset: q.Vec3 = q.Vec3.ZERO
+    pub extra_z_velocity: f32 = 0.0
+    pub ammo_amount: i32 = 0i32
+    pub ammo_index: i32 = 0i32
+    pub activate: f32 = 0.0
+    pub reload: f32 = 0.0
+    pub spin_up: f32 = 0.0
+    pub spin_down: f32 = 0.0
+    pub proj: ProjectileInfo = ProjectileInfo {}
+}
+
+pub const WeaponInfo.SIZE: u64 = WEAPON_INFO_SIZE
+
+pub fn WeaponInfo.read(d: [u8], at: u64) -> WeaponInfo {
+    let p = at + 344
+    WeaponInfo {
+        valid: q.read_i32(d, at), number: q.read_i32(d, at + 4), name: get_text(d, at + 8, 80),
+        model: get_text(d, at + 88, 80), level: q.read_i32(d, at + 168), weapon_index: q.read_i32(d, at + 172),
+        flags: q.read_i32(d, at + 176), projectile: get_text(d, at + 180, 80), num_projectiles: q.read_i32(d, at + 260),
+        h_spread: q.read_f32(d, at + 264), v_spread: q.read_f32(d, at + 268), speed: q.read_f32(d, at + 272),
+        acceleration: q.read_f32(d, at + 276), recoil: q.read_vec3(d, at + 280), offset: q.read_vec3(d, at + 292),
+        angle_offset: q.read_vec3(d, at + 304), extra_z_velocity: q.read_f32(d, at + 316),
+        ammo_amount: q.read_i32(d, at + 320), ammo_index: q.read_i32(d, at + 324), activate: q.read_f32(d, at + 328),
+        reload: q.read_f32(d, at + 332), spin_up: q.read_f32(d, at + 336), spin_down: q.read_f32(d, at + 340),
+        proj: ProjectileInfo {
+            name: get_text(d, p, 80), model: get_text(d, p + 80, 80), flags: q.read_i32(d, p + 160),
+            gravity: q.read_f32(d, p + 164), damage: q.read_i32(d, p + 168), radius: q.read_f32(d, p + 172),
+            vis_damage: q.read_i32(d, p + 176), damage_type: q.read_i32(d, p + 180), health_inc: q.read_i32(d, p + 184),
+            push: q.read_f32(d, p + 188), detonation: q.read_f32(d, p + 192), bounce: q.read_f32(d, p + 196),
+            bounce_fric: q.read_f32(d, p + 200), bounce_stop: q.read_f32(d, p + 204)
+        }
+    }
+}
+
+pub fn WeaponInfo.write(w: WeaponInfo, mut d: [u8], at: u64) {
+    put_i32(mut d, at, w.valid)
+    put_i32(mut d, at + 4, w.number)
+    put_text(mut d, at + 8, 80, w.name)
+    put_text(mut d, at + 88, 80, w.model)
+    put_i32(mut d, at + 168, w.level)
+    put_i32(mut d, at + 172, w.weapon_index)
+    put_i32(mut d, at + 176, w.flags)
+    put_text(mut d, at + 180, 80, w.projectile)
+    put_i32(mut d, at + 260, w.num_projectiles)
+    put_f32(mut d, at + 264, w.h_spread)
+    put_f32(mut d, at + 268, w.v_spread)
+    put_f32(mut d, at + 272, w.speed)
+    put_f32(mut d, at + 276, w.acceleration)
+    put_vec3(mut d, at + 280, w.recoil)
+    put_vec3(mut d, at + 292, w.offset)
+    put_vec3(mut d, at + 304, w.angle_offset)
+    put_f32(mut d, at + 316, w.extra_z_velocity)
+    put_i32(mut d, at + 320, w.ammo_amount)
+    put_i32(mut d, at + 324, w.ammo_index)
+    put_f32(mut d, at + 328, w.activate)
+    put_f32(mut d, at + 332, w.reload)
+    put_f32(mut d, at + 336, w.spin_up)
+    put_f32(mut d, at + 340, w.spin_down)
+    let p = at + 344
+    put_text(mut d, p, 80, w.proj.name)
+    put_text(mut d, p + 80, 80, w.proj.model)
+    put_i32(mut d, p + 160, w.proj.flags)
+    put_f32(mut d, p + 164, w.proj.gravity)
+    put_i32(mut d, p + 168, w.proj.damage)
+    put_f32(mut d, p + 172, w.proj.radius)
+    put_i32(mut d, p + 176, w.proj.vis_damage)
+    put_i32(mut d, p + 180, w.proj.damage_type)
+    put_i32(mut d, p + 184, w.proj.health_inc)
+    put_f32(mut d, p + 188, w.proj.push)
+    put_f32(mut d, p + 192, w.proj.detonation)
+    put_f32(mut d, p + 196, w.proj.bounce)
+    put_f32(mut d, p + 200, w.proj.bounce_fric)
+    put_f32(mut d, p + 204, w.proj.bounce_stop)
+}
+
+priv fn weapon_fields() -> Vec<Field> {
+    [
+        Field { name: "number", at: 4, kind: FT_INT }, Field { name: "name", at: 8, kind: FT_STRING },
+        Field { name: "level", at: 168, kind: FT_INT }, Field { name: "model", at: 88, kind: FT_STRING },
+        Field { name: "weaponindex", at: 172, kind: FT_INT }, Field { name: "flags", at: 176, kind: FT_INT },
+        Field { name: "projectile", at: 180, kind: FT_STRING }, Field { name: "numprojectiles", at: 260, kind: FT_INT },
+        Field { name: "hspread", at: 264, kind: FT_FLOAT }, Field { name: "vspread", at: 268, kind: FT_FLOAT },
+        Field { name: "speed", at: 272, kind: FT_FLOAT }, Field { name: "acceleration", at: 276, kind: FT_FLOAT },
+        Field { name: "recoil", at: 280, kind: FT_FLOAT, count: 3 }, Field { name: "offset", at: 292, kind: FT_FLOAT, count: 3 },
+        Field { name: "angleoffset", at: 304, kind: FT_FLOAT, count: 3 },
+        Field { name: "extrazvelocity", at: 316, kind: FT_FLOAT }, Field { name: "ammoamount", at: 320, kind: FT_INT },
+        Field { name: "ammoindex", at: 324, kind: FT_INT }, Field { name: "activate", at: 328, kind: FT_FLOAT },
+        Field { name: "reload", at: 332, kind: FT_FLOAT }, Field { name: "spinup", at: 336, kind: FT_FLOAT },
+        Field { name: "spindown", at: 340, kind: FT_FLOAT }
+    ]
+}
+
+priv fn projectile_fields() -> Vec<Field> {
+    [
+        Field { name: "name", at: 0, kind: FT_STRING }, Field { name: "model", at: 80, kind: FT_STRING },
+        Field { name: "flags", at: 160, kind: FT_INT }, Field { name: "gravity", at: 164, kind: FT_FLOAT },
+        Field { name: "damage", at: 168, kind: FT_INT }, Field { name: "radius", at: 172, kind: FT_FLOAT },
+        Field { name: "visdamage", at: 176, kind: FT_INT }, Field { name: "damagetype", at: 180, kind: FT_INT },
+        Field { name: "healthinc", at: 184, kind: FT_INT }, Field { name: "push", at: 188, kind: FT_FLOAT },
+        Field { name: "detonation", at: 192, kind: FT_FLOAT }, Field { name: "bounce", at: 196, kind: FT_FLOAT },
+        Field { name: "bouncefric", at: 200, kind: FT_FLOAT }, Field { name: "bouncestop", at: 204, kind: FT_FLOAT }
+    ]
+}
+
+/// bot_weaponstate_t
+priv struct WeaponState {
+    used: bool = false
+    weights: Option<u64> = .None
+    /// For each weapon, the weight of the same name, or -1.
+    index: Vec<i32> = []
+}
+
+/// The weapon side of the library: the loaded weapons and each bot's weights.
+pub struct Weapons {
+    /// weaponinfo_t images by weapon number; empty before setup. A weapon that the file does
+    /// not define is all zeros.
+    pub infos: Vec<Vec<u8>> = []
+    priv states: Vec<WeaponState> = []
+}
+
+/// A size setting, put back to its default when it is negative.
+priv fn size_setting(mut core: Core, name: [u8], default: [u8]) -> u64 {
+    let n = core.vars.value(name, default).to_i32()
+    if n >= 0 { return n.to_u64() }
+    core.print(PRT_ERROR, "${text_of(name)} = $n\n")
+    core.vars.set(name, default)
+    core.vars.get_value(name).to_u64()
+}
+
+/// LoadWeaponConfig
+priv fn load_weapon_config(mut core: Core, filename: [u8]) -> Option<Vec<Vec<u8>>> needs { Files } {
+    let max_weapons = size_setting(mut core, b"max_weaponinfo", b"32")
+    let max_projectiles = size_setting(mut core, b"max_projectileinfo", b"32")
+    let path = cut(filename, 64)
+    let name = text_of(path)
+    core.set_base_folder(b"botfiles")
+    let .Some(s) = load_source(core, path) else {
+        core.print(PRT_ERROR, "couldn't load $name\n")
+        return .None
+    }
+    let weapons: Vec<Vec<u8>> = []
+    for _ in 0..max_weapons { weapons.push(std.Vec.zeroed_u8(WEAPON_INFO_SIZE)) }
+    let projectiles: Vec<Vec<u8>> = []
+    let weapon_table = weapon_fields()
+    let projectile_table = projectile_fields()
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if token.is(b"weaponinfo") {
+            let info = std.Vec.zeroed_u8(WEAPON_INFO_SIZE)
+            if !read_structure(mut s, mut core, weapon_table, mut info) { return .None }
+            let number = q.read_i32(info, 4)
+            if number < 0 || number.to_u64() >= max_weapons {
+                core.print(PRT_ERROR, "weapon info number $number out of range in $name\n")
+                return .None
+            }
+            put_i32(mut info, 0, 1)
+            weapons[number.to_u64()] = move info
+        } else if token.is(b"projectileinfo") {
+            if projectiles.len() >= max_projectiles {
+                core.print(PRT_ERROR, "more than $max_projectiles projectiles defined in $name\n")
+                return .None
+            }
+            let info = std.Vec.zeroed_u8(PROJECTILE_SIZE)
+            if !read_structure(mut s, mut core, projectile_table, mut info) { return .None }
+            projectiles.push(move info)
+        } else {
+            core.print(PRT_ERROR, "unknown definition ${text_of(token.text)} in $name\n")
+            return .None
+        }
+    }
+    for i in 0..weapons.len() {
+        if q.read_i32(weapons[i], 0) == 0 { continue }
+        let weapon = get_text(weapons[i], 8, 80)
+        let projectile = get_text(weapons[i], 180, 80)
+        if weapon.len() == 0 {
+            core.print(PRT_ERROR, "weapon $i has no name in $name\n")
+            return .None
+        }
+        if projectile.len() == 0 {
+            core.print(PRT_ERROR, "weapon ${text_of(weapon)} has no projectile in $name\n")
+            return .None
+        }
+        let found = false
+        for p in projectiles {
+            if same(get_text(p, 0, 80), projectile) {
+                for k in 0..PROJECTILE_SIZE { weapons[i][344 + k] = p[k] }
+                found = true
+                break
+            }
+        }
+        if !found {
+            core.print(PRT_ERROR, "weapon ${text_of(weapon)} uses undefined projectile in $name\n")
+            return .None
+        }
+    }
+    if weapons.len() == 0 { core.print(PRT_WARNING, "no weapon info loaded\n") }
+    core.print(PRT_MESSAGE, "loaded $name\n")
+    .Some(move weapons)
+}
+
+/// A state handle (1 to 64) as an index, or .None after printing why it is wrong.
+priv fn check_handle(mut core: Core, handle: i32, used: bool, what: str) -> Option<u64> {
+    if handle <= 0 || handle > 64 {
+        core.print(PRT_FATAL, "$what handle $handle out of range\n")
+        return .None
+    }
+    if !used {
+        core.print(PRT_FATAL, "invalid $what $handle\n")
+        return .None
+    }
+    .Some(handle.to_u64())
+}
+
+/// BotWeaponStateFromHandle
+priv fn weapon_state(w: Weapons, mut core: Core, handle: i32) -> Option<u64> {
+    let i = handle.to_u32().to_u64()
+    check_handle(mut core, handle, i < w.states.len() && w.states[i].used, "weapon state")
+}
+
+/// BotSetupWeaponAI: a BLERR_* code.
+pub fn Weapons.setup(mut w: Weapons, mut core: Core) -> i32 needs { Files } {
+    let filename = core.vars.text(b"weaponconfig", b"weapons.c")
+    w.infos = []
+    let .Some(infos) = load_weapon_config(mut core, filename) else {
+        core.print(PRT_FATAL, "couldn't load the weapon config\n")
+        return BLERR_CANNOTLOADWEAPONCONFIG
+    }
+    w.infos = move infos
+    BLERR_NOERROR
+}
+
+/// BotShutdownWeaponAI
+pub fn Weapons.shutdown(mut w: Weapons, mut weights: Weights, mut core: Core) {
+    w.infos = []
+    for i in 1..w.states.len() {
+        if w.states[i].used { w.free_state(mut weights, mut core, i.to_i32()) }
+    }
+}
+
+/// BotAllocWeaponState: 0 when all 64 are taken.
+pub fn Weapons.alloc_state(mut w: Weapons) -> i32 {
+    if w.states.len() == 0 { w.states.push(WeaponState {}) }
+    for i in 1..w.states.len() {
+        if !w.states[i].used {
+            w.states[i] = WeaponState { used: true }
+            return i.to_i32()
+        }
+    }
+    if w.states.len() > 64 { return 0 }
+    w.states.push(WeaponState { used: true })
+    w.states.len().to_i32() - 1
+}
+
+/// BotFreeWeaponWeights
+priv fn free_weapon_weights(mut w: Weapons, mut weights: Weights, core: Core, state: u64) {
+    if w.states[state].weights is .Some(config) { weights.free(core, config) }
+    w.states[state].weights = .None
+    w.states[state].index = []
+}
+
+/// BotFreeWeaponState
+pub fn Weapons.free_state(mut w: Weapons, mut weights: Weights, mut core: Core, state: i32) {
+    if weapon_state(w, mut core, state) is .Some(i) {
+        free_weapon_weights(mut w, mut weights, core, i)
+        w.states[i] = WeaponState {}
+    }
+}
+
+/// BotLoadWeaponWeights: a BLERR_* code.
+pub fn Weapons.load_weights(mut w: Weapons, mut weights: Weights, mut core: Core, state: i32, filename: [u8]) -> i32 needs { Files } {
+    let .Some(i) = weapon_state(w, mut core, state) else { return BLERR_CANNOTLOADWEAPONWEIGHTS }
+    free_weapon_weights(mut w, mut weights, core, i)
+    let .Some(config) = weights.load(mut core, filename) else {
+        core.print(PRT_FATAL, "couldn't load weapon config ${text_of(filename)}\n")
+        return BLERR_CANNOTLOADWEAPONWEIGHTS
+    }
+    w.states[i].weights = .Some(config)
+    if w.infos.len() == 0 { return BLERR_CANNOTLOADWEAPONCONFIG }
+    for n in 0..w.infos.len() {
+        let name = get_text(w.infos[n], 8, 80)
+        w.states[i].index.push(weights.configs[config].find(name))
+    }
+    BLERR_NOERROR
+}
+
+/// BotGetWeaponInfo: the weaponinfo_t to copy to the game, or .None when the game's struct is
+/// to be left as it is.
+pub fn Weapons.info(w: Weapons, mut core: Core, state: i32, weapon: i32) -> Option<view Vec<u8>> {
+    if weapon <= 0 || weapon.to_u64() >= w.infos.len() {
+        core.print(PRT_ERROR, "weapon number out of range\n")
+        return .None
+    }
+    let _ = weapon_state(w, mut core, state)?
+    w.infos.get_view(weapon.to_u64())
+}
+
+/// BotChooseBestFightWeapon: 0 when nothing has a weight above zero.
+pub fn Weapons.choose_best(w: Weapons, weights: Weights, mut core: Core, state: i32, inventory: [i32]) -> i32 {
+    let .Some(i) = weapon_state(w, mut core, state) else { return 0 }
+    let .Some(config) = w.states[i].weights else { return 0 }
+    let best: f32 = 0.0
+    let chosen: i32 = 0
+    for n in 0..std.num.min(w.infos.len(), w.states[i].index.len()) {
+        if q.read_i32(w.infos[n], 0) == 0 || w.states[i].index[n] < 0 { continue }
+        let weight = weights.configs[config].weigh(inventory, w.states[i].index[n].to_u64())
+        if weight > best {
+            best = weight
+            chosen = n.to_i32()
+        }
+    }
+    chosen
+}
+
+/// The weapons part of DumpWeaponConfig: lists the weapons in the log. The C function is not in
+/// a normal build. It lists all projectiles first; here only those that a weapon uses remain.
+pub fn Weapons.log_config(w: Weapons, mut core: Core) {
+    if !core.log.open { return }
+    let fields = weapon_fields()
+    for info in w.infos { core.write_log(write_structure(fields, info)) }
+}

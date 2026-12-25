@@ -1,0 +1,505 @@
+/// l_precomp.c: tokens after includes, conditions and macros.
+namespace bot
+
+/// define_t
+pub struct Define {
+    pub name: Vec<u8>
+    priv params: Vec<Vec<u8>> = []
+    priv tokens: Vec<Token> = []
+    priv builtin: Builtin = .None_
+}
+
+/// What a built-in define stands for (BUILTIN_*).
+@derive(Copy, Eq)
+priv enum Builtin {
+    None_
+    Line
+    File
+    Date
+    Time
+}
+
+/// indent_t: one open #if. It belongs to the script that opened it.
+@derive(Copy)
+priv struct Indent {
+    kind: i32
+    skip: i32
+    script: u32
+}
+
+priv const INDENT_IF: i32 = 1
+priv const INDENT_ELSE: i32 = 2
+priv const INDENT_ELIF: i32 = 4
+priv const INDENT_IFDEF: i32 = 8
+priv const INDENT_IFNDEF: i32 = 16
+
+/// source_t: a file being read, with everything it includes.
+pub struct Source {
+    pub filename: Vec<u8> = []
+    /// Included files, innermost last. Never empty while the source is open.
+    pub scripts: Vec<Script> = []
+    /// Tokens put back, the next one last.
+    priv tokens: Vec<Token> = []
+    /// The newest definition of a name is the last one.
+    priv defines: Vec<Define> = []
+    priv indents: Vec<Indent> = []
+    priv skip: i32 = 0i32
+    priv last: Token = Token {}
+    priv next_script: u32 = 1u32
+    /// Where #include looks next, with a slash at the end.
+    priv include_path: Vec<u8> = []
+}
+
+/// LoadSourceFile: .None when the file does not exist.
+pub fn load_source(core: Core, filename: [u8]) -> Option<Source> needs { Files } {
+    let script = load_script(core, filename)?
+    .Some(source_from_script(core, move script))
+}
+
+/// PC_SetIncludePath: a folder where #include also looks.
+pub fn Source.set_include_path(mut s: Source, path: [u8]) {
+    s.include_path = cut(path, 63)
+    let n = s.include_path.len()
+    if n > 0 && s.include_path[n - 1] != '/' && s.include_path[n - 1] != '\\' { s.include_path.push('/') }
+}
+
+/// PC_AddBuiltinDefines: __LINE__, __FILE__, __DATE__ and __TIME__. No file gets them unless
+/// this is called; the library's own loaders do not.
+pub fn Source.add_builtin_defines(mut s: Source) {
+    s.defines.push(Define { name: b"__LINE__", builtin: .Line })
+    s.defines.push(Define { name: b"__FILE__", builtin: .File })
+    s.defines.push(Define { name: b"__DATE__", builtin: .Date })
+    s.defines.push(Define { name: b"__TIME__", builtin: .Time })
+}
+
+/// PC_ExpandBuiltinDefine
+priv fn builtin_token(s: Source, core: Core, what: Builtin, name: Token) -> Token {
+    let t = name.clone()
+    if what == .Line {
+        t.text = std.bytes.of_str("${name.line}")
+        t.kind = TT_NUMBER
+        t.subtype = TT_DECIMAL | TT_INTEGER
+        t.int_value = name.line.to_u32()
+        t.float_value = name.line.to_f32()
+        return t
+    }
+    if what == .File {
+        t.text = s.scripts[s.scripts.len() - 1].filename.clone()
+    } else {
+        t.text = b"\""
+        if what == .Date {
+            for i in 4..11 { t.text.push(byte_at(core.clock, i)) }
+            for i in 20..24 { t.text.push(byte_at(core.clock, i)) }
+        } else {
+            for i in 11..19 { t.text.push(byte_at(core.clock, i)) }
+        }
+        t.text.push('"')
+    }
+    t.kind = TT_NAME
+    t.subtype = t.text.len().to_i32()
+    t
+}
+
+/// LoadSourceMemory
+pub fn source_from_bytes(core: Core, move data: Vec<u8>, name: [u8]) -> Source {
+    source_from_script(core, script_from_bytes(move data, name))
+}
+
+priv fn source_from_script(core: Core, move script: Script) -> Source {
+    let s = Source { filename: script.filename.clone() }
+    s.scripts.push(move script)
+    // PC_AddGlobalDefinesToSource goes from new to old, so the oldest one wins.
+    let i = core.defines.len()
+    while i > 0 {
+        i -= 1
+        s.defines.push(core.defines[i].clone())
+    }
+    s
+}
+
+/// PC_AddGlobalDefine: `text` is what would follow #define. False when it is not valid.
+pub fn Core.add_define(mut core: Core, text: [u8]) -> bool needs { Files } {
+    let s = Source { filename: b"*extern" }
+    s.scripts.push(script_from_bytes(text.to_vec(), b"*extern"))
+    if !directive_define(mut s, mut core) { return false }
+    if s.defines.len() == 0 { return false }
+    core.defines.push((try s.defines.pop()).ok() ?? Define { name: [] })
+    true
+}
+
+/// PC_RemoveGlobalDefine. The C function frees the entry but leaves it in the list; this
+/// one removes it.
+pub fn Core.remove_define(mut core: Core, name: [u8]) -> bool {
+    let i = core.defines.len()
+    while i > 0 {
+        i -= 1
+        if same(core.defines[i].name, name) {
+            let _ = core.defines.try_remove(i)
+            return true
+        }
+    }
+    false
+}
+
+/// SourceError and SourceWarning
+priv fn source_message(s: Source, mut core: Core, kind: i32, move text: str) {
+    if text.len() > 1023 { text = text[0..text.floor_char_boundary(1023)].clone() }
+    script_message(s.scripts[s.scripts.len() - 1], mut core, kind, text)
+}
+
+/// SourceError
+pub fn Source.error(s: Source, mut core: Core, move text: str) { source_message(s, mut core, PRT_ERROR, move text) }
+
+/// SourceWarning
+pub fn Source.warning(s: Source, mut core: Core, move text: str) { source_message(s, mut core, PRT_WARNING, move text) }
+
+/// The line being read in the innermost script.
+pub fn Source.line(s: Source) -> i32 { if s.scripts.len() == 0 { 0 } else { s.scripts[s.scripts.len() - 1].line } }
+
+/// PC_PushIndent
+priv fn push_indent(mut s: Source, kind: i32, skip: bool) {
+    let n: i32 = if skip { 1 } else { 0 }
+    s.skip += n
+    s.indents.push(Indent { kind, skip: n, script: s.scripts[s.scripts.len() - 1].id })
+}
+
+/// PC_PopIndent: kind 0 when the current script has no open condition.
+priv fn pop_indent(mut s: Source) -> (i32, i32) {
+    let n = s.indents.len()
+    if n == 0 || s.indents[n - 1].script != s.scripts[s.scripts.len() - 1].id { return (0, 0) }
+    let top = s.indents[n - 1]
+    s.indents.truncate(n - 1)
+    s.skip -= top.skip
+    (top.kind, top.skip)
+}
+
+/// PC_PushScript
+priv fn push_script(mut s: Source, mut core: Core, move script: Script) {
+    for open in s.scripts {
+        if same_ignore_case(open.filename, script.filename) {
+            s.error(mut core, "${text_of(script.filename)} recursively included")
+            return
+        }
+    }
+    script.id = s.next_script
+    s.next_script += 1
+    s.scripts.push(move script)
+}
+
+/// PC_ReadSourceToken: the next token before macros and directives.
+priv fn read_raw(mut s: Source, mut core: Core, mut token: Token) -> bool {
+    while s.tokens.len() == 0 {
+        let top = s.scripts.len() - 1
+        if read_script_token(mut s.scripts[top], mut core, mut token) { return true }
+        if script_ended(s.scripts[top]) {
+            while s.indents.len() > 0 && s.indents[s.indents.len() - 1].script == s.scripts[top].id {
+                s.warning(mut core, "missing #endif")
+                let _ = pop_indent(mut s)
+            }
+        }
+        if top == 0 { return false }
+        s.scripts.truncate(top)
+    }
+    token = (try s.tokens.pop()).ok() ?? Token {}
+    true
+}
+
+/// PC_UnreadSourceToken
+pub fn Source.unread(mut s: Source, move token: Token) { s.tokens.push(move token) }
+
+/// PC_UnreadLastToken
+pub fn Source.unread_last(mut s: Source) { s.tokens.push(s.last.clone()) }
+
+/// PC_ReadLine: the next token if it is on the same line; a backslash continues the line.
+priv fn read_line(mut s: Source, mut core: Core, mut token: Token) -> bool {
+    let cross: i32 = 0
+    while true {
+        if !read_raw(mut s, mut core, mut token) { return false }
+        if token.lines_crossed > cross {
+            s.unread(token.clone())
+            return false
+        }
+        cross = 1
+        if !token.is(b"\\") { return true }
+    }
+    false
+}
+
+/// PC_FindHashedDefine
+priv fn find_define(s: Source, name: [u8]) -> Option<u64> {
+    let i = s.defines.len()
+    while i > 0 {
+        i -= 1
+        if same(s.defines[i].name, name) { return .Some(i) }
+    }
+    .None
+}
+
+/// PC_FindDefineParm
+priv fn find_param(d: Define, name: [u8]) -> Option<u64> {
+    for i in 0..d.params.len() {
+        if same(d.params[i], name) { return .Some(i) }
+    }
+    .None
+}
+
+/// PC_ReadDefineParms. As in C, parentheses inside an argument are dropped, and closing the
+/// outermost of them ends the list.
+priv fn read_arguments(mut s: Source, mut core: Core, d: Define) -> Option<Vec<Vec<Token>>> {
+    let token = Token {}
+    let name = text_of(d.name)
+    if !read_raw(mut s, mut core, mut token) {
+        s.error(mut core, "define $name missing parms")
+        return .None
+    }
+    if d.params.len() > 128 {
+        s.error(mut core, "define with more than 128 parameters")
+        return .None
+    }
+    let args: Vec<Vec<Token>> = []
+    for _ in 0..d.params.len() { args.push([]) }
+    if !token.is(b"(") {
+        s.unread(move token)
+        s.error(mut core, "define $name missing parms")
+        return .None
+    }
+    let done = false
+    let count: u64 = 0
+    let indent: i32 = 0
+    while !done {
+        if count >= 128 {
+            s.error(mut core, "define $name with too many parms")
+            return .None
+        }
+        if count >= d.params.len() {
+            s.warning(mut core, "define $name has too many parms")
+            return .None
+        }
+        let last_comma = true
+        while !done {
+            if !read_raw(mut s, mut core, mut token) {
+                s.error(mut core, "define $name incomplete")
+                return .None
+            }
+            if token.is(b",") && indent <= 0 {
+                if last_comma { s.warning(mut core, "too many comma's") }
+                break
+            }
+            last_comma = false
+            if token.is(b"(") {
+                indent += 1
+                continue
+            }
+            if token.is(b")") {
+                indent -= 1
+                if indent <= 0 {
+                    if args[d.params.len() - 1].len() == 0 { s.warning(mut core, "too few define parms") }
+                    done = true
+                    break
+                }
+            }
+            args[count].push(token.clone())
+        }
+        count += 1
+    }
+    .Some(move args)
+}
+
+/// PC_StringizeTokens
+priv fn stringize(tokens: Vec<Token>) -> Token {
+    let text: Vec<u8> = b"\""
+    for t in tokens { text.push_bytes(t.text) }
+    text.truncate(MAX_TOKEN - 1)
+    if text.len() < MAX_TOKEN - 1 { text.push('"') }
+    Token { text: move text, kind: TT_STRING }
+}
+
+/// PC_MergeTokens
+priv fn merge_tokens(mut a: Token, b: Token) -> bool {
+    if a.kind == TT_NAME && (b.kind == TT_NAME || b.kind == TT_NUMBER) {
+        a.text.push_bytes(b.text)
+        return true
+    }
+    if a.kind == TT_STRING && b.kind == TT_STRING {
+        a.text.truncate(a.text.len() - 1)
+        a.text.push_bytes(b.text[1..])
+        return true
+    }
+    false
+}
+
+/// PC_ExpandDefineIntoSource: puts the macro's tokens in front of what follows. False on an
+/// error, and also when the macro expands to nothing, which therefore ends reading as in C.
+priv fn expand_define(mut s: Source, mut core: Core, name: Token, index: u64) -> bool {
+    let d = s.defines[index].clone()
+    if d.builtin != .None_ {
+        let t = builtin_token(s, core, d.builtin, name)
+        s.tokens.push(move t)
+        return true
+    }
+    let args: Vec<Vec<Token>> = []
+    if d.params.len() > 0 {
+        let .Some(read) = read_arguments(mut s, mut core, d) else { return false }
+        args = move read
+    }
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    while i < d.tokens.len() {
+        let param: Option<u64> = if d.tokens[i].kind == TT_NAME { find_param(d, d.tokens[i].text) } else { .None }
+        if param is .Some(p) {
+            for t in args[p] { out.push(t.clone()) }
+        } else if d.tokens[i].is(b"#") {
+            let next: Option<u64> = if i + 1 < d.tokens.len() { find_param(d, d.tokens[i + 1].text) } else { .None }
+            if next is .Some(p) {
+                out.push(stringize(args[p]))
+                i += 1
+            } else {
+                s.warning(mut core, "stringizing operator without define parameter")
+            }
+        } else {
+            out.push(d.tokens[i].clone())
+        }
+        i += 1
+    }
+    let at: u64 = 0
+    while at < out.len() {
+        if at + 2 < out.len() && byte_at(out[at + 1].text, 0) == '#' && byte_at(out[at + 1].text, 1) == '#' {
+            let right = out[at + 2].clone()
+            if !merge_tokens(mut out[at], right) {
+                s.error(mut core, "can't merge ${text_of(out[at].text)} with ${text_of(right.text)}")
+                return false
+            }
+            let _ = out.try_remove(at + 1)
+            let _ = out.try_remove(at + 1)
+            continue
+        }
+        at += 1
+    }
+    if out.len() == 0 { return false }
+    out.reverse()
+    for t in out { s.tokens.push(t.clone()) }
+    true
+}
+
+/// PC_ReadToken: the next token. False at the end or after an error, which it reports.
+pub fn Source.read(mut s: Source, mut core: Core, mut token: Token) -> bool needs { Files } {
+    while true {
+        if !read_raw(mut s, mut core, mut token) { return false }
+        if token.kind == TT_PUNCTUATION && token.text[0] == '#' {
+            if !read_directive(mut s, mut core) { return false }
+            continue
+        }
+        if token.kind == TT_PUNCTUATION && token.text[0] == '$' {
+            if !read_dollar(mut s, mut core) { return false }
+            continue
+        }
+        if token.kind == TT_STRING {
+            let next = Token {}
+            if s.read(mut core, mut next) {
+                if next.kind == TT_STRING {
+                    token.text.truncate(token.text.len() - 1)
+                    if token.text.len() + next.text.len() >= MAX_TOKEN {
+                        s.error(mut core, "string longer than MAX_TOKEN 1024")
+                        return false
+                    }
+                    token.text.push_bytes(next.text[1..])
+                } else {
+                    s.unread(move next)
+                }
+            }
+        }
+        if s.skip != 0 { continue }
+        if token.kind == TT_NAME && find_define(s, token.text) is .Some(d) {
+            if !expand_define(mut s, mut core, token, d) { return false }
+            continue
+        }
+        s.last = token.clone()
+        return true
+    }
+    false
+}
+
+/// PC_ExpectAnyToken
+pub fn Source.expect_any(mut s: Source, mut core: Core, mut token: Token) -> bool needs { Files } {
+    if s.read(mut core, mut token) { return true }
+    s.error(mut core, "couldn't read expected token")
+    false
+}
+
+/// PC_ExpectTokenString
+pub fn Source.expect_text(mut s: Source, mut core: Core, text: [u8]) -> bool needs { Files } {
+    let token = Token {}
+    if !s.read(mut core, mut token) {
+        s.error(mut core, "couldn't find expected ${text_of(text)}")
+        return false
+    }
+    if !token.is(text) {
+        s.error(mut core, "expected ${text_of(text)}, found ${text_of(token.text)}")
+        return false
+    }
+    true
+}
+
+/// PC_ExpectTokenType
+pub fn Source.expect_kind(mut s: Source, mut core: Core, kind: i32, subtype: i32, mut token: Token) -> bool needs { Files } {
+    if !s.read(mut core, mut token) {
+        s.error(mut core, "couldn't read expected token")
+        return false
+    }
+    let found = text_of(token.text)
+    if token.kind != kind {
+        let want = if kind == TT_STRING { "string" } else if kind == TT_LITERAL { "literal" } else if kind == TT_NUMBER {
+            "number"
+        } else if kind == TT_NAME { "name" } else if kind == TT_PUNCTUATION { "punctuation" } else { "" }
+        s.error(mut core, "expected a $want, found $found")
+        return false
+    }
+    if kind == TT_NUMBER && (token.subtype & subtype) != subtype {
+        let want: str = ""
+        if (subtype & TT_DECIMAL) != 0 { want = "decimal" }
+        if (subtype & TT_HEX) != 0 { want = "hex" }
+        if (subtype & TT_OCTAL) != 0 { want = "octal" }
+        if (subtype & TT_BINARY) != 0 { want = "binary" }
+        if (subtype & TT_LONG) != 0 { want.push(" long") }
+        if (subtype & TT_UNSIGNED) != 0 { want.push(" unsigned") }
+        if (subtype & TT_FLOAT) != 0 { want.push(" float") }
+        if (subtype & TT_INTEGER) != 0 { want.push(" integer") }
+        s.error(mut core, "expected $want, found $found")
+        return false
+    }
+    if kind == TT_PUNCTUATION && token.subtype != subtype {
+        s.error(mut core, "found $found")
+        return false
+    }
+    true
+}
+
+/// PC_CheckTokenString: consumes the next token only if it is `text`.
+pub fn Source.check_text(mut s: Source, mut core: Core, text: [u8]) -> bool needs { Files } {
+    let token = Token {}
+    if !s.read(mut core, mut token) { return false }
+    if token.is(text) { return true }
+    s.unread(move token)
+    false
+}
+
+/// PC_CheckTokenType
+pub fn Source.check_kind(mut s: Source, mut core: Core, kind: i32, subtype: i32, mut token: Token) -> bool needs { Files } {
+    let next = Token {}
+    if !s.read(mut core, mut next) { return false }
+    if next.kind == kind && (next.subtype & subtype) == subtype {
+        token = move next
+        return true
+    }
+    s.unread(move next)
+    false
+}
+
+/// PC_SkipUntilString
+pub fn Source.skip_until(mut s: Source, mut core: Core, text: [u8]) -> bool needs { Files } {
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if token.is(text) { return true }
+    }
+    false
+}

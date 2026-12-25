@@ -1,0 +1,280 @@
+/// Library variables, layouts, the log, elementary actions and genetic selection against
+/// oracle/oracle_text.c.
+namespace bot
+
+priv fn variables(mut r: Report, mut vars: LibVars) {
+    let values: Vec<str> = [
+        "", "0", "1", "-3.25abc", "1e5", ".5", "-.75", "+2", "12.", "abc", "1.2.3", "00012.50", "16777217",
+        "123456789.123456789", " 5", "-", ".", "0.1"
+    ]
+    for value in values {
+        vars.set(b"x", std.bytes.of_str(value))
+        r.out("V ${bits(vars.get_value(b"x"))}")
+        r.out(" ${bits(vars.value(b"X", b"7"))}")
+        r.out(" ${flag(vars.changed(b"x"))}")
+        vars.clear_changed(b"x")
+        r.out(" ${flag(vars.changed(b"x"))} ${text_of(vars.get_text(b"x"))}\n")
+    }
+    r.out("V ${bits(vars.get_value(b"none"))} [${text_of(vars.get_text(b"none"))}] ${flag(vars.changed(b"none"))}\n")
+    r.out("V ${bits(vars.value(b"made", b"2.5"))}")
+    r.out(" ${text_of(vars.text(b"made", b"9"))}\n")
+    vars = LibVars {}
+    r.out("V [${text_of(vars.get_text(b"made"))}]\n")
+}
+
+/// The sizes and offsets that the C compiler reported, in the order of the fixture.
+priv struct Layout {
+    places: Map<str, u64> = Map.new()
+}
+
+pub fn Layout.of(l: Layout, name: str) -> u64 { l.places.get_cloned(name) ?? 1000000 }
+
+pub fn Layout.int(l: Layout, d: [u8], name: str) -> i32 { q.read_i32(d, l.of(name)) }
+
+pub fn Layout.float(l: Layout, d: [u8], name: str) -> f32 { q.read_f32(d, l.of(name)) }
+
+pub fn Layout.vec(l: Layout, d: [u8], name: str) -> q.Vec3 { q.read_vec3(d, l.of(name)) }
+
+pub fn Layout.text(l: Layout, d: [u8], name: str) -> str { text_of(cut(d[l.of(name)..d.len()], 1000)) }
+
+priv fn layout() -> Layout needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let l = Layout {}
+    for line in std.sys.Fs.read_text("bot/oracle/fixtures/basics.txt")?.lines() {
+        let words = line.split(" ")
+        if words.len() != 2 { continue }
+        l.places.insert(words[0].clone(), std.num.parse_u64(words[1]) catch { std.Malformed { .. } | std.Overflow { .. } => 0 })
+    }
+    l
+}
+
+test "goals, move results, move starts and inputs have the layout of C" {
+    provide { std.sys.Host } {
+        let l = layout()?
+        let v = q.Vec3.new(1.5, -2.5, 3.25)
+        let w = q.Vec3.new(4.5, 5.5, -6.5)
+        let u = q.Vec3.new(7.5, 8.5, 9.5)
+        let d = std.Vec.zeroed_u8(400)
+
+        let g = Goal { origin: v, area: 11, mins: w, maxs: u, entity: 12, number: 13, flags: 14, item_info: 15 }
+        g.write(mut d, 0)
+        assert Goal.read(d, 0) == g && Goal.SIZE == l.of("bot_goal_t")
+        assert l.vec(d, "bot_goal_t.origin") == v && l.int(d, "bot_goal_t.areanum") == 11
+        assert l.vec(d, "bot_goal_t.mins") == w && l.vec(d, "bot_goal_t.maxs") == u
+        assert l.int(d, "bot_goal_t.entitynum") == 12 && l.int(d, "bot_goal_t.number") == 13
+        assert l.int(d, "bot_goal_t.flags") == 14 && l.int(d, "bot_goal_t.iteminfo") == 15
+
+        let m = MoveResult {
+            failure: 1, kind: 2, blocked: 3, block_entity: 4, travel_type: 5, flags: 6, weapon: 7, move_dir: v,
+            ideal_view_angles: w
+        }
+        m.write(mut d, 0)
+        assert MoveResult.read(d, 0) == m && MoveResult.SIZE == l.of("bot_moveresult_t")
+        assert l.int(d, "bot_moveresult_t.failure") == 1 && l.int(d, "bot_moveresult_t.type") == 2
+        assert l.int(d, "bot_moveresult_t.blocked") == 3 && l.int(d, "bot_moveresult_t.blockentity") == 4
+        assert l.int(d, "bot_moveresult_t.traveltype") == 5 && l.int(d, "bot_moveresult_t.flags") == 6
+        assert l.int(d, "bot_moveresult_t.weapon") == 7 && l.vec(d, "bot_moveresult_t.movedir") == v
+        assert l.vec(d, "bot_moveresult_t.ideal_viewangles") == w
+
+        let s = InitMove {
+            origin: v, velocity: w, view_offset: u, entity: 21, client: 22, think_time: 0.5, presence_type: 23,
+            view_angles: q.Vec3.new(1.0, 2.0, 3.0), or_move_flags: 24
+        }
+        s.write(mut d, 0)
+        assert InitMove.read(d, 0) == s && InitMove.SIZE == l.of("bot_initmove_t")
+        assert l.vec(d, "bot_initmove_t.origin") == v && l.vec(d, "bot_initmove_t.velocity") == w
+        assert l.vec(d, "bot_initmove_t.viewoffset") == u && l.int(d, "bot_initmove_t.entitynum") == 21
+        assert l.int(d, "bot_initmove_t.client") == 22 && l.float(d, "bot_initmove_t.thinktime") == 0.5
+        assert l.int(d, "bot_initmove_t.presencetype") == 23 && l.int(d, "bot_initmove_t.or_moveflags") == 24
+        assert l.vec(d, "bot_initmove_t.viewangles") == q.Vec3.new(1.0, 2.0, 3.0)
+
+        let i = Input { think_time: 0.25, dir: v, speed: 320.0, view_angles: w, action_flags: 31, weapon: 32 }
+        i.write(mut d, 0)
+        assert Input.read(d, 0) == i && Input.SIZE == l.of("bot_input_t")
+        assert l.float(d, "bot_input_t.thinktime") == 0.25 && l.vec(d, "bot_input_t.dir") == v
+        assert l.float(d, "bot_input_t.speed") == 320.0 && l.vec(d, "bot_input_t.viewangles") == w
+        assert l.int(d, "bot_input_t.actionflags") == 31 && l.int(d, "bot_input_t.weapon") == 32
+    }
+}
+
+test "matches, console messages and tokens have the layout of C" {
+    provide { std.sys.Host } {
+        let l = layout()?
+        let d = std.Vec.zeroed_u8(1100)
+
+        let m = Match { text: b"some text".to_vec(), kind: 5, subtype: 6 }
+        m.variables[0] = MatchVariable { offset: -1i8, length: 77 }
+        m.variables[1] = MatchVariable { offset: 9i8, length: 78 }
+        m.write(mut d, 0)
+        assert Match.read(d, 0) == m && Match.SIZE == l.of("bot_match_t")
+        assert l.text(d, "bot_match_t.string") == "some text" && l.int(d, "bot_match_t.type") == 5
+        assert l.int(d, "bot_match_t.subtype") == 6 && d[l.of("bot_match_t.variables[0].offset")] == 255
+        assert l.int(d, "bot_match_t.variables[0].length") == 77 && d[l.of("bot_match_t.variables[1].offset")] == 9
+
+        // The C test program has pointers of 8 bytes, so its size of this struct does not count:
+        // in 32 bits it is the 256 bytes of text and two pointers of 4 bytes.
+        let c = ConsoleMessage { handle: 41, time: 1.5, kind: 42, text: b"hello".to_vec() }
+        c.write(mut d, 0)
+        let back = ConsoleMessage.read(d, 0)
+        assert back.handle == 41 && back.time == 1.5 && back.kind == 42 && text_of(back.text) == "hello"
+        assert l.int(d, "bot_consolemessage_t.handle") == 41 && l.float(d, "bot_consolemessage_t.time") == 1.5
+        assert l.int(d, "bot_consolemessage_t.type") == 42 && l.text(d, "bot_consolemessage_t.message") == "hello"
+        assert ConsoleMessage.SIZE == l.of("bot_consolemessage_t.message") + 256 + 8
+
+        let t = PcToken { kind: 51, subtype: 52, int_value: -53, float_value: 0.5, text: b"word".to_vec() }
+        t.write(mut d, 0)
+        let same_token = PcToken.read(d, 0)
+        assert same_token.kind == 51 && same_token.int_value == -53 && text_of(same_token.text) == "word"
+        assert PcToken.SIZE == l.of("pc_token_t")
+        assert l.int(d, "pc_token_t.type") == 51 && l.int(d, "pc_token_t.subtype") == 52
+        assert l.int(d, "pc_token_t.intvalue") == -53 && l.float(d, "pc_token_t.floatvalue") == 0.5
+        assert l.text(d, "pc_token_t.string") == "word"
+    }
+}
+
+test "weapon infos have the layout of C" {
+    provide { std.sys.Host } {
+        let l = layout()?
+        let v = q.Vec3.new(1.5, -2.5, 3.25)
+        let w = q.Vec3.new(4.5, 5.5, -6.5)
+        let d = std.Vec.zeroed_u8(600)
+        let p = ProjectileInfo {
+            name: b"pn".to_vec(), model: b"pm".to_vec(), flags: 1, gravity: 2.5, damage: 3, radius: 4.5, vis_damage: 5,
+            damage_type: 6, health_inc: 7, push: 8.5, detonation: 9.5, bounce: 10.5, bounce_fric: 11.5, bounce_stop: 12.5
+        }
+        let i = WeaponInfo {
+            valid: 1, number: 21, name: b"wn".to_vec(), model: b"wm".to_vec(), level: 22, weapon_index: 23, flags: 24,
+            projectile: b"wp".to_vec(), num_projectiles: 25, h_spread: 26.5, v_spread: 27.5, speed: 28.5,
+            acceleration: 29.5, recoil: v, offset: w, angle_offset: q.Vec3.new(7.0, 8.0, 9.0), extra_z_velocity: 30.5,
+            ammo_amount: 31, ammo_index: 32, activate: 33.5, reload: 34.5, spin_up: 35.5, spin_down: 36.5, proj: p
+        }
+        i.write(mut d, 0)
+        assert WeaponInfo.read(d, 0) == i && WEAPON_INFO_SIZE == l.of("weaponinfo_t")
+        assert l.int(d, "weaponinfo_t.valid") == 1 && l.int(d, "weaponinfo_t.number") == 21
+        assert l.text(d, "weaponinfo_t.name") == "wn" && l.text(d, "weaponinfo_t.model") == "wm"
+        assert l.int(d, "weaponinfo_t.level") == 22 && l.int(d, "weaponinfo_t.weaponindex") == 23
+        assert l.int(d, "weaponinfo_t.flags") == 24 && l.text(d, "weaponinfo_t.projectile") == "wp"
+        assert l.int(d, "weaponinfo_t.numprojectiles") == 25 && l.float(d, "weaponinfo_t.hspread") == 26.5
+        assert l.float(d, "weaponinfo_t.vspread") == 27.5 && l.float(d, "weaponinfo_t.speed") == 28.5
+        assert l.float(d, "weaponinfo_t.acceleration") == 29.5 && l.vec(d, "weaponinfo_t.recoil") == v
+        assert l.vec(d, "weaponinfo_t.offset") == w && l.vec(d, "weaponinfo_t.angleoffset") == q.Vec3.new(7.0, 8.0, 9.0)
+        assert l.float(d, "weaponinfo_t.extrazvelocity") == 30.5 && l.int(d, "weaponinfo_t.ammoamount") == 31
+        assert l.int(d, "weaponinfo_t.ammoindex") == 32 && l.float(d, "weaponinfo_t.activate") == 33.5
+        assert l.float(d, "weaponinfo_t.reload") == 34.5 && l.float(d, "weaponinfo_t.spinup") == 35.5
+        assert l.float(d, "weaponinfo_t.spindown") == 36.5
+
+        let at = l.of("weaponinfo_t.proj")
+        assert at + l.of("projectileinfo_t") == WEAPON_INFO_SIZE
+        let e = d[at..d.len()].to_vec()
+        assert l.text(e, "projectileinfo_t.name") == "pn" && l.text(e, "projectileinfo_t.model") == "pm"
+        assert l.int(e, "projectileinfo_t.flags") == 1 && l.float(e, "projectileinfo_t.gravity") == 2.5
+        assert l.int(e, "projectileinfo_t.damage") == 3 && l.float(e, "projectileinfo_t.radius") == 4.5
+        assert l.int(e, "projectileinfo_t.visdamage") == 5 && l.int(e, "projectileinfo_t.damagetype") == 6
+        assert l.int(e, "projectileinfo_t.healthinc") == 7 && l.float(e, "projectileinfo_t.push") == 8.5
+        assert l.float(e, "projectileinfo_t.detonation") == 9.5 && l.float(e, "projectileinfo_t.bounce") == 10.5
+        assert l.float(e, "projectileinfo_t.bouncefric") == 11.5 && l.float(e, "projectileinfo_t.bouncestop") == 12.5
+    }
+}
+
+priv fn logs(mut r: Report, mut core: Core) {
+    core.open_log(b"botlib.log")
+    core.write_log("not open")
+    r.drain(mut core)
+    core.vars.set(b"log", b"1")
+    core.open_log(b"")
+    core.open_log(b"botlib.log")
+    core.open_log(b"botlib.log")
+    core.write_log("one 1")
+    core.write_log_stamped(3725.678, "stamped text")
+    core.write_log_stamped(7.05, "again")
+    r.drain(mut core)
+    core.close_log()
+    core.write_log("closed")
+    core.close_log()
+    r.drain(mut core)
+    core.vars = LibVars {}
+}
+
+priv fn random_action(mut p: Pick, mut a: Actions, mut r: Report) {
+    let c = p.next(8)
+    let what = p.next(26)
+    let flags: [i32; 13] = [
+        ACTION_GESTURE, ACTION_TALK, ACTION_ATTACK, ACTION_USE, ACTION_RESPAWN, ACTION_CROUCH, ACTION_MOVEUP,
+        ACTION_MOVEDOWN, ACTION_MOVEFORWARD, ACTION_MOVEBACK, ACTION_MOVELEFT, ACTION_MOVERIGHT, ACTION_WALK
+    ]
+    if what == 0 { a.act(c, 1i32 << p.next(20)) }
+    if what >= 1 && what <= 12 { a.act(c, flags[(what - 1).to_u64()]) }
+    if what == 13 { a.select_weapon(c, p.next(12)) }
+    if what == 14 || what == 15 { a.jump(c) }
+    if what == 16 || what == 17 { a.delayed_jump(c) }
+    if what == 18 {
+        let dir = p.vector(1.0)
+        a.move_to(c, dir, p.float(-600.0, 600.0))
+    }
+    if what == 19 {
+        let x = p.float(-90.0, 90.0)
+        let y = p.float(-180.0, 180.0)
+        a.view_to(c, q.Vec3.new(x, y, p.float(-1.0, 1.0)))
+    }
+    if what == 20 || what == 21 { a.reset(c) }
+    if what == 23 { a.act(c, ACTION_WALK) }
+    if what > 23 {
+        let input = a.get_input(c, p.float(0.0, 0.2)) ?? Input {}
+        let raw = std.Vec.zeroed_u8(Input.SIZE)
+        input.write(mut raw, 0)
+        r.out("I $c ")
+        r.put_bytes(raw)
+    }
+}
+
+priv fn genetic(mut r: Report, mut core: Core) {
+    let p = Pick { state: 6 }
+    let ranks: Vec<f32> = Vec.filled(300, 0.0)
+    for i in 0..1000 {
+        let n = p.index(12)
+        if i == 500 { n = 257 }
+        for j in 0..n {
+            ranks[j] = if p.any(4) { if p.any(5) { p.float(0.0, 5.0) } else { 0.0 } } else { -1.0 }
+        }
+        let family = select_family(mut core, ranks[0..n].to_vec())
+        let f = family ?? Family {}
+        r.out("G ${flag(family.is_some())} ${f.parent1} ${f.parent2} ${f.child}\n")
+        r.drain(mut core)
+    }
+    r.mark("genetic")
+}
+
+test "variables, the log, actions and genetic selection give the results of C" {
+    provide { std.sys.Host } {
+        let r = Report {}
+        let core = Core {}
+        core.rand.seed(1)
+        variables(mut r, mut core.vars)
+        // The layouts have their own tests.
+        for line in std.sys.Fs.read_text("bot/oracle/fixtures/basics.txt")?.lines() {
+            if line.starts_with("bot_") || line.starts_with("pc_") || line.starts_with("weaponinfo_") || line.starts_with("projectileinfo_") {
+                r.out("$line\n")
+            }
+        }
+        logs(mut r, mut core)
+        r.digest = true
+        r.mark("begin")
+        let p = Pick { state: 5 }
+        let a = Actions {}
+        a.setup(64)
+        for _ in 0..3000 { random_action(mut p, mut a, mut r) }
+        r.mark("actions")
+        core.say(1, b"hello")
+        core.say_team(2, b"team")
+        core.command(3, b"kill now")
+        core.tell(4, 5, b"text")
+        core.use_item(1, b"item")
+        core.drop_item(1, b"item")
+        core.use_inventory(1, b"item")
+        core.drop_inventory(1, b"item")
+        r.drain(mut core)
+        r.mark("commands")
+        a.shutdown()
+        genetic(mut r, mut core)
+        r.check("basics")?
+    }
+}

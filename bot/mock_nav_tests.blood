@@ -1,0 +1,356 @@
+/// Test support: the navigation of oracle/oracle_nav.c, which makes up its answers. Every call mixes
+/// its number and arguments into one hash and draws its answer from that hash, so that an equal
+/// hash means that the same questions were asked in the same order.
+namespace bot
+
+pub struct MockNav {
+    pub h: Pick = Pick {}
+    pub now: f32 = 0.0
+    pub is_loaded: bool = false
+    pub entities: Vec<Vec<(str, str)>> = []
+}
+
+priv const TRAVEL_FLAGS: [i32; 20] = [
+    0x1, 0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x4000, 0x8000, 0x10000,
+    0x20000, 0x40000, 0x1000000
+]
+
+priv fn mock_nav(seed: u64, entities: [u8]) -> MockNav {
+    let n = MockNav { h: Pick { state: seed } }
+    let key: Option<str> = .None
+    let at: u64 = 0
+    while at < entities.len() {
+        let c = entities[at]
+        at += 1
+        if c == '{' { n.entities.push([]) }
+        if c != '"' { continue }
+        let start = at
+        while entities[at] != '"' { at += 1 }
+        let word = text_of(entities[start..at])
+        at += 1
+        if key is .Some(k) {
+            let last = n.entities.len() - 1
+            n.entities[last].push((k, word))
+            key = .None
+        } else {
+            key = .Some(word)
+        }
+    }
+    n
+}
+
+@overflow(wrap)
+pub fn MockNav.mix(mut n: MockNav, v: i32) { n.h.state = (n.h.state ^ v.to_u32().to_u64()) * 1099511628211 }
+
+pub fn MockNav.mix_float(mut n: MockNav, f: f32) { n.mix(f.to_bits().to_i32()) }
+
+pub fn MockNav.mix_vec(mut n: MockNav, v: q.Vec3) {
+    n.mix_float(v.x)
+    n.mix_float(v.y)
+    n.mix_float(v.z)
+}
+
+pub fn MockNav.ask(mut n: MockNav, call: i32, arg: i32) {
+    n.mix(call)
+    n.mix(arg)
+}
+
+pub fn MockNav.ask_vec(mut n: MockNav, call: i32, v: q.Vec3) {
+    n.mix(call)
+    n.mix_vec(v)
+}
+
+pub fn MockNav.value(n: MockNav, ent: i32, key: str) -> Option<str> {
+    for pair in n.entities[ent.to_u64()] { if pair.0 == key { return .Some(pair.1.clone()) } }
+    .None
+}
+
+priv fn number(text: str) -> f64 { std.num.parse_f64(text) catch { std.Malformed { .. } => 0.0 } }
+
+impl Nav for MockNav {
+    fn setup(mut n: MockNav, mut core: Core) -> i32 {
+        let _ = core.developer
+        n.mix(40)
+        if n.h.any(12) { 0 } else { 3 }
+    }
+    fn load_map(mut n: MockNav, mut core: Core, name: [u8]) -> i32 {
+        let _ = core.developer
+        n.mix(41)
+        for c in name { n.mix(c.to_i32()) }
+        n.is_loaded = n.h.any(8)
+        if n.is_loaded { 0 } else { 3 }
+    }
+    fn start_frame(mut n: MockNav, mut core: Core, time: f32) -> i32 {
+        let _ = core.developer
+        n.mix(42)
+        n.mix_float(time)
+        n.now = time
+        0
+    }
+    fn update_entity(mut n: MockNav, mut core: Core, ent: i32, state: [u8]) -> i32 {
+        let _ = core.developer
+        n.ask(43, ent)
+        for c in state { n.mix(c.to_i32()) }
+        0
+    }
+    fn shutdown(mut n: MockNav, mut core: Core) {
+        let _ = core.developer
+        n.mix(44)
+        n.is_loaded = false
+    }
+    fn time(n: MockNav) -> f32 { n.now }
+    fn loaded(n: MockNav) -> bool { n.is_loaded }
+
+    fn point_area_num(mut n: MockNav, point: q.Vec3) -> i32 {
+        n.ask_vec(1, point)
+        if n.h.any(6) { 1 + n.h.next(49) } else { 0 }
+    }
+    fn area_reachability(mut n: MockNav, area: i32) -> i32 {
+        n.ask(2, area)
+        if n.h.any(5) { 1 + n.h.next(4) } else { 0 }
+    }
+    fn area_presence_type(mut n: MockNav, area: i32) -> i32 {
+        n.ask(3, area)
+        if n.h.any(3) { 6 } else { 4 }
+    }
+    fn area_lava(mut n: MockNav, area: i32) -> bool {
+        n.ask(4, area)
+        !n.h.any(8)
+    }
+    fn area_slime(mut n: MockNav, area: i32) -> bool {
+        n.ask(5, area)
+        !n.h.any(8)
+    }
+    fn area_jump_pad(mut n: MockNav, area: i32) -> bool {
+        n.ask(6, area)
+        !n.h.any(3)
+    }
+    fn area_do_not_enter(mut n: MockNav, area: i32) -> bool {
+        n.ask(7, area)
+        !n.h.any(6)
+    }
+    fn area_contents_travel_flags(mut n: MockNav, area: i32) -> i32 {
+        n.ask(8, area)
+        if n.h.any(4) { return 2 }
+        1i32 << n.h.next(27)
+    }
+    fn travel_flag_for_type(n: MockNav, travel_type: i32) -> i32 {
+        let teams = (if travel_type & 0x1000000 != 0 { 0x8000000i32 } else { 0 }) | (if travel_type & 0x2000000 != 0 { 0x10000000i32 } else { 0 })
+        let _ = n.now
+        let t = travel_type & 0xFFFFFF
+        teams | (if t < 20 { TRAVEL_FLAGS[t.to_u64()] } else { 1 })
+    }
+    fn trace_areas(mut n: MockNav, start: q.Vec3, end: q.Vec3, max: u64, mut hits: Vec<AreaPoint>) {
+        n.ask_vec(10, start)
+        n.mix_vec(end)
+        n.mix(max.to_i32())
+        hits.clear()
+        let count = std.num.min(n.h.index(6), max)
+        for _ in 0..count {
+            let area = 1 + n.h.next(49)
+            let x = n.h.float(-200.0, 200.0)
+            let y = n.h.float(-200.0, 200.0)
+            hits.push(AreaPoint { area, origin: q.Vec3.new(x, y, n.h.float(-50.0, 50.0)) })
+        }
+    }
+    fn best_reachable_area(mut n: MockNav, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> AreaPoint {
+        n.ask_vec(11, origin)
+        n.mix_vec(mins)
+        n.mix_vec(maxs)
+        let area = if n.h.any(8) { 1 + n.h.next(49) } else { 0 }
+        let x = origin.x + n.h.float(-8.0, 8.0)
+        AreaPoint { area, origin: q.Vec3.new(x, origin.y, origin.z + n.h.float(-8.0, 8.0)) }
+    }
+    fn best_reachable_from_jump_pad_area(mut n: MockNav, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> i32 {
+        n.ask_vec(12, origin)
+        n.mix_vec(mins)
+        n.mix_vec(maxs)
+        if n.h.any(2) { 1 + n.h.next(49) } else { 0 }
+    }
+    fn next_area_reachability(mut n: MockNav, area: i32, number: i32) -> i32 {
+        n.ask(13, area)
+        n.mix(number)
+        if n.h.any(3) { 1 + n.h.next(200) } else { 0 }
+    }
+    fn next_model_reachability(mut n: MockNav, number: i32, model: i32) -> i32 {
+        n.ask(14, number)
+        n.mix(model)
+        if n.h.any(3) { 1 + n.h.next(200) } else { 0 }
+    }
+    fn reachability_from_num(mut n: MockNav, number: i32) -> Reach {
+        n.ask(15, number)
+        if number <= 0 { return Reach {} }
+        let s = Pick { state: number.to_u64() }
+        let r = Reach { area: 1 + s.next(49) }
+        r.face = s.next(8)
+        r.face |= s.next(4) << 16
+        r.edge = (s.next(200) - 100) << 16
+        r.edge |= (s.next(200) - 100) & 0xFFFF
+        r.start.x = s.float(-100.0, 100.0)
+        r.start.y = s.float(-100.0, 100.0)
+        r.start.z = s.float(-40.0, 40.0)
+        r.end.x = r.start.x + s.float(-120.0, 120.0)
+        r.end.y = r.start.y + s.float(-120.0, 120.0)
+        r.end.z = r.start.z + s.float(-60.0, 60.0)
+        r.travel_type = 2 + s.next(18)
+        if !s.any(16) { r.travel_type |= 0x1000000 }
+        r.travel_time = 1 + s.next(1000)
+        r
+    }
+    fn area_travel_time_to_goal_area(mut n: MockNav, area: i32, origin: q.Vec3, goal_area: i32, travel_flags: i32) -> i32 {
+        n.ask(16, area)
+        n.mix_vec(origin)
+        n.mix(goal_area)
+        n.mix(travel_flags)
+        if n.h.any(6) { 1 + n.h.next(2000) } else { 0 }
+    }
+    fn on_ground(mut n: MockNav, origin: q.Vec3, presence_type: i32, pass_ent: i32) -> bool {
+        n.ask_vec(17, origin)
+        n.mix(presence_type)
+        n.mix(pass_ent)
+        n.h.any(4)
+    }
+    fn swimming(mut n: MockNav, origin: q.Vec3) -> bool {
+        n.ask_vec(18, origin)
+        !n.h.any(5)
+    }
+    fn against_ladder(mut n: MockNav, origin: q.Vec3) -> bool {
+        n.ask_vec(19, origin)
+        !n.h.any(10)
+    }
+    fn trace_client_bbox(mut n: MockNav, start: q.Vec3, end: q.Vec3, presence_type: i32, pass_ent: i32) -> AreaTrace {
+        n.ask_vec(20, start)
+        n.mix_vec(end)
+        n.mix(presence_type)
+        n.mix(pass_ent)
+        let start_solid = !n.h.any(10)
+        let fraction: f32 = if n.h.any(2) { 1.0 } else { n.h.float(0.0, 1.0) }
+        AreaTrace { start_solid, fraction, end: part_way(start, end, fraction) }
+    }
+    fn predict_client_movement(mut n: MockNav, m: MovePlan) -> MoveOutcome {
+        n.ask(21, m.ent)
+        n.mix_vec(m.origin)
+        n.mix(m.presence_type)
+        n.mix(if m.on_ground { 1 } else { 0 })
+        n.mix_vec(m.velocity)
+        n.mix_vec(m.cmd_move)
+        n.mix(m.cmd_frames)
+        n.mix(m.max_frames)
+        n.mix_float(m.frame_time)
+        n.mix(m.stop_event)
+        let o = MoveOutcome {}
+        o.end.x = m.origin.x + n.h.float(-200.0, 200.0)
+        o.end.y = m.origin.y + n.h.float(-200.0, 200.0)
+        o.end.z = m.origin.z + n.h.float(-100.0, 50.0)
+        o.velocity = n.h.vector(300.0)
+        if n.h.any(3) { o.stop_event = (1i32 << n.h.next(13)) & m.stop_event }
+        o.frames = n.h.next(m.max_frames.to_u64() + 1)
+        o
+    }
+    fn jump_reach_run_start(mut n: MockNav, reach: Reach) -> q.Vec3 {
+        n.ask_vec(22, reach.start)
+        n.mix_vec(reach.end)
+        let x = reach.start.x + n.h.float(-80.0, 80.0)
+        q.Vec3.new(x, reach.start.y + n.h.float(-80.0, 80.0), reach.start.z)
+    }
+    fn horizontal_velocity_for_jump(mut n: MockNav, z_velocity: f32, start: q.Vec3, end: q.Vec3) -> (bool, f32) {
+        n.mix(23)
+        n.mix_float(z_velocity)
+        n.mix_vec(start)
+        n.mix_vec(end)
+        let ok = n.h.any(4)
+        (ok, n.h.float(0.0, 400.0))
+    }
+    fn drop_to_floor(mut n: MockNav, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> Option<q.Vec3> {
+        n.ask_vec(24, origin)
+        n.mix_vec(mins)
+        n.mix_vec(maxs)
+        if !n.h.any(8) { return .None }
+        .Some(q.Vec3.new(origin.x, origin.y, origin.z - n.h.float(0.0, 20.0)))
+    }
+    fn trace_box(mut n: MockNav, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, pass_ent: i32, mask: i32) -> q.Trace {
+        n.ask_vec(25, start)
+        n.mix_vec(mins)
+        n.mix_vec(maxs)
+        n.mix_vec(end)
+        n.mix(pass_ent)
+        n.mix(mask)
+        let t = q.Trace {}
+        t.all_solid = !n.h.any(24)
+        t.start_solid = !n.h.any(12)
+        t.fraction = if n.h.any(2) { 1.0 } else { n.h.float(0.0, 1.0) }
+        t.end = part_way(start, end, t.fraction)
+        let kind = n.h.next(4)
+        t.entity = if kind == 0 { 1023 } else if kind == 1 { 1022 } else { n.h.next(64) }
+        t
+    }
+    fn contents_at(mut n: MockNav, point: q.Vec3) -> i32 {
+        n.ask_vec(26, point)
+        let contents: [i32; 4] = [0, 8, 16, 32]
+        contents[n.h.index(4)]
+    }
+    fn model_box(mut n: MockNav, model: i32) -> (q.Vec3, q.Vec3) {
+        n.ask(27, model)
+        let s = Pick { state: model.to_i64().to_u64() }
+        let mins: [f32; 3] = [0.0; 3]
+        let maxs: [f32; 3] = [0.0; 3]
+        for i in 0..3 {
+            mins[i] = -(16.0 + s.next(60).to_f32())
+            maxs[i] = 16.0 + s.next(60).to_f32()
+        }
+        (q.Vec3.new(mins[0], mins[1], mins[2]), q.Vec3.new(maxs[0], maxs[1], maxs[2]))
+    }
+    fn next_entity(mut n: MockNav, ent: i32) -> i32 {
+        n.ask(28, ent)
+        let next = ent + 1 + n.h.next(3)
+        if next < 64 { next } else { 0 }
+    }
+    fn entity_info(mut n: MockNav, ent: i32) -> EntityView {
+        n.ask(29, ent)
+        let e = EntityView {}
+        if n.h.any(2) && n.entities.len() > 0 {
+            let i = n.h.next(n.entities.len())
+            e.origin = n.vector_for_bsp_epair_key(i, "origin") ?? q.Vec3.ZERO
+            e.origin.x += n.h.float(-20.0, 20.0)
+        } else {
+            e.origin = n.h.vector(100.0)
+        }
+        e.last_vis_origin = e.origin
+        if !n.h.any(4) { e.last_vis_origin.x += 1.0 }
+        e.local_time = n.now - n.h.float(0.0, 1.0)
+        e.weapon = if n.h.any(3) { n.h.next(10) } else { 10 }
+        e
+    }
+    fn entity_type(mut n: MockNav, ent: i32) -> i32 {
+        n.ask(30, ent)
+        n.h.next(5)
+    }
+    fn entity_modelindex(mut n: MockNav, ent: i32) -> i32 {
+        n.ask(31, ent)
+        n.h.next(60)
+    }
+    fn entity_model_num(mut n: MockNav, ent: i32) -> i32 {
+        n.ask(32, ent)
+        n.h.next(8)
+    }
+    fn origin_of_mover_with_model_num(mut n: MockNav, model: i32) -> Option<q.Vec3> {
+        n.ask(33, model)
+        if !n.h.any(6) { return .None }
+        .Some(n.h.vector(60.0))
+    }
+    fn next_bsp_entity(n: MockNav, ent: i32) -> i32 { if ent + 1 < n.entities.len().to_i32() { ent + 1 } else { 0 } }
+    fn value_for_bsp_epair_key(n: MockNav, ent: i32, key: str) -> Option<str> { n.value(ent, key) }
+    fn vector_for_bsp_epair_key(n: MockNav, ent: i32, key: str) -> Option<q.Vec3> {
+        let words = n.value(ent, key)?.split(" ")
+        .Some(q.Vec3.new(number(words[0]).to_f32(), number(words[1]).to_f32(), number(words[2]).to_f32()))
+    }
+    fn float_for_bsp_epair_key(n: MockNav, ent: i32, key: str) -> Option<f32> { .Some(number(n.value(ent, key)?).to_f32()) }
+    fn int_for_bsp_epair_key(n: MockNav, ent: i32, key: str) -> Option<i32> { .Some(number(n.value(ent, key)?).to_i32()) }
+}
+
+priv fn part_way(start: q.Vec3, end: q.Vec3, fraction: f32) -> q.Vec3 {
+    q.Vec3.new(
+        start.x + fraction * (end.x - start.x), start.y + fraction * (end.y - start.y),
+        start.z + fraction * (end.z - start.z)
+    )
+}

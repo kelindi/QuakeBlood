@@ -1,0 +1,286 @@
+/// be_ai_move.c: moves a bot to its goal, one frame at a time.
+namespace bot
+
+priv const AVOIDREACH_TIME: f32 = 6.0
+
+/// BotReachabilityTime: how many seconds a bot may take for a reachability.
+priv fn reach_seconds(mut core: Core, r: Reach) -> f32 {
+    match r.travel() {
+        TRAVEL_WALK | TRAVEL_CROUCH | TRAVEL_BARRIERJUMP | TRAVEL_WALKOFFLEDGE | TRAVEL_JUMP | TRAVEL_SWIM
+            | TRAVEL_WATERJUMP | TRAVEL_TELEPORT => 5.0,
+        TRAVEL_LADDER | TRAVEL_ROCKETJUMP | TRAVEL_BFGJUMP => 6.0,
+        TRAVEL_GRAPPLEHOOK => 8.0,
+        TRAVEL_ELEVATOR | TRAVEL_JUMPPAD | TRAVEL_FUNCBOB => 10.0,
+        _ => {
+            core.print(PRT_ERROR, "travel type ${r.travel_type} not implemented yet\n")
+            8.0
+        }
+    }
+}
+
+/// BotMoveInDirection: false when the bot had better not go that way. `how` is MOVE_ flags.
+pub fn Moves.move_in_direction<N: Nav>(
+    mut m: Moves, mut core: Core, mut a: Actions, mut nav: N, state: i32, dir: q.Vec3, speed: f32, how: i32
+) -> bool {
+    let .Some(i) = start_move(mut m, mut core, state) else { return false }
+    if nav.swimming(m.states[i].origin) {
+        let along = dir
+        normalize(mut along)
+        a.move_to(m.states[i].client, along, speed)
+        return true
+    }
+    walk_in_direction(mut m.states[i], mut a, mut nav, dir, speed, how)
+}
+
+/// BotMoveInGoalArea
+priv fn move_in_goal_area<N: Nav>(mut s: MoveState, mut a: Actions, mut nav: N, goal: Goal) -> MoveResult {
+    let swimming = (s.flags & MFL_SWIMMING) != 0
+    let result = MoveResult { travel_type: if swimming { TRAVEL_SWIM } else { TRAVEL_WALK } }
+    let (dir, dist) = swim_toward(s, goal.origin)
+    let speed = slowing(400.0, 4.0, dist, 100.0)
+    if speed < 10.0 { speed = 0.0 }
+    check_blocked(s, mut nav, dir, true, mut result)
+    a.move_to(s.client, dir, speed)
+    result.move_dir = dir
+    if swimming {
+        result.ideal_view_angles = angles_of(dir)
+        result.flags |= MOVERESULT_SWIMVIEW
+    }
+    s.last_reach = 0
+    s.last_area = 0
+    s.last_goal_area = goal.area
+    result
+}
+
+/// BotOnTopOfEntity: the entity number, or -1.
+priv fn on_top_of<N: Nav>(s: MoveState, mut nav: N) -> i32 {
+    let (mins, maxs) = presence_box(s.presence_type)
+    let hit = nav.trace_box(s.origin, mins, maxs, raised(s.origin, -3.0), s.entity, CONTENTS_SOLID | CONTENTS_PLAYERCLIP)
+    if !hit.start_solid && hit.entity != ENTITYNUM_WORLD && hit.entity != ENTITYNUM_NONE { hit.entity } else { -1 }
+}
+
+/// Handles standing on an entity. False when the bot has to get off it first.
+priv fn stand_on<N: Nav>(
+    mut s: MoveState, mut core: Core, mut nav: N, types: Vec<u8>, ent: i32, mut result: MoveResult
+) -> bool {
+    let model = nav.entity_modelindex(ent)
+    if model < 0 || model >= 256 { return true }
+    let mover: u8 = if model.to_u64() < types.len() { types[model.to_u64()] } else { 0 }
+    if mover == MODELTYPE_FUNC_PLAT || mover == MODELTYPE_FUNC_BOB {
+        let plat = mover == MODELTYPE_FUNC_PLAT
+        let r = nav.reachability_from_num(s.last_reach)
+        let found = r.travel() == (if plat { TRAVEL_ELEVATOR } else { TRAVEL_FUNCBOB }) && r.model() == model
+        if !found {
+            // The bot is on another mover than it wanted: use that one.
+            let number = nav.next_model_reachability(0, model)
+            if number != 0 {
+                let other = nav.reachability_from_num(number)
+                s.last_reach = number
+                s.reach_time = nav.time() + reach_seconds(mut core, other)
+                found = true
+            } else if core.developer {
+                let what = if plat { "func_plat" } else { "func_bobbing" }
+                core.print(PRT_MESSAGE, "client ${s.client}: on $what without reachability\n")
+            }
+        }
+        if found {
+            result.flags |= if plat { MOVERESULT_ONTOPOF_ELEVATOR } else { MOVERESULT_ONTOPOF_FUNCBOB }
+            return true
+        }
+    } else if mover == MODELTYPE_FUNC_STATIC || mover == MODELTYPE_FUNC_DOOR {
+        s.area = fuzzy_area(mut core, mut nav, s.origin)
+        if nav.area_reachability(s.area) != 0 { return true }
+    }
+    result.blocked = 1
+    result.block_entity = ent
+    result.flags |= MOVERESULT_ONTOPOFOBSTACLE
+    false
+}
+
+/// Whether the bot goes on with its last reachability.
+priv fn keeps_reach<N: Nav>(mut s: MoveState, mut nav: N, goal: Goal, travel_flags: i32, on_mover: bool) -> bool {
+    if s.last_reach == 0 { return false }
+    let r = nav.reachability_from_num(s.last_reach)
+    if (nav.travel_flag_for_type(r.travel_type) & travel_flags) == 0 { return false }
+    let now = nav.time()
+    match r.travel() {
+        TRAVEL_GRAPPLEHOOK => !(s.reach_time < now) && (s.flags & MFL_GRAPPLERESET) == 0,
+        TRAVEL_ELEVATOR | TRAVEL_FUNCBOB => {
+            if on_mover { s.reach_time = now + 5.0 }
+            s.area != r.area && !(s.reach_time < now)
+        },
+        _ => s.last_goal_area == goal.area && !(s.reach_time < now) && s.last_area == s.area
+    }
+}
+
+priv fn route_step(s: MoveState, origin: q.Vec3, area: i32, goal: Goal, travel_flags: i32) -> RouteStep {
+    RouteStep {
+        origin, area, last_goal_area: s.last_goal_area, last_area: s.last_area, avoid: s.avoid, goal_area: goal.area,
+        travel_flags
+    }
+}
+
+/// The part of BotMoveToGoal for a bot on the ground, swimming or on a ladder.
+priv fn move_on<N: Nav>(
+    mut s: MoveState, mut core: Core, mut a: Actions, mut nav: N, goal: Goal, travel_flags: i32, mut result: MoveResult
+) {
+    let _ = nav.reachability_from_num(s.last_reach)
+    s.area = fuzzy_area(mut core, mut nav, s.origin)
+    if s.area == 0 {
+        result.failure = 1
+        result.blocked = 1
+        result.block_entity = 0
+        result.kind = RESULTTYPE_INSOLIDAREA
+        return
+    }
+    if s.area == goal.area {
+        result = move_in_goal_area(mut s, mut a, mut nav, goal)
+        return
+    }
+    let on_mover = (result.flags & (MOVERESULT_ONTOPOF_ELEVATOR | MOVERESULT_ONTOPOF_FUNCBOB)) != 0
+    let number = if keeps_reach(mut s, mut nav, goal, travel_flags, on_mover) { s.last_reach } else { 0 }
+    let blocked = false
+    if number == 0 {
+        // The C code asks this only to print a debug message.
+        let _ = nav.area_reachability(s.area)
+        let next = next_reach(mut nav, route_step(s, s.origin, s.area, goal, travel_flags), s.spots)
+        number = next.0
+        blocked = next.1
+        s.reach_area = s.area
+        s.jump_reach = 0
+        s.flags &= ~MFL_GRAPPLERESET
+        if number != 0 {
+            let chosen = nav.reachability_from_num(number)
+            s.reach_time = nav.time() + reach_seconds(mut core, chosen)
+            avoid_reach(mut s, number, AVOIDREACH_TIME, nav.time())
+        }
+    }
+    s.last_reach = number
+    s.last_goal_area = goal.area
+    s.last_area = s.area
+    if number == 0 {
+        result.failure = 1
+    } else {
+        let r = nav.reachability_from_num(number)
+        travel(mut s, mut core, mut a, mut nav, r, mut result)
+        result.travel_type = r.travel_type
+    }
+    if blocked { result.flags |= MOVERESULT_BLOCKEDBYAVOIDSPOT }
+}
+
+/// The BotTravel_ function of a reachability. An unknown type leaves `result` as it is.
+priv fn travel<N: Nav>(mut s: MoveState, mut core: Core, mut a: Actions, mut nav: N, r: Reach, mut result: MoveResult) {
+    match r.travel() {
+        TRAVEL_WALK => { result = travel_walk(s, mut a, mut nav, r) },
+        TRAVEL_CROUCH => { result = travel_crouch(s, mut a, mut nav, r) },
+        TRAVEL_BARRIERJUMP => { result = travel_barrier_jump(s, mut a, mut nav, r) },
+        TRAVEL_LADDER => { result = travel_ladder(s, mut a, r) },
+        TRAVEL_WALKOFFLEDGE => { result = travel_walk_off_ledge(s, mut a, mut nav, r) },
+        TRAVEL_JUMP => { result = travel_jump(mut s, mut a, mut nav, r) },
+        TRAVEL_SWIM => { result = travel_swim(s, mut a, mut nav, r) },
+        TRAVEL_WATERJUMP => { result = travel_water_jump(s, mut a, mut core.rand, r) },
+        TRAVEL_TELEPORT => { result = travel_teleport(s, mut a, mut nav, r) },
+        TRAVEL_ELEVATOR => { result = travel_elevator(mut s, mut core, mut a, mut nav, r) },
+        TRAVEL_GRAPPLEHOOK => { result = travel_grapple(mut s, mut core, mut a, mut nav, r) },
+        TRAVEL_ROCKETJUMP => { result = travel_weapon_jump(mut s, mut a, r, false) },
+        TRAVEL_BFGJUMP => { result = travel_weapon_jump(mut s, mut a, r, true) },
+        TRAVEL_JUMPPAD => { result = travel_jump_pad(s, mut a, mut nav, r) },
+        TRAVEL_FUNCBOB => { result = travel_bobbing(mut s, mut core, mut a, mut nav, r) },
+        _ => { core.print(PRT_FATAL, "travel type ${r.travel()} not implemented yet\n") }
+    }
+}
+
+/// The BotFinishTravel_ function of a reachability, for a bot in the air.
+priv fn finish_travel<N: Nav>(mut s: MoveState, mut core: Core, mut a: Actions, mut nav: N, r: Reach, mut result: MoveResult) {
+    match r.travel() {
+        TRAVEL_WALK => { result = travel_walk(s, mut a, mut nav, r) },
+        TRAVEL_CROUCH | TRAVEL_TELEPORT => {},
+        TRAVEL_BARRIERJUMP => { result = finish_barrier_jump(s, mut a, mut nav, r) },
+        TRAVEL_LADDER => { result = travel_ladder(s, mut a, r) },
+        TRAVEL_WALKOFFLEDGE => { result = finish_walk_off_ledge(s, mut a, mut nav, r) },
+        TRAVEL_JUMP => { result = finish_jump(s, mut a, r) },
+        TRAVEL_SWIM => { result = travel_swim(s, mut a, mut nav, r) },
+        TRAVEL_WATERJUMP => { result = finish_water_jump(s, mut a, mut nav, mut core.rand, r) },
+        TRAVEL_ELEVATOR => { result = finish_elevator(s, mut core, mut a, mut nav, r) },
+        TRAVEL_GRAPPLEHOOK => { result = travel_grapple(mut s, mut core, mut a, mut nav, r) },
+        TRAVEL_ROCKETJUMP | TRAVEL_BFGJUMP => { result = finish_weapon_jump(s, mut a, r) },
+        TRAVEL_JUMPPAD => { result = finish_jump_pad(s, mut a, mut nav, r) },
+        TRAVEL_FUNCBOB => { result = finish_bobbing(s, mut core, mut a, mut nav, r) },
+        _ => { core.print(PRT_FATAL, "(last) travel type ${r.travel()} not implemented yet\n") }
+    }
+}
+
+/// The part of BotMoveToGoal for a bot in the air: it may have just been on a jump pad.
+priv fn fly_on<N: Nav>(
+    mut s: MoveState, mut core: Core, mut a: Actions, mut nav: N, goal: Goal, mut result: MoveResult
+) {
+    let before = s.origin.ma(-2.0 * s.think_time, s.velocity)
+    nav.trace_areas(s.origin, before, 16, mut core.hits)
+    let found = false
+    let i = core.hits.len()
+    while i > 0 {
+        i -= 1
+        let area = core.hits[i].area
+        if !nav.area_jump_pad(area) { continue }
+        found = true
+        let number = next_reach(mut nav, route_step(s, before, area, goal, TFL_JUMPPAD), s.spots).0
+        if number != 0 {
+            s.last_reach = number
+            s.last_area = area
+            break
+        }
+        number = nav.next_area_reachability(area, 0)
+        while number != 0 {
+            if nav.reachability_from_num(number).travel() == TRAVEL_JUMPPAD {
+                s.last_reach = number
+                s.last_area = area
+            }
+            number = nav.next_area_reachability(area, number)
+        }
+    }
+    if found && s.last_reach == 0 && core.developer {
+        core.print(PRT_MESSAGE, "client ${s.client} didn't find jumppad reachability\n")
+    }
+    if s.last_reach != 0 {
+        let r = nav.reachability_from_num(s.last_reach)
+        result.travel_type = r.travel_type
+        finish_travel(mut s, mut core, mut a, mut nav, r, mut result)
+        result.travel_type = r.travel_type
+    }
+}
+
+/// BotMoveToGoal: moves the bot through its Actions. `result` is the game's struct as it was
+/// before: the C code leaves some fields alone when it returns early.
+pub fn Moves.move_to_goal<N: Nav>(
+    mut m: Moves, mut core: Core, mut a: Actions, mut nav: N, mut result: MoveResult, state: i32, goal: Option<Goal>, travel_flags: i32
+) {
+    result.failure = 0
+    result.kind = 0
+    result.blocked = 0
+    result.block_entity = 0
+    result.travel_type = 0
+    result.flags = 0
+    let .Some(i) = start_move(mut m, mut core, state) else { return }
+    reset_grapple(mut m.states[i], mut core, mut nav)
+    let .Some(goal) = goal else {
+        result.failure = 1
+        return
+    }
+    m.states[i].flags &= ~(MFL_SWIMMING | MFL_AGAINSTLADDER)
+    if nav.on_ground(m.states[i].origin, m.states[i].presence_type, m.states[i].entity) { m.states[i].flags |= MFL_ONGROUND }
+    if (m.states[i].flags & MFL_ONGROUND) != 0 {
+        let ent = on_top_of(m.states[i], mut nav)
+        if ent != -1 && !stand_on(mut m.states[i], mut core, mut nav, m.model_types, ent, mut result) { return }
+    }
+    if nav.swimming(m.states[i].origin) { m.states[i].flags |= MFL_SWIMMING }
+    if nav.against_ladder(m.states[i].origin) { m.states[i].flags |= MFL_AGAINSTLADDER }
+    if (m.states[i].flags & (MFL_ONGROUND | MFL_SWIMMING | MFL_AGAINSTLADDER)) != 0 {
+        move_on(mut m.states[i], mut core, mut a, mut nav, goal, travel_flags, mut result)
+        // Both of these leave the C function early.
+        if m.states[i].area == 0 || m.states[i].area == goal.area { return }
+    } else {
+        fly_on(mut m.states[i], mut core, mut a, mut nav, goal, mut result)
+    }
+    // Give up sooner on what is blocked.
+    if result.blocked != 0 { m.states[i].reach_time -= 10.0 * m.states[i].think_time }
+}

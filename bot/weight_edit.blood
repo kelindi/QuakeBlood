@@ -1,0 +1,115 @@
+/// The parts of be_ai_weight.c that change weights by hand and write them back to a file.
+namespace bot
+
+/// ScaleFuzzySeperator_r
+priv fn scale_from(mut nodes: Vec<Separator>, at: i32, scale: f32) {
+    let next = at
+    while next >= 0 {
+        let i = next.to_u64()
+        if nodes[i].child >= 0 {
+            scale_from(mut nodes, nodes[i].child, scale)
+        } else if nodes[i].balance {
+            let w = (nodes[i].max + nodes[i].min) * scale
+            nodes[i].weight = if w < nodes[i].min { nodes[i].min } else if w > nodes[i].max { nodes[i].max } else { w }
+        }
+        next = nodes[i].next
+    }
+}
+
+/// ScaleWeight: sets the balanced values of one weight from a scale of 0 to 1.
+pub fn WeightConfig.scale(mut c: WeightConfig, name: [u8], scale: f32) {
+    let s = if scale < 0.0 { 0.0 } else if scale > 1.0 { 1.0 } else { scale }
+    let i = c.find(name)
+    if i >= 0 { scale_from(mut c.nodes, c.first[i.to_u64()], s) }
+}
+
+/// ScaleFuzzySeperatorBalanceRange_r
+priv fn scale_range_from(mut nodes: Vec<Separator>, at: i32, scale: f32) {
+    let next = at
+    while next >= 0 {
+        let i = next.to_u64()
+        if nodes[i].child >= 0 {
+            scale_range_from(mut nodes, nodes[i].child, scale)
+        } else if nodes[i].balance {
+            let mid: f32 = ((nodes[i].min + nodes[i].max).to_f64() * 0.5).to_f32()
+            nodes[i].max = mid + (nodes[i].max - mid) * scale
+            nodes[i].min = mid + (nodes[i].min - mid) * scale
+            if nodes[i].max < nodes[i].min { nodes[i].max = nodes[i].min }
+        }
+        next = nodes[i].next
+    }
+}
+
+/// ScaleFuzzyBalanceRange: widens or narrows how far weights may evolve, by 0 to 100.
+pub fn WeightConfig.scale_range(mut c: WeightConfig, scale: f32) {
+    let s = if scale < 0.0 { 0.0 } else if scale > 100.0 { 100.0 } else { scale }
+    for i in 0..c.first.len() { scale_range_from(mut c.nodes, c.first[i], s) }
+}
+
+/// WriteFloat: %f without the zeros at the end.
+priv fn short_float(x: f32) -> str {
+    let text = six(x)
+    let n = text.len()
+    while n > 1 {
+        let c = text.byte(n - 1)
+        if c != 48 && c != 46 { break }
+        n -= 1
+        if c == 46 { break }
+    }
+    text[..n].clone()
+}
+
+priv fn tabs(n: u64) -> str {
+    let s = ""
+    for _ in 0..n { s.push("\t") }
+    s
+}
+
+/// WriteFuzzyWeight
+priv fn write_return(mut out: str, fs: Separator) {
+    if fs.balance {
+        out.push(" return balance(${short_float(fs.weight)},${short_float(fs.min)},${short_float(fs.max)});\n")
+    } else {
+        out.push(" return ${short_float(fs.weight)};\n")
+    }
+}
+
+/// WriteFuzzySeperators_r
+priv fn write_switch(mut out: str, nodes: Vec<Separator>, first: i32, indent: u64) {
+    out.push("${tabs(indent)}switch(${nodes[first.to_u64()].index})\n${tabs(indent)}{\n")
+    let inner = tabs(indent + 1)
+    let at = first
+    while at >= 0 {
+        let fs = nodes[at.to_u64()]
+        let default = fs.next < 0
+        out.push(if default { "${inner}default:" } else { "${inner}case ${fs.value}:" })
+        if fs.child >= 0 {
+            out.push("\n${inner}{\n")
+            write_switch(mut out, nodes, fs.child, indent + 2)
+            out.push(if default { "${inner}} //end default\n" } else { "${inner}} //end case\n" })
+        } else {
+            write_return(mut out, fs)
+        }
+        at = fs.next
+    }
+    out.push("${tabs(indent)}} //end switch\n")
+}
+
+/// WriteWeightConfig: the text of a weight file with the weights as they are now. ioquake3 has
+/// this function but leaves it out of its build, and BotSaveGoalFuzzyLogic there does nothing;
+/// `Library.save_goal_weights` uses it.
+pub fn WeightConfig.to_text(c: WeightConfig) -> str {
+    let out = ""
+    for i in 0..c.names.len() {
+        out.push("\nweight \"${text_of(c.names[i])}\"\n{\n")
+        let first = c.first[i]
+        if c.nodes[first.to_u64()].index > 0 {
+            write_switch(mut out, c.nodes, first, 1)
+        } else {
+            out.push("\t")
+            write_return(mut out, c.nodes[first.to_u64()])
+        }
+        out.push("} //end weight\n")
+    }
+    out
+}

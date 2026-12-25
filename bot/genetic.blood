@@ -1,0 +1,54 @@
+/// be_ai_gen.c: picks which bots to breed.
+namespace bot
+
+/// Which bots to use as parents, and which to replace.
+@derive(Copy, Eq)
+pub struct Family {
+    pub parent1: i32 = 0i32
+    pub parent2: i32 = 0i32
+    pub child: i32 = 0i32
+}
+
+/// GeneticSelection: a rank picked in order of weight. Negative ranks are not in the running.
+priv fn select_rank(ranks: Vec<f32>, mut rand: Rand) -> u64 {
+    let sum: f32 = 0.0
+    for r in ranks { if !(r < 0.0) { sum += r } }
+    if sum > 0.0 {
+        for i in 0..ranks.len() {
+            if ranks[i] < 0.0 { continue }
+            sum -= ranks[i]
+            if sum <= 0.0 { return i }
+        }
+    }
+    let index: u64 = (rand.unit() * ranks.len().to_f32()).to_u64()
+    for _ in 0..ranks.len() {
+        if index < ranks.len() && ranks[index] >= 0.0 { return index }
+        index = (index + 1) % ranks.len()
+    }
+    0
+}
+
+/// GeneticParentsAndChildSelection: .None after printing why it cannot choose; the C function
+/// then sets all three to 0 and returns false.
+pub fn select_family(mut core: Core, ranks: [f32]) -> Option<Family> {
+    if ranks.len() > 256 {
+        core.print(PRT_WARNING, "GeneticParentsAndChildSelection: too many bots\n")
+        return .None
+    }
+    let valid: u64 = 0
+    for r in ranks { if !(r < 0.0) { valid += 1 } }
+    if valid < 3 {
+        core.print(PRT_WARNING, "GeneticParentsAndChildSelection: too few valid bots\n")
+        return .None
+    }
+    let left = ranks.to_vec()
+    let parent1 = select_rank(left, mut core.rand)
+    left[parent1] = -1.0
+    let parent2 = select_rank(left, mut core.rand)
+    left[parent2] = -1.0
+    let max: f32 = 0.0
+    for r in left { if r > max { max = r } }
+    for r in mut left { if !(r < 0.0) { r = max - r } }
+    let child = select_rank(left, mut core.rand)
+    .Some(Family { parent1: parent1.to_i32(), parent2: parent2.to_i32(), child: child.to_i32() })
+}

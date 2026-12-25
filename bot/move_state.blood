@@ -1,0 +1,264 @@
+/// The state be_ai_move.c keeps for each bot, and the movers of the map.
+namespace bot
+
+pub const MFL_BARRIERJUMP: i32 = 1
+pub const MFL_ONGROUND: i32 = 2
+pub const MFL_SWIMMING: i32 = 4
+pub const MFL_AGAINSTLADDER: i32 = 8
+pub const MFL_WATERJUMP: i32 = 16
+pub const MFL_TELEPORTED: i32 = 32
+pub const MFL_GRAPPLEPULL: i32 = 64
+pub const MFL_ACTIVEGRAPPLE: i32 = 128
+pub const MFL_GRAPPLERESET: i32 = 256
+pub const MFL_WALK: i32 = 512
+
+/// How BotMoveInDirection moves.
+pub const MOVE_WALK: i32 = 1
+pub const MOVE_CROUCH: i32 = 2
+pub const MOVE_JUMP: i32 = 4
+
+pub const MOVERESULT_MOVEMENTVIEW: i32 = 1
+pub const MOVERESULT_SWIMVIEW: i32 = 2
+pub const MOVERESULT_WAITING: i32 = 4
+pub const MOVERESULT_MOVEMENTVIEWSET: i32 = 8
+pub const MOVERESULT_MOVEMENTWEAPON: i32 = 16
+pub const MOVERESULT_ONTOPOFOBSTACLE: i32 = 32
+pub const MOVERESULT_ONTOPOF_FUNCBOB: i32 = 64
+pub const MOVERESULT_ONTOPOF_ELEVATOR: i32 = 128
+pub const MOVERESULT_BLOCKEDBYAVOIDSPOT: i32 = 256
+
+pub const RESULTTYPE_ELEVATORUP: i32 = 1
+pub const RESULTTYPE_WAITFORFUNCBOBBING: i32 = 2
+pub const RESULTTYPE_INSOLIDAREA: i32 = 8
+
+pub const AVOID_CLEAR: i32 = 0
+pub const AVOID_ALWAYS: i32 = 1
+pub const AVOID_DONTBLOCK: i32 = 2
+
+priv const MAX_AVOIDSPOTS: u64 = 32
+priv const MAX_MODELS: u64 = 256
+
+priv const MODELTYPE_FUNC_PLAT: u8 = 1
+priv const MODELTYPE_FUNC_BOB: u8 = 2
+priv const MODELTYPE_FUNC_DOOR: u8 = 3
+priv const MODELTYPE_FUNC_STATIC: u8 = 4
+
+/// bot_avoidspot_t
+@derive(Copy)
+priv struct AvoidSpot {
+    origin: q.Vec3 = q.Vec3.ZERO
+    radius: f32 = 0.0
+    kind: i32 = 0i32
+}
+
+/// The one reachability a bot stays away from for a while (MAX_AVOIDREACH is 1).
+@derive(Copy)
+priv struct AvoidReach {
+    number: i32 = 0i32
+    until: f32 = 0.0
+    tries: i32 = 0i32
+}
+
+/// The library variables that steer movement, read once per call.
+@derive(Copy)
+priv struct MoveRules {
+    max_step: f32 = 18.0
+    max_barrier: f32 = 32.0
+    gravity: f32 = 800.0
+    rocket_launcher: i32 = 5i32
+    bfg: i32 = 9i32
+    grapple: i32 = 10i32
+    missile: i32 = 3i32
+    offhand_grapple: f32 = 0.0
+}
+
+/// bot_movestate_t
+priv struct MoveState {
+    used: bool = false
+    rules: MoveRules = MoveRules {}
+    origin: q.Vec3 = q.Vec3.ZERO
+    velocity: q.Vec3 = q.Vec3.ZERO
+    view_offset: q.Vec3 = q.Vec3.ZERO
+    entity: i32 = 0i32
+    client: i32 = 0i32
+    think_time: f32 = 0.0
+    presence_type: i32 = 0i32
+    view_angles: q.Vec3 = q.Vec3.ZERO
+    area: i32 = 0i32
+    last_area: i32 = 0i32
+    last_goal_area: i32 = 0i32
+    last_reach: i32 = 0i32
+    /// The area the last reachability starts in.
+    reach_area: i32 = 0i32
+    flags: i32 = 0i32
+    /// Set when the bot jumped for the last reachability.
+    jump_reach: i32 = 0i32
+    grapple_visible_time: f32 = 0.0
+    last_grapple_dist: f32 = 0.0
+    /// When the last reachability is given up.
+    reach_time: f32 = 0.0
+    avoid: AvoidReach = AvoidReach {}
+    spots: Vec<AvoidSpot> = []
+}
+
+/// The movement side of the library.
+pub struct Moves {
+    priv states: Vec<MoveState> = []
+    /// modeltypes: what kind of mover each brush model is.
+    priv model_types: Vec<u8> = []
+}
+
+/// BotMoveStateFromHandle
+priv fn move_state(m: Moves, mut core: Core, handle: i32) -> Option<u64> {
+    let i = handle.to_u32().to_u64()
+    check_handle(mut core, handle, i < m.states.len() && m.states[i].used, "move state")
+}
+
+/// Gets a state ready for a call that moves the bot.
+priv fn start_move(mut m: Moves, mut core: Core, handle: i32) -> Option<u64> {
+    let i = move_state(m, mut core, handle)?
+    m.states[i].rules = MoveRules {
+        max_step: core.vars.get_value(b"sv_step"), max_barrier: core.vars.get_value(b"sv_maxbarrier"),
+        gravity: core.vars.get_value(b"sv_gravity"),
+        rocket_launcher: core.vars.get_value(b"weapindex_rocketlauncher").to_i32(),
+        bfg: core.vars.get_value(b"weapindex_bfg10k").to_i32(), grapple: core.vars.get_value(b"weapindex_grapple").to_i32(),
+        missile: core.vars.get_value(b"entitytypemissile").to_i32(), offhand_grapple: core.vars.get_value(b"offhandgrapple")
+    }
+    .Some(i)
+}
+
+/// BotSetupMoveAI
+pub fn Moves.setup<N: Nav>(mut m: Moves, mut core: Core, mut nav: N) -> i32 {
+    m.set_brush_model_types(mut core, mut nav)
+    let _ = core.vars.value(b"sv_step", b"18")
+    let _ = core.vars.value(b"sv_maxbarrier", b"32")
+    let _ = core.vars.value(b"sv_gravity", b"800")
+    let _ = core.vars.value(b"weapindex_rocketlauncher", b"5")
+    let _ = core.vars.value(b"weapindex_bfg10k", b"9")
+    let _ = core.vars.value(b"weapindex_grapple", b"10")
+    let _ = core.vars.value(b"entitytypemissile", b"3")
+    let _ = core.vars.value(b"offhandgrapple", b"0")
+    let _ = core.vars.text(b"cmd_grappleon", b"grappleon")
+    let _ = core.vars.text(b"cmd_grappleoff", b"grappleoff")
+    BLERR_NOERROR
+}
+
+/// BotShutdownMoveAI. The kinds of movers stay, as in C.
+pub fn Moves.shutdown(mut m: Moves) { m.states = [] }
+
+/// atoi
+priv fn whole_number(text: [u8]) -> i32 {
+    let i: u64 = 0
+    while byte_at(text, i) == ' ' || (byte_at(text, i) >= 9 && byte_at(text, i) <= 13) { i += 1 }
+    let negative = byte_at(text, i) == '-'
+    if negative || byte_at(text, i) == '+' { i += 1 }
+    let n: i64 = 0
+    while is_digit(byte_at(text, i)) && n < 0x100000000 {
+        n = n * 10 + byte_at(text, i).to_i64() - 48
+        i += 1
+    }
+    (if negative { -n } else { n }).to_i32()
+}
+
+/// BotSetBrushModelTypes: call after a map is loaded.
+pub fn Moves.set_brush_model_types<N: Nav>(mut m: Moves, mut core: Core, mut nav: N) {
+    m.model_types = std.Vec.zeroed_u8(MAX_MODELS)
+    let ent = nav.next_bsp_entity(0)
+    while ent != 0 {
+        if nav.value_for_bsp_epair_key(ent, "classname") is .Some(class) {
+            if nav.value_for_bsp_epair_key(ent, "model") is .Some(model) {
+                let text = std.bytes.of_str(model)
+                let number: i32 = if text.len() > 0 { whole_number(text[1..]) } else { 0 }
+                let name = std.bytes.of_str(class)
+                if number < 0 || number >= 256 {
+                    core.print(PRT_MESSAGE, "entity $class model number out of range\n")
+                } else if same_ignore_case(name, b"func_bobbing") {
+                    m.model_types[number.to_u64()] = MODELTYPE_FUNC_BOB
+                } else if same_ignore_case(name, b"func_plat") {
+                    m.model_types[number.to_u64()] = MODELTYPE_FUNC_PLAT
+                } else if same_ignore_case(name, b"func_door") {
+                    m.model_types[number.to_u64()] = MODELTYPE_FUNC_DOOR
+                } else if same_ignore_case(name, b"func_static") {
+                    m.model_types[number.to_u64()] = MODELTYPE_FUNC_STATIC
+                }
+            }
+        }
+        ent = nav.next_bsp_entity(ent)
+    }
+}
+
+/// The kind of mover a model is, or 0.
+priv fn model_type(m: Moves, model: i32) -> u8 {
+    if model >= 0 && model.to_u64() < m.model_types.len() { m.model_types[model.to_u64()] } else { 0 }
+}
+
+/// BotAllocMoveState: 0 when all 64 are taken.
+pub fn Moves.alloc_state(mut m: Moves) -> i32 {
+    while m.states.len() < 65 { m.states.push(MoveState {}) }
+    for i in 1..65 {
+        if !m.states[i].used {
+            m.states[i] = MoveState { used: true }
+            return i.to_i32()
+        }
+    }
+    0
+}
+
+/// BotFreeMoveState
+pub fn Moves.free_state(mut m: Moves, mut core: Core, state: i32) {
+    if move_state(m, mut core, state) is .Some(i) { m.states[i] = MoveState {} }
+}
+
+/// BotInitMoveState: takes over where the bot is and how it moves.
+pub fn Moves.init_state(mut m: Moves, mut core: Core, state: i32, init: InitMove) {
+    let .Some(i) = move_state(m, mut core, state) else { return }
+    m.states[i].origin = init.origin
+    m.states[i].velocity = init.velocity
+    m.states[i].view_offset = init.view_offset
+    m.states[i].entity = init.entity
+    m.states[i].client = init.client
+    m.states[i].think_time = init.think_time
+    m.states[i].presence_type = init.presence_type
+    m.states[i].view_angles = init.view_angles
+    let given = MFL_ONGROUND | MFL_TELEPORTED | MFL_WATERJUMP | MFL_WALK | MFL_GRAPPLEPULL
+    m.states[i].flags = (m.states[i].flags & ~given) | (init.or_move_flags & given)
+}
+
+/// BotResetMoveState
+pub fn Moves.reset_state(mut m: Moves, mut core: Core, state: i32) {
+    if move_state(m, mut core, state) is .Some(i) { m.states[i] = MoveState { used: true } }
+}
+
+/// BotResetAvoidReach
+pub fn Moves.reset_avoid_reach(mut m: Moves, mut core: Core, state: i32) {
+    if move_state(m, mut core, state) is .Some(i) { m.states[i].avoid = AvoidReach {} }
+}
+
+/// BotResetLastAvoidReach
+pub fn Moves.reset_last_avoid_reach(mut m: Moves, mut core: Core, state: i32) {
+    let .Some(i) = move_state(m, mut core, state) else { return }
+    if m.states[i].avoid.until > 0.0 {
+        m.states[i].avoid.until = 0.0
+        if m.states[i].avoid.tries > 0 { m.states[i].avoid.tries -= 1 }
+    }
+}
+
+/// BotAddAvoidSpot: AVOID_CLEAR forgets all spots; more than 32 are ignored.
+pub fn Moves.add_avoid_spot(mut m: Moves, mut core: Core, state: i32, origin: q.Vec3, radius: f32, kind: i32) {
+    let .Some(i) = move_state(m, mut core, state) else { return }
+    if kind == AVOID_CLEAR {
+        m.states[i].spots.clear()
+    } else if m.states[i].spots.len() < MAX_AVOIDSPOTS {
+        m.states[i].spots.push(AvoidSpot { origin, radius, kind })
+    }
+}
+
+/// BotAddToAvoidReach
+priv fn avoid_reach(mut s: MoveState, number: i32, seconds: f32, now: f32) {
+    if s.avoid.number == number {
+        s.avoid.tries = if s.avoid.until > now { s.avoid.tries + 1 } else { 1 }
+        s.avoid.until = now + seconds
+    } else if s.avoid.until < now {
+        s.avoid = AvoidReach { number, until: now + seconds, tries: 1 }
+    }
+}

@@ -1,0 +1,60 @@
+/// l_log.c: the library's log file.
+namespace bot
+
+/// The log. The library has no files to write to, so the host appends `text` to the file
+/// `name` in the game folder and empties it, after each call or at least each frame. A log that
+/// was just opened replaces an older file.
+pub struct Log {
+    pub name: Vec<u8> = []
+    pub open: bool = false
+    /// The file is to be created or emptied before `text` is written; the host clears this.
+    pub created: bool = false
+    pub text: Vec<u8> = []
+    priv writes: i32 = 0i32
+}
+
+/// Log_Open: only with the library variable `log` on.
+pub fn Core.open_log(mut core: Core, name: [u8]) {
+    if core.vars.value(b"log", b"0") == 0.0 { return }
+    if name.len() == 0 {
+        core.print(PRT_MESSAGE, "openlog <filename>\n")
+        return
+    }
+    if core.log.open {
+        core.print(PRT_ERROR, "log file ${text_of(core.log.name)} is already opened\n")
+        return
+    }
+    core.log.name = cut(name, 1024)
+    core.log.open = true
+    core.log.created = true
+    core.print(PRT_MESSAGE, "Opened log ${text_of(core.log.name)}\n")
+}
+
+/// Log_Close and Log_Shutdown
+pub fn Core.close_log(mut core: Core) {
+    if !core.log.open { return }
+    core.log.open = false
+    core.print(PRT_MESSAGE, "Closed log ${text_of(core.log.name)}\n")
+}
+
+/// Log_Write. Callers that build a text check `core.log.open` first.
+pub fn Core.write_log(mut core: Core, text: str) { if core.log.open { core.log.text.push_bytes(std.bytes.of_str(text)) } }
+
+/// A number with at least two digits
+priv fn two_digits(n: i32) -> str { if n >= 0 && n < 10 { "0$n" } else { "$n" } }
+
+/// Log_WriteTimeStamped: `time` is the time of the current frame. As in C, minutes and seconds
+/// go on counting past 59.
+@overflow(wrap)
+pub fn Core.write_log_stamped(mut core: Core, time: f32, text: str) {
+    if !core.log.open { return }
+    let hours: i32 = (time / 60.0 / 60.0).to_i32()
+    let minutes: i32 = (time / 60.0).to_i32()
+    let seconds: i32 = time.to_i32()
+    let hundredths: i32 = (time * 100.0).to_i32() - seconds * 100
+    let n = core.log.writes
+    core.write_log(
+        "$n   ${two_digits(hours)}:${two_digits(minutes)}:${two_digits(seconds)}:${two_digits(hundredths)}   $text\r\n"
+    )
+    core.log.writes += 1
+}

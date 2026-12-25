@@ -1,0 +1,7 @@
+before
+#include "inc//deep\\one.txt"
+between
+#include <inc/one.txt>
+#include "includes.txt"
+#include "inc/open.txt"
+after ONE_SEEN

@@ -1,0 +1,172 @@
+/// The word matching and synonym replacement of be_ai_chat.c.
+namespace bot
+
+/// bot_synonym_t
+priv struct Synonym {
+    text: Vec<u8>
+    weight: f32
+}
+
+/// bot_synonymlist_t: words that mean the same as the first one.
+priv struct SynonymList {
+    context: u32
+    total: f32 = 0.0
+    words: Vec<Synonym> = []
+}
+
+/// IsWhiteSpace: everything that is not a letter, a digit or common punctuation.
+priv fn is_chat_space(c: u8) -> bool {
+    !(is_letter(c) || is_digit(c) || (c is '(' | ')' | '?' | ':' | '\'' | '/' | ',' | '.' | '[' | ']' | '-' | '+' | '='))
+}
+
+/// UnifyWhiteSpaces: one space between words, none at either end.
+pub fn unify_white_space(text: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let gap = false
+    for c in text {
+        if c == 0 { break }
+        if is_chat_space(c) {
+            gap = true
+        } else {
+            if gap && out.len() > 0 { out.push(' ') }
+            gap = false
+            out.push(c)
+        }
+    }
+    out
+}
+
+/// BotRemoveTildes. As in C, the second of two tildes in a row stays.
+priv fn remove_tildes(text: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text[i] == '~' { i += 1 }
+        if i < text.len() { out.push(text[i]) }
+        i += 1
+    }
+    out
+}
+
+@inline
+priv fn upper(c: u8) -> u8 { if c >= 'a' && c <= 'z' { c - 32 } else { c } }
+
+/// Whether `word` is at position `at` of `text`.
+priv fn text_at(text: [u8], at: u64, word: [u8], case_sensitive: bool) -> bool {
+    for j in 0..word.len() {
+        let a = byte_at(text, at + j)
+        if a != word[j] && (case_sensitive || upper(a) != upper(word[j])) { return false }
+    }
+    true
+}
+
+/// StringContains: where `part` starts in `text`, or -1.
+pub fn string_contains(text: [u8], part: [u8], case_sensitive: bool) -> i32 {
+    if part.len() > text.len() { return -1 }
+    for i in 0..=(text.len() - part.len()) {
+        if text_at(text, i, part, case_sensitive) { return i.to_i32() }
+    }
+    -1
+}
+
+@inline
+priv fn ends_word(c: u8) -> bool { c is ' ' | '.' | ',' | '!' | '\0' }
+
+/// StringContainsWord: where `word` starts in `text` at or after `from`, which counts as the
+/// start of a word.
+priv fn find_word(text: [u8], from: u64, word: [u8]) -> Option<u64> {
+    if from > text.len() || word.len() > text.len() - from { return .None }
+    let at = from
+    for i in 0..=(text.len() - from - word.len()) {
+        if i > 0 {
+            while !ends_word(byte_at(text, at)) { at += 1 }
+            if byte_at(text, at) == 0 { return .None }
+            at += 1
+        }
+        if text_at(text, at, word, false) && ends_word(byte_at(text, at + word.len())) { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+priv fn splice(mut text: Vec<u8>, at: u64, remove: u64, insert: [u8]) {
+    let out = text[..at].to_vec()
+    out.push_bytes(insert)
+    if at + remove < text.len() { out.push_bytes(text[at + remove..]) }
+    text = move out
+}
+
+/// StringReplaceWords: skips words that are already part of the replacement.
+priv fn replace_words(mut text: Vec<u8>, synonym: [u8], replacement: [u8]) {
+    let next = find_word(text, 0, synonym)
+    while next is .Some(at) {
+        let inside = false
+        let other = find_word(text, 0, replacement)
+        while other is .Some(o) {
+            if o <= at && at < o + replacement.len() {
+                inside = true
+                break
+            }
+            other = find_word(text, o + 1, replacement)
+        }
+        if !inside { splice(mut text, at, synonym.len(), replacement) }
+        next = find_word(text, at + replacement.len(), synonym)
+    }
+}
+
+/// BotReplaceSynonyms: replaces every synonym by the first word of its list.
+priv fn replace_plain_synonyms(lists: Vec<SynonymList>, mut text: Vec<u8>, context: u32) {
+    for list in lists {
+        if (list.context & context) == 0 { continue }
+        for i in 1..list.words.len() { replace_words(mut text, list.words[i].text, list.words[0].text) }
+    }
+}
+
+/// BotReplaceWeightedSynonyms: replaces synonyms by one of the list picked at random.
+priv fn replace_weighted_synonyms(lists: Vec<SynonymList>, mut rand: Rand, mut text: Vec<u8>, context: u32) {
+    for list in lists {
+        if (list.context & context) == 0 { continue }
+        let weight = rand.unit() * list.total
+        if weight == 0.0 { continue }
+        let sum: f32 = 0.0
+        let chosen = list.words.len()
+        for i in 0..list.words.len() {
+            sum += list.words[i].weight
+            if weight < sum {
+                chosen = i
+                break
+            }
+        }
+        if chosen == list.words.len() { continue }
+        for i in 0..list.words.len() {
+            if i != chosen { replace_words(mut text, list.words[i].text, list.words[chosen].text) }
+        }
+    }
+}
+
+/// The first synonym that starts at `at` and is not already the wanted word, as its length and
+/// the list it is in.
+priv fn synonym_at(lists: Vec<SynonymList>, text: Vec<u8>, at: u64, context: u32) -> Option<(u64, u64)> {
+    for l in 0..lists.len() {
+        if (lists[l].context & context) == 0 { continue }
+        for i in 1..lists[l].words.len() {
+            if !(find_word(text, at, lists[l].words[i].text) is .Some(p) && p == at) { continue }
+            if find_word(text, at, lists[l].words[0].text) is .Some(p) && p == at { continue }
+            return .Some((lists[l].words[i].text.len(), l))
+        }
+    }
+    .None
+}
+
+/// BotReplaceReplySynonyms: one replacement at the start of each word.
+priv fn replace_reply_synonyms(lists: Vec<SynonymList>, mut text: Vec<u8>, context: u32) {
+    let at: u64 = 0
+    while true {
+        while at < text.len() && (text[at] <= ' ' || text[at] >= 128) { at += 1 }
+        if at >= text.len() { return }
+        if synonym_at(lists, text, at, context) is .Some(hit) {
+            splice(mut text, at, hit.0, lists[hit.1].words[0].text)
+        }
+        while at < text.len() && text[at] > ' ' && text[at] < 128 { at += 1 }
+    }
+}

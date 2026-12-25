@@ -1,0 +1,153 @@
+/// The script reader against oracle/oracle_scripts.c, token by token and message by message.
+namespace bot
+
+priv const CLOCK: str = "Tue Dec 22 21:04:05 2026"
+
+priv fn put_token(mut r: Report, mut core: Core, kind: str, t: Token) {
+    r.drain(mut core)
+    r.out("$kind ${t.kind} ${t.subtype} ${t.int_value} ${bits(t.float_value)} ${t.line} ${t.lines_crossed} ")
+    r.put_text(t.text)
+    r.out("\n")
+}
+
+priv fn dump_source(mut r: Report, mut core: Core, mut source: Source) needs { Files } {
+    let token = Token {}
+    while source.read(mut core, mut token) { put_token(mut r, mut core, "T", token) }
+    r.drain(mut core)
+}
+
+priv fn dump_script(mut r: Report, mut core: Core, folder: [u8], name: str) needs { Files } {
+    core.set_base_folder(folder)
+    r.out("F $name\n")
+    if load_source(core, std.bytes.of_str(name)) is .Some(loaded) {
+        let source = loaded
+        dump_source(mut r, mut core, mut source)
+    } else {
+        r.out("missing\n")
+    }
+}
+
+priv fn check_scripts(mission: bool, fixture: str)
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.Malformed, assets.BadPak, assets.FsError }
+{
+    let s = sample(mission)?
+    let r = Report { digest: true }
+    let core = Core { clock: std.bytes.of_str(CLOCK) }
+    let names = s.names.clone()
+    provide { SampleFiles(s) } {
+        for name in names {
+            if name.starts_with("botfiles/") {
+                dump_script(mut r, mut core, b"botfiles", name[9..name.len()].clone())
+            } else {
+                dump_script(mut r, mut core, b"", name)
+            }
+            r.mark(name)
+        }
+    }
+    r.check(fixture)?
+}
+
+test "reads every script of the base game as C does" { provide { std.sys.Host } { check_scripts(false, "scripts")? } }
+
+test "reads every script and menu of the mission pack as C does" { provide { std.sys.Host } { check_scripts(true, "mission_scripts")? } }
+
+priv fn handle_calls(mut r: Report, mut core: Core) needs { Files } {
+    let sources = Sources {}
+    let handles: Vec<i32> = []
+    for _ in 0..65 { handles.push(sources.load(mut core, b"edge/basic.txt")) }
+    r.out("H ${handles[0]} ${handles[62]} ${handles[63]} ${handles[64]}\n")
+    let t = PcToken {}
+    for _ in 0..6 {
+        let more = sources.read_token(mut core, handles[1], mut t)
+        let place = sources.file_and_line(handles[1]) ?? ([], -1)
+        r.out("R ${flag(more)} ${t.kind} ${t.subtype} ${t.int_value} ${bits(t.float_value)} ${text_of(place.0)} ${place.1} ")
+        r.put_text(t.text)
+        r.out("\n")
+    }
+    for h in handles { r.out(flag(sources.free(h))) }
+    r.out(" ${flag(sources.free(1))}")
+    r.out(" ${flag(sources.read_token(mut core, 1, mut t))}\n")
+    r.out("H ${sources.load(mut core, b"edge/nothing.txt")}\n")
+    for text in ["ONE 11", "ONE 12", "TWICE(x) x x"] { let _ = core.add_define(std.bytes.of_str(text)) }
+    r.out("D ${flag(core.add_define(b"5"))}")
+    r.out(" ${flag(core.add_define(b""))}\n")
+    dump_script(mut r, mut core, b"edge", "globals.txt")
+    r.out("D ${flag(core.remove_define(b"ONE"))}")
+    r.out(" ${flag(core.remove_define(b"NONE"))}\n")
+    dump_script(mut r, mut core, b"edge", "globals.txt")
+    let _ = sources.load(mut core, b"edge/basic.txt")
+    sources.report_open(mut core)
+    r.drain(mut core)
+}
+
+/// What no caller in the library uses, but a program built on the reader can.
+priv fn other_calls(mut r: Report, mut core: Core) needs { Files } {
+    let text = "__LINE__ __FILE__\n__DATE__ __TIME__ __LINE__\n#ifdef __TIME__\nyes\n#endif\n#undef __DATE__\nmore\n#include \"one.txt\"\n#include <one.txt>\n#define __LINE__ 5\nafter"
+    let source = source_from_bytes(core, std.bytes.of_str(text), b"memory")
+    source.add_builtin_defines()
+    source.set_include_path(b"edge/inc")
+    core.set_base_folder(b"")
+    dump_source(mut r, mut core, mut source)
+    source = source_from_bytes(core, std.bytes.of_str("a b { c 12 \"d\" stop 1.5 0x10 7 name"), b"words")
+    let t = Token {}
+    r.out(flag(source.check_text(mut core, b"a")))
+    r.out(flag(source.check_text(mut core, b"a")))
+    r.out(flag(source.skip_until(mut core, b"{")))
+    r.out(flag(source.check_kind(mut core, TT_NUMBER, 0, mut t)))
+    r.out(flag(source.check_kind(mut core, TT_NAME, 0, mut t)))
+    r.out(flag(source.check_kind(mut core, TT_NUMBER, TT_FLOAT, mut t)))
+    r.out(flag(source.expect_kind(mut core, TT_NUMBER, TT_INTEGER, mut t)))
+    r.out("${flag(source.skip_until(mut core, b"stop"))}\n")
+    put_token(mut r, mut core, "T", t)
+    r.out(flag(source.expect_kind(mut core, TT_NUMBER, TT_INTEGER, mut t)))
+    r.out(flag(source.expect_kind(mut core, TT_NUMBER, TT_DECIMAL | TT_INTEGER, mut t)))
+    r.out(flag(source.expect_kind(mut core, TT_STRING, 0, mut t)))
+    r.out(flag(source.expect_text(mut core, b"word")))
+    r.out(flag(source.expect_text(mut core, b"word")))
+    r.out(flag(source.expect_any(mut core, mut t)))
+    source.unread_last()
+    r.out("${flag(source.expect_any(mut core, mut t))}\n")
+    put_token(mut r, mut core, "T", t)
+}
+
+test "#eval gives a number token with its value, which C leaves unset" {
+    provide { SampleFiles(Sample {}) } {
+        let core = Core {}
+        let source = source_from_bytes(core, b"#eval 3 * 4\n#evalfloat -1.0 / 8.0", b"eval")
+        let token = Token {}
+        assert source.read(mut core, mut token)
+        assert token.is(b"12") && token.kind == TT_NUMBER && token.int_value == 12 && token.float_value == 12.0
+        assert source.read(mut core, mut token)
+        assert token.is(b"-")
+        assert source.read(mut core, mut token)
+        assert token.is(b"0.12") && token.float_value == 0.125
+        assert !source.read(mut core, mut token)
+        assert core.messages.is_empty()
+    }
+}
+
+test "handles unusual and broken scripts as C does" {
+    provide { std.sys.Host } {
+        let s = hand_written()?
+        let r = Report {}
+        let names: Vec<str> = ["basic", "numbers", "strings", "macros", "conditions", "expressions", "includes"]
+        for i in 1..=60 { names.push("bad$i") }
+        provide { SampleFiles(s) } {
+            for name in names {
+                let core = Core { clock: std.bytes.of_str(CLOCK) }
+                if name == "bad36" {
+                    // C reads through a null pointer here.
+                    dump_script(mut Report {}, mut core, b"edge", "bad36.txt")
+                    r.out("crash bad36.txt\n")
+                } else {
+                    dump_script(mut r, mut core, b"edge", "$name.txt")
+                }
+            }
+            let core = Core { clock: std.bytes.of_str(CLOCK) }
+            handle_calls(mut r, mut core)
+            other_calls(mut r, mut core)
+        }
+        r.check("edge")?
+    }
+}

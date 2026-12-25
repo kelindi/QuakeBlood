@@ -1,0 +1,124 @@
+V 0 0 1 0 
+V 0 0 1 0 0
+V 3f800000 3f800000 1 0 1
+V 0 0 1 0 -3.25abc
+V 0 0 1 0 1e5
+V 3f000000 3f000000 1 0 .5
+V 0 0 1 0 -.75
+V 0 0 1 0 +2
+V 40e66666 40e66666 1 0 12.
+V 0 0 1 0 abc
+V 0 0 1 0 1.2.3
+V 41480000 41480000 1 0 00012.50
+V 4b800000 4b800000 1 0 16777217
+V 4ceb79a3 4ceb79a3 1 0 123456789.123456789
+V 0 0 1 0  5
+V 0 0 1 0 -
+V c099999a c099999a 1 0 .
+V 3dcccccd 3dcccccd 1 0 0.1
+V 0 [] 0
+V 40200000 2.5
+V []
+bot_goal_t 56
+bot_moveresult_t 52
+bot_initmove_t 68
+bot_input_t 40
+bot_match_t 328
+pc_token_t 1040
+weaponinfo_t 552
+projectileinfo_t 208
+bot_entitystate_t 112
+bot_goal_t.origin 0
+bot_goal_t.areanum 12
+bot_goal_t.mins 16
+bot_goal_t.maxs 28
+bot_goal_t.entitynum 40
+bot_goal_t.number 44
+bot_goal_t.flags 48
+bot_goal_t.iteminfo 52
+bot_moveresult_t.failure 0
+bot_moveresult_t.type 4
+bot_moveresult_t.blocked 8
+bot_moveresult_t.blockentity 12
+bot_moveresult_t.traveltype 16
+bot_moveresult_t.flags 20
+bot_moveresult_t.weapon 24
+bot_moveresult_t.movedir 28
+bot_moveresult_t.ideal_viewangles 40
+bot_initmove_t.origin 0
+bot_initmove_t.velocity 12
+bot_initmove_t.viewoffset 24
+bot_initmove_t.entitynum 36
+bot_initmove_t.client 40
+bot_initmove_t.thinktime 44
+bot_initmove_t.presencetype 48
+bot_initmove_t.viewangles 52
+bot_initmove_t.or_moveflags 64
+bot_input_t.thinktime 0
+bot_input_t.dir 4
+bot_input_t.speed 16
+bot_input_t.viewangles 20
+bot_input_t.actionflags 32
+bot_input_t.weapon 36
+bot_match_t.string 0
+bot_match_t.type 256
+bot_match_t.subtype 260
+bot_match_t.variables[0].offset 264
+bot_match_t.variables[0].length 268
+bot_match_t.variables[1].offset 272
+bot_consolemessage_t.handle 0
+bot_consolemessage_t.time 4
+bot_consolemessage_t.type 8
+bot_consolemessage_t.message 12
+pc_token_t.type 0
+pc_token_t.subtype 4
+pc_token_t.intvalue 8
+pc_token_t.floatvalue 12
+pc_token_t.string 16
+weaponinfo_t.valid 0
+weaponinfo_t.number 4
+weaponinfo_t.name 8
+weaponinfo_t.model 88
+weaponinfo_t.level 168
+weaponinfo_t.weaponindex 172
+weaponinfo_t.flags 176
+weaponinfo_t.projectile 180
+weaponinfo_t.numprojectiles 260
+weaponinfo_t.hspread 264
+weaponinfo_t.vspread 268
+weaponinfo_t.speed 272
+weaponinfo_t.acceleration 276
+weaponinfo_t.recoil 280
+weaponinfo_t.offset 292
+weaponinfo_t.angleoffset 304
+weaponinfo_t.extrazvelocity 316
+weaponinfo_t.ammoamount 320
+weaponinfo_t.ammoindex 324
+weaponinfo_t.activate 328
+weaponinfo_t.reload 332
+weaponinfo_t.spinup 336
+weaponinfo_t.spindown 340
+weaponinfo_t.proj 344
+projectileinfo_t.name 0
+projectileinfo_t.model 80
+projectileinfo_t.flags 160
+projectileinfo_t.gravity 164
+projectileinfo_t.damage 168
+projectileinfo_t.radius 172
+projectileinfo_t.visdamage 176
+projectileinfo_t.damagetype 180
+projectileinfo_t.healthinc 184
+projectileinfo_t.push 188
+projectileinfo_t.detonation 192
+projectileinfo_t.bounce 196
+projectileinfo_t.bouncefric 200
+projectileinfo_t.bouncestop 204
+P 1 openlog <filename>\0a
+P 1 Opened log botlib.log\0a
+P 3 log file botlib.log is already opened\0a
+L one 10   01:62:3725:67   stamped text\0d\0a1   00:00:07:05   again\0d\0a
+P 1 Closed log botlib.log\0a
+begin 120 8be45a3ace864b8d
+actions 218 d8d9fb4bc06a766
+commands 8 59c4e699d558c271
+genetic 1330 8a484794c3551be7

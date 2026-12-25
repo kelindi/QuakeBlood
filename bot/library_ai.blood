@@ -1,0 +1,323 @@
+/// The BOTLIB_AI_ system calls of `Library`. Handles are 1 to 64; 0 stands for none.
+namespace bot
+
+/// BOTLIB_AI_LOAD_CHARACTER: a character handle, or 0.
+pub fn Library.load_character(mut lib: Library, filename: [u8], skill: f32) -> i32 needs { Files } {
+    lib.characters.load(mut lib.core, filename, skill)
+}
+
+/// BOTLIB_AI_FREE_CHARACTER
+pub fn Library.free_character(mut lib: Library, character: i32) { lib.characters.free(mut lib.core, character) }
+
+/// BOTLIB_AI_CHARACTERISTIC_FLOAT
+pub fn Library.characteristic_float(mut lib: Library, character: i32, index: i32) -> f32 {
+    lib.characters.float(mut lib.core, character, index)
+}
+
+/// BOTLIB_AI_CHARACTERISTIC_BFLOAT
+pub fn Library.characteristic_bounded_float(mut lib: Library, character: i32, index: i32, min: f32, max: f32) -> f32 {
+    lib.characters.bounded_float(mut lib.core, character, index, min, max)
+}
+
+/// BOTLIB_AI_CHARACTERISTIC_INTEGER
+pub fn Library.characteristic_integer(mut lib: Library, character: i32, index: i32) -> i32 {
+    lib.characters.integer(mut lib.core, character, index)
+}
+
+/// BOTLIB_AI_CHARACTERISTIC_BINTEGER
+pub fn Library.characteristic_bounded_integer(mut lib: Library, character: i32, index: i32, min: i32, max: i32) -> i32 {
+    lib.characters.bounded_integer(mut lib.core, character, index, min, max)
+}
+
+/// BOTLIB_AI_CHARACTERISTIC_STRING, not cut to the game's buffer. With .None the buffer is left
+/// as it is.
+pub fn Library.characteristic_string(mut lib: Library, character: i32, index: i32) -> Option<Vec<u8>> {
+    lib.characters.text(mut lib.core, character, index)
+}
+
+/// BOTLIB_AI_ALLOC_CHAT_STATE
+pub fn Library.alloc_chat_state(mut lib: Library) -> i32 { lib.chats.alloc_state() }
+
+/// BOTLIB_AI_FREE_CHAT_STATE
+pub fn Library.free_chat_state(mut lib: Library, state: i32) { lib.chats.free_state(mut lib.core, state) }
+
+/// BOTLIB_AI_QUEUE_CONSOLE_MESSAGE
+pub fn Library.queue_console_message<N: Nav>(mut lib: Library, nav: N, state: i32, kind: i32, text: [u8]) {
+    lib.chats.queue_message(mut lib.core, state, kind, text, nav.time())
+}
+
+/// BOTLIB_AI_REMOVE_CONSOLE_MESSAGE
+pub fn Library.remove_console_message(mut lib: Library, state: i32, handle: i32) {
+    lib.chats.remove_message(mut lib.core, state, handle)
+}
+
+/// BOTLIB_AI_NEXT_CONSOLE_MESSAGE: the C result is the message's handle, or 0 for .None.
+pub fn Library.next_console_message(mut lib: Library, state: i32) -> Option<ConsoleMessage> {
+    lib.chats.next_message(mut lib.core, state)
+}
+
+/// BOTLIB_AI_NUM_CONSOLE_MESSAGE
+pub fn Library.num_console_messages(mut lib: Library, state: i32) -> i32 { lib.chats.count_messages(mut lib.core, state) }
+
+/// BOTLIB_AI_INITIAL_CHAT: `variables` are the call's eight texts; .None is a NULL pointer.
+pub fn Library.initial_chat<N: Nav>(
+    mut lib: Library, nav: N, state: i32, kind: [u8], context: u32, variables: [Option<Vec<u8>>]
+) { lib.chats.initial_chat(mut lib.core, state, kind, context, variables, nav.time()) }
+
+/// BOTLIB_AI_NUM_INITIAL_CHATS
+pub fn Library.num_initial_chats(mut lib: Library, state: i32, kind: [u8]) -> i32 {
+    lib.chats.count_initial(mut lib.core, state, kind)
+}
+
+/// BOTLIB_AI_REPLY_CHAT: whether the bot has an answer to `message`.
+pub fn Library.reply_chat<N: Nav>(
+    mut lib: Library, nav: N, state: i32, message: [u8], context: u32, variable_context: u32,
+    variables: [Option<Vec<u8>>]
+) -> bool { lib.chats.reply_chat(mut lib.core, state, message, context, variable_context, variables, nav.time()) }
+
+/// BOTLIB_AI_CHAT_LENGTH
+pub fn Library.chat_length(mut lib: Library, state: i32) -> i32 { lib.chats.message_length(mut lib.core, state) }
+
+/// BOTLIB_AI_ENTER_CHAT
+pub fn Library.enter_chat(mut lib: Library, state: i32, client_to: i32, send_to: i32) {
+    lib.chats.enter_chat(mut lib.core, state, client_to, send_to)
+}
+
+/// BOTLIB_AI_GET_CHAT_MESSAGE: .None for a wrong handle, when the buffer is left as it is.
+pub fn Library.get_chat_message(mut lib: Library, state: i32, size: u64) -> Option<Vec<u8>> {
+    lib.chats.take_message(mut lib.core, state, size)
+}
+
+/// BOTLIB_AI_STRING_CONTAINS: where `part` starts, or -1.
+pub fn Library.string_contains(text: [u8], part: [u8], case_sensitive: bool) -> i32 {
+    bot.string_contains(text, part, case_sensitive)
+}
+
+/// BOTLIB_AI_FIND_MATCH
+pub fn Library.find_match(lib: Library, text: [u8], mut m: Match, context: u32) -> bool {
+    lib.chats.find_match(text, mut m, context)
+}
+
+/// BOTLIB_AI_MATCH_VARIABLE
+pub fn Library.match_variable(mut lib: Library, m: Match, variable: i32, size: i32) -> Vec<u8> {
+    bot.match_variable(m, mut lib.core, variable, size)
+}
+
+/// BOTLIB_AI_UNIFY_WHITE_SPACES
+pub fn Library.unify_white_spaces(text: [u8]) -> Vec<u8> { unify_white_space(text) }
+
+/// BOTLIB_AI_REPLACE_SYNONYMS
+pub fn Library.replace_synonyms(lib: Library, text: [u8], context: u32) -> Vec<u8> {
+    lib.chats.replace_synonyms(text, context)
+}
+
+/// BOTLIB_AI_LOAD_CHAT_FILE: a BLERR_* code.
+pub fn Library.load_chat_file(mut lib: Library, state: i32, filename: [u8], name: [u8]) -> i32 needs { Files } {
+    lib.chats.load_file(mut lib.core, state, filename, name)
+}
+
+/// BOTLIB_AI_SET_CHAT_GENDER
+pub fn Library.set_chat_gender(mut lib: Library, state: i32, gender: i32) { lib.chats.set_gender(mut lib.core, state, gender) }
+
+/// BOTLIB_AI_SET_CHAT_NAME
+pub fn Library.set_chat_name(mut lib: Library, state: i32, name: [u8], client: i32) {
+    lib.chats.set_name(mut lib.core, state, name, client)
+}
+
+/// BOTLIB_AI_ALLOC_GOAL_STATE
+pub fn Library.alloc_goal_state(mut lib: Library, client: i32) -> i32 { lib.goals.alloc_state(client) }
+
+/// BOTLIB_AI_FREE_GOAL_STATE
+pub fn Library.free_goal_state(mut lib: Library, state: i32) { lib.goals.free_state(mut lib.weights, mut lib.core, state) }
+
+/// BOTLIB_AI_RESET_GOAL_STATE
+pub fn Library.reset_goal_state(mut lib: Library, state: i32) { lib.goals.reset_state(mut lib.core, state) }
+
+/// BOTLIB_AI_RESET_AVOID_GOALS
+pub fn Library.reset_avoid_goals(mut lib: Library, state: i32) { lib.goals.reset_avoid(mut lib.core, state) }
+
+/// BOTLIB_AI_REMOVE_FROM_AVOID_GOALS
+pub fn Library.remove_from_avoid_goals<N: Nav>(mut lib: Library, nav: N, state: i32, number: i32) {
+    lib.goals.remove_avoid(mut lib.core, state, number, nav.time())
+}
+
+/// BOTLIB_AI_PUSH_GOAL
+pub fn Library.push_goal(mut lib: Library, state: i32, goal: Goal) { lib.goals.push(mut lib.core, state, goal) }
+
+/// BOTLIB_AI_POP_GOAL
+pub fn Library.pop_goal(mut lib: Library, state: i32) { lib.goals.pop(mut lib.core, state) }
+
+/// BOTLIB_AI_EMPTY_GOAL_STACK
+pub fn Library.empty_goal_stack(mut lib: Library, state: i32) { lib.goals.clear(mut lib.core, state) }
+
+/// BOTLIB_AI_DUMP_AVOID_GOALS
+pub fn Library.dump_avoid_goals<N: Nav>(mut lib: Library, nav: N, state: i32) {
+    lib.goals.log_avoided(mut lib.core, state, nav.time())
+}
+
+/// BOTLIB_AI_DUMP_GOAL_STACK
+pub fn Library.dump_goal_stack(mut lib: Library, state: i32) { lib.goals.log_goals(mut lib.core, state) }
+
+/// BOTLIB_AI_GOAL_NAME: .None before setup, when the buffer is left as it is.
+pub fn Library.goal_name(lib: Library, number: i32, size: u64) -> Option<Vec<u8>> { lib.goals.name(number, size) }
+
+/// BOTLIB_AI_GET_TOP_GOAL
+pub fn Library.top_goal(mut lib: Library, state: i32) -> Option<Goal> { lib.goals.top(mut lib.core, state) }
+
+/// BOTLIB_AI_GET_SECOND_GOAL
+pub fn Library.second_goal(mut lib: Library, state: i32) -> Option<Goal> { lib.goals.second(mut lib.core, state) }
+
+/// BOTLIB_AI_CHOOSE_LTG_ITEM: pushes the item that is most worth a trip. `inventory` is the bot's
+/// 256 numbers.
+pub fn Library.choose_long_term_goal<N: Nav>(
+    mut lib: Library, mut nav: N, state: i32, origin: q.Vec3, inventory: [i32], travel_flags: i32
+) -> bool {
+    lib.goals.choose_long_term(
+        lib.weights, mut lib.core, mut nav, lib.moves, state, origin, inventory, travel_flags
+    )
+}
+
+/// BOTLIB_AI_CHOOSE_NBG_ITEM: pushes an item worth a detour on the way to `goal`.
+pub fn Library.choose_nearby_goal<N: Nav>(
+    mut lib: Library, mut nav: N, state: i32, origin: q.Vec3, inventory: [i32], travel_flags: i32, goal: Option<Goal>,
+    max_time: f32
+) -> bool {
+    lib.goals.choose_nearby(
+        lib.weights, mut lib.core, mut nav, lib.moves, state, origin, inventory, travel_flags, goal, max_time
+    )
+}
+
+/// BOTLIB_AI_TOUCHING_GOAL
+pub fn Library.touching_goal(origin: q.Vec3, goal: Goal) -> bool { bot.touching_goal(origin, goal) }
+
+/// BOTLIB_AI_ITEM_GOAL_IN_VIS_BUT_NOT_VISIBLE. The C function does not use the view angles.
+pub fn Library.item_goal_missing<N: Nav>(mut nav: N, viewer: i32, eye: q.Vec3, goal: Goal) -> bool {
+    item_missing(mut nav, viewer, eye, goal)
+}
+
+/// BOTLIB_AI_GET_LEVEL_ITEM_GOAL: the C result is the goal's number, or -1 for .None.
+pub fn Library.level_item_goal(lib: Library, index: i32, name: [u8]) -> Option<Goal> { lib.goals.level_item(index, name) }
+
+/// BOTLIB_AI_GET_NEXT_CAMP_SPOT_GOAL: the C result is `max(number, 0) + 1`, or 0 for .None.
+pub fn Library.next_camp_spot_goal(lib: Library, number: i32) -> Option<Goal> { lib.goals.camp_spot(number) }
+
+/// BOTLIB_AI_GET_MAP_LOCATION_GOAL
+pub fn Library.map_location_goal(lib: Library, name: [u8]) -> Option<Goal> { lib.goals.map_location(name) }
+
+/// BOTLIB_AI_AVOID_GOAL_TIME
+pub fn Library.avoid_goal_time<N: Nav>(mut lib: Library, nav: N, state: i32, number: i32) -> f32 {
+    lib.goals.avoid_time(mut lib.core, state, number, nav.time())
+}
+
+/// BOTLIB_AI_SET_AVOID_GOAL_TIME
+pub fn Library.set_avoid_goal_time<N: Nav>(mut lib: Library, nav: N, state: i32, number: i32, seconds: f32) {
+    lib.goals.set_avoid_time(mut lib.core, state, number, seconds, nav.time())
+}
+
+/// BOTLIB_AI_INIT_LEVEL_ITEMS
+pub fn Library.init_level_items<N: Nav>(mut lib: Library, mut nav: N) { lib.goals.init_level_items(mut lib.core, mut nav) }
+
+/// BOTLIB_AI_UPDATE_ENTITY_ITEMS
+pub fn Library.update_entity_items<N: Nav>(mut lib: Library, mut nav: N) { lib.goals.update_items(mut lib.core, mut nav) }
+
+/// BOTLIB_AI_LOAD_ITEM_WEIGHTS: a BLERR_* code.
+pub fn Library.load_item_weights(mut lib: Library, state: i32, filename: [u8]) -> i32 needs { Files } {
+    lib.goals.load_weights(mut lib.weights, mut lib.core, state, filename)
+}
+
+/// BOTLIB_AI_FREE_ITEM_WEIGHTS
+pub fn Library.free_item_weights(mut lib: Library, state: i32) { lib.goals.free_weights(mut lib.weights, mut lib.core, state) }
+
+/// BOTLIB_AI_INTERBREED_GOAL_FUZZY_LOGIC
+pub fn Library.interbreed_goal_weights(mut lib: Library, parent1: i32, parent2: i32, child: i32) {
+    lib.goals.interbreed(mut lib.weights, mut lib.core, parent1, parent2, child)
+}
+
+/// BOTLIB_AI_SAVE_GOAL_FUZZY_LOGIC: the text of a weight file for the host to save. In ioquake3
+/// the call does nothing, because its body is commented out; a host that wants the same
+/// ignores the result.
+pub fn Library.save_goal_weights(mut lib: Library, state: i32) -> Option<str> {
+    lib.goals.weights_text(lib.weights, mut lib.core, state)
+}
+
+/// BOTLIB_AI_MUTATE_GOAL_FUZZY_LOGIC. The C code ignores the range argument.
+pub fn Library.mutate_goal_weights(mut lib: Library, state: i32) { lib.goals.mutate(mut lib.weights, mut lib.core, state) }
+
+/// BOTLIB_AI_ALLOC_MOVE_STATE
+pub fn Library.alloc_move_state(mut lib: Library) -> i32 { lib.moves.alloc_state() }
+
+/// BOTLIB_AI_FREE_MOVE_STATE
+pub fn Library.free_move_state(mut lib: Library, state: i32) { lib.moves.free_state(mut lib.core, state) }
+
+/// BOTLIB_AI_INIT_MOVE_STATE
+pub fn Library.init_move_state(mut lib: Library, state: i32, init: InitMove) { lib.moves.init_state(mut lib.core, state, init) }
+
+/// BOTLIB_AI_RESET_MOVE_STATE
+pub fn Library.reset_move_state(mut lib: Library, state: i32) { lib.moves.reset_state(mut lib.core, state) }
+
+/// BOTLIB_AI_ADD_AVOID_SPOT
+pub fn Library.add_avoid_spot(mut lib: Library, state: i32, origin: q.Vec3, radius: f32, kind: i32) {
+    lib.moves.add_avoid_spot(mut lib.core, state, origin, radius, kind)
+}
+
+/// BOTLIB_AI_MOVE_TO_GOAL: read `result` from the game before the call, and write it back after.
+/// `goal` is .None for a NULL pointer.
+pub fn Library.move_to_goal<N: Nav>(
+    mut lib: Library, mut nav: N, mut result: MoveResult, state: i32, goal: Option<Goal>, travel_flags: i32
+) { lib.moves.move_to_goal(mut lib.core, mut lib.actions, mut nav, mut result, state, goal, travel_flags) }
+
+/// BOTLIB_AI_MOVE_IN_DIRECTION: `how` holds MOVE_ flags.
+pub fn Library.move_in_direction<N: Nav>(
+    mut lib: Library, mut nav: N, state: i32, dir: q.Vec3, speed: f32, how: i32
+) -> bool { lib.moves.move_in_direction(mut lib.core, mut lib.actions, mut nav, state, dir, speed, how) }
+
+/// BOTLIB_AI_RESET_AVOID_REACH
+pub fn Library.reset_avoid_reach(mut lib: Library, state: i32) { lib.moves.reset_avoid_reach(mut lib.core, state) }
+
+/// BOTLIB_AI_RESET_LAST_AVOID_REACH
+pub fn Library.reset_last_avoid_reach(mut lib: Library, state: i32) { lib.moves.reset_last_avoid_reach(mut lib.core, state) }
+
+/// BOTLIB_AI_REACHABILITY_AREA
+pub fn Library.reachability_area<N: Nav>(mut lib: Library, mut nav: N, origin: q.Vec3, client: i32) -> i32 {
+    lib.moves.reachability_area(mut lib.core, mut nav, origin, client)
+}
+
+/// BOTLIB_AI_MOVEMENT_VIEW_TARGET: `target` can change even when the result is false.
+pub fn Library.movement_view_target<N: Nav>(
+    mut lib: Library, mut nav: N, state: i32, goal: Option<Goal>, travel_flags: i32, look_ahead: f32, mut target: q.Vec3
+) -> bool { lib.moves.movement_view_target(mut lib.core, mut nav, state, goal, travel_flags, look_ahead, mut target) }
+
+/// BOTLIB_AI_PREDICT_VISIBLE_POSITION
+pub fn Library.predict_visible_position<N: Nav>(
+    mut nav: N, origin: q.Vec3, area: i32, goal: Option<Goal>, travel_flags: i32
+) -> Option<q.Vec3> { bot.predict_visible_position(mut nav, origin, area, goal, travel_flags) }
+
+/// BOTLIB_AI_ALLOC_WEAPON_STATE
+pub fn Library.alloc_weapon_state(mut lib: Library) -> i32 { lib.weapons.alloc_state() }
+
+/// BOTLIB_AI_FREE_WEAPON_STATE
+pub fn Library.free_weapon_state(mut lib: Library, state: i32) { lib.weapons.free_state(mut lib.weights, mut lib.core, state) }
+
+/// BOTLIB_AI_RESET_WEAPON_STATE: does nothing, as in C.
+pub fn Library.reset_weapon_state(state: i32) { let _ = state }
+
+/// BOTLIB_AI_LOAD_WEAPON_WEIGHTS: a BLERR_* code.
+pub fn Library.load_weapon_weights(mut lib: Library, state: i32, filename: [u8]) -> i32 needs { Files } {
+    lib.weapons.load_weights(mut lib.weights, mut lib.core, state, filename)
+}
+
+/// BOTLIB_AI_GET_WEAPON_INFO: a weaponinfo_t as C lays it out (`WeaponInfo.read` decodes it), or
+/// .None when the buffer is to be left as it is.
+pub fn Library.weapon_info(mut lib: Library, state: i32, weapon: i32) -> Option<Vec<u8>> {
+    let .Some(info) = lib.weapons.info(mut lib.core, state, weapon) else { return .None }
+    .Some(info.to_owned())
+}
+
+/// BOTLIB_AI_CHOOSE_BEST_FIGHT_WEAPON: a weapon number, or 0.
+pub fn Library.choose_best_fight_weapon(mut lib: Library, state: i32, inventory: [i32]) -> i32 {
+    lib.weapons.choose_best(lib.weights, mut lib.core, state, inventory)
+}
+
+/// BOTLIB_AI_GENETIC_PARENTS_AND_CHILD_SELECTION: with .None the C function stores 0 in all three and
+/// returns false.
+pub fn Library.select_family(mut lib: Library, ranks: [f32]) -> Option<Family> { bot.select_family(mut lib.core, ranks) }

@@ -1,0 +1,133 @@
+/// be_ea.c: the elementary actions that make up each bot's input for a frame.
+namespace bot
+
+pub const ACTION_ATTACK: i32 = 0x00000001
+pub const ACTION_USE: i32 = 0x00000002
+pub const ACTION_RESPAWN: i32 = 0x00000008
+pub const ACTION_JUMP: i32 = 0x00000010
+pub const ACTION_MOVEUP: i32 = 0x00000020
+pub const ACTION_CROUCH: i32 = 0x00000080
+pub const ACTION_MOVEDOWN: i32 = 0x00000100
+pub const ACTION_MOVEFORWARD: i32 = 0x00000200
+pub const ACTION_MOVEBACK: i32 = 0x00000800
+pub const ACTION_MOVELEFT: i32 = 0x00001000
+pub const ACTION_MOVERIGHT: i32 = 0x00002000
+pub const ACTION_DELAYEDJUMP: i32 = 0x00008000
+pub const ACTION_TALK: i32 = 0x00010000
+pub const ACTION_GESTURE: i32 = 0x00020000
+pub const ACTION_WALK: i32 = 0x00080000
+/// Set by `reset` when the bot jumped, so that a held jump is released for a frame.
+pub const ACTION_JUMPEDLASTFRAME: i32 = 0x10000000
+
+priv const MAX_USERMOVE: f32 = 400.0
+
+/// botinputs: one per client. Calls for a client that does not exist do nothing.
+pub struct Actions {
+    pub inputs: Vec<Input> = []
+}
+
+/// EA_Setup
+pub fn Actions.setup(mut a: Actions, clients: u64) {
+    a.inputs = Vec.filled(clients, Input {})
+}
+
+/// EA_Shutdown
+pub fn Actions.shutdown(mut a: Actions) { a.inputs = [] }
+
+@inline
+priv fn input_index(a: Actions, client: i32) -> Option<u64> {
+    let i = client.to_u32().to_u64()
+    if i < a.inputs.len() { .Some(i) } else { .None }
+}
+
+/// EA_Action, and with one ACTION_* flag also EA_Gesture, EA_Attack, EA_Talk, EA_Use,
+/// EA_Respawn, EA_Crouch, EA_Walk and EA_Move{Up,Down,Forward,Back,Left,Right}.
+pub fn Actions.act(mut a: Actions, client: i32, flags: i32) {
+    if input_index(a, client) is .Some(i) { a.inputs[i].action_flags |= flags }
+}
+
+priv fn jump_with(mut a: Actions, client: i32, flag: i32) {
+    if input_index(a, client) is .Some(i) {
+        if (a.inputs[i].action_flags & ACTION_JUMPEDLASTFRAME) != 0 {
+            a.inputs[i].action_flags &= ~flag
+        } else {
+            a.inputs[i].action_flags |= flag
+        }
+    }
+}
+
+/// EA_Jump
+pub fn Actions.jump(mut a: Actions, client: i32) { jump_with(mut a, client, ACTION_JUMP) }
+
+/// EA_DelayedJump
+pub fn Actions.delayed_jump(mut a: Actions, client: i32) { jump_with(mut a, client, ACTION_DELAYEDJUMP) }
+
+/// EA_SelectWeapon
+pub fn Actions.select_weapon(mut a: Actions, client: i32, weapon: i32) {
+    if input_index(a, client) is .Some(i) { a.inputs[i].weapon = weapon }
+}
+
+/// EA_Move
+pub fn Actions.move_to(mut a: Actions, client: i32, dir: q.Vec3, speed: f32) {
+    if input_index(a, client) is .Some(i) {
+        a.inputs[i].dir = dir
+        a.inputs[i].speed = if speed > MAX_USERMOVE { MAX_USERMOVE } else if speed < -MAX_USERMOVE {
+            -MAX_USERMOVE
+        } else { speed }
+    }
+}
+
+/// EA_View
+pub fn Actions.view_to(mut a: Actions, client: i32, angles: q.Vec3) {
+    if input_index(a, client) is .Some(i) { a.inputs[i].view_angles = angles }
+}
+
+/// EA_GetInput
+pub fn Actions.get_input(mut a: Actions, client: i32, think_time: f32) -> Option<Input> {
+    let i = input_index(a, client)?
+    a.inputs[i].think_time = think_time
+    .Some(a.inputs[i])
+}
+
+/// EA_ResetInput: the weapon and view angles stay.
+pub fn Actions.reset(mut a: Actions, client: i32) {
+    if input_index(a, client) is .Some(i) {
+        let jumped = (a.inputs[i].action_flags & ACTION_JUMP) != 0
+        a.inputs[i].think_time = 0.0
+        a.inputs[i].dir = q.Vec3.ZERO
+        a.inputs[i].speed = 0.0
+        a.inputs[i].action_flags = if jumped { ACTION_JUMPEDLASTFRAME } else { 0 }
+    }
+}
+
+/// EA_Command; the EA_ functions below are this with a console command in front.
+pub fn Core.command(mut core: Core, client: i32, text: [u8]) {
+    core.commands.push(Command { client, text: text.to_vec() })
+}
+
+priv fn command_with(mut core: Core, client: i32, before: str, text: [u8]) {
+    let line = std.bytes.of_str(before)
+    line.push_bytes(text)
+    core.commands.push(Command { client, text: move line })
+}
+
+/// EA_Say
+pub fn Core.say(mut core: Core, client: i32, text: [u8]) { command_with(mut core, client, "say ", text) }
+
+/// EA_SayTeam
+pub fn Core.say_team(mut core: Core, client: i32, text: [u8]) { command_with(mut core, client, "say_team ", text) }
+
+/// EA_Tell
+pub fn Core.tell(mut core: Core, client: i32, to: i32, text: [u8]) { command_with(mut core, client, "tell $to, ", text) }
+
+/// EA_UseItem
+pub fn Core.use_item(mut core: Core, client: i32, item: [u8]) { command_with(mut core, client, "use ", item) }
+
+/// EA_DropItem
+pub fn Core.drop_item(mut core: Core, client: i32, item: [u8]) { command_with(mut core, client, "drop ", item) }
+
+/// EA_UseInv
+pub fn Core.use_inventory(mut core: Core, client: i32, item: [u8]) { command_with(mut core, client, "invuse ", item) }
+
+/// EA_DropInv
+pub fn Core.drop_inventory(mut core: Core, client: i32, item: [u8]) { command_with(mut core, client, "invdrop ", item) }

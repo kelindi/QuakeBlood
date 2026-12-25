@@ -1,0 +1,334 @@
+/// be_ai_char.c: a bot's personality, as numbered characteristics.
+namespace bot
+
+priv const MAX_CHARACTERISTICS: u64 = 80
+priv const DEFAULT_CHARACTER: [u8; 16] = b"bots/default_c.c"
+
+/// bot_characteristic_t
+priv enum Trait {
+    Unset
+    Int(i32)
+    Float(f32)
+    Text(Vec<u8>)
+}
+
+/// bot_character_t
+pub struct Character {
+    pub filename: Vec<u8> = []
+    pub skill: f32 = 0.0
+    /// Empty when the handle is free. The file format allows index 80, which nothing can read.
+    priv traits: Vec<Trait> = []
+}
+
+/// botcharacters: handles are 1 to 64.
+pub struct Characters {
+    priv list: Vec<Character> = []
+}
+
+/// printf's %f
+priv fn six(x: f32) -> str { std.text.fmt_f64_fixed_ties_even(x.to_f64(), 6) }
+
+priv fn has_character(c: Characters, handle: i32) -> bool {
+    let i = handle.to_u32().to_u64()
+    i < c.list.len() && c.list[i].traits.len() > 0
+}
+
+/// BotCharacterFromHandle
+priv fn character_index(c: Characters, mut core: Core, handle: i32) -> Option<u64> {
+    if handle <= 0 || handle > 64 {
+        core.print(PRT_FATAL, "character handle $handle out of range\n")
+        return .None
+    }
+    if !has_character(c, handle) {
+        core.print(PRT_FATAL, "invalid character $handle\n")
+        return .None
+    }
+    .Some(handle.to_u64())
+}
+
+/// The lowest free handle, or 0.
+priv fn free_character(c: Characters) -> i32 {
+    for h in 1..=64i32 {
+        if !has_character(c, h) { return h }
+    }
+    0
+}
+
+priv fn store_character(mut c: Characters, handle: i32, move ch: Character) {
+    let i = handle.to_u64()
+    while c.list.len() <= i { c.list.push(Character {}) }
+    c.list[i] = move ch
+}
+
+/// BotFreeCharacter: does nothing unless `bot_reloadcharacters` is on.
+pub fn Characters.free(mut c: Characters, mut core: Core, handle: i32) {
+    if core.vars.get_value(b"bot_reloadcharacters") == 0.0 { return }
+    if character_index(c, mut core, handle) is .Some(i) { c.list[i] = Character {} }
+}
+
+/// BotShutdownCharacters
+pub fn Characters.shutdown(mut c: Characters) { c.list.clear() }
+
+/// The body of a `skill` block that was chosen.
+priv fn read_traits(mut s: Source, mut core: Core, mut ch: Character) -> bool needs { Files } {
+    let token = Token {}
+    while s.expect_any(mut core, mut token) {
+        if token.is(b"}") { break }
+        if token.kind != TT_NUMBER || (token.subtype & TT_INTEGER) == 0 {
+            s.error(mut core, "expected integer index, found ${text_of(token.text)}")
+            return false
+        }
+        let index: i32 = token.int_value.to_i32()
+        if index < 0 || index.to_u64() > MAX_CHARACTERISTICS {
+            s.error(mut core, "characteristic index out of range [0, 80]")
+            return false
+        }
+        let i = index.to_u64()
+        if !(ch.traits[i] is .Unset) {
+            s.error(mut core, "characteristic $index already initialized")
+            return false
+        }
+        if !s.expect_any(mut core, mut token) { return false }
+        if token.kind == TT_NUMBER {
+            ch.traits[i] = if (token.subtype & TT_FLOAT) != 0 {
+                .Float(token.float_value)
+            } else {
+                .Int(token.int_value.to_i32())
+            }
+        } else if token.kind == TT_STRING {
+            ch.traits[i] = .Text(strip_quotes(token.text, '"'))
+        } else {
+            s.error(mut core, "expected integer, float or string, found ${text_of(token.text)}")
+            return false
+        }
+    }
+    true
+}
+
+/// BotLoadCharacterFromFile: a negative skill takes the first one in the file.
+priv fn read_character(mut core: Core, filename: [u8], skill: i32) -> Option<Character> needs { Files } {
+    core.set_base_folder(b"botfiles")
+    let .Some(s) = load_source(core, filename) else {
+        core.print(PRT_ERROR, "couldn't load ${text_of(filename)}\n")
+        return .None
+    }
+    let ch = Character { filename: filename.to_vec() }
+    for _ in 0..=MAX_CHARACTERISTICS { ch.traits.push(.Unset) }
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if !token.is(b"skill") {
+            s.error(mut core, "unknown definition ${text_of(token.text)}")
+            return .None
+        }
+        if !s.expect_kind(mut core, TT_NUMBER, 0, mut token) { return .None }
+        if !s.expect_text(mut core, b"{") { return .None }
+        if skill < 0 || token.int_value.to_i32() == skill {
+            ch.skill = token.int_value.to_f32()
+            if !read_traits(mut s, mut core, mut ch) { return .None }
+            return .Some(move ch)
+        }
+        let depth: i32 = 1
+        while depth != 0 {
+            if !s.expect_any(mut core, mut token) { return .None }
+            if token.is(b"{") { depth += 1 } else if token.is(b"}") { depth -= 1 }
+        }
+    }
+    .None
+}
+
+/// BotFindCachedCharacter: 0 when it is not loaded.
+priv fn cached_character(c: Characters, filename: [u8], skill: f32) -> i32 {
+    for i in 1..std.num.max(c.list.len(), 1) {
+        if c.list[i].traits.len() == 0 || !same(c.list[i].filename, filename) { continue }
+        if skill < 0.0 || std.f64.abs((c.list[i].skill - skill).to_f64()) < 0.01 { return i.to_i32() }
+    }
+    0
+}
+
+/// BotLoadCachedCharacter
+priv fn load_cached(mut c: Characters, mut core: Core, filename: [u8], skill: f32, reload: bool) -> i32 needs { Files } {
+    let handle = free_character(c)
+    if handle == 0 { return 0 }
+    let name = text_of(filename)
+    let whole: i32 = (skill.to_f64() + 0.5).to_i32()
+    // The file and then the default character, first at this skill and then at any.
+    for any in 0..2 {
+        for fallback in 0..2 {
+            let path: Vec<u8> = if fallback == 1 { DEFAULT_CHARACTER.to_vec() } else { filename.to_vec() }
+            let what = if fallback == 1 { "default " } else { "" }
+            if !reload {
+                let cached = cached_character(c, path, if any == 1 { -1.0 } else { skill })
+                if cached != 0 {
+                    let level = if any == 1 { six(c.list[cached.to_u64()].skill) } else if fallback == 1 {
+                        std.text.show(whole)
+                    } else { six(skill) }
+                    core.print(PRT_MESSAGE, "loaded cached ${what}skill $level from $name\n")
+                    return cached
+                }
+            }
+            if read_character(mut core, path, if any == 1 { -1 } else { whole }) is .Some(ch) {
+                let level = if any == 1 { six(ch.skill) } else { std.text.show(whole) }
+                core.print(PRT_MESSAGE, "loaded ${what}skill $level from $name\n")
+                store_character(mut c, handle, ch.clone())
+                return handle
+            }
+            if any == 0 && fallback == 0 {
+                core.print(PRT_WARNING, "couldn't find skill $whole in $name\n")
+            }
+        }
+    }
+    core.print(PRT_WARNING, "couldn't load any skill from $name\n")
+    0
+}
+
+/// BotLoadCharacterSkill: fills what the file leaves out from the default character.
+priv fn load_skill(mut c: Characters, mut core: Core, filename: [u8], skill: f32) -> i32 needs { Files } {
+    let fallback = load_cached(mut c, mut core, DEFAULT_CHARACTER, skill, false)
+    let reload = core.vars.get_value(b"bot_reloadcharacters").to_i32() != 0
+    let handle = load_cached(mut c, mut core, filename, skill, reload)
+    if fallback != 0 && handle != 0 {
+        for i in 0..MAX_CHARACTERISTICS {
+            if c.list[handle.to_u64()].traits[i] is .Unset {
+                let t = c.list[fallback.to_u64()].traits[i].clone()
+                c.list[handle.to_u64()].traits[i] = move t
+            }
+        }
+    }
+    handle
+}
+
+/// BotInterpolateCharacters
+priv fn interpolate(mut c: Characters, first: i32, second: i32, skill: f32) -> i32 {
+    let handle = free_character(c)
+    if handle == 0 { return 0 }
+    let low = c.list[first.to_u64()].clone()
+    let high = c.list[second.to_u64()].clone()
+    let scale: f32 = (skill - low.skill) / (high.skill - low.skill)
+    let out = Character { filename: low.filename.clone(), skill }
+    for i in 0..=MAX_CHARACTERISTICS {
+        let t: Trait = .Unset
+        if i < MAX_CHARACTERISTICS {
+            match low.traits[i] {
+                .Float(a) => {
+                    if high.traits[i] is .Float(b) { t = .Float(a + (b - a) * scale) }
+                },
+                .Int(a) => { t = .Int(a) },
+                .Text(a) => { t = .Text(a.clone()) },
+                .Unset => {}
+            }
+        }
+        out.traits.push(move t)
+    }
+    store_character(mut c, handle, move out)
+    handle
+}
+
+/// BotLoadCharacter: skill 1 to 5. Levels between those in the file are mixed from the two
+/// around it. 0 when nothing could be loaded.
+pub fn Characters.load(mut c: Characters, mut core: Core, filename: [u8], skill: f32) -> i32 needs { Files } {
+    let level = skill
+    if level < 1.0 { level = 1.0 } else if level > 5.0 { level = 5.0 }
+    if level == 1.0 || level == 4.0 || level == 5.0 { return load_skill(mut c, mut core, filename, level) }
+    let cached = cached_character(c, filename, level)
+    if cached != 0 {
+        core.print(PRT_MESSAGE, "loaded cached skill ${six(level)} from ${text_of(filename)}\n")
+        return cached
+    }
+    let first = load_skill(mut c, mut core, filename, if level < 4.0 { 1.0 } else { 4.0 })
+    if first == 0 { return 0 }
+    let second = load_skill(mut c, mut core, filename, if level < 4.0 { 4.0 } else { 5.0 })
+    if second == 0 { return first }
+    let handle = interpolate(mut c, first, second, level)
+    if handle != 0 && core.log.open { core.write_log(character_text(c.list[handle.to_u64()])) }
+    handle
+}
+
+/// BotDumpCharacter
+priv fn character_text(ch: Character) -> str {
+    let out = "${text_of(ch.filename)}\nskill ${std.text.fmt_f64_fixed_ties_even(ch.skill.to_f64(), 1)}\n{\n"
+    for i in 0..MAX_CHARACTERISTICS {
+        let number = if i < 10 { "    $i" } else { "   $i" }
+        match ch.traits[i] {
+            .Int(n) => { out.push("$number $n\n") },
+            .Float(x) => { out.push("$number ${six(x)}\n") },
+            .Text(text) => { out.push("$number ${text_of(text)}\n") },
+            .Unset => {}
+        }
+    }
+    out.push("}\n")
+    out
+}
+
+/// CheckCharacteristicIndex and the lookup after it
+priv fn trait_of(c: Characters, mut core: Core, handle: i32, index: i32) -> Option<Trait> {
+    let i = character_index(c, mut core, handle)?
+    if index < 0 || index.to_u64() >= MAX_CHARACTERISTICS {
+        core.print(PRT_ERROR, "characteristic $index does not exist\n")
+        return .None
+    }
+    let t = c.list[i].traits[index.to_u64()].clone()
+    if t is .Unset {
+        core.print(PRT_ERROR, "characteristic $index is not initialized\n")
+        return .None
+    }
+    .Some(move t)
+}
+
+/// Characteristic_Float
+pub fn Characters.float(c: Characters, mut core: Core, handle: i32, index: i32) -> f32 {
+    match trait_of(c, mut core, handle, index) {
+        .Some(.Int(v)) => v.to_f32(),
+        .Some(.Float(v)) => v,
+        .None => 0.0,
+        _ => {
+            core.print(PRT_ERROR, "characteristic $index is not a float\n")
+            0.0
+        }
+    }
+}
+
+/// Characteristic_BFloat
+pub fn Characters.bounded_float(c: Characters, mut core: Core, handle: i32, index: i32, min: f32, max: f32) -> f32 {
+    if character_index(c, mut core, handle).is_none() { return 0.0 }
+    if min > max {
+        core.print(PRT_ERROR, "cannot bound characteristic $index between ${six(min)} and ${six(max)}\n")
+        return 0.0
+    }
+    let v = c.float(mut core, handle, index)
+    if v < min { min } else if v > max { max } else { v }
+}
+
+/// Characteristic_Integer
+pub fn Characters.integer(c: Characters, mut core: Core, handle: i32, index: i32) -> i32 {
+    match trait_of(c, mut core, handle, index) {
+        .Some(.Int(v)) => v,
+        .Some(.Float(v)) => v.to_i32(),
+        .None => 0,
+        _ => {
+            core.print(PRT_ERROR, "characteristic $index is not an integer\n")
+            0
+        }
+    }
+}
+
+/// Characteristic_BInteger
+pub fn Characters.bounded_integer(c: Characters, mut core: Core, handle: i32, index: i32, min: i32, max: i32) -> i32 {
+    if character_index(c, mut core, handle).is_none() { return 0 }
+    if min > max {
+        core.print(PRT_ERROR, "cannot bound characteristic $index between $min and $max\n")
+        return 0
+    }
+    let v = c.integer(mut core, handle, index)
+    if v < min { min } else if v > max { max } else { v }
+}
+
+/// Characteristic_String: .None when the game's buffer is to be left as it is.
+pub fn Characters.text(c: Characters, mut core: Core, handle: i32, index: i32) -> Option<Vec<u8>> {
+    match trait_of(c, mut core, handle, index)? {
+        .Text(v) => .Some(v.clone()),
+        _ => {
+            core.print(PRT_ERROR, "characteristic $index is not a string\n")
+            .None
+        }
+    }
+}

@@ -1,0 +1,306 @@
+/// The level's items as be_ai_goal.c keeps them: items.c, the map's item, camp and location
+/// entities, and the items that players dropped.
+namespace bot
+
+priv const IFL_NOTFREE: i32 = 1
+priv const IFL_NOTTEAM: i32 = 2
+priv const IFL_NOTSINGLE: i32 = 4
+priv const IFL_NOTBOT: i32 = 8
+priv const IFL_ROAM: i32 = 16
+
+priv const GT_SINGLE_PLAYER: i32 = 2
+priv const GT_TEAM: i32 = 3
+priv const ET_ITEM: i32 = 2
+
+/// iteminfo_t
+priv struct ItemInfo {
+    class_name: Vec<u8> = []
+    name: Vec<u8> = []
+    model_index: i32 = 0i32
+    respawn_time: f32 = 0.0
+    mins: q.Vec3 = q.Vec3.ZERO
+    maxs: q.Vec3 = q.Vec3.ZERO
+}
+
+/// levelitem_t
+@derive(Copy)
+priv struct LevelItem {
+    number: i32 = 0i32
+    info: u64 = 0u64
+    flags: i32 = 0i32
+    weight: f32 = 0.0
+    origin: q.Vec3 = q.Vec3.ZERO
+    goal: AreaPoint = AreaPoint {}
+    entity: i32 = 0i32
+    /// When a dropped item is forgotten; 0 for the map's own items.
+    timeout: f32 = 0.0
+}
+
+/// maplocation_t and campspot_t. A camp spot's range, weight, wait and random are never read.
+priv struct Place {
+    name: Vec<u8> = []
+    spot: AreaPoint = AreaPoint {}
+}
+
+/// Every item of the level. New entries go in front of the C lists; here they go at the end
+/// and the lists are walked backwards.
+priv struct Items {
+    infos: Vec<ItemInfo> = []
+    /// itemconfig != NULL
+    configured: bool = false
+    list: Vec<LevelItem> = []
+    max: u64 = 0u64
+    /// numlevelitems
+    numbered: i32 = 0i32
+    locations: Vec<Place> = []
+    camps: Vec<Place> = []
+    game_type: i32 = 0i32
+}
+
+/// iteminfo_t's fields, at their offsets behind the 32 byte class name.
+priv fn item_fields() -> Vec<Field> {
+    [
+        Field { name: "name", at: 32, kind: FT_STRING }, Field { name: "model", at: 112, kind: FT_STRING },
+        Field { name: "modelindex", at: 192, kind: FT_INT }, Field { name: "type", at: 196, kind: FT_INT },
+        Field { name: "index", at: 200, kind: FT_INT }, Field { name: "respawntime", at: 204, kind: FT_FLOAT },
+        Field { name: "mins", at: 208, kind: FT_FLOAT, count: 3 }, Field { name: "maxs", at: 220, kind: FT_FLOAT, count: 3 }
+    ]
+}
+
+/// LoadItemConfig: .None after an error.
+priv fn load_item_config(mut core: Core, filename: [u8]) -> Option<Vec<ItemInfo>> needs { Files } {
+    let max = size_setting(mut core, b"max_iteminfo", b"256")
+    let name = cut(filename, 64)
+    core.set_base_folder(b"botfiles")
+    let .Some(s) = load_source(core, name) else {
+        core.print(PRT_ERROR, "couldn't load ${text_of(name)}\n")
+        return .None
+    }
+    let fields = item_fields()
+    let infos: Vec<ItemInfo> = []
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if !token.is(b"iteminfo") {
+            s.error(mut core, "unknown definition ${text_of(token.text)}")
+            return .None
+        }
+        if infos.len() >= max {
+            s.error(mut core, "more than $max item info defined")
+            return .None
+        }
+        if !s.expect_kind(mut core, TT_STRING, 0, mut token) { return .None }
+        let d = std.Vec.zeroed_u8(236)
+        if !read_structure(mut s, mut core, fields, mut d) { return .None }
+        infos.push(ItemInfo {
+            class_name: cut(strip_quotes(token.text, '"'), 32), name: get_text(d, 32, 80), model_index: q.read_i32(d, 192),
+            respawn_time: q.read_f32(d, 204), mins: q.read_vec3(d, 208), maxs: q.read_vec3(d, 220)
+        })
+    }
+    if infos.len() == 0 { core.print(PRT_WARNING, "no item info loaded\n") }
+    core.print(PRT_MESSAGE, "loaded ${text_of(name)}\n")
+    .Some(move infos)
+}
+
+/// An entity's text value, cut to the C buffer; empty when it has none.
+priv fn entity_text<N: Nav>(nav: N, ent: i32, key: str) -> Vec<u8> {
+    if nav.value_for_bsp_epair_key(ent, key) is .Some(s) { cut(std.bytes.of_str(s), 128) } else { [] }
+}
+
+/// A coordinate as printf's %1.1f shows it.
+priv fn one_decimal(x: f32) -> str { std.text.fmt_f64_fixed_ties_even(x.to_f64(), 1) }
+
+priv fn shown(v: q.Vec3) -> str { "${one_decimal(v.x)} ${one_decimal(v.y)} ${one_decimal(v.z)}" }
+
+/// BotInitInfoEntities
+priv fn init_places<N: Nav>(mut items: Items, mut core: Core, mut nav: N) {
+    items.locations = []
+    items.camps = []
+    let ent = nav.next_bsp_entity(0)
+    while ent != 0 {
+        if nav.value_for_bsp_epair_key(ent, "classname") is .Some(class) {
+            let camp = class == "info_camp"
+            if camp || class == "target_location" {
+                let origin = nav.vector_for_bsp_epair_key(ent, "origin") ?? q.Vec3.ZERO
+                let place = Place { name: entity_text(nav, ent, "message"), spot: AreaPoint { origin } }
+                place.spot.area = nav.point_area_num(origin)
+                if !camp {
+                    items.locations.push(move place)
+                } else if place.spot.area == 0 {
+                    core.print(PRT_MESSAGE, "camp spot at ${shown(origin)} in solid\n")
+                } else {
+                    items.camps.push(move place)
+                }
+            }
+        }
+        ent = nav.next_bsp_entity(ent)
+    }
+    if core.developer {
+        core.print(PRT_MESSAGE, "${items.locations.len()} map locations\n")
+        core.print(PRT_MESSAGE, "${items.camps.len()} camp spots\n")
+    }
+}
+
+/// The IFL_ flags of an item entity
+priv fn item_flags<N: Nav>(nav: N, ent: i32) -> i32 {
+    let flags: i32 = 0
+    if (nav.int_for_bsp_epair_key(ent, "notfree") ?? 0) != 0 { flags |= IFL_NOTFREE }
+    if (nav.int_for_bsp_epair_key(ent, "notteam") ?? 0) != 0 { flags |= IFL_NOTTEAM }
+    if (nav.int_for_bsp_epair_key(ent, "notsingle") ?? 0) != 0 { flags |= IFL_NOTSINGLE }
+    if (nav.int_for_bsp_epair_key(ent, "notbot") ?? 0) != 0 { flags |= IFL_NOTBOT }
+    flags
+}
+
+/// One entity of BotInitLevelItems. False when there is no room for more items.
+priv fn init_item<N: Nav>(mut items: Items, mut core: Core, mut nav: N, ent: i32, class: str, info: u64) -> bool {
+    let spawn_flags: i32 = nav.int_for_bsp_epair_key(ent, "spawnflags") ?? 0
+    let .Some(origin) = nav.vector_for_bsp_epair_key(ent, "origin") else {
+        core.print(PRT_ERROR, "item $class without origin\n")
+        return true
+    }
+    let mins = items.infos[info].mins
+    let maxs = items.infos[info].maxs
+    let floating = (spawn_flags & 1) != 0
+    let goal_area: i32 = 0
+    if floating && (nav.contents_at(origin) & CONTENTS_WATER) == 0 {
+        let hit = nav.trace_box(origin, mins, maxs, raised(origin, -32.0), -1, CONTENTS_SOLID | CONTENTS_PLAYERCLIP)
+        if hit.fraction >= 1.0 {
+            // Up in the air: only of use when a jump pad leads to it.
+            goal_area = nav.best_reachable_from_jump_pad_area(origin, mins, maxs)
+            core.write_log("item $class reachable from jumppad area $goal_area\r\n")
+            if goal_area == 0 { return true }
+        }
+    }
+    if items.list.len() >= items.max {
+        core.print(PRT_FATAL, "out of level items\n")
+        return false
+    }
+    items.numbered += 1
+    let item = LevelItem { number: items.numbered, info, flags: item_flags(nav, ent) }
+    if class == "item_botroam" {
+        item.flags |= IFL_ROAM
+        item.weight = nav.float_for_bsp_epair_key(ent, "weight") ?? 0.0
+    }
+    if !floating {
+        if nav.drop_to_floor(origin, mins, maxs) is .Some(floor) { origin = floor } else {
+            core.print(PRT_MESSAGE, "$class in solid at (${shown(origin)})\n")
+        }
+    }
+    item.origin = origin
+    if goal_area != 0 {
+        item.goal = AreaPoint { area: goal_area, origin }
+    } else {
+        item.goal = nav.best_reachable_area(origin, mins, maxs)
+        if item.goal.area == 0 { core.print(PRT_MESSAGE, "$class not reachable for bots at (${shown(origin)})\n") }
+    }
+    items.list.push(item)
+    true
+}
+
+/// BotInitLevelItems
+priv fn place_level_items<N: Nav>(mut items: Items, mut core: Core, mut nav: N) {
+    init_places(mut items, mut core, mut nav)
+    items.max = size_setting(mut core, b"max_levelitems", b"256")
+    items.list = []
+    items.numbered = 0
+    if !items.configured || !nav.loaded() { return }
+    for info in items.infos {
+        if info.model_index == 0 { core.write_log("item ${text_of(info.class_name)} has modelindex 0") }
+    }
+    let ent = nav.next_bsp_entity(0)
+    while ent != 0 {
+        if nav.value_for_bsp_epair_key(ent, "classname") is .Some(class) {
+            let known = false
+            for i in 0..items.infos.len() {
+                if !same(items.infos[i].class_name, std.bytes.of_str(class)) { continue }
+                if !init_item(mut items, mut core, mut nav, ent, class, i) { return }
+                known = true
+                break
+            }
+            if !known { core.write_log("entity $class unknown item\r\n") }
+        }
+        ent = nav.next_bsp_entity(ent)
+    }
+    core.print(PRT_MESSAGE, "found ${items.numbered} level items\n")
+}
+
+/// Whether the game type leaves an item out.
+priv fn left_out(items: Items, flags: i32) -> bool {
+    let bit = if items.game_type == GT_SINGLE_PLAYER { IFL_NOTSINGLE } else if items.game_type >= GT_TEAM {
+        IFL_NOTTEAM
+    } else { IFL_NOTFREE }
+    (flags & bit) != 0
+}
+
+priv fn same_point(a: q.Vec3, b: q.Vec3) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }
+
+/// Follows an item that moved to another place.
+priv fn move_item<N: Nav>(mut items: Items, mut nav: N, i: u64, origin: q.Vec3) {
+    if same_point(items.list[i].origin, origin) { return }
+    let info = items.list[i].info
+    items.list[i].origin = origin
+    items.list[i].goal = nav.best_reachable_area(origin, items.infos[info].mins, items.infos[info].maxs)
+}
+
+/// One item entity of BotUpdateEntityItems
+priv fn update_item<N: Nav>(mut items: Items, mut core: Core, mut nav: N, ent: i32, model: i32) {
+    let seen = nav.entity_info(ent)
+    // Skip it while it still moves.
+    if !same_point(seen.origin, seen.last_vis_origin) { return }
+    let i = items.list.len()
+    while i > 0 {
+        i -= 1
+        if items.list[i].entity == 0 || items.list[i].entity != ent { continue }
+        if items.infos[items.list[i].info].model_index == model {
+            move_item(mut items, mut nav, i, seen.origin)
+            return
+        }
+        // The entity number is now used for another item.
+        let _ = items.list.try_remove(i)
+        break
+    }
+    i = items.list.len()
+    while i > 0 {
+        i -= 1
+        let item = items.list[i]
+        if item.entity != 0 || left_out(items, item.flags) || items.infos[item.info].model_index != model { continue }
+        if item.origin.sub(seen.origin).length() < 30.0 {
+            items.list[i].entity = ent
+            move_item(mut items, mut nav, i, seen.origin)
+            return
+        }
+    }
+    // Not one of the map's items, so somebody dropped it.
+    for info in 0..items.infos.len() {
+        if items.infos[info].model_index != model { continue }
+        if items.list.len() >= items.max {
+            core.print(PRT_FATAL, "out of level items\n")
+            return
+        }
+        let goal = nav.best_reachable_area(seen.origin, items.infos[info].mins, items.infos[info].maxs)
+        // Items on jump pads are going to move again.
+        if nav.area_jump_pad(goal.area) { return }
+        items.list.push(LevelItem {
+            entity: ent, number: items.numbered + ent, info, origin: seen.origin, goal, timeout: nav.time() + 30.0
+        })
+        return
+    }
+}
+
+/// BotUpdateEntityItems
+priv fn follow_items<N: Nav>(mut items: Items, mut core: Core, mut nav: N) {
+    let i = items.list.len()
+    while i > 0 {
+        i -= 1
+        let timeout = items.list[i].timeout
+        if timeout != 0.0 && timeout < nav.time() { let _ = items.list.try_remove(i) }
+    }
+    if !items.configured { return }
+    let ent = nav.next_entity(0)
+    while ent != 0 {
+        if nav.entity_type(ent) == ET_ITEM {
+            let model = nav.entity_modelindex(ent)
+            if model != 0 { update_item(mut items, mut core, mut nav, ent, model) }
+        }
+        ent = nav.next_entity(ent)
+    }
+}

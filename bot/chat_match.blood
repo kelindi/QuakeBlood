@@ -1,0 +1,172 @@
+/// The match templates of be_ai_chat.c, which recognise messages such as "Name entered the
+/// game" and take the variable parts out of them.
+namespace bot
+
+/// bot_matchpiece_t: a variable, or one of several strings.
+priv enum Piece {
+    Variable(u64)
+    Strings(Vec<Vec<u8>>)
+}
+
+/// bot_matchtemplate_t
+priv struct Template {
+    context: u32
+    kind: i32 = 0i32
+    subtype: i32 = 0i32
+    pieces: Vec<Piece> = []
+}
+
+/// BotLoadMatchPieces: .None after an error, and when there are none.
+priv fn load_pieces(mut s: Source, mut core: Core, end: [u8]) -> Option<Vec<Piece>> needs { Files } {
+    let pieces: Vec<Piece> = []
+    let after_variable = false
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if token.kind == TT_NUMBER && (token.subtype & TT_INTEGER) != 0 {
+            if token.int_value >= 8 {
+                s.error(mut core, "can't have more than 8 match variables")
+                return .None
+            }
+            if after_variable {
+                s.error(mut core, "not allowed to have adjacent variables")
+                return .None
+            }
+            after_variable = true
+            pieces.push(.Variable(token.int_value.to_u64()))
+        } else if token.kind == TT_STRING {
+            let strings: Vec<Vec<u8>> = []
+            let empty = false
+            while true {
+                if strings.len() > 0 && !s.expect_kind(mut core, TT_STRING, 0, mut token) { return .None }
+                let text = strip_quotes(token.text, '"')
+                if text.len() == 0 { empty = true }
+                strings.push(move text)
+                if !s.check_text(mut core, b"|") { break }
+            }
+            if !empty { after_variable = false }
+            pieces.push(.Strings(move strings))
+        } else {
+            s.error(mut core, "invalid token ${text_of(token.text)}")
+            return .None
+        }
+        if s.check_text(mut core, end) { break }
+        if !s.expect_text(mut core, b",") { return .None }
+    }
+    if pieces.len() == 0 { return .None }
+    .Some(move pieces)
+}
+
+/// The `= (type, subtype);` after a template
+priv fn read_template_type(mut s: Source, mut core: Core, mut t: Template) -> bool needs { Files } {
+    let token = Token {}
+    if !s.expect_text(mut core, b"(") || !s.expect_kind(mut core, TT_NUMBER, TT_INTEGER, mut token) { return false }
+    t.kind = token.int_value.to_i32()
+    if !s.expect_text(mut core, b",") || !s.expect_kind(mut core, TT_NUMBER, TT_INTEGER, mut token) { return false }
+    t.subtype = token.int_value.to_i32()
+    s.expect_text(mut core, b")") && s.expect_text(mut core, b";")
+}
+
+/// BotLoadMatchTemplates: empty after an error.
+priv fn load_templates(mut core: Core, filename: [u8]) -> Vec<Template> needs { Files } {
+    core.set_base_folder(b"botfiles")
+    let .Some(s) = load_source(core, filename) else {
+        core.print(PRT_ERROR, "couldn't load ${text_of(filename)}\n")
+        return []
+    }
+    let list: Vec<Template> = []
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if token.kind != TT_NUMBER || (token.subtype & TT_INTEGER) == 0 {
+            s.error(mut core, "expected integer, found ${text_of(token.text)}")
+            return []
+        }
+        let context = token.int_value
+        if !s.expect_text(mut core, b"{") { return [] }
+        while s.read(mut core, mut token) {
+            if token.is(b"}") { break }
+            s.unread_last()
+            let .Some(pieces) = load_pieces(mut s, mut core, b"=") else { return [] }
+            let t = Template { context, pieces }
+            if !read_template_type(mut s, mut core, mut t) { return [] }
+            list.push(move t)
+        }
+    }
+    core.print(PRT_MESSAGE, "loaded ${text_of(filename)}\n")
+    list
+}
+
+/// StringsMatch. Only the variables that were reached are changed, also when it fails.
+priv fn strings_match(pieces: Vec<Piece>, mut m: Match) -> bool {
+    let at: u64 = 0
+    let last: Option<u64> = .None
+    for piece in pieces {
+        match piece {
+            .Variable(v) => {
+                m.variables[v].offset = at.to_i8()
+                last = .Some(v)
+            },
+            .Strings(strings) => {
+                let next: Option<u64> = .None
+                for text in strings {
+                    if text.len() == 0 {
+                        next = .Some(at)
+                        break
+                    }
+                    let index = string_contains(m.text[at..], text, false)
+                    if index < 0 { continue }
+                    let found = at + index.to_u64()
+                    if last is .Some(v) {
+                        m.variables[v].length = found.to_i32() - m.variables[v].offset.to_i32()
+                        last = .None
+                        next = .Some(found + text.len())
+                        break
+                    }
+                    if index == 0 {
+                        next = .Some(found + text.len())
+                        break
+                    }
+                }
+                let .Some(n) = next else { return false }
+                at = n
+            }
+        }
+    }
+    if last is .Some(v) {
+        // An offset above 127 has wrapped to a negative one, and such a variable is never read.
+        let offset = m.variables[v].offset
+        m.variables[v].length = m.text.len().to_i32() - (if offset < 0 { at.to_i32() } else { offset.to_i32() })
+        return true
+    }
+    at == m.text.len()
+}
+
+/// BotFindMatch: fills in the game's match struct. On a miss the text and some variables have
+/// changed too, as in C.
+pub fn Chats.find_match(c: Chats, text: [u8], mut m: Match, context: u32) -> bool {
+    m.text = cut(text, 256)
+    while m.text.len() > 0 && m.text[m.text.len() - 1] == '\n' { m.text.truncate(m.text.len() - 1) }
+    for t in c.templates {
+        if (t.context & context) == 0 { continue }
+        for i in 0..8 { m.variables[i].offset = -1 }
+        if strings_match(t.pieces, mut m) {
+            m.kind = t.kind
+            m.subtype = t.subtype
+            return true
+        }
+    }
+    false
+}
+
+/// BotMatchVariable: the text of a variable, for a buffer of `size` bytes.
+pub fn match_variable(m: Match, mut core: Core, variable: i32, size: i32) -> Vec<u8> {
+    if variable < 0 || variable >= 8 {
+        core.print(PRT_FATAL, "BotMatchVariable: variable out of range\n")
+        return []
+    }
+    let v = m.variables[variable.to_u64()]
+    if v.offset < 0 { return [] }
+    let room = if v.length < size { v.length + 1 } else { size }
+    if room < 1 { return [] }
+    let from = std.num.min(v.offset.to_u64(), m.text.len())
+    cut(m.text[from..], room.to_u64())
+}

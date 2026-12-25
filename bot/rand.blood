@@ -1,0 +1,35 @@
+/// The C library's rand(), as musl (and so Emscripten) implements it.
+namespace bot
+
+/// One random stream. The C engine has a single stream for everything that calls rand(),
+/// so a host that wants the same sequence must draw from this one too.
+@derive(Copy, Eq)
+pub struct Rand {
+    pub state: u64 = 0u64
+}
+
+/// srand
+@overflow(wrap)
+pub fn Rand.seed(mut r: Rand, seed: u32) {
+    let s: u32 = seed - 1
+    r.state = s.to_u64()
+}
+
+/// rand
+@overflow(wrap)
+pub fn Rand.next(mut r: Rand) -> i32 {
+    r.state = 6364136223846793005 * r.state + 1
+    (r.state >> 33).to_i32()
+}
+
+/// random(): 0 to 1
+pub fn Rand.unit(mut r: Rand) -> f32 {
+    let bits: i32 = r.next() & 0x7fff
+    bits.to_f32() / 32767.0
+}
+
+/// crandom(): -1 to 1, in double precision as the C macro computes it
+pub fn Rand.signed(mut r: Rand) -> f64 {
+    let half: f64 = r.unit().to_f64() - 0.5
+    2.0 * half
+}

@@ -1,0 +1,144 @@
+/// The parts of be_ai_chat.c that check the loaded chat files and list them in the log.
+namespace bot
+
+/// BotCheckChatMessageIntegrety: logs the random strings a message names that do not exist.
+priv fn check_message(randoms: Vec<RandomList>, mut core: Core, text: Vec<u8>, mut missing: Vec<Vec<u8>>) {
+    let at: u64 = 0
+    while at < text.len() {
+        if text[at] != ESCAPE_CHAR {
+            at += 1
+            continue
+        }
+        at += 1
+        let what = byte_at(text, at)
+        if what == 'v' {
+            at += 1
+            let _ = escaped(text, mut at)
+        } else if what == 'r' {
+            at += 1
+            let name = escaped(text, mut at)
+            // The C code looks it up by picking one of the strings, which uses a random number.
+            if random_string(randoms, mut core.rand, name).is_some() { continue }
+            let known = false
+            for m in missing { if same(m, name) { known = true } }
+            if known { continue }
+            let shown = text_of(name)
+            core.write_log("$shown = {\"$shown\"} //MISSING RANDOM\r\n")
+            missing.push(move name)
+        } else {
+            core.print(PRT_FATAL, "BotCheckChatMessageIntegrety: message \"${text_of(text)}\" invalid escape char\n")
+        }
+    }
+}
+
+/// BotCheckInitialChatIntegrety
+priv fn check_types(randoms: Vec<RandomList>, mut core: Core, types: Vec<ChatType>) {
+    let missing: Vec<Vec<u8>> = []
+    for t in types { for m in t.messages { check_message(randoms, mut core, m.text, mut missing) } }
+}
+
+/// BotCheckReplyChatIntegrety
+priv fn check_replies(randoms: Vec<RandomList>, mut core: Core, replies: Vec<ReplyChat>) {
+    let missing: Vec<Vec<u8>> = []
+    for r in replies { for m in r.messages { check_message(randoms, mut core, m.text, mut missing) } }
+}
+
+/// BotDumpSynonymList
+pub fn Chats.log_synonyms(c: Chats, mut core: Core) {
+    if !core.log.open { return }
+    for list in c.synonyms {
+        let line = "${list.context.to_i32()} : ["
+        for i in 0..list.words.len() {
+            if i > 0 { line.push(", ") }
+            let weight = std.text.fmt_f64_fixed_ties_even(list.words[i].weight.to_f64(), 2)
+            line.push("(\"${text_of(list.words[i].text)}\", $weight)")
+        }
+        core.write_log("$line]\n")
+    }
+}
+
+/// BotDumpRandomStringList. As in C, a list without strings is not ended.
+pub fn Chats.log_random_strings(c: Chats, mut core: Core) {
+    if !core.log.open { return }
+    for list in c.randoms {
+        core.write_log("${text_of(list.name)} = {")
+        for i in 0..list.strings.len() {
+            core.write_log("\"${text_of(list.strings[i])}\"${if i + 1 < list.strings.len() { ", " } else { "}\n" }}")
+        }
+    }
+}
+
+/// BotDumpMatchTemplates
+pub fn Chats.log_templates(c: Chats, mut core: Core) {
+    if !core.log.open { return }
+    for t in c.templates {
+        let line = "{ "
+        for i in 0..t.pieces.len() {
+            if i > 0 { line.push(", ") }
+            match t.pieces[i] {
+                .Variable(v) => { line.push("$v") },
+                .Strings(strings) => {
+                    for n in 0..strings.len() {
+                        if n > 0 { line.push("|") }
+                        line.push("\"${text_of(strings[n])}\"")
+                    }
+                }
+            }
+        }
+        core.write_log("$line = (${t.kind}, ${t.subtype});}\n")
+    }
+}
+
+/// The keys of a reply chat, as BotDumpReplyChat and BotPrintReplyChatKeys write them. Bot name
+/// keys show nothing, as in C.
+priv fn reply_keys(r: ReplyChat) -> str {
+    let line = "["
+    for i in 0..r.keys.len() {
+        let f = r.keys[i].flags
+        if i > 0 { line.push(", ") }
+        if (f & RCKFL_AND) != 0 { line.push("&") } else if (f & RCKFL_NOT) != 0 { line.push("!") }
+        if (f & RCKFL_NAME) != 0 { line.push("name") }
+        else if (f & RCKFL_GENDERFEMALE) != 0 { line.push("female") }
+        else if (f & RCKFL_GENDERMALE) != 0 { line.push("male") }
+        else if (f & RCKFL_GENDERLESS) != 0 { line.push("it") }
+        else if (f & RCKFL_VARIABLES) != 0 {
+            line.push("(")
+            for n in 0..r.keys[i].pieces.len() {
+                if n > 0 { line.push(", ") }
+                match r.keys[i].pieces[n] {
+                    .Variable(v) => { line.push("$v") },
+                    .Strings(strings) => { line.push("\"${text_of(strings[0])}\"") }
+                }
+            }
+            line.push(")")
+        } else if (f & RCKFL_STRING) != 0 { line.push("\"${text_of(r.keys[i].text)}\"") }
+    }
+    "$line] = ${std.text.fmt_f64_fixed_ties_even(r.priority.to_f64(), 0)}\n{\n"
+}
+
+/// BotDumpReplyChat
+pub fn Chats.log_replies(c: Chats, mut core: Core) {
+    if !core.log.open { return }
+    core.write_log("BotDumpReplyChat:\n")
+    for r in c.replies {
+        core.write_log(reply_keys(r))
+        for m in r.messages { core.write_log("\t\"${text_of(m.text)}\";\n") }
+        core.write_log("}\n")
+    }
+}
+
+/// BotDumpInitialChat, for the chat of one state. The C code writes it without line ends.
+pub fn Chats.log_initial_chat(c: Chats, mut core: Core, state: i32) {
+    let .Some(i) = chat_state(c, mut core, state) else { return }
+    let .Some(chat) = c.states[i].chat else { return }
+    core.write_log("{")
+    for t in c.chats[chat].types {
+        core.write_log(" type \"${text_of(t.name)}\" {  numchatmessages = ${t.messages.len()}")
+        for m in t.messages { core.write_log("  \"${text_of(m.text)}\"") }
+        core.write_log(" }")
+    }
+    core.write_log("}")
+}
+
+/// BotResetChatAI: lets every reply be used again.
+pub fn Chats.reset_replies(mut c: Chats) { for r in mut c.replies { for m in mut r.messages { m.time = 0.0 } } }

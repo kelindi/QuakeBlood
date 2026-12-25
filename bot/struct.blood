@@ -1,0 +1,123 @@
+/// l_struct.c: fills C structs from `{ field value ... }` blocks.
+namespace bot
+
+/// Field types (FT_*), and the size of FT_STRING fields.
+priv const FT_INT: i32 = 2
+priv const FT_FLOAT: i32 = 3
+priv const FT_STRING: i32 = 4
+priv const MAX_STRINGFIELD: u64 = 80
+
+/// fielddef_t. `count` is 0 for a field that is not an array.
+priv struct Field {
+    name: str
+    at: u64
+    kind: i32
+    count: u64 = 0u64
+}
+
+/// ReadNumber: into an int or float field.
+@overflow(wrap)
+priv fn read_field_number(mut s: Source, mut core: Core, kind: i32, mut out: [u8], at: u64) -> bool needs { Files } {
+    let token = Token {}
+    if !s.expect_any(mut core, mut token) { return false }
+    let negative = false
+    if token.kind == TT_PUNCTUATION {
+        if !token.is(b"-") {
+            s.error(mut core, "unexpected punctuation ${text_of(token.text)}")
+            return false
+        }
+        negative = true
+        if !s.expect_any(mut core, mut token) { return false }
+    }
+    if token.kind != TT_NUMBER {
+        s.error(mut core, "expected number, found ${text_of(token.text)}")
+        return false
+    }
+    if (token.subtype & TT_FLOAT) != 0 {
+        if kind != FT_FLOAT {
+            s.error(mut core, "unexpected float")
+            return false
+        }
+        put_f32(mut out, at, if negative { -token.float_value } else { token.float_value })
+        return true
+    }
+    let value: i32 = token.int_value.to_i32()
+    if negative { value = -value }
+    if kind == FT_FLOAT {
+        put_f32(mut out, at, value.to_f32())
+        return true
+    }
+    if value < -32768 || value > 32767 {
+        s.error(mut core, "value $value out of range [-32768, 32767]")
+        return false
+    }
+    put_i32(mut out, at, value)
+    true
+}
+
+/// ReadStructure: `out` is the struct's memory.
+priv fn read_structure(mut s: Source, mut core: Core, fields: [Field], mut out: [u8]) -> bool needs { Files } {
+    if !s.expect_text(mut core, b"{") { return false }
+    let token = Token {}
+    while true {
+        if !s.expect_any(mut core, mut token) { return false }
+        if token.is(b"}") { return true }
+        let found: Option<u64> = .None
+        for i in 0..fields.len() {
+            if token.is(fields[i].name) {
+                found = .Some(i)
+                break
+            }
+        }
+        let .Some(f) = found else {
+            s.error(mut core, "unknown structure field ${text_of(token.text)}")
+            return false
+        }
+        let array = fields[f].count > 0
+        let kind = fields[f].kind
+        let at = fields[f].at
+        if array && !s.expect_text(mut core, b"{") { return false }
+        for _ in 0..std.num.max(fields[f].count, 1) {
+            if array && s.check_text(mut core, b"}") { break }
+            if kind == FT_STRING {
+                if !s.expect_kind(mut core, TT_STRING, 0, mut token) { return false }
+                put_text(mut out, at, MAX_STRINGFIELD, strip_quotes(token.text, '"'))
+                at += MAX_STRINGFIELD
+            } else {
+                if !read_field_number(mut s, mut core, kind, mut out, at) { return false }
+                at += 4
+            }
+            if array {
+                if !s.expect_any(mut core, mut token) { return false }
+                if token.is(b"}") { break }
+                if !token.is(b",") {
+                    s.error(mut core, "expected a comma, found ${text_of(token.text)}")
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+/// WriteStructure: the struct as text that `read_structure` reads back.
+priv fn write_structure(fields: [Field], d: [u8]) -> str {
+    let out = "{\r\n"
+    for f in fields {
+        out.push("\t${f.name}\t")
+        if f.count > 0 { out.push("{") }
+        for i in 0..std.num.max(f.count, 1) {
+            if i > 0 { out.push(",") }
+            if f.kind == FT_STRING {
+                out.push("\"${text_of(get_text(d, f.at + i * MAX_STRINGFIELD, MAX_STRINGFIELD))}\"")
+            } else if f.kind == FT_FLOAT {
+                out.push(short_float(q.read_f32(d, f.at + i * 4)))
+            } else {
+                out.push("${q.read_i32(d, f.at + i * 4)}")
+            }
+        }
+        out.push(if f.count > 0 { "}\r\n" } else { "\r\n" })
+    }
+    out.push("}\r\n")
+    out
+}

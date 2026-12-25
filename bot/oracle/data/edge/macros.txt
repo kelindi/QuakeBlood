@@ -1,0 +1,24 @@
+#define A 1
+#define B A + A
+#define ADD(x, y) (x + y)
+#define STR(x) #x
+#define CAT(a, b) a ## b
+#define NOARG() empty
+#define SPACED (x)
+#define LONG one \
+	two \
+	three
+#define SELF SELF other
+A B ADD(2, 3) ADD(B, A) STR(hello world 5) CAT(foo, bar) CAT(foo, 12) NOARG() SPACED LONG SELF
+ADD((1, 2), 3) tail
+CAT("left ", "right") STR(ADD)
+#undef A
+A
+#undef NOTHERE
+#define B 7
+B ADD(,) ADD(1) x
+$evalint(1 + 2 * 3) $evalint((1 + 2) * 3) $evalint(-5) $evalint(5 - 9) $evalfloat(1.5 * 3) $evalfloat(-0.125) $evalfloat(2.675) $evalint(B << 2)
+$evalfloat(0.005) $evalfloat(0.015) $evalfloat(1.0 / 3.0) $evalint(0x80000000)
+"joined" STR(x) A
+#pragma once more
+end

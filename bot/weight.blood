@@ -1,0 +1,345 @@
+/// be_ai_weight.c: fuzzy weights, the numbers a bot gives items and weapons depending on what
+/// it carries.
+namespace bot
+
+priv const MAX_INVENTORYVALUE: i32 = 999999
+priv const MAX_WEIGHTS: u64 = 128
+priv const MAX_WEIGHT_FILES: u64 = 128
+
+/// fuzzyseperator_t. `child` and `next` are indexes into the config's nodes, or -1.
+@derive(Copy)
+priv struct Separator {
+    index: i32 = 0i32
+    value: i32 = 0i32
+    balance: bool = false
+    weight: f32 = 0.0
+    min: f32 = 0.0
+    max: f32 = 0.0
+    child: i32 = -1i32
+    next: i32 = -1i32
+}
+
+/// weightconfig_t
+pub struct WeightConfig {
+    pub filename: Vec<u8> = []
+    pub names: Vec<Vec<u8>> = []
+    /// The first separator of each weight.
+    priv first: Vec<i32> = []
+    priv nodes: Vec<Separator> = []
+    priv used: bool = false
+}
+
+/// Every loaded weight file. Goal and weapon states name theirs by index, because bots that
+/// use the same file share it.
+pub struct Weights {
+    pub configs: Vec<WeightConfig> = []
+}
+
+/// ReadValue
+priv fn read_weight_value(mut s: Source, mut core: Core) -> Option<f32> needs { Files } {
+    let token = Token {}
+    if !s.expect_any(mut core, mut token) { return .None }
+    if token.is(b"-") {
+        s.warning(mut core, "negative value set to zero")
+        if !s.expect_any(mut core, mut token) {
+            s.error(mut core, "Missing return value")
+            return .None
+        }
+    }
+    if token.kind != TT_NUMBER {
+        s.error(mut core, "invalid return value ${text_of(token.text)}")
+        return .None
+    }
+    .Some(token.float_value)
+}
+
+/// ReadFuzzyWeight
+priv fn read_fuzzy_weight(mut s: Source, mut core: Core, mut fs: Separator) -> Option<()> needs { Files } {
+    if s.check_text(mut core, b"balance") {
+        fs.balance = true
+        if !s.expect_text(mut core, b"(") { return .None }
+        fs.weight = read_weight_value(mut s, mut core)?
+        if !s.expect_text(mut core, b",") { return .None }
+        fs.min = read_weight_value(mut s, mut core)?
+        if !s.expect_text(mut core, b",") { return .None }
+        fs.max = read_weight_value(mut s, mut core)?
+        if !s.expect_text(mut core, b")") { return .None }
+    } else {
+        fs.weight = read_weight_value(mut s, mut core)?
+        fs.min = fs.weight
+        fs.max = fs.weight
+    }
+    if !s.expect_text(mut core, b";") { return .None }
+    .Some(())
+}
+
+/// ReadFuzzySeperators_r: the index of the first separator of a switch.
+priv fn read_separators(mut s: Source, mut core: Core, mut nodes: Vec<Separator>) -> Option<i32> needs { Files } {
+    let token = Token {}
+    if !s.expect_text(mut core, b"(") { return .None }
+    if !s.expect_kind(mut core, TT_NUMBER, TT_INTEGER, mut token) { return .None }
+    let index: i32 = token.int_value.to_i32()
+    if !s.expect_text(mut core, b")") || !s.expect_text(mut core, b"{") { return .None }
+    if !s.expect_any(mut core, mut token) { return .None }
+    let first: i32 = -1
+    let last: i32 = -1
+    let has_default = false
+    while true {
+        let default = token.is(b"default")
+        if !default && !token.is(b"case") {
+            s.error(mut core, "invalid name ${text_of(token.text)}")
+            return .None
+        }
+        let at = nodes.len()
+        nodes.push(Separator { index })
+        if last >= 0 { nodes[last.to_u64()].next = at.to_i32() } else { first = at.to_i32() }
+        last = at.to_i32()
+        if default {
+            if has_default {
+                s.error(mut core, "switch already has a default")
+                return .None
+            }
+            nodes[at].value = MAX_INVENTORYVALUE
+            has_default = true
+        } else {
+            if !s.expect_kind(mut core, TT_NUMBER, TT_INTEGER, mut token) { return .None }
+            nodes[at].value = token.int_value.to_i32()
+        }
+        if !s.expect_text(mut core, b":") || !s.expect_any(mut core, mut token) { return .None }
+        let brace = token.is(b"{")
+        if brace && !s.expect_any(mut core, mut token) { return .None }
+        if token.is(b"return") {
+            let fs = nodes[at]
+            read_fuzzy_weight(mut s, mut core, mut fs)?
+            nodes[at] = fs
+        } else if token.is(b"switch") {
+            let child = read_separators(mut s, mut core, mut nodes)?
+            nodes[at].child = child
+        } else {
+            s.error(mut core, "invalid name ${text_of(token.text)}")
+            return .None
+        }
+        if brace && !s.expect_text(mut core, b"}") { return .None }
+        if !s.expect_any(mut core, mut token) { return .None }
+        if token.is(b"}") { break }
+    }
+    if !has_default {
+        s.warning(mut core, "switch without default")
+        nodes.push(Separator { index, value: MAX_INVENTORYVALUE })
+        nodes[last.to_u64()].next = nodes.len().to_i32() - 1
+    }
+    .Some(first)
+}
+
+/// One `weight "name" ...` block. False after an error.
+priv fn read_weight(mut s: Source, mut core: Core, mut config: WeightConfig) -> Option<()> needs { Files } {
+    let token = Token {}
+    if !s.expect_kind(mut core, TT_STRING, 0, mut token) { return .None }
+    let name = strip_quotes(token.text, '"')
+    if !s.expect_any(mut core, mut token) { return .None }
+    let brace = token.is(b"{")
+    if brace && !s.expect_any(mut core, mut token) { return .None }
+    let first: i32 = 0
+    if token.is(b"switch") {
+        first = read_separators(mut s, mut core, mut config.nodes)?
+    } else if token.is(b"return") {
+        let fs = Separator { value: MAX_INVENTORYVALUE }
+        read_fuzzy_weight(mut s, mut core, mut fs)?
+        first = config.nodes.len().to_i32()
+        config.nodes.push(fs)
+    } else {
+        s.error(mut core, "invalid name ${text_of(token.text)}")
+        return .None
+    }
+    if brace && !s.expect_text(mut core, b"}") { return .None }
+    config.names.push(move name)
+    config.first.push(first)
+    .Some(())
+}
+
+/// ReadWeightConfig: the index of the file's weights, from memory if it was loaded before and
+/// `bot_reloadcharacters` is off.
+pub fn Weights.load(mut w: Weights, mut core: Core, filename: [u8]) -> Option<u64> needs { Files } {
+    let name = text_of(filename)
+    let reload = core.vars.get_value(b"bot_reloadcharacters") != 0.0
+    let slot = w.configs.len()
+    for i in 0..w.configs.len() {
+        if !w.configs[i].used {
+            if slot == w.configs.len() { slot = i }
+        } else if !reload && same(w.configs[i].filename, filename) { return .Some(i) }
+    }
+    if !reload && slot >= MAX_WEIGHT_FILES {
+        core.print(PRT_ERROR, "weightFileList was full trying to load $name\n")
+        return .None
+    }
+    core.set_base_folder(b"botfiles")
+    let .Some(s) = load_source(core, filename) else {
+        core.print(PRT_ERROR, "couldn't load $name\n")
+        return .None
+    }
+    let config = WeightConfig { filename: cut(filename, 64), used: true }
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if !token.is(b"weight") {
+            s.error(mut core, "invalid name ${text_of(token.text)}")
+            return .None
+        }
+        if config.names.len() >= MAX_WEIGHTS {
+            s.warning(mut core, "too many fuzzy weights")
+            break
+        }
+        read_weight(mut s, mut core, mut config)?
+    }
+    core.print(PRT_MESSAGE, "loaded $name\n")
+    if slot == w.configs.len() { w.configs.push(move config) } else { w.configs[slot] = move config }
+    .Some(slot)
+}
+
+/// FreeWeightConfig: does nothing unless `bot_reloadcharacters` is on.
+pub fn Weights.free(mut w: Weights, core: Core, config: u64) {
+    if core.vars.get_value(b"bot_reloadcharacters") != 0.0 { w.configs[config] = WeightConfig {} }
+}
+
+/// BotShutdownWeights
+pub fn Weights.shutdown(mut w: Weights) { w.configs.clear() }
+
+/// FindFuzzyWeight: -1 when there is no weight of that name.
+pub fn WeightConfig.find(c: WeightConfig, name: [u8]) -> i32 {
+    for i in 0..c.names.len() {
+        if same(c.names[i], name) { return i.to_i32() }
+    }
+    -1
+}
+
+/// How many of an item the bot has; 0 for an index outside the inventory.
+@inline
+priv fn carried(inventory: [i32], index: i32) -> i32 {
+    let i = index.to_u32().to_u64()
+    if i < inventory.len() { inventory[i] } else { 0 }
+}
+
+/// (1 - scale) * w1 + scale * w2 between two separators
+@overflow(wrap)
+priv fn blend(have: i32, low: i32, high: i32, w1: f32, w2: f32) -> f32 {
+    let scale: f32 = (have - low).to_f32() / (high - low).to_f32()
+    (1.0 - scale) * w1 + scale * w2
+}
+
+/// FuzzyWeight_r
+priv fn fuzzy(nodes: Vec<Separator>, inventory: [i32], at: i32) -> f32 {
+    let fs = nodes[at.to_u64()]
+    let have = carried(inventory, fs.index)
+    if have < fs.value {
+        if fs.child >= 0 { return fuzzy(nodes, inventory, fs.child) }
+        return fs.weight
+    }
+    if fs.next < 0 { return fs.weight }
+    let next = nodes[fs.next.to_u64()]
+    if have >= next.value { return fuzzy(nodes, inventory, fs.next) }
+    let w1 = if fs.child >= 0 { fuzzy(nodes, inventory, fs.child) } else { fs.weight }
+    let w2 = if next.child >= 0 { fuzzy(nodes, inventory, next.child) } else { next.weight }
+    if next.value == MAX_INVENTORYVALUE { return w2 }
+    blend(have, fs.value, next.value, w1, w2)
+}
+
+priv fn pick(mut rand: Rand, fs: Separator) -> f32 { fs.min + rand.unit() * (fs.max - fs.min) }
+
+/// FuzzyWeightUndecided_r. As in C, the second branch of a blend is not undecided.
+priv fn fuzzy_undecided(nodes: Vec<Separator>, inventory: [i32], mut rand: Rand, at: i32) -> f32 {
+    let fs = nodes[at.to_u64()]
+    let have = carried(inventory, fs.index)
+    if have < fs.value {
+        if fs.child >= 0 { return fuzzy_undecided(nodes, inventory, mut rand, fs.child) }
+        return pick(mut rand, fs)
+    }
+    if fs.next < 0 { return fs.weight }
+    let next = nodes[fs.next.to_u64()]
+    if have >= next.value { return fuzzy_undecided(nodes, inventory, mut rand, fs.next) }
+    let w1 = if fs.child >= 0 { fuzzy_undecided(nodes, inventory, mut rand, fs.child) } else { pick(mut rand, fs) }
+    let w2 = if next.child >= 0 { fuzzy(nodes, inventory, next.child) } else { pick(mut rand, next) }
+    if next.value == MAX_INVENTORYVALUE { return w2 }
+    blend(have, fs.value, next.value, w1, w2)
+}
+
+/// FuzzyWeight
+pub fn WeightConfig.weigh(c: WeightConfig, inventory: [i32], weight: u64) -> f32 {
+    fuzzy(c.nodes, inventory, c.first[weight])
+}
+
+/// FuzzyWeightUndecided: picks at random between each balance range.
+pub fn WeightConfig.weigh_undecided(c: WeightConfig, inventory: [i32], mut rand: Rand, weight: u64) -> f32 {
+    fuzzy_undecided(c.nodes, inventory, mut rand, c.first[weight])
+}
+
+/// EvolveFuzzySeperator_r
+priv fn evolve_from(mut nodes: Vec<Separator>, mut rand: Rand, at: i32) {
+    let i = at.to_u64()
+    let fs = nodes[i]
+    if fs.child >= 0 {
+        evolve_from(mut nodes, mut rand, fs.child)
+    } else if fs.balance {
+        let range: f64 = (fs.max - fs.min).to_f64()
+        if rand.unit().to_f64() < 0.01 {
+            fs.weight = (fs.weight.to_f64() + rand.signed() * range).to_f32()
+        } else {
+            fs.weight = (fs.weight.to_f64() + rand.signed() * range * 0.5).to_f32()
+        }
+        if fs.weight < fs.min { fs.min = fs.weight } else if fs.weight > fs.max { fs.max = fs.weight }
+        nodes[i] = fs
+    }
+    if fs.next >= 0 { evolve_from(mut nodes, mut rand, fs.next) }
+}
+
+/// EvolveWeightConfig
+pub fn WeightConfig.evolve(mut c: WeightConfig, mut rand: Rand) {
+    for i in 0..c.first.len() { evolve_from(mut c.nodes, mut rand, c.first[i]) }
+}
+
+/// InterbreedFuzzySeperator_r. As in C, children are bred from the second parent alone, and
+/// both limits only ever move up.
+priv fn interbreed_from(a: Vec<Separator>, b: Vec<Separator>, mut out: Vec<Separator>, mut core: Core, i: i32, j: i32, k: i32) -> bool {
+    let fs1 = a[i.to_u64()]
+    let fs2 = b[j.to_u64()]
+    let o = out[k.to_u64()]
+    if fs1.child >= 0 {
+        if fs2.child < 0 || o.child < 0 {
+            core.print(PRT_ERROR, "cannot interbreed weight configs, unequal child\n")
+            return false
+        }
+        if !interbreed_from(b, b, mut out, mut core, fs2.child, fs2.child, o.child) { return false }
+    } else if fs1.balance {
+        if !fs2.balance || !o.balance {
+            core.print(PRT_ERROR, "cannot interbreed weight configs, unequal balance\n")
+            return false
+        }
+        o.weight = (fs1.weight + fs2.weight) / 2.0
+        if o.weight > o.max { o.max = o.weight }
+        if o.weight > o.min { o.min = o.weight }
+        out[k.to_u64()] = o
+    }
+    if fs1.next >= 0 {
+        if fs2.next < 0 || o.next < 0 {
+            core.print(PRT_ERROR, "cannot interbreed weight configs, unequal next\n")
+            return false
+        }
+        return interbreed_from(a, b, mut out, mut core, fs1.next, fs2.next, o.next)
+    }
+    true
+}
+
+/// InterbreedWeightConfigs
+pub fn Weights.interbreed(mut w: Weights, mut core: Core, parent1: u64, parent2: u64, child: u64) {
+    let n = w.configs[parent1].first.len()
+    if n != w.configs[parent2].first.len() || n != w.configs[child].first.len() {
+        core.print(PRT_ERROR, "cannot interbreed weight configs, unequal numweights\n")
+        return
+    }
+    let first1 = w.configs[parent1].first.clone()
+    let first2 = w.configs[parent2].first.clone()
+    for i in 0..n {
+        let a = w.configs[parent1].nodes.clone()
+        let b = w.configs[parent2].nodes.clone()
+        let k = w.configs[child].first[i]
+        let _ = interbreed_from(a, b, mut w.configs[child].nodes, mut core, first1[i], first2[i], k)
+    }
+}

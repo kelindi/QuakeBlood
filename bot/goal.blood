@@ -1,0 +1,459 @@
+/// be_ai_goal.c: what each bot wants to go to.
+namespace bot
+
+pub const GFL_ITEM: i32 = 1
+pub const GFL_ROAM: i32 = 2
+pub const GFL_DROPPED: i32 = 4
+
+priv const MAX_AVOIDGOALS: u64 = 256
+priv const MAX_GOALSTACK: u64 = 8
+priv const AVOID_MINIMUM_TIME: f32 = 10.0
+priv const AVOID_DEFAULT_TIME: f32 = 30.0
+priv const AVOID_DROPPED_TIME: f32 = 10.0
+
+/// A goal that is not to be chosen before a time.
+@derive(Copy)
+priv struct Avoided {
+    number: i32 = 0i32
+    until: f32 = 0.0
+}
+
+/// bot_goalstate_t
+priv struct GoalState {
+    used: bool = false
+    client: i32 = 0i32
+    weights: Option<u64> = .None
+    /// The weight of each item info, or -1.
+    index: Vec<i32> = []
+    last_area: i32 = 0i32
+    /// At most seven goals: the C code never uses the first of its eight.
+    stack: Vec<Goal> = []
+    avoided: Vec<Avoided> = []
+}
+
+/// The goal side of the library: the level's items and each bot's goals.
+pub struct Goals {
+    priv items: Items = Items {}
+    priv states: Vec<GoalState> = []
+}
+
+/// BotGoalStateFromHandle
+priv fn goal_state(g: Goals, mut core: Core, handle: i32) -> Option<u64> {
+    let i = handle.to_u32().to_u64()
+    check_handle(mut core, handle, i < g.states.len() && g.states[i].used, "goal state")
+}
+
+/// BotSetupGoalAI: a BLERR_* code.
+pub fn Goals.setup(mut g: Goals, mut core: Core) -> i32 needs { Files } {
+    g.items.game_type = core.vars.value(b"g_gametype", b"0").to_i32()
+    let filename = core.vars.text(b"itemconfig", b"items.c")
+    g.items.configured = false
+    let .Some(infos) = load_item_config(mut core, filename) else {
+        core.print(PRT_FATAL, "couldn't load item config\n")
+        return BLERR_CANNOTLOADITEMCONFIG
+    }
+    g.items.infos = move infos
+    g.items.configured = true
+    let _ = core.vars.value(b"droppedweight", b"1000")
+    BLERR_NOERROR
+}
+
+/// BotShutdownGoalAI
+pub fn Goals.shutdown(mut g: Goals, mut weights: Weights, core: Core) {
+    for i in 1..g.states.len() { free_item_weights(mut g, mut weights, core, i) }
+    g = Goals {}
+}
+
+/// BotAllocGoalState: 0 when all 64 are taken.
+pub fn Goals.alloc_state(mut g: Goals, client: i32) -> i32 {
+    while g.states.len() < 65 { g.states.push(GoalState {}) }
+    for i in 1..65 {
+        if !g.states[i].used {
+            g.states[i] = GoalState { used: true, client, avoided: Vec.filled(MAX_AVOIDGOALS, Avoided {}) }
+            return i.to_i32()
+        }
+    }
+    0
+}
+
+priv fn free_item_weights(mut g: Goals, mut weights: Weights, core: Core, state: u64) {
+    if g.states[state].weights is .Some(config) { weights.free(core, config) }
+    g.states[state].weights = .None
+    g.states[state].index = []
+}
+
+/// BotFreeGoalState
+pub fn Goals.free_state(mut g: Goals, mut weights: Weights, mut core: Core, state: i32) {
+    let i = state.to_u32().to_u64()
+    let used = i < g.states.len() && g.states[i].used
+    if state > 0 && state <= 64 && !used {
+        core.print(PRT_FATAL, "invalid goal state handle $state\n")
+        return
+    }
+    if check_handle(mut core, state, used, "goal state") is .None { return }
+    free_item_weights(mut g, mut weights, core, i)
+    g.states[i] = GoalState {}
+}
+
+/// BotLoadItemWeights: a BLERR_* code.
+pub fn Goals.load_weights(mut g: Goals, mut weights: Weights, mut core: Core, state: i32, filename: [u8]) -> i32 needs { Files } {
+    let .Some(i) = goal_state(g, mut core, state) else { return BLERR_CANNOTLOADITEMWEIGHTS }
+    g.states[i].weights = weights.load(mut core, filename)
+    let .Some(config) = g.states[i].weights else {
+        core.print(PRT_FATAL, "couldn't load weights\n")
+        return BLERR_CANNOTLOADITEMWEIGHTS
+    }
+    if !g.items.configured { return BLERR_CANNOTLOADITEMWEIGHTS }
+    g.states[i].index = []
+    for n in 0..g.items.infos.len() {
+        let at = weights.configs[config].find(g.items.infos[n].class_name)
+        if at < 0 && core.log.open {
+            core.write_log("item info $n \"${text_of(g.items.infos[n].class_name)}\" has no fuzzy weight\r\n")
+        }
+        g.states[i].index.push(at)
+    }
+    BLERR_NOERROR
+}
+
+/// BotFreeItemWeights
+pub fn Goals.free_weights(mut g: Goals, mut weights: Weights, mut core: Core, state: i32) {
+    if goal_state(g, mut core, state) is .Some(i) { free_item_weights(mut g, mut weights, core, i) }
+}
+
+/// BotInterbreedGoalFuzzyLogic
+pub fn Goals.interbreed(g: Goals, mut weights: Weights, mut core: Core, parent1: i32, parent2: i32, child: i32) {
+    let a = goal_state(g, mut core, parent1)
+    let b = goal_state(g, mut core, parent2)
+    let c = goal_state(g, mut core, child)
+    if a is .Some(i) && b is .Some(j) && c is .Some(k) {
+        if g.states[i].weights is .Some(x) && g.states[j].weights is .Some(y) && g.states[k].weights is .Some(z) {
+            weights.interbreed(mut core, x, y, z)
+        }
+    }
+}
+
+/// BotMutateGoalFuzzyLogic. The C code ignores its range argument.
+pub fn Goals.mutate(g: Goals, mut weights: Weights, mut core: Core, state: i32) {
+    let .Some(i) = goal_state(g, mut core, state) else { return }
+    if g.states[i].weights is .Some(config) { weights.configs[config].evolve(mut core.rand) }
+}
+
+/// The bot's item weights as the text of a weight file, for BotSaveGoalFuzzyLogic.
+pub fn Goals.weights_text(g: Goals, weights: Weights, mut core: Core, state: i32) -> Option<str> {
+    let i = goal_state(g, mut core, state)?
+    let config = g.states[i].weights?
+    .Some(weights.configs[config].to_text())
+}
+
+/// BotInitLevelItems: call after a map is loaded.
+pub fn Goals.init_level_items<N: Nav>(mut g: Goals, mut core: Core, mut nav: N) {
+    place_level_items(mut g.items, mut core, mut nav)
+}
+
+/// BotUpdateEntityItems: call regularly to follow dropped and moving items.
+pub fn Goals.update_items<N: Nav>(mut g: Goals, mut core: Core, mut nav: N) { follow_items(mut g.items, mut core, mut nav) }
+
+/// BotGoalName: the name of an item, or "" when there is none with that number. .None before
+/// setup, when the game's buffer is to be left as it is.
+pub fn Goals.name(g: Goals, number: i32, size: u64) -> Option<Vec<u8>> {
+    if g.items.configured { .Some(item_name(g.items, number, size)) } else { .None }
+}
+
+priv fn item_name(items: Items, number: i32, size: u64) -> Vec<u8> {
+    let .Some(i) = item_numbered(items, number) else { return [] }
+    cut(items.infos[items.list[i].info].name, size)
+}
+
+/// BotDumpAvoidGoals: lists in the log what the bot does not want to choose yet.
+pub fn Goals.log_avoided(g: Goals, mut core: Core, state: i32, now: f32) {
+    let .Some(i) = goal_state(g, mut core, state) else { return }
+    if !core.log.open { return }
+    for a in g.states[i].avoided {
+        if a.until >= now {
+            let name = text_of(item_name(g.items, a.number, 32))
+            core.write_log("avoid goal $name, number ${a.number} for ${six(a.until - now)} seconds")
+        }
+    }
+}
+
+/// BotDumpGoalStack: lists the bot's goals in the log.
+pub fn Goals.log_goals(g: Goals, mut core: Core, state: i32) {
+    if goal_state(g, mut core, state) is .Some(i) { log_stack(g.items, g.states[i], mut core) }
+}
+
+priv fn log_stack(items: Items, s: GoalState, mut core: Core) {
+    if !core.log.open { return }
+    for i in 0..s.stack.len() { core.write_log("${i + 1}: ${text_of(item_name(items, s.stack[i].number, 32))}") }
+}
+
+/// The newest item with a number.
+priv fn item_numbered(items: Items, number: i32) -> Option<u64> {
+    let i = items.list.len()
+    while i > 0 {
+        i -= 1
+        if items.list[i].number == number { return .Some(i) }
+    }
+    .None
+}
+
+/// BotResetGoalState
+pub fn Goals.reset_state(mut g: Goals, mut core: Core, state: i32) {
+    let .Some(i) = goal_state(g, mut core, state) else { return }
+    g.states[i].stack.clear()
+    forget_avoided(mut g.states[i])
+}
+
+priv fn forget_avoided(mut s: GoalState) { for a in mut s.avoided { a = Avoided {} } }
+
+/// BotResetAvoidGoals
+pub fn Goals.reset_avoid(mut g: Goals, mut core: Core, state: i32) {
+    if goal_state(g, mut core, state) is .Some(i) { forget_avoided(mut g.states[i]) }
+}
+
+/// BotAddToAvoidGoals: forgotten when all 256 places are in use.
+priv fn avoid_goal(mut s: GoalState, number: i32, seconds: f32, now: f32) {
+    for i in 0..s.avoided.len() {
+        if s.avoided[i].number == number {
+            s.avoided[i].until = now + seconds
+            return
+        }
+    }
+    for i in 0..s.avoided.len() {
+        if s.avoided[i].until < now {
+            s.avoided[i] = Avoided { number, until: now + seconds }
+            return
+        }
+    }
+}
+
+/// How long an item is left alone after it was chosen.
+priv fn respawn_wait(info: ItemInfo) -> f32 {
+    if info.respawn_time == 0.0 { AVOID_DEFAULT_TIME } else if info.respawn_time < AVOID_MINIMUM_TIME {
+        AVOID_MINIMUM_TIME
+    } else { info.respawn_time }
+}
+
+/// BotRemoveFromAvoidGoals. `now` is AAS_Time(), here and below.
+pub fn Goals.remove_avoid(mut g: Goals, mut core: Core, state: i32, number: i32, now: f32) {
+    let .Some(i) = goal_state(g, mut core, state) else { return }
+    for a in mut g.states[i].avoided {
+        if a.number == number && a.until >= now {
+            a.until = 0.0
+            return
+        }
+    }
+}
+
+priv fn avoided_for(s: GoalState, number: i32, now: f32) -> f32 {
+    for a in s.avoided { if a.number == number && a.until >= now { return a.until - now } }
+    0.0
+}
+
+/// BotAvoidGoalTime
+pub fn Goals.avoid_time(g: Goals, mut core: Core, state: i32, number: i32, now: f32) -> f32 {
+    if goal_state(g, mut core, state) is .Some(i) { avoided_for(g.states[i], number, now) } else { 0.0 }
+}
+
+/// BotSetAvoidGoalTime: a negative time stands for the item's respawn time.
+pub fn Goals.set_avoid_time(mut g: Goals, mut core: Core, state: i32, number: i32, seconds: f32, now: f32) {
+    let .Some(i) = goal_state(g, mut core, state) else { return }
+    let wait = seconds
+    if seconds < 0.0 {
+        if !g.items.configured { return }
+        let .Some(n) = item_numbered(g.items, number) else { return }
+        wait = respawn_wait(g.items.infos[g.items.list[n].info])
+    }
+    avoid_goal(mut g.states[i], number, wait, now)
+}
+
+/// The goal for an item, without GFL_ROAM.
+priv fn goal_of(items: Items, item: LevelItem) -> Goal {
+    Goal {
+        origin: item.goal.origin, area: item.goal.area, mins: items.infos[item.info].mins, maxs: items.infos[item.info].maxs,
+        entity: item.entity, number: item.number, flags: if item.timeout != 0.0 { GFL_ITEM | GFL_DROPPED } else { GFL_ITEM },
+        item_info: item.info.to_i32()
+    }
+}
+
+/// BotGetLevelItemGoal: the next item of that name after item `index`, or the first one when
+/// `index` is negative. The C result is the goal's number, or -1 for .None.
+pub fn Goals.level_item(g: Goals, index: i32, name: [u8]) -> Option<Goal> {
+    if !g.items.configured { return .None }
+    let i = g.items.list.len()
+    if index >= 0 { i = item_numbered(g.items, index)? }
+    while i > 0 {
+        i -= 1
+        let item = g.items.list[i]
+        if left_out(g.items, item.flags) || (item.flags & IFL_NOTBOT) != 0 { continue }
+        if same_ignore_case(name, g.items.infos[item.info].name) { return .Some(goal_of(g.items, item)) }
+    }
+    .None
+}
+
+priv fn place_goal(p: Place) -> Goal {
+    Goal {
+        origin: p.spot.origin, area: p.spot.area, mins: q.Vec3.new(-8.0, -8.0, -8.0), maxs: q.Vec3.new(8.0, 8.0, 8.0)
+    }
+}
+
+/// BotGetMapLocationGoal
+pub fn Goals.map_location(g: Goals, name: [u8]) -> Option<Goal> {
+    let i = g.items.locations.len()
+    while i > 0 {
+        i -= 1
+        if same_ignore_case(g.items.locations[i].name, name) { return .Some(place_goal(g.items.locations[i])) }
+    }
+    .None
+}
+
+/// BotGetNextCampSpotGoal: camp spot `number`, counting from 0. The C result is
+/// `max(number, 0) + 1`, or 0 for .None.
+pub fn Goals.camp_spot(g: Goals, number: i32) -> Option<Goal> {
+    let n = std.num.max(number, 0).to_u64()
+    let count = g.items.camps.len()
+    if n < count { .Some(place_goal(g.items.camps[count - 1 - n])) } else { .None }
+}
+
+/// BotPushGoal
+pub fn Goals.push(mut g: Goals, mut core: Core, state: i32, goal: Goal) {
+    if goal_state(g, mut core, state) is .Some(i) { push_goal(g.items, mut g.states[i], mut core, goal) }
+}
+
+priv fn push_goal(items: Items, mut s: GoalState, mut core: Core, goal: Goal) {
+    if s.stack.len() >= MAX_GOALSTACK - 1 {
+        core.print(PRT_ERROR, "goal heap overflow\n")
+        log_stack(items, s, mut core)
+        return
+    }
+    s.stack.push(goal)
+}
+
+/// BotPopGoal
+pub fn Goals.pop(mut g: Goals, mut core: Core, state: i32) {
+    let .Some(i) = goal_state(g, mut core, state) else { return }
+    let n = g.states[i].stack.len()
+    if n > 0 { g.states[i].stack.truncate(n - 1) }
+}
+
+/// BotEmptyGoalStack
+pub fn Goals.clear(mut g: Goals, mut core: Core, state: i32) {
+    if goal_state(g, mut core, state) is .Some(i) { g.states[i].stack.clear() }
+}
+
+/// BotGetTopGoal
+pub fn Goals.top(g: Goals, mut core: Core, state: i32) -> Option<Goal> { goal_below(g, mut core, state, 1) }
+
+/// BotGetSecondGoal
+pub fn Goals.second(g: Goals, mut core: Core, state: i32) -> Option<Goal> { goal_below(g, mut core, state, 2) }
+
+priv fn goal_below(g: Goals, mut core: Core, state: i32, depth: u64) -> Option<Goal> {
+    let i = goal_state(g, mut core, state)?
+    let n = g.states[i].stack.len()
+    if n >= depth { .Some(g.states[i].stack[n - depth]) } else { .None }
+}
+
+/// A search for something nearby (BotChooseNBGItem): it may not take longer to get to the long
+/// term goal by way of the item, nor longer than `max_time` to get to the item.
+@derive(Copy)
+priv struct Nearby {
+    goal: Option<Goal>
+    max_time: f32
+}
+
+/// The item with the best weight for its distance.
+priv fn best_item<N: Nav>(
+    items: Items, s: GoalState, config: WeightConfig, mut core: Core, mut nav: N, area: i32, origin: q.Vec3,
+    inventory: [i32], travel_flags: i32, nearby: Option<Nearby>
+) -> Option<LevelItem> {
+    let goal: Option<Goal> = if nearby is .Some(n) { n.goal } else { .None }
+    let direct: i32 = 99999
+    if goal is .Some(ltg) { direct = nav.area_travel_time_to_goal_area(area, origin, ltg.area, travel_flags) }
+    if !items.configured { return .None }
+    let dropped_weight = core.vars.get_value(b"droppedweight")
+    let best: Option<LevelItem> = .None
+    let best_weight: f32 = 0.0
+    let i = items.list.len()
+    while i > 0 {
+        i -= 1
+        let item = items.list[i]
+        if left_out(items, item.flags) || (item.flags & IFL_NOTBOT) != 0 || item.goal.area == 0 { continue }
+        let roam = (item.flags & IFL_ROAM) != 0
+        // Without an entity the item is not there now.
+        if item.entity == 0 && !roam { continue }
+        let index: i32 = if item.info < s.index.len() { s.index[item.info] } else { -1 }
+        if index < 0 { continue }
+        let weight = config.weigh_undecided(inventory, mut core.rand, index.to_u64())
+        if item.timeout != 0.0 { weight += dropped_weight }
+        if roam { weight *= item.weight }
+        if !(weight > 0.0) { continue }
+        let t = nav.area_travel_time_to_goal_area(area, origin, item.goal.area, travel_flags)
+        if t <= 0 { continue }
+        if nearby is .Some(n) && !(t.to_f32() < n.max_time) { continue }
+        if avoided_for(s, item.number, nav.time()).to_f64() - t.to_f64() * 0.009 > 0.0 { continue }
+        weight = (weight.to_f64() / (t.to_f32().to_f64() * 0.01)).to_f32()
+        if !(weight > best_weight) { continue }
+        if goal is .Some(ltg) && item.timeout == 0.0 {
+            if nav.area_travel_time_to_goal_area(item.goal.area, item.goal.origin, ltg.area, travel_flags) > direct { continue }
+        }
+        best_weight = weight
+        best = .Some(item)
+    }
+    best
+}
+
+priv fn choose_item<N: Nav>(
+    mut g: Goals, weights: Weights, mut core: Core, mut nav: N, moves: Moves, state: i32, origin: q.Vec3,
+    inventory: [i32], travel_flags: i32, nearby: Option<Nearby>
+) -> bool {
+    let .Some(i) = goal_state(g, mut core, state) else { return false }
+    let .Some(config) = g.states[i].weights else { return false }
+    let area = moves.reachability_area(mut core, mut nav, origin, g.states[i].client)
+    if area == 0 || nav.area_reachability(area) == 0 { area = g.states[i].last_area }
+    g.states[i].last_area = area
+    if area == 0 { return false }
+    let found = best_item(
+        g.items, g.states[i], weights.configs[config], mut core, mut nav, area, origin, inventory, travel_flags, nearby
+    )
+    let .Some(item) = found else { return false }
+    let goal = goal_of(g.items, item)
+    if (item.flags & IFL_ROAM) != 0 { goal.flags |= GFL_ROAM }
+    let wait = if item.timeout != 0.0 { AVOID_DROPPED_TIME } else { respawn_wait(g.items.infos[item.info]) }
+    avoid_goal(mut g.states[i], item.number, wait, nav.time())
+    push_goal(g.items, mut g.states[i], mut core, goal)
+    true
+}
+
+/// BotChooseLTGItem: picks the best item to go to, or a random place, and pushes the goal.
+pub fn Goals.choose_long_term<N: Nav>(
+    mut g: Goals, weights: Weights, mut core: Core, mut nav: N, moves: Moves, state: i32, origin: q.Vec3,
+    inventory: [i32], travel_flags: i32
+) -> bool {
+    choose_item(mut g, weights, mut core, mut nav, moves, state, origin, inventory, travel_flags, .None)
+}
+
+/// BotChooseNBGItem: picks an item to get on the way to `goal` and pushes it.
+pub fn Goals.choose_nearby<N: Nav>(
+    mut g: Goals, weights: Weights, mut core: Core, mut nav: N, moves: Moves, state: i32, origin: q.Vec3,
+    inventory: [i32], travel_flags: i32, goal: Option<Goal>, max_time: f32
+) -> bool {
+    let nearby = Nearby { goal, max_time }
+    choose_item(mut g, weights, mut core, mut nav, moves, state, origin, inventory, travel_flags, .Some(nearby))
+}
+
+/// BotTouchingGoal
+pub fn touching_goal(origin: q.Vec3, goal: Goal) -> bool {
+    let (mins, maxs) = presence_box(PRESENCE_NORMAL)
+    let low = goal.mins.sub(maxs).add(goal.origin)
+    let high = goal.maxs.sub(mins).add(goal.origin)
+    !(origin.x < low.x || origin.x > high.x || origin.y < low.y || origin.y > high.y || origin.z < low.z || origin.z > high.z)
+}
+
+/// BotItemGoalInVisButNotVisible: the bot could see the item, but it is not there.
+pub fn item_missing<N: Nav>(mut nav: N, viewer: i32, eye: q.Vec3, goal: Goal) -> bool {
+    if (goal.flags & GFL_ITEM) == 0 { return false }
+    // The C code adds the minimum to itself, so this is not the middle of the box.
+    let middle = goal.origin.add(goal.mins.add(goal.mins).scale(0.5))
+    let hit = nav.trace_box(eye, q.Vec3.ZERO, q.Vec3.ZERO, middle, viewer, CONTENTS_SOLID)
+    if !(hit.fraction >= 1.0) || goal.entity <= 0 { return false }
+    nav.entity_info(goal.entity).local_time.to_f64() < nav.time().to_f64() - 0.5
+}

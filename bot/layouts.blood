@@ -1,0 +1,234 @@
+/// The structs the game shares with the bot library, in their C memory layout.
+/// Every `read` and `write` takes the whole memory and the address of the struct, and traps
+/// when the struct does not fit in it.
+namespace bot
+
+/// bot_goal_t
+@derive(Copy, Eq)
+pub struct Goal {
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub area: i32 = 0i32
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+    pub entity: i32 = 0i32
+    pub number: i32 = 0i32
+    pub flags: i32 = 0i32
+    pub item_info: i32 = 0i32
+}
+
+pub const Goal.SIZE: u64 = 56
+
+pub fn Goal.read(d: [u8], at: u64) -> Goal {
+    Goal {
+        origin: q.read_vec3(d, at), area: q.read_i32(d, at + 12), mins: q.read_vec3(d, at + 16),
+        maxs: q.read_vec3(d, at + 28), entity: q.read_i32(d, at + 40), number: q.read_i32(d, at + 44),
+        flags: q.read_i32(d, at + 48), item_info: q.read_i32(d, at + 52)
+    }
+}
+
+pub fn Goal.write(g: Goal, mut d: [u8], at: u64) {
+    put_vec3(mut d, at, g.origin)
+    put_i32(mut d, at + 12, g.area)
+    put_vec3(mut d, at + 16, g.mins)
+    put_vec3(mut d, at + 28, g.maxs)
+    put_i32(mut d, at + 40, g.entity)
+    put_i32(mut d, at + 44, g.number)
+    put_i32(mut d, at + 48, g.flags)
+    put_i32(mut d, at + 52, g.item_info)
+}
+
+/// bot_moveresult_t
+@derive(Copy, Eq)
+pub struct MoveResult {
+    pub failure: i32 = 0i32
+    pub kind: i32 = 0i32
+    pub blocked: i32 = 0i32
+    pub block_entity: i32 = 0i32
+    pub travel_type: i32 = 0i32
+    pub flags: i32 = 0i32
+    pub weapon: i32 = 0i32
+    pub move_dir: q.Vec3 = q.Vec3.ZERO
+    pub ideal_view_angles: q.Vec3 = q.Vec3.ZERO
+}
+
+pub const MoveResult.SIZE: u64 = 52
+
+pub fn MoveResult.read(d: [u8], at: u64) -> MoveResult {
+    MoveResult {
+        failure: q.read_i32(d, at), kind: q.read_i32(d, at + 4), blocked: q.read_i32(d, at + 8),
+        block_entity: q.read_i32(d, at + 12), travel_type: q.read_i32(d, at + 16), flags: q.read_i32(d, at + 20),
+        weapon: q.read_i32(d, at + 24), move_dir: q.read_vec3(d, at + 28), ideal_view_angles: q.read_vec3(d, at + 40)
+    }
+}
+
+pub fn MoveResult.write(r: MoveResult, mut d: [u8], at: u64) {
+    put_i32(mut d, at, r.failure)
+    put_i32(mut d, at + 4, r.kind)
+    put_i32(mut d, at + 8, r.blocked)
+    put_i32(mut d, at + 12, r.block_entity)
+    put_i32(mut d, at + 16, r.travel_type)
+    put_i32(mut d, at + 20, r.flags)
+    put_i32(mut d, at + 24, r.weapon)
+    put_vec3(mut d, at + 28, r.move_dir)
+    put_vec3(mut d, at + 40, r.ideal_view_angles)
+}
+
+/// bot_initmove_t
+@derive(Copy, Eq)
+pub struct InitMove {
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub velocity: q.Vec3 = q.Vec3.ZERO
+    pub view_offset: q.Vec3 = q.Vec3.ZERO
+    pub entity: i32 = 0i32
+    pub client: i32 = 0i32
+    pub think_time: f32 = 0.0
+    pub presence_type: i32 = 0i32
+    pub view_angles: q.Vec3 = q.Vec3.ZERO
+    pub or_move_flags: i32 = 0i32
+}
+
+pub const InitMove.SIZE: u64 = 68
+
+pub fn InitMove.read(d: [u8], at: u64) -> InitMove {
+    InitMove {
+        origin: q.read_vec3(d, at), velocity: q.read_vec3(d, at + 12), view_offset: q.read_vec3(d, at + 24),
+        entity: q.read_i32(d, at + 36), client: q.read_i32(d, at + 40), think_time: q.read_f32(d, at + 44),
+        presence_type: q.read_i32(d, at + 48), view_angles: q.read_vec3(d, at + 52),
+        or_move_flags: q.read_i32(d, at + 64)
+    }
+}
+
+pub fn InitMove.write(m: InitMove, mut d: [u8], at: u64) {
+    put_vec3(mut d, at, m.origin)
+    put_vec3(mut d, at + 12, m.velocity)
+    put_vec3(mut d, at + 24, m.view_offset)
+    put_i32(mut d, at + 36, m.entity)
+    put_i32(mut d, at + 40, m.client)
+    put_f32(mut d, at + 44, m.think_time)
+    put_i32(mut d, at + 48, m.presence_type)
+    put_vec3(mut d, at + 52, m.view_angles)
+    put_i32(mut d, at + 64, m.or_move_flags)
+}
+
+/// bot_input_t
+@derive(Copy, Eq)
+pub struct Input {
+    pub think_time: f32 = 0.0
+    pub dir: q.Vec3 = q.Vec3.ZERO
+    pub speed: f32 = 0.0
+    pub view_angles: q.Vec3 = q.Vec3.ZERO
+    pub action_flags: i32 = 0i32
+    pub weapon: i32 = 0i32
+}
+
+pub const Input.SIZE: u64 = 40
+
+pub fn Input.read(d: [u8], at: u64) -> Input {
+    Input {
+        think_time: q.read_f32(d, at), dir: q.read_vec3(d, at + 4), speed: q.read_f32(d, at + 16),
+        view_angles: q.read_vec3(d, at + 20), action_flags: q.read_i32(d, at + 32), weapon: q.read_i32(d, at + 36)
+    }
+}
+
+pub fn Input.write(i: Input, mut d: [u8], at: u64) {
+    put_f32(mut d, at, i.think_time)
+    put_vec3(mut d, at + 4, i.dir)
+    put_f32(mut d, at + 16, i.speed)
+    put_vec3(mut d, at + 20, i.view_angles)
+    put_i32(mut d, at + 32, i.action_flags)
+    put_i32(mut d, at + 36, i.weapon)
+}
+
+/// bot_matchvariable_t. `offset` is a C char: positions above 127 come out negative.
+@derive(Copy, Eq)
+pub struct MatchVariable {
+    pub offset: i8 = 0i8
+    pub length: i32 = 0i32
+}
+
+/// bot_match_t
+@derive(Eq)
+pub struct Match {
+    /// The text, without its terminating NUL; at most 255 bytes.
+    pub text: Vec<u8> = []
+    pub kind: i32 = 0i32
+    pub subtype: i32 = 0i32
+    pub variables: [MatchVariable; 8] = [MatchVariable {}; 8]
+}
+
+pub const Match.SIZE: u64 = 328
+
+pub fn Match.read(d: [u8], at: u64) -> Match {
+    let m = Match { text: get_text(d, at, 256), kind: q.read_i32(d, at + 256), subtype: q.read_i32(d, at + 260) }
+    for i in 0..8 {
+        let v = at + 264 + i * 8
+        m.variables[i] = MatchVariable { offset: d[v].to_i8(), length: q.read_i32(d, v + 4) }
+    }
+    m
+}
+
+pub fn Match.write(m: Match, mut d: [u8], at: u64) {
+    put_text(mut d, at, 256, m.text)
+    put_i32(mut d, at + 256, m.kind)
+    put_i32(mut d, at + 260, m.subtype)
+    for i in 0..8 {
+        let v = at + 264 + i * 8
+        // The three padding bytes keep their value, as in C.
+        d[v] = m.variables[i].offset.to_u8()
+        put_i32(mut d, v + 4, m.variables[i].length)
+    }
+}
+
+/// bot_consolemessage_t
+@derive(Eq)
+pub struct ConsoleMessage {
+    pub handle: i32 = 0i32
+    pub time: f32 = 0.0
+    pub kind: i32 = 0i32
+    pub text: Vec<u8> = []
+}
+
+/// Size of the whole struct. Its last eight bytes are list pointers that only the library
+/// uses; `write` leaves them alone, as BotNextConsoleMessage does.
+pub const ConsoleMessage.SIZE: u64 = 276
+
+pub fn ConsoleMessage.read(d: [u8], at: u64) -> ConsoleMessage {
+    ConsoleMessage {
+        handle: q.read_i32(d, at), time: q.read_f32(d, at + 4), kind: q.read_i32(d, at + 8),
+        text: get_text(d, at + 12, 256)
+    }
+}
+
+pub fn ConsoleMessage.write(m: ConsoleMessage, mut d: [u8], at: u64) {
+    put_i32(mut d, at, m.handle)
+    put_f32(mut d, at + 4, m.time)
+    put_i32(mut d, at + 8, m.kind)
+    put_text(mut d, at + 12, 256, m.text)
+}
+
+/// pc_token_t
+@derive(Eq)
+pub struct PcToken {
+    pub kind: i32 = 0i32
+    pub subtype: i32 = 0i32
+    pub int_value: i32 = 0i32
+    pub float_value: f32 = 0.0
+    pub text: Vec<u8> = []
+}
+
+pub const PcToken.SIZE: u64 = 1040
+
+pub fn PcToken.read(d: [u8], at: u64) -> PcToken {
+    PcToken {
+        kind: q.read_i32(d, at), subtype: q.read_i32(d, at + 4), int_value: q.read_i32(d, at + 8),
+        float_value: q.read_f32(d, at + 12), text: get_text(d, at + 16, 1024)
+    }
+}
+
+pub fn PcToken.write(t: PcToken, mut d: [u8], at: u64) {
+    put_i32(mut d, at, t.kind)
+    put_i32(mut d, at + 4, t.subtype)
+    put_i32(mut d, at + 8, t.int_value)
+    put_f32(mut d, at + 12, t.float_value)
+    put_text(mut d, at + 16, 1024, t.text)
+}

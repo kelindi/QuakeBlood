@@ -1,0 +1,315 @@
+/// The # and $ directives of l_precomp.c.
+namespace bot
+
+/// PC_ReadDirective
+priv fn read_directive(mut s: Source, mut core: Core) -> bool needs { Files } {
+    let token = Token {}
+    if !read_raw(mut s, mut core, mut token) {
+        s.error(mut core, "found # without name")
+        return false
+    }
+    if token.lines_crossed > 0 {
+        s.unread(move token)
+        s.error(mut core, "found # at end of line")
+        return false
+    }
+    if token.kind == TT_NAME {
+        if token.is(b"if") { return directive_if(mut s, mut core) }
+        if token.is(b"ifdef") { return directive_ifdef(mut s, mut core, INDENT_IFDEF) }
+        if token.is(b"ifndef") { return directive_ifdef(mut s, mut core, INDENT_IFNDEF) }
+        if token.is(b"elif") { return directive_elif(mut s, mut core) }
+        if token.is(b"else") { return directive_else(mut s, mut core) }
+        if token.is(b"endif") { return directive_endif(mut s, mut core) }
+        if token.is(b"include") { return directive_include(mut s, mut core) }
+        if token.is(b"define") { return directive_define(mut s, mut core) }
+        if token.is(b"undef") { return directive_undef(mut s, mut core) }
+        if token.is(b"line") {
+            s.error(mut core, "#line directive not supported")
+            return false
+        }
+        if token.is(b"error") {
+            token = Token {}
+            let _ = read_raw(mut s, mut core, mut token)
+            s.error(mut core, "#error directive: ${text_of(token.text)}")
+            return false
+        }
+        if token.is(b"pragma") {
+            s.warning(mut core, "#pragma directive not supported")
+            while read_line(mut s, mut core, mut token) {}
+            return true
+        }
+        if token.is(b"eval") { return put_int(mut s, evaluate(mut s, mut core, true, false)) }
+        if token.is(b"evalfloat") { return put_float(mut s, evaluate(mut s, mut core, false, false)) }
+    }
+    s.error(mut core, "unknown precompiler directive ${text_of(token.text)}")
+    false
+}
+
+/// PC_ReadDollarDirective
+priv fn read_dollar(mut s: Source, mut core: Core) -> bool {
+    let token = Token {}
+    if !read_raw(mut s, mut core, mut token) {
+        s.error(mut core, "found $ without name")
+        return false
+    }
+    if token.lines_crossed > 0 {
+        s.unread(move token)
+        s.error(mut core, "found $ at end of line")
+        return false
+    }
+    if token.kind == TT_NAME {
+        if token.is(b"evalint") { return put_int(mut s, evaluate(mut s, mut core, true, true)) }
+        if token.is(b"evalfloat") { return put_float(mut s, evaluate(mut s, mut core, false, true)) }
+    }
+    let name = text_of(token.text)
+    s.unread(move token)
+    s.error(mut core, "unknown precompiler directive $name")
+    false
+}
+
+/// UnreadSignToken
+priv fn put_minus(mut s: Source) {
+    s.unread(Token { text: b"-", kind: TT_PUNCTUATION, subtype: P_SUB, line: s.line() })
+}
+
+/// PC_Directive_eval and PC_DollarDirective_evalint: puts the result back as a number.
+@overflow(wrap)
+priv fn put_int(mut s: Source, result: Option<Value>) -> bool {
+    let .Some(v) = result else { return false }
+    let n: i32 = if v.int < 0 { -v.int } else { v.int }
+    let size: u32 = n.to_u32()
+    // labs(-2147483648) stays negative, and prints so.
+    let text = std.bytes.of_str("$n")
+    s.unread(Token {
+        text: move text, kind: TT_NUMBER, subtype: TT_INTEGER | TT_LONG | TT_DECIMAL, int_value: size,
+        float_value: size.to_f32(), line: s.line()
+    })
+    if v.int < 0 { put_minus(mut s) }
+    true
+}
+
+/// PC_Directive_evalfloat and PC_DollarDirective_evalfloat
+priv fn put_float(mut s: Source, result: Option<Value>) -> bool {
+    let .Some(v) = result else { return false }
+    let size: f32 = std.f32.abs(v.float)
+    s.unread(Token {
+        text: std.bytes.of_str(std.text.fmt_f64_fixed_ties_even(size.to_f64(), 2)), kind: TT_NUMBER,
+        subtype: TT_FLOAT | TT_LONG | TT_DECIMAL, int_value: size.to_u32(), float_value: size, line: s.line()
+    })
+    if v.float < 0.0 { put_minus(mut s) }
+    true
+}
+
+/// PC_ConvertPath: single forward slashes.
+priv fn convert_path(path: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..path.len() {
+        let slash = path[i] == '/' || path[i] == '\\'
+        let next = byte_at(path, i + 1)
+        if slash && (next == '/' || next == '\\') { continue }
+        out.push(if slash { '/' } else { path[i] })
+    }
+    out
+}
+
+/// PC_Directive_include
+priv fn directive_include(mut s: Source, mut core: Core) -> bool needs { Files } {
+    if s.skip > 0 { return true }
+    let token = Token {}
+    if !read_raw(mut s, mut core, mut token) || token.lines_crossed > 0 {
+        s.error(mut core, "#include without file name")
+        return false
+    }
+    let path = s.include_path.clone()
+    if token.kind == TT_STRING {
+        path = convert_path(strip_quotes(token.text, '"'))
+    } else if token.kind == TT_PUNCTUATION && token.text[0] == '<' {
+        while read_raw(mut s, mut core, mut token) {
+            if token.lines_crossed > 0 {
+                s.unread(token.clone())
+                break
+            }
+            if token.kind == TT_PUNCTUATION && token.text[0] == '>' { break }
+            path.push_bytes(token.text)
+        }
+        if byte_at(token.text, 0) != '>' { s.warning(mut core, "#include missing trailing >") }
+        if path.len() == 0 {
+            s.error(mut core, "#include without file name between < >")
+            return false
+        }
+        path = convert_path(cut(path, 64))
+    } else {
+        s.error(mut core, "#include without file name")
+        return false
+    }
+    let script = load_script(core, path)
+    if script.is_none() && token.kind == TT_STRING {
+        let below = s.include_path.clone()
+        below.push_bytes(path)
+        path = cut(below, 64)
+        script = load_script(core, path)
+    }
+    let .Some(script) = script else {
+        s.error(mut core, "file ${text_of(cut(path, 64))} not found")
+        return false
+    }
+    push_script(mut s, mut core, move script)
+    true
+}
+
+/// PC_Directive_undef
+priv fn directive_undef(mut s: Source, mut core: Core) -> bool {
+    if s.skip > 0 { return true }
+    let token = Token {}
+    if !read_line(mut s, mut core, mut token) {
+        s.error(mut core, "undef without name")
+        return false
+    }
+    if token.kind != TT_NAME {
+        s.unread(token.clone())
+        s.error(mut core, "expected name, found ${text_of(token.text)}")
+        return false
+    }
+    if find_define(s, token.text) is .Some(i) {
+        if s.defines[i].builtin != .None_ {
+            s.warning(mut core, "can't undef ${text_of(token.text)}")
+        } else {
+            let _ = s.defines.try_remove(i)
+        }
+    }
+    true
+}
+
+/// PC_Directive_define
+priv fn directive_define(mut s: Source, mut core: Core) -> bool needs { Files } {
+    if s.skip > 0 { return true }
+    let token = Token {}
+    if !read_line(mut s, mut core, mut token) {
+        s.error(mut core, "#define without name")
+        return false
+    }
+    if token.kind != TT_NAME {
+        s.unread(token.clone())
+        s.error(mut core, "expected name after #define, found ${text_of(token.text)}")
+        return false
+    }
+    if find_define(s, token.text) is .Some(i) {
+        if s.defines[i].builtin != .None_ {
+            s.error(mut core, "can't redefine ${text_of(token.text)}")
+            return false
+        }
+        s.warning(mut core, "redefinition of ${text_of(token.text)}")
+        s.unread(token.clone())
+        if !directive_undef(mut s, mut core) { return false }
+    }
+    // The define exists from here on, even when the rest of the line is wrong.
+    let at = s.defines.len()
+    s.defines.push(Define { name: token.text.clone() })
+    if !read_line(mut s, mut core, mut token) { return true }
+    if !token.space_before && token.is(b"(") {
+        if !s.check_text(mut core, b")") {
+            while true {
+                if !read_line(mut s, mut core, mut token) {
+                    s.error(mut core, "expected define parameter")
+                    return false
+                }
+                if token.kind != TT_NAME {
+                    s.error(mut core, "invalid define parameter")
+                    return false
+                }
+                if find_param(s.defines[at], token.text).is_some() {
+                    s.error(mut core, "two the same define parameters")
+                    return false
+                }
+                s.defines[at].params.push(token.text.clone())
+                if !read_line(mut s, mut core, mut token) {
+                    s.error(mut core, "define parameters not terminated")
+                    return false
+                }
+                if token.is(b")") { break }
+                if !token.is(b",") {
+                    s.error(mut core, "define not terminated")
+                    return false
+                }
+            }
+        }
+        if !read_line(mut s, mut core, mut token) { return true }
+    }
+    while true {
+        if token.kind == TT_NAME && same(token.text, s.defines[at].name) {
+            s.error(mut core, "recursive define (removed recursion)")
+        } else {
+            token.space_before = false
+            token.lines_crossed = 0
+            s.defines[at].tokens.push(token.clone())
+        }
+        if !read_line(mut s, mut core, mut token) { break }
+    }
+    let n = s.defines[at].tokens.len()
+    if n > 0 && (s.defines[at].tokens[0].is(b"##") || s.defines[at].tokens[n - 1].is(b"##")) {
+        s.error(mut core, "define with misplaced ##")
+        return false
+    }
+    true
+}
+
+/// PC_Directive_if_def
+priv fn directive_ifdef(mut s: Source, mut core: Core, kind: i32) -> bool {
+    let token = Token {}
+    if !read_line(mut s, mut core, mut token) {
+        s.error(mut core, "#ifdef without name")
+        return false
+    }
+    if token.kind != TT_NAME {
+        s.unread(token.clone())
+        s.error(mut core, "expected name after #ifdef, found ${text_of(token.text)}")
+        return false
+    }
+    let missing = find_define(s, token.text).is_none()
+    push_indent(mut s, kind, (kind == INDENT_IFDEF) == missing)
+    true
+}
+
+/// PC_Directive_else
+priv fn directive_else(mut s: Source, mut core: Core) -> bool {
+    let top = pop_indent(mut s)
+    if top.0 == 0 {
+        s.error(mut core, "misplaced #else")
+        return false
+    }
+    if top.0 == INDENT_ELSE {
+        s.error(mut core, "#else after #else")
+        return false
+    }
+    push_indent(mut s, INDENT_ELSE, top.1 == 0)
+    true
+}
+
+/// PC_Directive_endif
+priv fn directive_endif(mut s: Source, mut core: Core) -> bool {
+    let top = pop_indent(mut s)
+    if top.0 == 0 {
+        s.error(mut core, "misplaced #endif")
+        return false
+    }
+    true
+}
+
+/// PC_Directive_elif
+priv fn directive_elif(mut s: Source, mut core: Core) -> bool {
+    let top = pop_indent(mut s)
+    if top.0 == 0 || top.0 == INDENT_ELSE {
+        s.error(mut core, "misplaced #elif")
+        return false
+    }
+    let .Some(v) = evaluate(mut s, mut core, true, false) else { return false }
+    push_indent(mut s, INDENT_ELIF, v.int == 0)
+    true
+}
+
+/// PC_Directive_if
+priv fn directive_if(mut s: Source, mut core: Core) -> bool {
+    let .Some(v) = evaluate(mut s, mut core, true, false) else { return false }
+    push_indent(mut s, INDENT_IF, v.int == 0)
+    true
+}

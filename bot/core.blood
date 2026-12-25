@@ -1,0 +1,103 @@
+/// What every part of the bot library shares: settings, messages, random numbers and defines.
+namespace bot
+
+/// Severities of a message (PRT_*).
+pub const PRT_MESSAGE: i32 = 1
+pub const PRT_WARNING: i32 = 2
+pub const PRT_ERROR: i32 = 3
+pub const PRT_FATAL: i32 = 4
+
+/// Results of setup and load calls (BLERR_*).
+pub const BLERR_NOERROR: i32 = 0
+pub const BLERR_LIBRARYNOTSETUP: i32 = 1
+pub const BLERR_INVALIDENTITYNUMBER: i32 = 2
+pub const BLERR_NOAASFILE: i32 = 3
+pub const BLERR_CANNOTLOADICHAT: i32 = 8
+pub const BLERR_CANNOTLOADITEMWEIGHTS: i32 = 9
+pub const BLERR_CANNOTLOADITEMCONFIG: i32 = 10
+pub const BLERR_CANNOTLOADWEAPONWEIGHTS: i32 = 11
+pub const BLERR_CANNOTLOADWEAPONCONFIG: i32 = 12
+
+/// Files the library reads: scripts, characters, weights and chats.
+pub service Files {
+    /// The whole file at a game path such as `botfiles/match.c`, or .None when there is none.
+    fn read(path: str) -> Option<Vec<u8>>;
+}
+
+/// One botimport.Print call.
+pub struct Message {
+    pub kind: i32
+    pub text: str
+}
+
+/// One botimport.BotClientCommand call.
+pub struct Command {
+    pub client: i32
+    pub text: Vec<u8>
+}
+
+/// State shared by all parts. The host empties `messages` and `commands` after each call,
+/// in order: these stand in for the C library's callbacks into the server.
+pub struct Core {
+    pub vars: LibVars = LibVars {}
+    pub messages: Vec<Message> = []
+    pub commands: Vec<Command> = []
+    pub rand: Rand = Rand {}
+    pub defines: Vec<Define> = []
+    pub base_folder: Vec<u8> = []
+    pub log: Log = Log {}
+    /// botDeveloper: the library variable `bot_developer` at the time of setup.
+    pub developer: bool = false
+    /// The date and time as C's ctime writes them, such as `Tue Dec 22 21:04:05 2026`. Set by the
+    /// host; only for scripts that use __DATE__ or __TIME__.
+    pub clock: Vec<u8> = []
+    /// Reused by the area searches.
+    priv hits: Vec<AreaPoint> = []
+}
+
+/// A state with no variables and no messages, for using a part of the library alone, such as
+/// `Sources` for menu files. A `Library` has its own.
+pub fn Core.new() -> Core { Core {} }
+
+/// botimport.Print
+pub fn Core.print(mut core: Core, kind: i32, move text: str) {
+    core.messages.push(Message { kind, text })
+}
+
+/// Script text as a `str`, with bytes that are not UTF-8 replaced.
+pub fn text_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+/// strcmp(a, b) == 0
+pub fn same(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+@inline
+priv fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// Q_stricmp(a, b) == 0
+pub fn same_ignore_case(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if lower(a[i]) != lower(b[i]) { return false }
+    }
+    true
+}
+
+/// The bytes before the first NUL, at most `size - 1` of them (Q_strncpyz into char[size]).
+pub fn cut(bytes: [u8], size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for c in bytes {
+        if c == 0 || out.len() + 1 >= size { break }
+        out.push(c)
+    }
+    out
+}
+
+/// The byte at `i`, or the terminating NUL past the end.
+@inline
+priv fn byte_at(bytes: [u8], i: u64) -> u8 { if i < bytes.len() { bytes[i] } else { 0 } }

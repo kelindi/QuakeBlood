@@ -1,0 +1,223 @@
+/// Characters, weights and weapons against oracle/oracle_text.c, over every sample file.
+namespace bot
+
+priv fn describe_character(mut r: Report, characters: Characters, mut core: Core, h: i32) {
+    for k in -1i32..82 {
+        r.out("K ${bits(characters.float(mut core, h, k))}")
+        r.out(" ${bits(characters.bounded_float(mut core, h, k, 0.25, 0.75))}")
+        r.out(" ${characters.integer(mut core, h, k)}")
+        r.out(" ${characters.bounded_integer(mut core, h, k, 1, 3)} ")
+        r.put_text(cut(characters.text(mut core, h, k) ?? b"-".to_vec(), 64))
+        r.out("\n")
+    }
+    r.out("K ${bits(characters.bounded_float(mut core, h, 3, 1.0, 0.0))}")
+    r.out(" ${characters.bounded_integer(mut core, h, 3, 1, 0)}\n")
+}
+
+priv fn check_characters(mission: bool, fixture: str)
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.Malformed, assets.BadPak, assets.FsError }
+{
+    let s = sample(mission)?
+    let names = s.names.clone()
+    names.push("botfiles/bots/none_c.c")
+    let r = Report { digest: true }
+    let core = Core {}
+    core.rand.seed(1)
+    let characters = Characters {}
+    let skills: [f32; 8] = [1.0, 2.0, 3.5, 4.0, 4.7, 5.0, 0.0, 9.0]
+    provide { SampleFiles(s) } {
+        for reload in 0..2 {
+            core.vars.set(b"bot_reloadcharacters", if reload == 1 { b"1" } else { b"0" })
+            for name in names {
+                if !name.ends_with("_c.c") { continue }
+                for skill in skills {
+                    let h = characters.load(mut core, std.bytes.of_str(name[9..name.len()]), skill)
+                    r.out("H $h\n")
+                    r.drain(mut core)
+                    if h == 0 { continue }
+                    describe_character(mut r, characters, mut core, h)
+                    r.drain(mut core)
+                    if reload == 1 { characters.free(mut core, h) }
+                    r.drain(mut core)
+                }
+                r.mark(name)
+            }
+            characters.shutdown()
+        }
+        r.out("K ${bits(characters.float(mut core, 0, 1))}")
+        r.out(" ${bits(characters.float(mut core, 65, 1))}\n")
+        characters.free(mut core, 0)
+        characters.free(mut core, 9)
+        r.drain(mut core)
+        r.mark("handles")
+    }
+    r.check(fixture)?
+}
+
+test "characters are read, mixed by skill and queried as in C" { provide { std.sys.Host } { check_characters(false, "characters")? } }
+
+test "characters of the mission pack match C" { provide { std.sys.Host } { check_characters(true, "mission_characters")? } }
+
+priv fn random_inventory(mut p: Pick) -> Vec<i32> {
+    let inventory: Vec<i32> = []
+    for _ in 0..256 { inventory.push(if p.any(4) { p.next(200) } else { 0 }) }
+    inventory
+}
+
+priv fn weigh_all(mut r: Report, mut p: Pick, c: WeightConfig, mut rand: Rand) {
+    for _ in 0..4 {
+        let inventory = random_inventory(mut p)
+        for i in 0..c.names.len() {
+            r.out("W ${bits(c.weigh(inventory, i))}")
+            r.out(" ${bits(c.weigh_undecided(inventory, mut rand, i))}\n")
+        }
+    }
+}
+
+priv fn write_weights(mut r: Report, c: WeightConfig) {
+    r.put_str(c.to_text())
+    r.out("\n")
+}
+
+/// Everything there is to do with a weight file.
+priv fn use_weights(mut r: Report, mut p: Pick, mut c: WeightConfig, mut rand: Rand) {
+    let names = c.names.clone()
+    for name in names { r.out("N ${text_of(name)} ${c.find(name)}\n") }
+    r.out("N ${c.find(b"nothing")}\n")
+    weigh_all(mut r, mut p, c, mut rand)
+    write_weights(mut r, c)
+    for _ in 0..5 { c.evolve(mut rand) }
+    weigh_all(mut r, mut p, c, mut rand)
+    write_weights(mut r, c)
+    if names.len() > 0 {
+        c.scale(names[0], 0.3)
+        c.scale(names[names.len() - 1], 1.5)
+        c.scale(b"nothing", 1.0)
+    }
+    c.scale_range(0.5)
+    write_weights(mut r, c)
+    c.scale_range(3.0)
+    write_weights(mut r, c)
+}
+
+priv fn check_weights(mission: bool, fixture: str)
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.Malformed, assets.BadPak, assets.FsError }
+{
+    let s = sample(mission)?
+    let names = s.names.clone()
+    names.push("botfiles/none_i.c")
+    let r = Report { digest: true }
+    let p = Pick { state: 7 }
+    let core = Core {}
+    core.rand.seed(7)
+    let weights = Weights {}
+    let first: Option<u64> = .None
+    let second: Option<u64> = .None
+    provide { SampleFiles(s) } {
+        for name in names {
+            if !name.ends_with("_i.c") && !name.ends_with("_w.c") { continue }
+            let loaded = weights.load(mut core, std.bytes.of_str(name[9..name.len()]))
+            r.drain(mut core)
+            if loaded is .Some(c) {
+                use_weights(mut r, mut p, mut weights.configs[c], mut core.rand)
+                if first is .Some(a) {
+                    weights.interbreed(mut core, a, second ?? 0, c)
+                    write_weights(mut r, weights.configs[c])
+                }
+                first = second
+                second = loaded
+            }
+            r.drain(mut core)
+            r.mark(name)
+        }
+        r.out("${flag(weights.load(mut core, b"bots/default_i.c").is_none())} ${flag(first.is_some())} ${flag(second.is_some())}\n")
+        core.vars.set(b"bot_reloadcharacters", b"1")
+        for name in ["bots/default_i.c", "bots/default_w.c"] {
+            if weights.load(mut core, std.bytes.of_str(name)) is .Some(c) {
+                write_weights(mut r, weights.configs[c])
+                weights.free(core, c)
+            }
+        }
+        r.drain(mut core)
+        r.mark("reload")
+    }
+    r.check(fixture)?
+}
+
+test "weights are read, evaluated, evolved, bred, scaled and written as in C" {
+    provide { std.sys.Host } { check_weights(false, "weights")? }
+}
+
+test "weights of the mission pack match C" { provide { std.sys.Host } { check_weights(true, "mission_weights")? } }
+
+/// Every weapon's image and the listing of the weapons.
+priv fn use_weapons(mut r: Report, mut core: Core, mut w: Weapons, mut weights: Weights) {
+    let h = w.alloc_state()
+    let past_end = core.vars.get_value(b"max_weaponinfo").to_i32()
+    for i in -1i32..40 {
+        // C lets this one through and reads other memory; here it is an error.
+        if i == past_end { continue }
+        let raw = std.Vec.zeroed_u8(WEAPON_INFO_SIZE)
+        if w.info(mut core, h, i) is .Some(info) { raw = info.to_owned() }
+        r.drain(mut core)
+        r.out("X $i ")
+        r.put_bytes(raw)
+    }
+    let fields = weapon_fields()
+    let listing = ""
+    for info in w.infos { if q.read_i32(info, 0) != 0 { listing.push(write_structure(fields, info)) } }
+    r.put_str(listing)
+    r.out("\n")
+    w.free_state(mut weights, mut core, h)
+}
+
+priv fn check_weapons(mission: bool, fixture: str)
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.Malformed, assets.BadPak, assets.FsError }
+{
+    let s = sample(mission)?
+    let names = s.names.clone()
+    names.push("botfiles/none_w.c")
+    let r = Report { digest: true }
+    let p = Pick { state: 8 }
+    let core = Core {}
+    core.rand.seed(1)
+    let weights = Weights {}
+    let w = Weapons {}
+    provide { SampleFiles(s) } {
+        r.out("${w.setup(mut core)}\n")
+        r.drain(mut core)
+        use_weapons(mut r, mut core, mut w, mut weights)
+        r.mark("infos")
+        let inventory: Vec<i32> = []
+        for i in 0..names.len() {
+            if !names[i].ends_with("_w.c") { continue }
+            let h = w.alloc_state()
+            r.out("H $h")
+            r.out(" ${w.load_weights(mut weights, mut core, h, std.bytes.of_str(names[i][9..names[i].len()]))}\n")
+            for _ in 0..20 {
+                inventory = random_inventory(mut p)
+                r.out("B ${w.choose_best(weights, mut core, h, inventory)}\n")
+            }
+            if i % 3 == 0 { w.free_state(mut weights, mut core, h) }
+            Library.reset_weapon_state(h)
+            r.drain(mut core)
+            r.mark(names[i])
+        }
+        for _ in 0..70 { r.out("${w.alloc_state()} ") }
+        for h in [0i32, 65, 3, 3] { w.free_state(mut weights, mut core, h) }
+        r.out("${w.choose_best(weights, mut core, 3, inventory)}")
+        r.out(" ${w.load_weights(mut weights, mut core, 3, b"bots/default_w.c")}\n")
+        r.drain(mut core)
+        w.shutdown(mut weights, mut core)
+        r.drain(mut core)
+        r.mark("handles")
+    }
+    r.check(fixture)?
+}
+
+test "weapons are read and chosen as in C" { provide { std.sys.Host } { check_weapons(false, "weapons")? } }
+
+test "weapons of the mission pack match C" { provide { std.sys.Host } { check_weapons(true, "mission_weapons")? } }

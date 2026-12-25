@@ -1,0 +1,68 @@
+/// The numbered script files of the PC_* calls, which the menu code also uses.
+namespace bot
+
+/// Handles are 1 to 63.
+priv const MAX_SOURCES: u64 = 64
+
+/// sourceFiles
+pub struct Sources {
+    /// Closed ones have no scripts.
+    priv open: Vec<Source> = []
+}
+
+/// No open files.
+pub fn Sources.new() -> Sources { Sources {} }
+
+priv fn source_index(h: Sources, handle: i32) -> Option<u64> {
+    if handle < 1 { return .None }
+    let i = handle.to_u64()
+    if i >= h.open.len() || h.open[i].scripts.len() == 0 { return .None }
+    .Some(i)
+}
+
+/// PC_LoadSourceHandle: 0 when the file does not exist or 63 are open. Names are relative to
+/// the game folder, and the base folder stays unset afterwards, as in C.
+pub fn Sources.load(mut h: Sources, mut core: Core, filename: [u8]) -> i32 needs { Files } {
+    let i: u64 = 1
+    while i < h.open.len() && h.open[i].scripts.len() > 0 { i += 1 }
+    if i >= MAX_SOURCES { return 0 }
+    core.set_base_folder(b"")
+    let .Some(source) = load_source(core, filename) else { return 0 }
+    while h.open.len() <= i { h.open.push(Source {}) }
+    h.open[i] = move source
+    i.to_i32()
+}
+
+/// PC_FreeSourceHandle
+pub fn Sources.free(mut h: Sources, handle: i32) -> bool {
+    let .Some(i) = source_index(h, handle) else { return false }
+    h.open[i] = Source {}
+    true
+}
+
+/// PC_ReadTokenHandle. The token is filled in even when there are no more, but not when the
+/// handle is wrong.
+pub fn Sources.read_token(mut h: Sources, mut core: Core, handle: i32, mut out: PcToken) -> bool needs { Files } {
+    let .Some(i) = source_index(h, handle) else { return false }
+    let token = Token {}
+    let more = h.open[i].read(mut core, mut token)
+    out = PcToken {
+        kind: token.kind, subtype: token.subtype, int_value: token.int_value.to_i32(), float_value: token.float_value,
+        text: if token.kind == TT_STRING { strip_quotes(token.text, '"') } else { token.text.clone() }
+    }
+    more
+}
+
+/// PC_SourceFileAndLine: the file name and the current line.
+pub fn Sources.file_and_line(h: Sources, handle: i32) -> Option<(Vec<u8>, i32)> {
+    let i = source_index(h, handle)?
+    .Some((h.open[i].filename.clone(), h.open[i].line()))
+}
+
+/// PC_CheckOpenSourceHandles
+pub fn Sources.report_open(h: Sources, mut core: Core) {
+    for s in h.open {
+        let n = s.scripts.len()
+        if n > 0 { core.print(PRT_ERROR, "file ${text_of(s.scripts[n - 1].filename)} still open in precompiler\n") }
+    }
+}

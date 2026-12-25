@@ -1,0 +1,243 @@
+/// The parts of be_ai_move.c that pick the way: which area the bot is in, which reachability
+/// to take next, and what to avoid.
+namespace bot
+
+priv const AVOIDREACH_TRIES: i32 = 4
+
+/// BotFuzzyPointReachabilityArea: the area of a point, or one nearby when that has no way out.
+priv fn fuzzy_area<N: Nav>(mut core: Core, mut nav: N, origin: q.Vec3) -> i32 {
+    let first = nav.point_area_num(origin)
+    if first != 0 && nav.area_reachability(first) != 0 { return first }
+    nav.trace_areas(origin, raised(origin, 4.0), 10, mut core.hits)
+    for hit in core.hits { if nav.area_reachability(hit.area) != 0 { return hit.area } }
+    let best: i32 = 0
+    let best_dist: f32 = 999999.0
+    for z in 0i32..3 {
+        for x in 0i32..3 {
+            for y in 0i32..3 {
+                let end = origin
+                end.x += ((1 - x) * 8).to_f32()
+                end.y += ((1 - y) * 8).to_f32()
+                end.z += ((1 - z) * 12).to_f32()
+                nav.trace_areas(origin, end, 10, mut core.hits)
+                for hit in core.hits {
+                    if nav.area_reachability(hit.area) != 0 {
+                        let dist = hit.origin.sub(origin).length()
+                        if dist < best_dist {
+                            best = hit.area
+                            best_dist = dist
+                        }
+                    }
+                    if first == 0 { first = hit.area }
+                }
+            }
+        }
+        if best != 0 { return best }
+    }
+    first
+}
+
+/// BotReachabilityArea: the area a client is in, or can get out of when it stands on something.
+pub fn Moves.reachability_area<N: Nav>(m: Moves, mut core: Core, mut nav: N, origin: q.Vec3, client: i32) -> i32 {
+    let (mins, maxs) = presence_box(PRESENCE_CROUCH)
+    let hit = nav.trace_box(origin, mins, maxs, raised(origin, -3.0), client, CONTENTS_SOLID | CONTENTS_PLAYERCLIP)
+    if hit.start_solid || !(hit.fraction < 1.0) || hit.entity == ENTITYNUM_NONE || hit.entity == ENTITYNUM_WORLD {
+        return fuzzy_area(mut core, mut nav, origin)
+    }
+    let model = nav.entity_modelindex(hit.entity)
+    let mover = model_type(m, model)
+    if mover == MODELTYPE_FUNC_PLAT || mover == MODELTYPE_FUNC_BOB {
+        let number = nav.next_model_reachability(0, model)
+        if number != 0 { return nav.reachability_from_num(number).area }
+    }
+    if nav.swimming(origin) { return fuzzy_area(mut core, mut nav, origin) }
+    let area = fuzzy_area(mut core, mut nav, origin)
+    if area != 0 && nav.area_reachability(area) != 0 { return area }
+    // Try the ground below whatever the bot stands on.
+    let below = nav.trace_client_bbox(origin, raised(origin, -800.0), PRESENCE_CROUCH, -1)
+    fuzzy_area(mut core, mut nav, if below.start_solid { origin } else { below.end })
+}
+
+/// BotValidTravel
+priv fn valid_travel<N: Nav>(mut nav: N, r: Reach, travel_flags: i32) -> bool {
+    if (nav.travel_flag_for_type(r.travel_type) & ~travel_flags) != 0 { return false }
+    (nav.area_contents_travel_flags(r.area) & ~travel_flags) == 0
+}
+
+@inline
+priv fn outside(p: f32, a: f32, b: f32) -> bool { (p > a && p > b) || (p < a && p < b) }
+
+@inline
+priv fn size_of(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+
+/// DistanceFromLineSquared: to the part of the line between the two points.
+priv fn line_distance_squared(p: q.Vec3, a: q.Vec3, b: q.Vec3) -> f32 {
+    let dir = b.sub(a)
+    normalize(mut dir)
+    let near = a.ma(p.sub(a).dot(dir), dir)
+    for axis in 0..3 {
+        if outside(near.at(axis), a.at(axis), b.at(axis)) {
+            let to_a = size_of(near.at(axis) - a.at(axis))
+            let end = if to_a < size_of(near.at(axis) - b.at(axis)) { a } else { b }
+            let away = p.sub(end)
+            return away.dot(away)
+        }
+    }
+    let away = p.sub(near)
+    away.dot(away)
+}
+
+/// VectorDistanceSquared
+priv fn distance_squared(a: q.Vec3, b: q.Vec3) -> f32 {
+    let away = b.sub(a)
+    away.dot(away)
+}
+
+/// BotAvoidSpots: AVOID_CLEAR, or the kind of the spot the way passes through.
+priv fn passes_spot(origin: q.Vec3, r: Reach, spots: Vec<AvoidSpot>) -> i32 {
+    let between = !(r.travel() is TRAVEL_WALKOFFLEDGE | TRAVEL_JUMP | TRAVEL_TELEPORT | TRAVEL_ELEVATOR
+        | TRAVEL_GRAPPLEHOOK | TRAVEL_ROCKETJUMP | TRAVEL_BFGJUMP | TRAVEL_JUMPPAD | TRAVEL_FUNCBOB)
+    let kind = AVOID_CLEAR
+    for spot in spots {
+        let radius = spot.radius * spot.radius
+        let dist = line_distance_squared(spot.origin, origin, r.start)
+        if dist < radius && distance_squared(spot.origin, origin) > dist {
+            kind = spot.kind
+        } else {
+            // Without `between` the C code measures to the end but does not use the result.
+            if between { dist = line_distance_squared(spot.origin, r.start, r.end) }
+            if dist < radius && distance_squared(spot.origin, r.start) > dist { kind = spot.kind }
+        }
+        if kind == AVOID_ALWAYS { return kind }
+    }
+    kind
+}
+
+/// What BotGetReachabilityToGoal takes from the bot's state.
+@derive(Copy)
+priv struct RouteStep {
+    origin: q.Vec3
+    area: i32
+    last_goal_area: i32
+    last_area: i32
+    avoid: AvoidReach
+    goal_area: i32
+    travel_flags: i32
+}
+
+/// BotGetReachabilityToGoal: the best reachability, or 0, and whether an avoid spot was in
+/// the way of one.
+priv fn next_reach<N: Nav>(mut nav: N, step: RouteStep, spots: Vec<AvoidSpot>) -> (i32, bool) {
+    if step.area == 0 { return (0, false) }
+    let travel_flags = step.travel_flags
+    if nav.area_do_not_enter(step.area) || nav.area_do_not_enter(step.goal_area) { travel_flags |= TFL_DONOTENTER }
+    let best: i32 = 0
+    let best_time: i32 = 0
+    let blocked = false
+    let number = nav.next_area_reachability(step.area, 0)
+    while number != 0 {
+        let avoided = step.avoid.number == number && step.avoid.until >= nav.time() && step.avoid.tries > AVOIDREACH_TRIES
+        if !avoided {
+            let r = nav.reachability_from_num(number)
+            let back = step.last_goal_area == step.goal_area && r.area == step.last_area
+            if !back && valid_travel(mut nav, r, travel_flags) {
+                let t = nav.area_travel_time_to_goal_area(r.area, r.end, step.goal_area, travel_flags)
+                if t != 0 {
+                    if passes_spot(step.origin, r, spots) != AVOID_CLEAR {
+                        blocked = true
+                    } else {
+                        t += r.travel_time
+                        if best_time == 0 || t < best_time {
+                            best_time = t
+                            best = number
+                        }
+                    }
+                }
+            }
+        }
+        number = nav.next_area_reachability(step.area, number)
+    }
+    (best, blocked)
+}
+
+/// BotAddToTarget: moves `target` along a line; true when the wanted distance is reached.
+priv fn add_to_target(start: q.Vec3, end: q.Vec3, max: f32, mut dist: f32, mut target: q.Vec3) -> bool {
+    let dir = end.sub(start)
+    let length = normalize(mut dir)
+    if dist + length < max {
+        target = end
+        dist += length
+        return false
+    }
+    target = start.ma(max - dist, dir)
+    dist = max
+    true
+}
+
+/// BotMovementViewTarget: a point `look_ahead` units along the way. `target` can also change
+/// when the result is false.
+pub fn Moves.movement_view_target<N: Nav>(
+    m: Moves, mut core: Core, mut nav: N, state: i32, goal: Option<Goal>, travel_flags: i32, look_ahead: f32,
+    mut target: q.Vec3
+) -> bool {
+    let .Some(i) = move_state(m, mut core, state) else { return false }
+    let .Some(goal) = goal else { return false }
+    let none: Vec<AvoidSpot> = []
+    let number = m.states[i].last_reach
+    let end = m.states[i].origin
+    let last_area = m.states[i].last_area
+    let dist: f32 = 0.0
+    while number != 0 && dist < look_ahead {
+        let r = nav.reachability_from_num(number)
+        if add_to_target(end, r.start, look_ahead, mut dist, mut target) { return true }
+        let kind = r.travel()
+        if kind is TRAVEL_TELEPORT | TRAVEL_ROCKETJUMP | TRAVEL_BFGJUMP { return true }
+        if !(kind is TRAVEL_JUMPPAD | TRAVEL_ELEVATOR | TRAVEL_FUNCBOB) {
+            if add_to_target(r.start, r.end, look_ahead, mut dist, mut target) { return true }
+        }
+        let step = RouteStep {
+            origin: r.end, area: r.area, last_goal_area: m.states[i].last_goal_area, last_area, avoid: m.states[i].avoid,
+            goal_area: goal.area, travel_flags
+        }
+        number = next_reach(mut nav, step, none).0
+        end = r.end
+        last_area = r.area
+        if last_area == goal.area {
+            let _ = add_to_target(r.end, goal.origin, look_ahead, mut dist, mut target)
+            return true
+        }
+    }
+    false
+}
+
+/// BotVisible
+priv fn sees<N: Nav>(mut nav: N, ent: i32, eye: q.Vec3, target: q.Vec3) -> bool {
+    let hit = nav.trace_box(eye, q.Vec3.ZERO, q.Vec3.ZERO, target, ent, CONTENTS_SOLID | CONTENTS_PLAYERCLIP)
+    hit.fraction >= 1.0
+}
+
+/// BotPredictVisiblePosition: the first point on the way to the goal that can be seen from it, or
+/// where the way enters the goal's area.
+pub fn predict_visible_position<N: Nav>(
+    mut nav: N, origin: q.Vec3, area: i32, goal: Option<Goal>, travel_flags: i32
+) -> Option<q.Vec3> {
+    let goal = goal?
+    if area == 0 || goal.area == 0 { return .None }
+    let none: Vec<AvoidSpot> = []
+    let step = RouteStep {
+        origin, area, last_goal_area: goal.area, last_area: area, avoid: AvoidReach {}, goal_area: goal.area, travel_flags
+    }
+    for _ in 0..20 {
+        if step.area == goal.area { break }
+        let number = next_reach(mut nav, step, none).0
+        if number == 0 { return .None }
+        let r = nav.reachability_from_num(number)
+        if sees(mut nav, goal.entity, goal.origin, r.start) { return .Some(r.start) }
+        if sees(mut nav, goal.entity, goal.origin, r.end) { return .Some(r.end) }
+        if r.area == goal.area { return .Some(r.end) }
+        step.last_area = step.area
+        step.area = r.area
+        step.origin = r.end
+    }
+    .None
+}

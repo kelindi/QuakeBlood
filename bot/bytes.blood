@@ -1,0 +1,32 @@
+/// Little-endian writes into C structs, and text fields.
+namespace bot
+
+priv fn put_u32(mut d: [u8], at: u64, v: u32) {
+    d[at] = v.to_u8()
+    d[at + 1] = (v >> 8).to_u8()
+    d[at + 2] = (v >> 16).to_u8()
+    d[at + 3] = (v >> 24).to_u8()
+}
+
+priv fn put_i32(mut d: [u8], at: u64, v: i32) { put_u32(mut d, at, v.to_u32()) }
+
+priv fn put_f32(mut d: [u8], at: u64, v: f32) { put_u32(mut d, at, v.to_bits()) }
+
+priv fn put_vec3(mut d: [u8], at: u64, v: q.Vec3) {
+    put_f32(mut d, at, v.x)
+    put_f32(mut d, at + 4, v.y)
+    put_f32(mut d, at + 8, v.z)
+}
+
+/// Q_strncpyz into char[size]: truncates, and fills the rest with zeros.
+priv fn put_text(mut d: [u8], at: u64, size: u64, text: [u8]) {
+    let ended = false
+    for i in 0..size {
+        let c: u8 = if ended || i + 1 == size { 0 } else { byte_at(text, i) }
+        if c == 0 { ended = true }
+        d[at + i] = c
+    }
+}
+
+/// The text in char[size].
+priv fn get_text(d: [u8], at: u64, size: u64) -> Vec<u8> { cut(d[at..at + size], size + 1) }

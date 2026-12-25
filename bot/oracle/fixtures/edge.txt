@@ -1,0 +1,442 @@
+F basic.txt
+T 4 4 0 0 3 2 name
+T 4 7 0 0 3 0 _under9
+T 1 6 0 0 3 0 "text"
+T 2 5 0 0 3 0 'lit'
+T 3 4104 42 42280000 3 0 42
+T 3 4352 31 41f80000 3 0 0x1F
+T 5 30 0 0 3 0 -
+T 3 4104 7 40e00000 3 0 7
+T 5 41 0 0 3 0 ;
+T 5 1 0 0 4 1 >>=
+T 5 2 0 0 4 0 <<=
+T 5 3 0 0 4 0 ...
+T 5 5 0 0 4 0 &&
+T 5 6 0 0 4 0 ||
+T 5 7 0 0 4 0 >=
+T 5 8 0 0 4 0 <=
+T 5 9 0 0 4 0 ==
+T 5 10 0 0 4 0 !=
+T 5 11 0 0 4 0 *=
+T 5 12 0 0 4 0 /=
+T 5 13 0 0 4 0 %=
+T 5 14 0 0 4 0 +=
+T 5 15 0 0 4 0 -=
+T 5 16 0 0 4 0 ++
+T 5 17 0 0 4 0 --
+T 5 18 0 0 4 0 &=
+T 5 19 0 0 4 0 |=
+T 5 20 0 0 4 0 ^=
+T 5 21 0 0 4 0 >>
+T 5 22 0 0 4 0 <<
+T 5 23 0 0 4 0 ->
+T 5 24 0 0 4 0 ::
+T 5 25 0 0 4 0 .*
+T 5 26 0 0 4 0 *
+T 5 27 0 0 4 0 /
+T 5 28 0 0 4 0 %
+T 5 29 0 0 4 0 +
+T 5 30 0 0 4 0 -
+T 5 31 0 0 4 0 =
+T 5 32 0 0 4 0 &
+T 5 33 0 0 4 0 |
+T 5 34 0 0 4 0 ^
+T 5 35 0 0 4 0 ~
+T 5 36 0 0 4 0 !
+T 5 37 0 0 4 0 >
+T 5 38 0 0 4 0 <
+T 5 39 0 0 4 0 .
+T 5 40 0 0 4 0 ,
+T 5 41 0 0 4 0 ;
+T 5 42 0 0 4 0 :
+T 5 43 0 0 4 0 ?
+T 5 44 0 0 4 0 (
+T 5 45 0 0 4 0 )
+T 5 46 0 0 4 0 {
+T 5 47 0 0 4 0 }
+T 5 48 0 0 4 0 [
+T 5 49 0 0 4 0 ]
+T 5 50 0 0 4 0 \5c
+T 4 1 0 0 5 1 a
+T 5 27 0 0 5 0 /
+T 4 1 0 0 5 0 b
+T 4 1 0 0 5 0 a
+T 4 4 0 0 6 1 last
+F numbers.txt
+T 3 4608 0 0 1 0 0
+T 3 4104 1 3f800000 1 0 1
+T 3 4104 10 41200000 1 0 10
+T 3 4608 7 40e00000 1 0 007
+T 3 4104 8 41000000 1 0 08
+T 3 2056 9 41180000 1 0 09.5
+T 3 4608 511 43ff8000 1 0 0777
+T 3 4352 255 437f0000 1 0 0xff
+T 3 4352 171 432b0000 1 0 0XAB
+T 3 5120 5 40a00000 1 0 0b101
+T 3 5120 3 40400000 1 0 0B11
+T 3 2056 1 3fc00000 1 0 1.5
+T 3 2056 0 3f000000 1 0 .5
+T 3 2560 0 3e800000 1 0 0.25
+T 3 2056 0 c0733334 1 0 1.
+T 3 2056 0 3f59999a 1 0 1..5
+T 3 2056 3 40490fce 1 0 3.14159
+T 3 2056 100000 47c35011 1 0 100000.125
+T 3 4104 0 0 1 0 4294967296
+T 3 4104 1215752191 4e90edd0 1 0 99999999999
+T 3 12296 5 40a00000 1 0 5
+T 3 12296 5 40a00000 1 0 5
+T 3 20488 5 40a00000 1 0 5
+T 3 28680 5 40a00000 1 0 5
+T 3 28680 5 40a00000 1 0 5
+T 3 20488 5 40a00000 1 0 5
+T 4 1 0 0 1 0 u
+T 3 2056 1 3fc00000 1 0 1.5
+T 4 1 0 0 1 0 u
+T 3 10248 1 3fc00000 1 0 1.5
+T 3 4352 0 0 1 0 0x
+T 3 5120 0 0 1 0 0b
+T 3 4104 2 40000000 1 0 2
+T 3 4104 12 41400000 1 0 12
+T 4 3 0 0 1 0 abc
+T 3 2056 0 3f99999a 1 0 1.2.3
+T 3 2560 0 3dcccccd 1 0 0.1
+T 3 2056 123456 47f12065 1 0 123456.789
+T 3 2056 0 3dcccccd 1 0 .1.
+T 3 2560 0 306218d4 2 1 0.00000000001
+T 3 2056 1 3f800000 2 0 1.00000000012
+T 3 4104 468366449 4ddf55a4 2 0 77777777777
+T 3 4352 4294967295 4f800000 2 0 0xFFFFFFFFF
+T 3 4104 16777217 4b800000 2 0 16777217
+T 3 4104 33554433 4c000000 2 0 33554433
+F strings.txt
+T 1 9 0 0 1 0 "a\5cnb\5ct\5c"
+T 4 1 0 0 1 0 q
+T 5 50 0 0 1 0 \5c
+T 5 50 0 0 1 0 \5c
+T 1 17 0 0 1 0 "onetwothreefour"
+T 2 16 0 0 3 0 'single quotesx'
+T 1 44 0 0 3 0 "\5cx41\5cx4a\5c101\5c65\5c999\5cx1FFbell\5ca\5cb\5cf\5cv\5cr\5c?\5c'"
+T 4 4 0 0 4 1 name
+T 1 5 0 0 4 0 "end"
+T 4 4 0 0 4 0 name
+T 1 17 0 0 4 0 "nul\5cx00cutafter"
+F macros.txt
+P 3 file macros.txt, line 11: recursive define (removed recursion)\0a
+T 3 4104 1 3f800000 1 0 1
+T 3 4104 1 3f800000 1 0 1
+T 5 29 0 0 2 0 +
+T 3 4104 1 3f800000 1 0 1
+T 5 44 0 0 3 0 (
+T 3 4104 2 40000000 12 0 2
+T 5 29 0 0 3 0 +
+T 3 4104 3 40400000 12 0 3
+T 5 45 0 0 3 0 )
+T 5 44 0 0 3 0 (
+T 3 4104 1 3f800000 1 0 1
+T 5 29 0 0 2 0 +
+T 3 4104 1 3f800000 1 0 1
+T 5 29 0 0 3 0 +
+T 3 4104 1 3f800000 1 0 1
+T 5 45 0 0 3 0 )
+T 1 0 0 0 0 0 "helloworld5"
+T 4 3 0 0 12 0 foobar
+T 4 3 0 0 12 0 foo12
+T 4 5 0 0 6 0 empty
+T 5 44 0 0 12 0 (
+T 5 45 0 0 12 0 )
+T 5 44 0 0 7 0 (
+T 4 1 0 0 7 0 x
+T 5 45 0 0 7 0 )
+T 4 3 0 0 8 0 one
+T 4 3 0 0 9 0 two
+T 4 5 0 0 10 0 three
+T 4 5 0 0 11 0 other
+P 2 file macros.txt, line 13: too few define parms\0a
+T 5 44 0 0 3 0 (
+T 3 4104 1 3f800000 13 0 1
+T 5 40 0 0 13 0 ,
+T 3 4104 2 40000000 13 0 2
+T 5 29 0 0 3 0 +
+T 5 45 0 0 3 0 )
+T 5 40 0 0 13 0 ,
+T 3 4104 3 40400000 13 0 3
+T 5 45 0 0 13 0 )
+T 4 4 0 0 13 0 tail
+T 1 7 0 0 14 0 "left rightADD"
+T 4 1 0 0 16 1 A
+P 2 file macros.txt, line 18: redefinition of B\0a
+T 3 4104 7 40e00000 18 0 7
+P 2 file macros.txt, line 19: too many comma's\0a
+P 2 file macros.txt, line 19: too few define parms\0a
+T 5 44 0 0 3 0 (
+T 5 29 0 0 3 0 +
+T 5 45 0 0 3 0 )
+P 2 file macros.txt, line 19: too few define parms\0a
+T 5 44 0 0 3 0 (
+T 3 4104 1 3f800000 19 0 1
+T 5 29 0 0 3 0 +
+T 5 45 0 0 3 0 )
+T 4 1 0 0 19 0 x
+T 3 12296 7 40e00000 20 0 7
+T 3 12296 9 41100000 20 0 9
+T 5 30 0 0 20 0 -
+T 3 12296 5 40a00000 20 0 5
+T 5 30 0 0 20 0 -
+T 3 12296 4 40800000 20 0 4
+T 3 10248 4 40900000 20 0 4.50
+T 5 30 0 0 20 0 -
+T 3 10248 0 3e000000 20 0 0.12
+T 3 10248 2 402b3333 20 0 2.67
+T 3 12296 28 41e00000 20 0 28
+T 3 10248 0 3ba3d70a 21 0 0.00
+T 3 10248 0 3c75c28f 21 0 0.01
+T 3 10248 0 3eaaaaab 21 0 0.33
+T 5 30 0 0 21 0 -
+T 3 12296 2147483648 4f000000 21 0 -2147483648
+T 1 8 0 0 22 1 "joinedx"
+T 4 1 0 0 22 0 A
+P 2 file macros.txt, line 23: #pragma directive not supported\0a
+T 4 3 0 0 24 1 end
+F conditions.txt
+T 4 2 0 0 4 1 a1
+T 4 2 0 0 11 1 b2
+T 4 2 0 0 16 1 c2
+T 4 2 0 0 21 1 d1
+T 1 16 0 0 23 0 "skipped stringmissing.txt"
+T 4 2 0 0 33 1 f1
+T 4 2 0 0 42 1 g3
+T 1 19 0 0 45 1 "string then endif"
+T 4 2 0 0 47 1 h1
+T 4 12 0 0 49 1 unterminated
+P 2 file conditions.txt, line 49: missing #endif\0a
+F expressions.txt
+T 3 12296 1 3f800000 2 0 1
+T 3 12296 0 0 3 0 0
+T 3 12296 1 3f800000 4 0 1
+T 3 12296 0 0 5 0 0
+T 5 30 0 0 6 0 -
+T 3 12296 1 3f800000 6 0 1
+T 3 12296 250 437a0000 7 0 250
+T 3 12296 5 40a00000 8 0 5
+T 5 30 0 0 9 0 -
+T 3 12296 3 40400000 9 0 3
+T 3 12296 1 3f800000 10 0 1
+T 3 12296 16 41800000 11 0 16
+T 3 12296 32 42000000 12 0 32
+T 5 30 0 0 13 0 -
+T 3 12296 4 40800000 13 0 4
+T 3 12296 2 40000000 14 0 2
+T 3 12296 1 3f800000 15 0 1
+T 3 12296 7 40e00000 16 0 7
+T 3 12296 6 40c00000 17 0 6
+T 3 12296 0 0 18 0 0
+T 3 12296 1 3f800000 19 0 1
+T 3 12296 1 3f800000 20 0 1
+T 3 12296 0 0 21 0 0
+T 3 12296 1 3f800000 22 0 1
+T 3 12296 0 0 23 0 0
+T 3 12296 1 3f800000 24 0 1
+T 3 12296 0 0 25 0 0
+T 3 12296 5 40a00000 26 0 5
+T 3 12296 6 40c00000 27 0 6
+T 5 30 0 0 28 0 -
+T 3 12296 2147483648 4f000000 28 0 -2147483648
+T 3 12296 0 0 29 0 0
+T 3 12296 3 40400000 30 0 3
+T 3 12296 1 3f800000 31 0 1
+T 3 12296 5 40a00000 32 0 5
+T 3 12296 2 40000000 33 0 2
+T 3 12296 1 3f800000 34 0 1
+T 3 12296 1 3f800000 35 0 1
+T 5 30 0 0 36 0 -
+T 3 12296 6 40c00000 36 0 6
+T 5 30 0 0 37 0 -
+T 3 12296 6 40c00000 37 0 6
+P 3 file expressions.txt, line 38: ? after ? in #if/#elif\0a
+F includes.txt
+T 4 6 0 0 1 0 before
+T 4 4 0 0 1 0 deep
+T 1 8 0 0 1 0 "quoted"
+T 4 7 0 0 3 1 between
+T 4 3 0 0 2 1 one
+P 3 file includes.txt, line 5: includes.txt recursively included\0a
+T 1 6 0 0 2 0 "tail"
+T 4 4 0 0 2 1 open
+P 2 file inc/open.txt, line 2: missing #endif\0a
+T 4 5 0 0 7 1 after
+T 3 4104 1 3f800000 1 0 1
+F bad1.txt
+P 3 file bad1.txt, line 1: missing trailing quote\0a
+F bad2.txt
+P 3 file bad2.txt, line 1: newline inside string "new\0a
+F bad3.txt
+P 3 file bad3.txt, line 1: missing trailing quote\0a
+F bad4.txt
+P 3 file bad4.txt, line 1: can't read token\0a
+F bad5.txt
+T 4 1 0 0 1 0 a
+T 5 50 0 0 1 0 \5c
+T 5 50 0 0 1 0 \5c
+P 3 file bad5.txt, line 1: found # without name\0a
+F bad6.txt
+P 3 file bad6.txt, line 2: found # at end of line\0a
+F bad7.txt
+P 3 file bad7.txt, line 1: unknown precompiler directive unknown\0a
+F bad8.txt
+P 3 file bad8.txt, line 1: unknown precompiler directive unknown\0a
+F bad9.txt
+P 3 file bad9.txt, line 2: found $ at end of line\0a
+F bad10.txt
+P 3 file bad10.txt, line 1: #include without file name\0a
+F bad11.txt
+P 3 file bad11.txt, line 1: #include without file name\0a
+F bad12.txt
+P 3 file bad12.txt, line 1: file none.txt not found\0a
+F bad13.txt
+P 2 file bad13.txt, line 2: #include missing trailing >\0a
+P 3 file bad13.txt, line 2: file none not found\0a
+F bad14.txt
+P 3 file bad14.txt, line 1: #include without file name between < >\0a
+F bad15.txt
+P 3 file bad15.txt, line 1: #define without name\0a
+F bad16.txt
+P 3 file bad16.txt, line 1: expected name after #define, found 5\0a
+F bad17.txt
+P 3 file bad17.txt, line 1: expected define parameter\0a
+F bad18.txt
+P 3 file bad18.txt, line 1: invalid define parameter\0a
+F bad19.txt
+P 3 file bad19.txt, line 1: define not terminated\0a
+F bad20.txt
+P 3 file bad20.txt, line 1: two the same define parameters\0a
+F bad21.txt
+P 3 file bad21.txt, line 1: define with misplaced ##\0a
+F bad22.txt
+P 3 file bad22.txt, line 2: define with misplaced ##\0a
+F bad23.txt
+P 3 file bad23.txt, line 1: undef without name\0a
+F bad24.txt
+P 3 file bad24.txt, line 1: expected name, found 5\0a
+F bad25.txt
+P 3 file bad25.txt, line 1: #ifdef without name\0a
+F bad26.txt
+P 3 file bad26.txt, line 1: expected name after #ifdef, found 5\0a
+F bad27.txt
+P 3 file bad27.txt, line 1: misplaced #else\0a
+F bad28.txt
+P 3 file bad28.txt, line 1: misplaced #endif\0a
+F bad29.txt
+P 3 file bad29.txt, line 1: misplaced #elif\0a
+F bad30.txt
+P 3 file bad30.txt, line 3: #else after #else\0a
+F bad31.txt
+P 3 file bad31.txt, line 3: misplaced #elif\0a
+F bad32.txt
+P 3 file bad32.txt, line 1: no value after #if/#elif\0a
+F bad33.txt
+P 3 file bad33.txt, line 1: can't evaluate NAME, not defined\0a
+F bad34.txt
+P 3 file bad34.txt, line 1: can't evaluate "s"\0a
+F bad35.txt
+P 3 file bad35.txt, line 1: syntax error in #if/#elif\0a
+crash bad36.txt
+F bad37.txt
+P 3 file bad37.txt, line 1: defined without name in #if/#elif\0a
+F bad38.txt
+P 3 file bad38.txt, line 1: can't evaluate x, not defined\0a
+F bad39.txt
+P 3 file bad39.txt, line 1: can't evaluate NOT, not defined\0a
+F bad40.txt
+P 3 file bad40.txt, line 2: syntax error in #if/#elif\0a
+F bad41.txt
+P 3 file bad41.txt, line 1: misplaced minus sign in #if/#elif\0a
+F bad42.txt
+P 3 file bad42.txt, line 1: too many ( in #if/#elif\0a
+F bad43.txt
+P 3 file bad43.txt, line 1: too many ) in #if/#elsif\0a
+F bad44.txt
+P 3 file bad44.txt, line 1: trailing operator in #if/#elif\0a
+F bad45.txt
+P 3 file bad45.txt, line 1: operator * after operator in #if/#elif\0a
+F bad46.txt
+P 3 file bad46.txt, line 1: ! or ~ after value in #if/#elif\0a
+F bad47.txt
+P 3 file bad47.txt, line 1: invalid operator = in #if/#elif\0a
+F bad48.txt
+P 3 file bad48.txt, line 1: divide by zero in #if/#elif\0a
+F bad49.txt
+P 3 file bad49.txt, line 1: divide by zero in #if/#elif\0a
+F bad50.txt
+P 3 file bad50.txt, line 1: : without ? in #if/#elif\0a
+F bad51.txt
+P 3 file bad51.txt, line 1: ? after ? in #if/#elif\0a
+F bad52.txt
+P 3 file bad52.txt, line 1: illigal operator % on floating point operands\0a
+F bad53.txt
+P 3 file bad53.txt, line 1: divide by zero in #if/#elif\0a
+F bad54.txt
+P 3 file bad54.txt, line 1: nothing to evaluate\0a
+F bad55.txt
+P 3 file bad55.txt, line 1: #line directive not supported\0a
+F bad56.txt
+P 3 file bad56.txt, line 1: #error directive: some\0a
+F bad57.txt
+P 3 file bad57.txt, line 2: define F missing parms\0a
+F bad58.txt
+P 2 file bad58.txt, line 2: define F has too many parms\0a
+F bad59.txt
+P 3 file bad59.txt, line 2: define F incomplete\0a
+F bad60.txt
+P 3 file bad60.txt, line 2: can't merge + with -\0a
+H 1 63 0 0
+R 1 4 4 0 0 edge/basic.txt 3 name
+R 1 4 7 0 0 edge/basic.txt 3 _under9
+R 1 1 6 0 0 edge/basic.txt 3 text
+R 1 2 5 0 0 edge/basic.txt 3 'lit'
+R 1 3 4104 42 42280000 edge/basic.txt 3 42
+R 1 3 4352 31 41f80000 edge/basic.txt 3 0x1F
+11111111111111111111111111111111111111111111111111111111111111100 0 0
+H 0
+D 0 0
+F globals.txt
+P 3 file *extern, line 1: expected name after #define, found 5\0a
+P 3 file *extern, line 1: #define without name\0a
+T 3 4104 11 41300000 1 0 11
+T 3 4104 11 41300000 1 0 11
+T 3 4104 11 41300000 1 0 11
+P 2 file globals.txt, line 2: redefinition of ONE\0a
+T 3 4104 3 40400000 2 0 3
+D 1 0
+F globals.txt
+T 3 4104 11 41300000 1 0 11
+T 3 4104 11 41300000 1 0 11
+T 3 4104 11 41300000 1 0 11
+P 2 file globals.txt, line 2: redefinition of ONE\0a
+T 3 4104 3 40400000 2 0 3
+P 3 file edge/basic.txt still open in precompiler\0a
+T 3 4104 1 3f800000 1 0 1
+T 4 6 0 0 1 0 memory
+T 4 13 0 0 2 1 "Dec 22 2026"
+T 4 10 0 0 2 0 "21:04:05"
+T 3 4104 2 40000000 2 0 2
+T 4 3 0 0 4 1 yes
+P 2 file memory, line 6: can't undef __DATE__\0a
+T 4 4 0 0 7 1 more
+T 4 3 0 0 2 1 one
+P 2 file edge/inc/one.txt, line 1: redefinition of ONE_SEEN\0a
+T 1 6 0 0 2 0 "tail"
+T 4 3 0 0 2 1 one
+P 3 file memory, line 10: can't redefine __LINE__\0a
+T 1 6 0 0 2 0 "tail"
+T 3 4104 5 40a00000 10 0 5
+T 4 5 0 0 11 1 after
+10101011
+T 3 4104 12 41400000 1 0 12
+0000001
+P 3 file words, line 1: expected  integer, found 1.5\0a
+P 3 file words, line 1: expected decimal integer, found 0x10\0a
+P 3 file words, line 1: expected a string, found 7\0a
+P 3 file words, line 1: expected word, found name\0a
+P 3 file words, line 1: couldn't find expected word\0a
+P 3 file words, line 1: couldn't read expected token\0a
+T 4 4 0 0 1 0 name

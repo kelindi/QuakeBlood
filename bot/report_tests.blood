@@ -1,0 +1,218 @@
+/// Test support: the transcripts of oracle/oracle.c, and the files its programs read.
+namespace bot
+
+/// The same lines as the C programs write, or per section their number and hash.
+pub struct Report {
+    pub digest: bool = false
+    pub lines: u64 = 0u64
+    pub hash: u64 = 14695981039346656037u64
+    /// What the fixture holds.
+    pub text: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// All lines, for comparing with the C program run with FULL=1.
+    pub full: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+@overflow(wrap)
+pub fn Report.add(mut r: Report, bytes: [u8]) {
+    for c in bytes {
+        r.hash = (r.hash ^ c.to_u64()) * 1099511628211
+        if c == '\n' { r.lines += 1 }
+    }
+    if !r.digest { r.text.push_bytes(bytes) }
+    r.full.push_bytes(bytes)
+}
+
+pub fn Report.out(mut r: Report, text: str) { r.add(std.bytes.of_str(text)) }
+
+pub fn Report.mark(mut r: Report, name: str) {
+    if r.digest {
+        r.text.push_str("$name ${r.lines} ${hex(r.hash)}\n")
+        r.full.push_str("== $name\n")
+    }
+    r.lines = 0
+    r.hash = 14695981039346656037
+}
+
+priv const HEX_DIGITS: str = "0123456789abcdef"
+
+/// C's %llx
+priv fn hex(n: u64) -> str {
+    let digits: Vec<u8> = []
+    let left = n
+    while left > 0 || digits.is_empty() {
+        digits.push(HEX_DIGITS.byte(left & 15))
+        left = left >> 4
+    }
+    digits.reverse()
+    text_of(digits)
+}
+
+priv fn bits(f: f32) -> str { hex(f.to_bits().to_u64()) }
+
+priv fn flag(b: bool) -> str { if b { "1" } else { "0" } }
+
+/// put_text of oracle.c
+pub fn Report.put_text(mut r: Report, bytes: [u8]) {
+    let shown: Vec<u8> = []
+    for c in bytes {
+        if c == 0 { break }
+        if c < 32 || c > 126 || c == '\\' {
+            shown.push('\\')
+            shown.push(HEX_DIGITS.byte((c >> 4).to_u64()))
+            shown.push(HEX_DIGITS.byte((c & 15).to_u64()))
+        } else {
+            shown.push(c)
+        }
+    }
+    r.add(shown)
+}
+
+pub fn Report.put_str(mut r: Report, text: str) { r.put_text(std.bytes.of_str(text)) }
+
+pub fn Report.put_vec(mut r: Report, v: q.Vec3) { r.out(" ${bits(v.x)} ${bits(v.y)} ${bits(v.z)}") }
+
+pub fn Report.put_bytes(mut r: Report, bytes: [u8]) {
+    let shown: Vec<u8> = []
+    for c in bytes {
+        shown.push(HEX_DIGITS.byte((c >> 4).to_u64()))
+        shown.push(HEX_DIGITS.byte((c & 15).to_u64()))
+    }
+    shown.push('\n')
+    r.add(shown)
+}
+
+/// The messages, commands and log text since the last call.
+pub fn Report.drain(mut r: Report, mut core: Core) {
+    for m in core.messages {
+        r.out("P ${m.kind} ")
+        r.put_str(m.text)
+        r.out("\n")
+    }
+    for c in core.commands {
+        r.out("C ${c.client} ")
+        r.put_text(c.text)
+        r.out("\n")
+    }
+    if core.log.text.len() > 0 {
+        r.out("L ")
+        r.put_text(core.log.text)
+        r.out("\n")
+    }
+    core.messages.clear()
+    core.commands.clear()
+    core.log.text.clear()
+}
+
+priv fn preview(line: str) -> str { line[0..line.floor_char_boundary(std.num.min(line.len(), 150))].clone() }
+
+/// Compares with a fixture, line by line. With BOT_FULL set to a folder, writes all lines there.
+pub fn Report.check(r: Report, name: str) needs { std.sys.Fs, std.sys.Env, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Env.var("BOT_FULL") is .Some(folder) { std.sys.Fs.write("$folder/$name.txt", r.full.view_of().to_vec())? }
+    let want = std.sys.Fs.read_text("bot/oracle/fixtures/$name.txt")?.lines()
+    let got = r.text.to_str()?.lines()
+    let wrong: u64 = 0
+    let shown = ""
+    for i in 0..std.num.max(want.len(), got.len()) {
+        let a = want.get_cloned(i) ?? "(end)"
+        let b = got.get_cloned(i) ?? "(end)"
+        if a == b { continue }
+        wrong += 1
+        if wrong <= 5 { shown.push("line ${i + 1}: ${preview(b)}\n    in C: ${preview(a)}\n") }
+    }
+    if wrong > 0 { std.test.fail_msg("$name: $wrong lines differ\n$shown") }
+}
+
+/// The random numbers of the test programs.
+pub struct Pick {
+    pub state: u64 = 0u64
+}
+
+@overflow(wrap)
+pub fn Pick.next(mut p: Pick, n: u64) -> i32 {
+    p.state = p.state * 6364136223846793005 + 1
+    ((p.state >> 33) % n).to_i32()
+}
+
+pub fn Pick.index(mut p: Pick, n: u64) -> u64 { p.next(n).to_u64() }
+
+/// Whether the next number below n is not 0.
+pub fn Pick.any(mut p: Pick, n: u64) -> bool { p.next(n) != 0 }
+
+pub fn Pick.float(mut p: Pick, lo: f32, hi: f32) -> f32 { lo + p.next(4096).to_f32() * (hi - lo) / 4096.0 }
+
+pub fn Pick.vector(mut p: Pick, size: f32) -> q.Vec3 {
+    let x = p.float(-size, size)
+    let y = p.float(-size, size)
+    q.Vec3.new(x, y, p.float(-size, size))
+}
+
+/// The files the C programs see: the game's, the hand-written ones, and the sections of cases.txt.
+pub struct Sample {
+    pub files: Map<str, Vec<u8>> = Map.new()
+    /// The game's files, sorted.
+    pub names: Vec<str> = []
+    /// The sections of cases.txt, in order.
+    pub cases: Vec<str> = []
+}
+
+priv fn lower_name(name: str) -> str {
+    let out: Vec<u8> = []
+    for i in 0..name.len() { out.push(lower(name.byte(i))) }
+    text_of(out)
+}
+
+/// Files from memory; names ignore case, as in the engine.
+pub layer SampleFiles(sample: Sample): Files {
+    fn read(path: str) -> Option<Vec<u8>> { sample.files.get_cloned(lower_name(path)) }
+}
+
+pub fn Sample.text(s: Sample, name: str) -> Vec<u8> { s.files.get_cloned(lower_name(name)) ?? [] }
+
+pub fn Sample.add_folder(mut s: Sample, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list("bot/oracle/data/$folder")? {
+        let name = "$folder/${e.name}"
+        if e.kind == .Dir { s.add_folder(name)? } else { s.files.insert(name.clone(), std.sys.Fs.read("bot/oracle/data/$name")?) }
+    }
+}
+
+/// The hand-written files only.
+priv fn hand_written() -> Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let s = Sample {}
+    s.add_folder("edge")?
+    let all = std.sys.Fs.read_text("bot/oracle/data/cases.txt")?
+    for section in "\n$all".split("\n=== ") {
+        if section.is_empty() { continue }
+        let end = section.find("\n") catch { std.NotFound { .. } => section.len() }
+        let name = section[0..end].clone()
+        s.files.insert(lower_name(name), std.bytes.of_str(section[end + 1..section.len()]))
+        s.cases.push(name)
+    }
+    s
+}
+
+/// The hand-written files over those of a game's archives, later archives first.
+priv fn sample(mission: bool) -> Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, assets.BadPak, assets.FsError } {
+    let s = hand_written()?
+    let fs = assets.Vfs.new("baseoa")?
+    for pak in ["pak6-misc.pk3", "pak6-patch088.pk3"] {
+        fs.mount_pak("baseoa", pak, std.sys.Fs.read("${q.OPENARENA}/baseoa/$pak")?)?
+    }
+    let folders: Vec<str> = ["botfiles/"]
+    if mission {
+        fs.mount_pak("missionpack", "mp-pak0.pk3", std.sys.Fs.read("${q.OPENARENA}/missionpack/mp-pak0.pk3")?)?
+        fs.set_games("", "missionpack")?
+        folders.push("ui/")
+    }
+    for folder in folders {
+        for name in fs.list_matching("$folder*") {
+            let wanted = folder != "ui/" || name.ends_with(".txt") || name.ends_with(".h") || name.ends_with(".menu")
+            if !wanted || name.ends_with("/") { continue }
+            if fs.read_file(name)? is .Some(data) {
+                s.files.insert(lower_name(name), data)
+                s.names.push(name.clone())
+            }
+        }
+    }
+    s.names.sort()
+    s
+}

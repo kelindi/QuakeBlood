@@ -1,0 +1,207 @@
+/// be_interface.c: the whole bot library behind one struct, with a function for each BOTLIB_ system
+/// call. The BOTLIB_AAS_ calls go to the navigation package.
+///
+/// Three things differ from the C interface. Text the library prints and console commands it wants
+/// bots to run wait in `core.messages` and `core.commands`, in order; the host empties them after
+/// each call. Text for the log file waits in `core.log`. And navigation is passed to each
+/// call that needs it.
+namespace bot
+
+/// botlib_export_t with everything the C library keeps in globals.
+pub struct Library {
+    pub core: Core = Core {}
+    pub actions: Actions = Actions {}
+    pub characters: Characters = Characters {}
+    pub chats: Chats = Chats {}
+    pub goals: Goals = Goals {}
+    pub moves: Moves = Moves {}
+    pub weapons: Weapons = Weapons {}
+    pub weights: Weights = Weights {}
+    pub sources: Sources = Sources {}
+    /// botlibsetup
+    pub ready: bool = false
+    priv max_entities: i32 = 0i32
+}
+
+/// A library that is not set up yet. Set library variables, then call `setup`.
+pub fn Library.new() -> Library { Library {} }
+
+/// BotLibSetup: whether the library is set up; complains with the C function's name if not.
+priv fn is_set_up(mut lib: Library, what: str) -> bool {
+    if !lib.ready { lib.core.print(PRT_ERROR, "$what: bot library used before being setup\n") }
+    lib.ready
+}
+
+/// BOTLIB_SETUP: a BLERR_* code. Set library variables before this.
+pub fn Library.setup<N: Nav>(mut lib: Library, mut nav: N) -> i32 needs { Files } {
+    lib.ready = false
+    lib.core.developer = lib.core.vars.get_value(b"bot_developer").to_i32() != 0
+    if lib.core.developer { lib.core.open_log(b"botlib.log") }
+    lib.core.print(PRT_MESSAGE, "------- BotLib Initialization -------\n")
+    let clients: i32 = lib.core.vars.value(b"maxclients", b"128").to_i32()
+    lib.max_entities = lib.core.vars.value(b"maxentities", b"1024").to_i32()
+    let error = nav.setup(mut lib.core)
+    if error != BLERR_NOERROR { return error }
+    lib.actions.setup(std.num.max(clients, 0).to_u64())
+    error = lib.weapons.setup(mut lib.core)
+    if error != BLERR_NOERROR { return error }
+    error = lib.goals.setup(mut lib.core)
+    if error != BLERR_NOERROR { return error }
+    error = lib.chats.setup(mut lib.core)
+    if error != BLERR_NOERROR { return error }
+    error = lib.moves.setup(mut lib.core, mut nav)
+    if error != BLERR_NOERROR { return error }
+    lib.ready = true
+    BLERR_NOERROR
+}
+
+/// BOTLIB_SHUTDOWN: a BLERR_* code. Script files the menu code still has open stay open.
+pub fn Library.shutdown<N: Nav>(mut lib: Library, mut nav: N) -> i32 {
+    if !is_set_up(mut lib, "BotLibShutdown") { return BLERR_LIBRARYNOTSETUP }
+    lib.chats.shutdown()
+    lib.moves.shutdown()
+    lib.goals.shutdown(mut lib.weights, lib.core)
+    lib.weapons.shutdown(mut lib.weights, mut lib.core)
+    lib.weights.shutdown()
+    lib.characters.shutdown()
+    nav.shutdown(mut lib.core)
+    lib.actions.shutdown()
+    lib.core.vars = LibVars {}
+    lib.core.defines.clear()
+    lib.core.close_log()
+    lib.ready = false
+    lib.sources.report_open(mut lib.core)
+    BLERR_NOERROR
+}
+
+/// BOTLIB_LIBVAR_SET. Works before setup.
+pub fn Library.set_variable(mut lib: Library, name: [u8], value: [u8]) { lib.core.vars.set(name, value) }
+
+/// BOTLIB_LIBVAR_GET: "" for an unknown variable.
+pub fn Library.variable(lib: Library, name: [u8], size: u64) -> Vec<u8> { cut(lib.core.vars.get_text(name), size) }
+
+/// BOTLIB_START_FRAME: a BLERR_* code.
+pub fn Library.start_frame<N: Nav>(mut lib: Library, mut nav: N, time: f32) -> i32 {
+    if !is_set_up(mut lib, "BotStartFrame") { return BLERR_LIBRARYNOTSETUP }
+    nav.start_frame(mut lib.core, time)
+}
+
+/// BOTLIB_LOAD_MAP: a BLERR_* code.
+pub fn Library.load_map<N: Nav>(mut lib: Library, mut nav: N, name: [u8]) -> i32 {
+    if !is_set_up(mut lib, "BotLoadMap") { return BLERR_LIBRARYNOTSETUP }
+    lib.core.print(PRT_MESSAGE, "------------ Map Loading ------------\n")
+    let error = nav.load_map(mut lib.core, name)
+    if error != BLERR_NOERROR { return error }
+    lib.goals.init_level_items(mut lib.core, mut nav)
+    lib.moves.set_brush_model_types(mut lib.core, mut nav)
+    lib.core.print(PRT_MESSAGE, "-------------------------------------\n")
+    BLERR_NOERROR
+}
+
+/// BOTLIB_UPDATENTITY: a BLERR_* code. See `Nav.update_entity` for `state`.
+pub fn Library.update_entity<N: Nav>(mut lib: Library, mut nav: N, ent: i32, state: [u8]) -> i32 {
+    if !is_set_up(mut lib, "BotUpdateEntity") { return BLERR_LIBRARYNOTSETUP }
+    if ent < 0 || ent > lib.max_entities {
+        lib.core.print(PRT_ERROR, "BotUpdateEntity: invalid entity number $ent, [0, ${lib.max_entities}]\n")
+        return BLERR_INVALIDENTITYNUMBER
+    }
+    nav.update_entity(mut lib.core, ent, state)
+}
+
+/// BOTLIB_TEST: BotExportTest does nothing in a normal build.
+pub fn Library.test() -> i32 { 0 }
+
+/// BOTLIB_PC_ADD_GLOBAL_DEFINE
+pub fn Library.add_global_define(mut lib: Library, text: [u8]) -> bool needs { Files } { lib.core.add_define(text) }
+
+/// PC_RemoveGlobalDefine, which the menu code calls through the C interface.
+pub fn Library.remove_global_define(mut lib: Library, name: [u8]) -> bool { lib.core.remove_define(name) }
+
+/// BOTLIB_PC_LOAD_SOURCE: 0 when it fails.
+pub fn Library.load_source(mut lib: Library, name: [u8]) -> i32 needs { Files } { lib.sources.load(mut lib.core, name) }
+
+/// BOTLIB_PC_FREE_SOURCE
+pub fn Library.free_source(mut lib: Library, handle: i32) -> bool { lib.sources.free(handle) }
+
+/// BOTLIB_PC_READ_TOKEN
+pub fn Library.read_token(mut lib: Library, handle: i32, mut token: PcToken) -> bool needs { Files } {
+    lib.sources.read_token(mut lib.core, handle, mut token)
+}
+
+/// BOTLIB_PC_SOURCE_FILE_AND_LINE
+pub fn Library.source_file_and_line(lib: Library, handle: i32) -> Option<(Vec<u8>, i32)> { lib.sources.file_and_line(handle) }
+
+/// BOTLIB_EA_SAY
+pub fn Library.say(mut lib: Library, client: i32, text: [u8]) { lib.core.say(client, text) }
+
+/// BOTLIB_EA_SAY_TEAM
+pub fn Library.say_team(mut lib: Library, client: i32, text: [u8]) { lib.core.say_team(client, text) }
+
+/// BOTLIB_EA_COMMAND
+pub fn Library.command(mut lib: Library, client: i32, text: [u8]) { lib.core.command(client, text) }
+
+/// BOTLIB_EA_ACTION
+pub fn Library.act(mut lib: Library, client: i32, flags: i32) { lib.actions.act(client, flags) }
+
+/// BOTLIB_EA_GESTURE
+pub fn Library.gesture(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_GESTURE) }
+
+/// BOTLIB_EA_TALK
+pub fn Library.talk(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_TALK) }
+
+/// BOTLIB_EA_ATTACK
+pub fn Library.attack(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_ATTACK) }
+
+/// BOTLIB_EA_USE
+pub fn Library.use(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_USE) }
+
+/// BOTLIB_EA_RESPAWN
+pub fn Library.respawn(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_RESPAWN) }
+
+/// BOTLIB_EA_CROUCH
+pub fn Library.crouch(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_CROUCH) }
+
+/// BOTLIB_EA_MOVE_UP
+pub fn Library.move_up(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_MOVEUP) }
+
+/// BOTLIB_EA_MOVE_DOWN
+pub fn Library.move_down(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_MOVEDOWN) }
+
+/// BOTLIB_EA_MOVE_FORWARD
+pub fn Library.move_forward(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_MOVEFORWARD) }
+
+/// BOTLIB_EA_MOVE_BACK
+pub fn Library.move_back(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_MOVEBACK) }
+
+/// BOTLIB_EA_MOVE_LEFT
+pub fn Library.move_left(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_MOVELEFT) }
+
+/// BOTLIB_EA_MOVE_RIGHT
+pub fn Library.move_right(mut lib: Library, client: i32) { lib.actions.act(client, ACTION_MOVERIGHT) }
+
+/// BOTLIB_EA_SELECT_WEAPON
+pub fn Library.select_weapon(mut lib: Library, client: i32, weapon: i32) { lib.actions.select_weapon(client, weapon) }
+
+/// BOTLIB_EA_JUMP
+pub fn Library.jump(mut lib: Library, client: i32) { lib.actions.jump(client) }
+
+/// BOTLIB_EA_DELAYED_JUMP
+pub fn Library.delayed_jump(mut lib: Library, client: i32) { lib.actions.delayed_jump(client) }
+
+/// BOTLIB_EA_MOVE
+pub fn Library.move_to(mut lib: Library, client: i32, dir: q.Vec3, speed: f32) { lib.actions.move_to(client, dir, speed) }
+
+/// BOTLIB_EA_VIEW
+pub fn Library.view_to(mut lib: Library, client: i32, angles: q.Vec3) { lib.actions.view_to(client, angles) }
+
+/// BOTLIB_EA_END_REGULAR: does nothing, as in C.
+pub fn Library.end_regular(client: i32, think_time: f32) {
+    let _ = client
+    let _ = think_time
+}
+
+/// BOTLIB_EA_GET_INPUT: .None for a client that does not exist.
+pub fn Library.get_input(mut lib: Library, client: i32, think_time: f32) -> Option<Input> { lib.actions.get_input(client, think_time) }
+
+/// BOTLIB_EA_RESET_INPUT
+pub fn Library.reset_input(mut lib: Library, client: i32) { lib.actions.reset(client) }

@@ -1,0 +1,409 @@
+/// The synonym, random string, reply and initial chat files of be_ai_chat.c.
+namespace bot
+
+priv const MAX_MESSAGE_SIZE: u64 = 256
+priv const ESCAPE_CHAR: u8 = 1
+
+/// bot_randomlist_t: strings in the order of the C list, the last one in the file first.
+priv struct RandomList {
+    name: Vec<u8>
+    strings: Vec<Vec<u8>> = []
+}
+
+/// bot_chatmessage_t
+priv struct ChatMessage {
+    text: Vec<u8>
+    /// When it may be used again.
+    time: f32 = -40.0
+}
+
+/// bot_chattype_t
+priv struct ChatType {
+    name: Vec<u8>
+    messages: Vec<ChatMessage> = []
+}
+
+/// bot_ichatdata_t: one bot's own chat lines.
+priv struct InitialChat {
+    filename: Vec<u8> = []
+    name: Vec<u8> = []
+    types: Vec<ChatType> = []
+    used: bool = false
+    /// Kept for every bot that asks for it.
+    shared: bool = false
+}
+
+priv const RCKFL_AND: i32 = 1
+priv const RCKFL_NOT: i32 = 2
+priv const RCKFL_NAME: i32 = 4
+priv const RCKFL_STRING: i32 = 8
+priv const RCKFL_VARIABLES: i32 = 16
+priv const RCKFL_BOTNAMES: i32 = 32
+priv const RCKFL_GENDERFEMALE: i32 = 64
+priv const RCKFL_GENDERMALE: i32 = 128
+priv const RCKFL_GENDERLESS: i32 = 256
+
+/// bot_replychatkey_t
+priv struct ReplyKey {
+    flags: i32 = 0i32
+    text: Vec<u8> = []
+    pieces: Vec<Piece> = []
+}
+
+/// bot_replychat_t
+priv struct ReplyChat {
+    keys: Vec<ReplyKey> = []
+    priority: f32 = 0.0
+    messages: Vec<ChatMessage> = []
+}
+
+/// Opens a file of the botfiles folder, or says that it cannot.
+priv fn open_chat_source(mut core: Core, filename: [u8]) -> Option<Source> needs { Files } {
+    core.set_base_folder(b"botfiles")
+    let source = load_source(core, filename)
+    if source.is_none() { core.print(PRT_ERROR, "couldn't load ${text_of(filename)}\n") }
+    source
+}
+
+/// One `[("word", weight), ...]` list, after its opening bracket
+priv fn read_synonyms(mut s: Source, mut core: Core, mut list: SynonymList) -> bool needs { Files } {
+    let token = Token {}
+    while true {
+        if !s.expect_text(mut core, b"(") || !s.expect_kind(mut core, TT_STRING, 0, mut token) { return false }
+        let text = strip_quotes(token.text, '"')
+        if text.len() == 0 {
+            s.error(mut core, "empty string")
+            return false
+        }
+        if !s.expect_text(mut core, b",") || !s.expect_kind(mut core, TT_NUMBER, 0, mut token) { return false }
+        let weight = token.float_value
+        if !s.expect_text(mut core, b")") { return false }
+        list.words.push(Synonym { text, weight })
+        list.total += weight
+        if s.check_text(mut core, b"]") { break }
+        if !s.expect_text(mut core, b",") { return false }
+    }
+    if list.words.len() < 2 {
+        s.error(mut core, "synonym must have at least two entries")
+        return false
+    }
+    true
+}
+
+/// BotLoadSynonyms: .None after an error. The C code reads each of these files twice, once to
+/// learn its size, so every warning comes twice; `load_twice` keeps that.
+priv fn read_synonym_file(mut core: Core, filename: [u8]) -> Option<Vec<SynonymList>> needs { Files } {
+    let s = open_chat_source(mut core, filename)?
+    let lists: Vec<SynonymList> = []
+    let stack: Vec<u32> = []
+    let context: u32 = 0
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if token.kind == TT_NUMBER {
+            context |= token.int_value
+            stack.push(token.int_value)
+            if stack.len() >= 32 {
+                s.error(mut core, "more than 32 context levels")
+                return .None
+            }
+            if !s.expect_text(mut core, b"{") { return .None }
+        } else if token.kind == TT_PUNCTUATION {
+            if token.is(b"}") {
+                if stack.len() == 0 {
+                    s.error(mut core, "too many }")
+                    return .None
+                }
+                context &= ~stack[stack.len() - 1]
+                stack.truncate(stack.len() - 1)
+            } else if token.is(b"[") {
+                let list = SynonymList { context }
+                if !read_synonyms(mut s, mut core, mut list) { return .None }
+                lists.push(move list)
+            } else {
+                s.error(mut core, "unexpected ${text_of(token.text)}")
+                return .None
+            }
+        }
+    }
+    if stack.len() > 0 {
+        s.error(mut core, "missing }")
+        return .None
+    }
+    .Some(move lists)
+}
+
+priv fn load_synonyms(mut core: Core, filename: [u8]) -> Vec<SynonymList> needs { Files } {
+    if read_synonym_file(mut core, filename).is_none() { return [] }
+    let .Some(lists) = read_synonym_file(mut core, filename) else { return [] }
+    core.print(PRT_MESSAGE, "loaded ${text_of(filename)}\n")
+    lists
+}
+
+/// BotLoadChatMessage: strings, variable numbers and random string names up to the semicolon.
+/// Variables become \x01v0\x01 and random strings \x01rname\x01.
+priv fn read_chat_message(mut s: Source, mut core: Core) -> Option<Vec<u8>> needs { Files } {
+    let out: Vec<u8> = []
+    let token = Token {}
+    while true {
+        if !s.expect_any(mut core, mut token) { return .None }
+        let room: u64 = 7
+        let fits = true
+        if token.kind == TT_STRING {
+            let text = strip_quotes(token.text, '"')
+            room = text.len() + 1
+            fits = out.len() + room <= MAX_MESSAGE_SIZE
+            if fits { out.push_bytes(text) }
+        } else if (token.kind == TT_NUMBER && (token.subtype & TT_INTEGER) != 0) || token.kind == TT_NAME {
+            // The C code only makes room for four characters here and can overrun its buffer.
+            let text = if token.kind == TT_NAME { token.text.clone() } else {
+                std.bytes.of_str("${token.int_value.to_i32()}")
+            }
+            room = std.num.max(room, text.len() + 4)
+            fits = out.len() + room <= MAX_MESSAGE_SIZE
+            if fits {
+                out.push(ESCAPE_CHAR)
+                out.push(if token.kind == TT_NAME { 'r' } else { 'v' })
+                out.push_bytes(text)
+                out.push(ESCAPE_CHAR)
+            }
+        } else {
+            s.error(mut core, "unknown message component ${text_of(token.text)}")
+            return .None
+        }
+        if !fits {
+            s.error(mut core, "chat message too long")
+            return .None
+        }
+        if s.check_text(mut core, b";") { break }
+        if !s.expect_text(mut core, b",") { return .None }
+    }
+    .Some(move out)
+}
+
+/// The messages up to a closing brace, last one first as in the C lists.
+priv fn read_chat_messages(mut s: Source, mut core: Core) -> Option<Vec<ChatMessage>> needs { Files } {
+    let list: Vec<ChatMessage> = []
+    while !s.check_text(mut core, b"}") {
+        let text = read_chat_message(mut s, mut core)?
+        list.push(ChatMessage { text })
+    }
+    list.reverse()
+    .Some(move list)
+}
+
+/// BotLoadRandomStrings
+priv fn read_random_file(mut core: Core, filename: [u8]) -> Option<Vec<RandomList>> needs { Files } {
+    let s = open_chat_source(mut core, filename)?
+    let lists: Vec<RandomList> = []
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if token.kind != TT_NAME {
+            s.error(mut core, "unknown random ${text_of(token.text)}")
+            return .None
+        }
+        if !s.expect_text(mut core, b"=") || !s.expect_text(mut core, b"{") { return .None }
+        let list = RandomList { name: token.text.clone() }
+        for m in read_chat_messages(mut s, mut core)? { list.strings.push(m.text.clone()) }
+        lists.push(move list)
+    }
+    .Some(move lists)
+}
+
+priv fn load_randoms(mut core: Core, filename: [u8]) -> Vec<RandomList> needs { Files } {
+    if read_random_file(mut core, filename).is_none() { return [] }
+    let .Some(lists) = read_random_file(mut core, filename) else { return [] }
+    core.print(PRT_MESSAGE, "loaded ${text_of(filename)}\n")
+    lists
+}
+
+/// One key of a reply chat
+priv fn read_reply_key(mut s: Source, mut core: Core) -> Option<ReplyKey> needs { Files } {
+    let key = ReplyKey {}
+    let token = Token {}
+    if s.check_text(mut core, b"&") { key.flags |= RCKFL_AND } else if s.check_text(mut core, b"!") { key.flags |= RCKFL_NOT }
+    if s.check_text(mut core, b"name") {
+        key.flags |= RCKFL_NAME
+    } else if s.check_text(mut core, b"female") {
+        key.flags |= RCKFL_GENDERFEMALE
+    } else if s.check_text(mut core, b"male") {
+        key.flags |= RCKFL_GENDERMALE
+    } else if s.check_text(mut core, b"it") {
+        key.flags |= RCKFL_GENDERLESS
+    } else if s.check_text(mut core, b"(") {
+        key.flags |= RCKFL_VARIABLES
+        key.pieces = load_pieces(mut s, mut core, b")")?
+    } else if s.check_text(mut core, b"<") {
+        key.flags |= RCKFL_BOTNAMES
+        while true {
+            if !s.expect_kind(mut core, TT_STRING, 0, mut token) { return .None }
+            if key.text.len() > 0 { key.text.push('\\') }
+            key.text.push_bytes(strip_quotes(token.text, '"'))
+            if !s.check_text(mut core, b",") { break }
+        }
+        if !s.expect_text(mut core, b">") { return .None }
+    } else {
+        key.flags |= RCKFL_STRING
+        if !s.expect_kind(mut core, TT_STRING, 0, mut token) { return .None }
+        key.text = strip_quotes(token.text, '"')
+    }
+    .Some(move key)
+}
+
+priv fn read_reply(mut s: Source, mut core: Core) -> Option<ReplyChat> needs { Files } {
+    let reply = ReplyChat {}
+    while true {
+        let key = read_reply_key(mut s, mut core)?
+        reply.keys.push(move key)
+        let _ = s.check_text(mut core, b",")
+        if s.check_text(mut core, b"]") { break }
+    }
+    reply.keys.reverse()
+    check_reply_keys(s, mut core, reply.keys)
+    let token = Token {}
+    if !s.expect_text(mut core, b"=") || !s.expect_kind(mut core, TT_NUMBER, 0, mut token) { return .None }
+    reply.priority = token.float_value
+    if !s.expect_text(mut core, b"{") { return .None }
+    reply.messages = read_chat_messages(mut s, mut core)?
+    .Some(move reply)
+}
+
+/// BotLoadReplyChat: the last one in the file first, as in the C list. Empty after an error.
+priv fn load_replies(mut core: Core, randoms: Vec<RandomList>, filename: [u8]) -> Vec<ReplyChat> needs { Files } {
+    let .Some(s) = open_chat_source(mut core, filename) else { return [] }
+    let list: Vec<ReplyChat> = []
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if !token.is(b"[") {
+            s.error(mut core, "expected [, found ${text_of(token.text)}")
+            return []
+        }
+        let .Some(reply) = read_reply(mut s, mut core) else { return [] }
+        list.push(move reply)
+    }
+    list.reverse()
+    core.print(PRT_MESSAGE, "loaded ${text_of(filename)}\n")
+    if core.developer { check_replies(randoms, mut core, list) }
+    if list.len() == 0 { core.print(PRT_MESSAGE, "no rchats\n") }
+    list
+}
+
+/// Whether a template can hold `text`: it has a variable, or a string with `text` inside.
+priv fn leaves_space(pieces: Vec<Piece>, text: [u8]) -> bool {
+    for p in pieces {
+        match p {
+            .Variable(_) => { return true },
+            .Strings(strings) => {
+                for t in strings { if string_contains(t, text, false) != -1 { return true } }
+            }
+        }
+    }
+    false
+}
+
+/// BotCheckValidReplyChatKeySet: warnings only.
+priv fn check_reply_keys(s: Source, mut core: Core, keys: Vec<ReplyKey>) {
+    let all_prefixed = true
+    let has_variables = false
+    let has_string = false
+    for i in 0..keys.len() {
+        let flags = keys[i].flags
+        let text = keys[i].text.clone()
+        let name = text_of(text)
+        if (flags & (RCKFL_AND | RCKFL_NOT)) == 0 {
+            all_prefixed = false
+            if (flags & RCKFL_VARIABLES) != 0 {
+                for p in keys[i].pieces { if p is .Variable(_) { has_variables = true } }
+            } else if (flags & RCKFL_STRING) != 0 { has_string = true }
+        } else if (flags & RCKFL_STRING) != 0 {
+            for j in 0..keys.len() {
+                if j == i || (keys[j].flags & RCKFL_NOT) != 0 { continue }
+                let variables = (keys[j].flags & RCKFL_VARIABLES) != 0
+                if (flags & RCKFL_AND) != 0 {
+                    if variables && !leaves_space(keys[j].pieces, text) {
+                        s.warning(
+                            mut core,
+                            "one of the match templates does not leave space for the key $name with the & prefix"
+                        )
+                    }
+                } else if (keys[j].flags & RCKFL_STRING) != 0 {
+                    if string_contains(keys[j].text, text, false) != -1 {
+                        s.warning(mut core, "the key $name with prefix ! is inside the key ${text_of(keys[j].text)}")
+                    }
+                } else if variables {
+                    for p in keys[j].pieces {
+                        if p is .Strings(strings) {
+                            for t in strings {
+                                if string_contains(t, text, false) == -1 { continue }
+                                s.warning(
+                                    mut core,
+                                    "the key $name with prefix ! is inside the match template string ${text_of(t)}"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if all_prefixed { s.warning(mut core, "all keys have a & or ! prefix") }
+    if has_variables && has_string {
+        s.warning(
+            mut core,
+            "variables from the match template(s) could be invalid when outputting one of the chat messages"
+        )
+    }
+}
+
+/// One reading of BotLoadInitialChat: the types of the named chat.
+priv fn read_initial_chat(mut core: Core, filename: [u8], name: [u8]) -> Option<Vec<ChatType>> needs { Files } {
+    let s = open_chat_source(mut core, filename)?
+    let types: Vec<ChatType> = []
+    let found = false
+    let token = Token {}
+    while s.read(mut core, mut token) {
+        if !token.is(b"chat") {
+            s.error(mut core, "unknown definition ${text_of(token.text)}")
+            return .None
+        }
+        if !s.expect_kind(mut core, TT_STRING, 0, mut token) { return .None }
+        if !s.expect_text(mut core, b"{") { return .None }
+        if !same_ignore_case(strip_quotes(token.text, '"'), name) {
+            let depth: i32 = 1
+            while depth != 0 {
+                if !s.expect_any(mut core, mut token) { return .None }
+                if token.is(b"{") { depth += 1 } else if token.is(b"}") { depth -= 1 }
+            }
+            continue
+        }
+        found = true
+        while true {
+            if !s.expect_any(mut core, mut token) { return .None }
+            if token.is(b"}") { break }
+            if !token.is(b"type") {
+                s.error(mut core, "expected type found ${text_of(token.text)}")
+                return .None
+            }
+            if !s.expect_kind(mut core, TT_STRING, 0, mut token) || !s.expect_text(mut core, b"{") { return .None }
+            let type_name = cut(strip_quotes(token.text, '"'), 32)
+            let messages = read_chat_messages(mut s, mut core)?
+            types.push(ChatType { name: move type_name, messages })
+        }
+    }
+    if !found {
+        core.print(PRT_ERROR, "couldn't find chat ${text_of(name)} in ${text_of(filename)}\n")
+        return .None
+    }
+    types.reverse()
+    .Some(move types)
+}
+
+/// BotLoadInitialChat
+priv fn load_initial_chat(
+    mut core: Core, randoms: Vec<RandomList>, filename: [u8], name: [u8]
+) -> Option<Vec<ChatType>> needs { Files } {
+    let _ = read_initial_chat(mut core, filename, name)?
+    let types = read_initial_chat(mut core, filename, name)?
+    core.print(PRT_MESSAGE, "loaded ${text_of(name)} from ${text_of(filename)}\n")
+    if core.developer { check_types(randoms, mut core, types) }
+    .Some(move types)
+}

@@ -1,0 +1,94 @@
+/// l_libvar.c: the library's own settings.
+namespace bot
+
+pub struct LibVar {
+    pub name: Vec<u8>
+    pub text: Vec<u8>
+    pub value: f32
+    pub modified: bool
+}
+
+/// Settings in creation order. Names are matched without regard to case.
+pub struct LibVars {
+    pub list: Vec<LibVar> = []
+}
+
+/// LibVarStringValue: digits with at most one dot; anything else is 0.
+@overflow(wrap)
+priv fn var_number(text: [u8]) -> f32 {
+    let dot: i32 = 0
+    let value: f32 = 0.0
+    let i: u64 = 0
+    while byte_at(text, i) != 0 {
+        let c = byte_at(text, i)
+        if c < '0' || c > '9' {
+            if dot != 0 || c != '.' { return 0.0 }
+            dot = 10
+            i += 1
+        }
+        let digit: f32 = (byte_at(text, i).to_i32() - 48).to_f32()
+        if dot != 0 {
+            value = value + digit / dot.to_f32()
+            dot *= 10
+        } else {
+            value = (value.to_f64() * 10.0 + digit.to_f64()).to_f32()
+        }
+        i += 1
+    }
+    value
+}
+
+/// LibVarGet: the index of a variable.
+pub fn LibVars.find(vars: LibVars, name: [u8]) -> Option<u64> {
+    for i in 0..vars.list.len() {
+        if same_ignore_case(vars.list[i].name, name) { return .Some(i) }
+    }
+    .None
+}
+
+/// LibVarGetString: "" when it does not exist.
+pub fn LibVars.get_text(vars: LibVars, name: [u8]) -> Vec<u8> {
+    if vars.find(name) is .Some(i) { vars.list[i].text.clone() } else { [] }
+}
+
+/// LibVarGetValue: 0 when it does not exist.
+pub fn LibVars.get_value(vars: LibVars, name: [u8]) -> f32 {
+    if vars.find(name) is .Some(i) { vars.list[i].value } else { 0.0 }
+}
+
+/// LibVar: finds the variable, or creates it with `value`.
+priv fn ensure_var(mut vars: LibVars, name: [u8], value: [u8]) -> u64 {
+    if vars.find(name) is .Some(i) { return i }
+    vars.list.push(LibVar { name: name.to_vec(), text: value.to_vec(), value: var_number(value), modified: true })
+    vars.list.len() - 1
+}
+
+/// LibVarString
+pub fn LibVars.text(mut vars: LibVars, name: [u8], value: [u8]) -> Vec<u8> {
+    let i = ensure_var(mut vars, name, value)
+    vars.list[i].text.clone()
+}
+
+/// LibVarValue
+pub fn LibVars.value(mut vars: LibVars, name: [u8], value: [u8]) -> f32 {
+    let i = ensure_var(mut vars, name, value)
+    vars.list[i].value
+}
+
+/// LibVarSet
+pub fn LibVars.set(mut vars: LibVars, name: [u8], value: [u8]) {
+    let i = ensure_var(mut vars, name, value)
+    vars.list[i].text = value.to_vec()
+    vars.list[i].value = var_number(value)
+    vars.list[i].modified = true
+}
+
+/// LibVarChanged
+pub fn LibVars.changed(vars: LibVars, name: [u8]) -> bool {
+    if vars.find(name) is .Some(i) { vars.list[i].modified } else { false }
+}
+
+/// LibVarSetNotModified
+pub fn LibVars.clear_changed(mut vars: LibVars, name: [u8]) {
+    if vars.find(name) is .Some(i) { vars.list[i].modified = false }
+}

@@ -1,0 +1,296 @@
+/// l_script.c: splits one file into tokens.
+namespace bot
+
+/// script_t
+pub struct Script {
+    pub filename: Vec<u8> = []
+    pub line: i32 = 1i32
+    priv id: u32 = 0u32
+    priv data: Vec<u8> = []
+    priv at: u64 = 0u64
+    priv last_line: i32 = 1i32
+}
+
+/// LoadScriptMemory
+priv fn script_from_bytes(move data: Vec<u8>, name: [u8]) -> Script {
+    Script { filename: cut(name, 1024), data }
+}
+
+/// LoadScriptFile: reads `name` below the base folder.
+priv fn load_script(core: Core, name: [u8]) -> Option<Script> needs { Files } {
+    let path: Vec<u8> = []
+    if core.base_folder.len() > 0 {
+        path.push_bytes(core.base_folder)
+        path.push('/')
+    }
+    path.push_bytes(name)
+    let data = Files.read(text_of(cut(path, 64)))?
+    .Some(script_from_bytes(move data, name))
+}
+
+/// PS_SetBaseFolder: the folder all script names are relative to.
+pub fn Core.set_base_folder(mut core: Core, path: [u8]) { core.base_folder = cut(path, 64) }
+
+@inline
+priv fn peek(s: Script, ahead: u64) -> u8 { byte_at(s.data, s.at + ahead) }
+
+/// EndOfScript
+priv fn script_ended(s: Script) -> bool { s.at >= s.data.len() }
+
+/// ScriptError and ScriptWarning
+priv fn script_message(s: Script, mut core: Core, kind: i32, text: str) {
+    core.print(kind, "file ${text_of(s.filename)}, line ${s.line}: ${text}\n")
+}
+
+/// PS_ReadWhiteSpace: false at the end of the file. Bytes above 127 count as white space,
+/// because C compares signed chars.
+priv fn skip_space(mut s: Script) -> bool {
+    while true {
+        while peek(s, 0) <= ' ' || peek(s, 0) >= 128 {
+            if peek(s, 0) == 0 { return false }
+            if peek(s, 0) == '\n' { s.line += 1 }
+            s.at += 1
+        }
+        if peek(s, 0) != '/' { return true }
+        if peek(s, 1) == '/' {
+            s.at += 1
+            while true {
+                s.at += 1
+                if peek(s, 0) == 0 { return false }
+                if peek(s, 0) == '\n' { break }
+            }
+            s.line += 1
+            s.at += 1
+            if peek(s, 0) == 0 { return false }
+        } else if peek(s, 1) == '*' {
+            s.at += 1
+            while true {
+                s.at += 1
+                if peek(s, 0) == 0 { return false }
+                if peek(s, 0) == '\n' { s.line += 1 }
+                if peek(s, 0) == '*' && peek(s, 1) == '/' { break }
+            }
+            s.at += 1
+            if peek(s, 0) == 0 { return false }
+            s.at += 1
+            if peek(s, 0) == 0 { return false }
+        } else {
+            return true
+        }
+    }
+    true
+}
+
+/// PS_ReadEscapeCharacter
+@overflow(wrap)
+priv fn read_escape(mut s: Script, mut core: Core) -> u8 {
+    s.at += 1
+    let c = peek(s, 0)
+    let value: i32 = 0
+    let plain: u8 = if c == '\\' || c == '\'' || c == '"' || c == '?' {
+        c
+    } else if c == 'n' { 10 } else if c == 'r' { 13 } else if c == 't' { 9 } else if c == 'v' {
+        11
+    } else if c == 'b' { 8 } else if c == 'f' { 12 } else if c == 'a' { 7 } else { 0 }
+    if plain != 0 {
+        s.at += 1
+        return plain
+    }
+    if c == 'x' {
+        s.at += 1
+        while true {
+            let d: i32 = peek(s, 0).to_i32()
+            let digit: i32 = 0
+            if d >= '0' && d <= '9' {
+                digit = d - '0'
+            } else if d >= 'A' && d <= 'Z' {
+                digit = d - 'A' + 10
+            } else if d >= 'a' && d <= 'z' {
+                digit = d - 'a' + 10
+            } else { break }
+            value = (value << 4) + digit
+            s.at += 1
+        }
+    } else {
+        if c < '0' || c > '9' { script_message(s, mut core, PRT_ERROR, "unknown escape char") }
+        while peek(s, 0) >= '0' && peek(s, 0) <= '9' {
+            value = value * 10 + (peek(s, 0).to_i32() - 48)
+            s.at += 1
+        }
+    }
+    if value > 0xFF {
+        script_message(s, mut core, PRT_WARNING, "too large value in escape character")
+        value = 0xFF
+    }
+    value.to_u8()
+}
+
+/// PS_ReadString: strings that only white space separates become one.
+priv fn read_string(mut s: Script, mut core: Core, mut token: Token, quote: u8) -> bool {
+    token.kind = if quote == '"' { TT_STRING } else { TT_LITERAL }
+    token.text.push(quote)
+    s.at += 1
+    while true {
+        if token.text.len() >= MAX_TOKEN - 2 {
+            script_message(s, mut core, PRT_ERROR, "string longer than MAX_TOKEN = 1024")
+            token.text = cut(token.text, MAX_TOKEN)
+            return false
+        }
+        let c = peek(s, 0)
+        if c == '\\' {
+            token.text.push(read_escape(mut s, mut core))
+        } else if c == quote {
+            s.at += 1
+            let at = s.at
+            let line = s.line
+            if !skip_space(mut s) || peek(s, 0) != quote {
+                s.at = at
+                s.line = line
+                break
+            }
+            s.at += 1
+        } else if c == 0 {
+            script_message(s, mut core, PRT_ERROR, "missing trailing quote")
+            token.text = cut(token.text, MAX_TOKEN)
+            return false
+        } else if c == '\n' {
+            token.text = cut(token.text, MAX_TOKEN)
+            script_message(s, mut core, PRT_ERROR, "newline inside string ${text_of(token.text)}")
+            return false
+        } else {
+            token.text.push(c)
+            s.at += 1
+        }
+    }
+    token.text.push(quote)
+    token.subtype = token.text.len().to_i32()
+    token.text = cut(token.text, MAX_TOKEN)
+    true
+}
+
+@inline
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+@inline
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+
+/// PS_ReadName
+priv fn read_name(mut s: Script, mut core: Core, mut token: Token) -> bool {
+    token.kind = TT_NAME
+    while is_letter(peek(s, 0)) || is_digit(peek(s, 0)) {
+        token.text.push(peek(s, 0))
+        s.at += 1
+        if token.text.len() >= MAX_TOKEN {
+            script_message(s, mut core, PRT_ERROR, "name longer than MAX_TOKEN = 1024")
+            return false
+        }
+    }
+    token.subtype = token.text.len().to_i32()
+    true
+}
+
+@inline
+priv fn is_hex(c: u8) -> bool { is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+/// PS_ReadNumber
+priv fn read_number(mut s: Script, mut core: Core, mut token: Token) -> bool {
+    token.kind = TT_NUMBER
+    let second = peek(s, 1)
+    let hex = peek(s, 0) == '0' && (second == 'x' || second == 'X')
+    let binary = peek(s, 0) == '0' && (second == 'b' || second == 'B')
+    if hex || binary {
+        token.text.push('0')
+        token.text.push(second)
+        s.at += 2
+        while (hex && is_hex(peek(s, 0))) || peek(s, 0) == '0' || peek(s, 0) == '1' {
+            token.text.push(peek(s, 0))
+            s.at += 1
+            if token.text.len() >= MAX_TOKEN {
+                let what = if hex { "hexadecimal" } else { "binary" }
+                script_message(s, mut core, PRT_ERROR, "$what number longer than MAX_TOKEN = 1024")
+                return false
+            }
+        }
+        token.subtype |= if hex { TT_HEX } else { TT_BINARY }
+    } else {
+        let octal = peek(s, 0) == '0'
+        let dot = false
+        while true {
+            let c = peek(s, 0)
+            if c == '.' {
+                dot = true
+            } else if c == '8' || c == '9' {
+                octal = false
+            } else if !is_digit(c) { break }
+            token.text.push(c)
+            s.at += 1
+            if token.text.len() >= MAX_TOKEN - 1 {
+                script_message(s, mut core, PRT_ERROR, "number longer than MAX_TOKEN = 1024")
+                return false
+            }
+        }
+        token.subtype |= if octal { TT_OCTAL } else { TT_DECIMAL }
+        if dot { token.subtype |= TT_FLOAT }
+    }
+    for _ in 0..2 {
+        let c = peek(s, 0)
+        if (c == 'l' || c == 'L') && (token.subtype & TT_LONG) == 0 {
+            s.at += 1
+            token.subtype |= TT_LONG
+        } else if (c == 'u' || c == 'U') && (token.subtype & (TT_UNSIGNED | TT_FLOAT)) == 0 {
+            s.at += 1
+            token.subtype |= TT_UNSIGNED
+        }
+    }
+    let value = number_value(token.text, token.subtype)
+    token.int_value = value.0
+    token.float_value = value.1
+    if (token.subtype & TT_FLOAT) == 0 { token.subtype |= TT_INTEGER }
+    true
+}
+
+/// PS_ReadPunctuation
+priv fn read_punctuation(mut s: Script, mut token: Token) -> bool {
+    for n in 0..PUNCTUATIONS.len() {
+        let p = PUNCTUATIONS[n]
+        let hit = true
+        for k in 0..p.len() {
+            if peek(s, k) != p.byte(k) {
+                hit = false
+                break
+            }
+        }
+        if hit {
+            s.at += p.len()
+            token.text = std.bytes.of_str(p)
+            token.kind = TT_PUNCTUATION
+            token.subtype = n.to_i32() + 1
+            return true
+        }
+    }
+    false
+}
+
+/// PS_ReadToken: false at the end of the file or after an error, which it reports.
+priv fn read_script_token(mut s: Script, mut core: Core, mut token: Token) -> bool {
+    s.last_line = s.line
+    token = Token {}
+    let start = s.at
+    if !skip_space(mut s) { return false }
+    token.space_before = s.at > start
+    token.line = s.line
+    token.lines_crossed = s.line - s.last_line
+    let c = peek(s, 0)
+    if c == '"' || c == '\'' {
+        read_string(mut s, mut core, mut token, c)
+    } else if is_digit(c) || (c == '.' && is_digit(peek(s, 1))) {
+        read_number(mut s, mut core, mut token)
+    } else if is_letter(c) {
+        read_name(mut s, mut core, mut token)
+    } else if read_punctuation(mut s, mut token) {
+        true
+    } else {
+        script_message(s, mut core, PRT_ERROR, "can't read token")
+        false
+    }
+}

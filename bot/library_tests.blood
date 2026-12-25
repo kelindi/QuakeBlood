@@ -1,0 +1,328 @@
+/// The whole library through its public calls, with made-up navigation, against
+/// oracle/oracle_library.c. The hash at the end of each line shows that the same questions were
+/// asked of the navigation in the same order.
+namespace bot
+
+/// One game with four bots.
+pub struct Game {
+    pub r: Report = Report { digest: true }
+    pub p: Pick = Pick {}
+    pub nav: MockNav = MockNav {}
+    pub lib: Library = Library {}
+    pub result: MoveResult = MoveResult {}
+    pub inventory: Vec<i32> = Vec.filled(256, 0)
+}
+
+priv const TFL_DEFAULT: i32 = 0x11C0FBE
+
+pub fn Game.end(mut g: Game) {
+    g.r.out(" ${hex(g.nav.h.state)}\n")
+    g.r.drain(mut g.lib.core)
+}
+
+pub fn Game.int(mut g: Game, n: i32) { g.r.out(" $n") }
+
+pub fn Game.flag(mut g: Game, b: bool) { g.r.out(if b { " 1" } else { " 0" }) }
+
+pub fn Game.goal(mut g: Game, goal: Goal) {
+    g.r.out(" ${goal.area} ${goal.entity} ${goal.number} ${hex(goal.flags.to_u32().to_u64())} ${goal.item_info}")
+    g.r.put_vec(goal.origin)
+    g.r.put_vec(goal.mins)
+    g.r.put_vec(goal.maxs)
+}
+
+/// Whether there is a goal, and it, or `other`.
+pub fn Game.maybe_goal(mut g: Game, found: Option<Goal>, other: Goal) -> Goal {
+    g.flag(found.is_some())
+    let goal = found ?? other
+    g.goal(goal)
+    goal
+}
+
+pub fn Pick.goal(mut p: Pick) -> Goal {
+    let g = Goal { origin: p.vector(150.0) }
+    g.area = p.next(50)
+    g.mins = p.vector(20.0)
+    g.maxs = p.vector(20.0)
+    g.entity = if p.any(4) { p.next(64) } else { 0 }
+    g.number = p.next(90)
+    g.flags = p.next(8)
+    g.item_info = p.next(30)
+    g
+}
+
+pub fn Pick.flags(mut p: Pick) -> i32 { if p.any(4) { 0x7FFFFFFF } else { TFL_DEFAULT } }
+
+pub fn Game.fill_inventory(mut g: Game) {
+    for i in 0..256 { g.inventory[i] = if g.p.any(3) { g.p.next(100) } else { 0 } }
+}
+
+priv const ITEMS: [str; 8] = [
+    "Rocket Launcher", "Armor", "Mega Health", "Quad Damage", "Red Flag", "5 Health", "rocket launcher", "nothing"
+]
+
+pub fn Game.goal_call(mut g: Game, s: i32) {
+    let what = g.p.next(24)
+    if what == 0 { g.lib.reset_goal_state(s) }
+    if what == 1 { g.lib.reset_avoid_goals(s) }
+    if what == 2 { g.lib.remove_from_avoid_goals(g.nav, s, g.p.next(100)) }
+    if what == 3 || what == 4 { g.lib.push_goal(s, g.p.goal()) }
+    if what == 5 { g.lib.pop_goal(s) }
+    if what == 6 { g.lib.empty_goal_stack(s) }
+    if what == 7 { g.lib.dump_avoid_goals(g.nav, s) }
+    if what == 8 { g.lib.dump_goal_stack(s) }
+    if what == 9 {
+        let number = g.p.next(100)
+        let size: u64 = if g.p.any(2) { 64 } else { 6 }
+        g.r.out(" ${text_of(g.lib.goal_name(number, size) ?? b"-".to_vec())}")
+    }
+    if what == 10 { let _ = g.maybe_goal(g.lib.top_goal(s), Goal {}) }
+    if what == 11 { let _ = g.maybe_goal(g.lib.second_goal(s), Goal {}) }
+    if what >= 12 && what <= 17 {
+        g.fill_inventory()
+        let origin = g.p.vector(150.0)
+        if what <= 14 {
+            let flags = g.p.flags()
+            g.flag(g.lib.choose_long_term_goal(mut g.nav, s, origin, g.inventory, flags))
+        } else {
+            let other = g.p.goal()
+            let has_goal = g.p.any(3)
+            let flags = g.p.flags()
+            let time = g.p.float(100.0, 3000.0)
+            g.flag(g.lib.choose_nearby_goal(mut g.nav, s, origin, g.inventory, flags, if has_goal { .Some(other) } else { .None }, time))
+        }
+        g.goal(g.lib.top_goal(s) ?? Goal {})
+    }
+    if what == 18 {
+        let goal = g.p.goal()
+        let away = g.p.vector(60.0)
+        g.flag(Library.touching_goal(away.add(goal.origin), goal))
+    }
+    if what == 19 {
+        let goal = g.p.goal()
+        let eye = g.p.vector(150.0)
+        g.flag(Library.item_goal_missing(mut g.nav, g.p.next(8), eye, goal))
+    }
+    if what == 20 {
+        let index = if g.p.any(2) { -1 } else { g.p.next(60) }
+        let goal = g.lib.level_item_goal(index, std.bytes.of_str(ITEMS[g.p.index(8)]))
+        g.int(if goal is .Some(found) { found.number } else { -1 })
+        g.goal(goal ?? Goal {})
+    }
+    if what == 21 {
+        let index = g.p.next(6) - 1
+        let spot = g.lib.next_camp_spot_goal(index)
+        g.int(if spot.is_some() { std.num.max(index, 0) + 1 } else { 0 })
+        g.goal(spot ?? Goal {})
+        let _ = g.maybe_goal(g.lib.map_location_goal(std.bytes.of_str(if g.p.any(2) { "Red Base" } else { "The Pit" })), spot ?? Goal {})
+    }
+    if what == 22 { g.r.out(" ${bits(g.lib.avoid_goal_time(g.nav, s, g.p.next(100)))}") }
+    if what == 23 {
+        let number = g.p.next(100)
+        let seconds: f32 = if g.p.any(3) { g.p.float(0.0, 40.0) } else { -1.0 }
+        g.lib.set_avoid_goal_time(g.nav, s, number, seconds)
+    }
+}
+
+pub fn Game.input(mut g: Game, client: i32) {
+    let i = g.lib.get_input(client, 0.1) ?? Input {}
+    g.r.put_vec(i.dir)
+    g.r.out(" ${bits(i.speed)} ${hex(i.action_flags.to_u32().to_u64())} ${i.weapon}")
+    g.r.put_vec(i.view_angles)
+    g.lib.reset_input(client)
+}
+
+pub fn Game.move_result(mut g: Game) {
+    let m = g.result
+    g.r.out(" ${m.failure} ${m.kind} ${m.blocked} ${m.block_entity} ${m.travel_type} ${hex(m.flags.to_u32().to_u64())} ${m.weapon}")
+    g.r.put_vec(m.move_dir)
+    g.r.put_vec(m.ideal_view_angles)
+}
+
+/// Moves a bot from a random place in a random state towards a random goal.
+pub fn Game.step(mut g: Game, s: i32, client: i32) {
+    let kinds: [i32; 4] = [MFL_TELEPORTED, MFL_WATERJUMP, MFL_WALK, MFL_GRAPPLEPULL]
+    let m = InitMove { origin: g.p.vector(100.0) }
+    m.velocity = g.p.vector(300.0)
+    m.view_offset = q.Vec3.new(0.0, 0.0, 26.0)
+    m.entity = client
+    m.client = client
+    m.think_time = 0.1
+    m.presence_type = if g.p.any(3) { PRESENCE_NORMAL } else { PRESENCE_CROUCH }
+    m.view_angles = g.p.vector(180.0)
+    m.or_move_flags = if g.p.any(5) { if g.p.any(2) { MFL_ONGROUND } else { 0 } } else { kinds[g.p.index(4)] }
+    g.lib.init_move_state(s, m)
+    let goal = g.p.goal()
+    let flags = g.p.flags()
+    let wanted: Option<Goal> = if g.p.any(40) { .Some(goal) } else { .None }
+    g.lib.move_to_goal(mut g.nav, mut g.result, s, wanted, flags)
+    g.move_result()
+    g.input(client)
+}
+
+pub fn Game.move_call(mut g: Game, s: i32, client: i32) {
+    let what = g.p.next(16)
+    if what == 0 {
+        if !g.p.any(4) { g.lib.reset_move_state(s) }
+    } else if what == 1 {
+        let origin = g.p.vector(150.0)
+        let kind = g.p.next(3)
+        g.lib.add_avoid_spot(s, origin, g.p.float(0.0, 200.0), kind)
+    } else if what == 2 {
+        g.lib.reset_avoid_reach(s)
+    } else if what == 3 {
+        g.lib.reset_last_avoid_reach(s)
+    } else if what == 4 {
+        g.int(g.lib.reachability_area(mut g.nav, g.p.vector(150.0), client))
+    } else if what == 5 {
+        let goal = g.p.goal()
+        let target = g.p.vector(100.0)
+        let flags = g.p.flags()
+        let wanted: Option<Goal> = if g.p.any(9) { .Some(goal) } else { .None }
+        let ahead = g.p.float(50.0, 400.0)
+        g.flag(g.lib.movement_view_target(mut g.nav, s, wanted, flags, ahead, mut target))
+        g.r.put_vec(target)
+    } else if what == 6 {
+        let goal = g.p.goal()
+        let origin = g.p.vector(150.0)
+        let area = g.p.next(50)
+        let wanted: Option<Goal> = if g.p.any(9) { .Some(goal) } else { .None }
+        let place = Library.predict_visible_position(mut g.nav, origin, area, wanted, g.p.flags())
+        g.flag(place.is_some())
+        g.r.put_vec(place ?? q.Vec3.ZERO)
+    } else if what <= 8 {
+        let dir = g.p.vector(1.0)
+        let how = g.p.next(8)
+        g.flag(g.lib.move_in_direction(mut g.nav, s, dir, g.p.float(0.0, 500.0), how))
+        g.input(client)
+    } else {
+        g.step(s, client)
+    }
+}
+
+pub fn Game.set(mut g: Game, name: str, value: str) { g.lib.set_variable(std.bytes.of_str(name), std.bytes.of_str(value)) }
+
+pub fn Game.settings(mut g: Game, number: u64) {
+    g.set("g_gametype", "${number % 8}")
+    g.set("bot_developer", if number % 3 != 0 { "1" } else { "0" })
+    g.set("log", if number % 2 != 0 { "1" } else { "0" })
+    g.set("maxclients", "16")
+    if number % 5 == 0 { g.set("max_levelitems", "20") }
+    if number % 4 == 0 { g.set("offhandgrapple", "1") }
+    if number % 7 == 0 {
+        g.set("sv_step", "24")
+        g.set("sv_maxbarrier", "50")
+        g.set("sv_gravity", "600")
+    }
+    if number % 6 == 0 {
+        g.set("cmd_grappleon", "hook")
+        g.set("cmd_grappleoff", "unhook")
+        g.set("weapindex_grapple", "3")
+        g.set("entitytypemissile", "2")
+    }
+    g.set("itemconfig", if number % 9 == 4 { "none.c" } else { "items.c" })
+}
+
+pub fn Game.entity(mut g: Game) {
+    let state = std.Vec.zeroed_u8(112)
+    q.write_i32(mut state, 0, g.p.next(5))
+    q.write_vec3(mut state, 8, g.p.vector(100.0))
+    q.write_i32(mut state, 76, g.p.next(50))
+    let ent = g.p.next(1030)
+    if !g.p.any(4) { state.clear() }
+    g.int(g.lib.update_entity(mut g.nav, ent, state))
+}
+
+/// One game: setup, a map, frames of random calls, shutdown.
+pub fn Game.play(mut g: Game, number: u64, entities: Vec<u8>) needs { Files } {
+    g.p.state = number
+    g.lib.core.rand.seed(number.to_u32())
+    g.nav = mock_nav(number, entities)
+    g.result = MoveResult {}
+    g.r.out("${g.lib.start_frame(mut g.nav, 1.0)}")
+    g.int(g.lib.load_map(mut g.nav, b"early"))
+    g.int(g.lib.update_entity(mut g.nav, 1, []))
+    g.int(g.lib.shutdown(mut g.nav))
+    g.end()
+    g.settings(number)
+    let error = g.lib.setup(mut g.nav)
+    g.r.out("setup $error")
+    g.end()
+    if error != 0 { return }
+    g.r.out("map ${g.lib.load_map(mut g.nav, b"some_map")}")
+    g.end()
+    let goals: [i32; 4] = [0i32; 4]
+    let moves: [i32; 4] = [0i32; 4]
+    for i in 0..4 {
+        goals[i] = g.lib.alloc_goal_state(i.to_i32())
+        moves[i] = g.lib.alloc_move_state()
+        let file = if number % 10 == 3 && i == 1 { "bots/none_i.c" } else if i & 1 == 1 { "bots/major_i.c" } else { "bots/sarge_i.c" }
+        g.r.out("bot ${goals[i]} ${moves[i]} ${g.lib.load_item_weights(goals[i], std.bytes.of_str(file))}")
+        g.end()
+    }
+    for n in 0..60 {
+        g.r.out("frame ${g.lib.start_frame(mut g.nav, n.to_f32() * 1.7)}")
+        g.entity()
+        if n % 3 == 0 { g.lib.update_entity_items(mut g.nav) }
+        if n == 30 {
+            g.lib.mutate_goal_weights(goals[0])
+            g.lib.interbreed_goal_weights(goals[0], goals[2], goals[2])
+            assert g.lib.save_goal_weights(goals[0]).is_some()
+        }
+        if n == 40 { g.lib.init_level_items(mut g.nav) }
+        g.end()
+        for _ in 0..24 {
+            let i = g.p.next(4)
+            if g.p.any(3) {
+                g.r.out("move")
+                g.move_call(moves[i.to_u64()], i)
+            } else {
+                g.r.out("goal")
+                g.goal_call(goals[i.to_u64()])
+            }
+            g.end()
+        }
+    }
+    g.finish(goals[1], moves[1])
+}
+
+pub fn Game.finish(mut g: Game, goal: i32, m: i32) needs { Files } {
+    for h in [goal, goal, 0, 99] { g.lib.free_goal_state(h) }
+    for h in [m, m, 0, 99] { g.lib.free_move_state(h) }
+    g.lib.pop_goal(goal)
+    g.lib.reset_avoid_reach(m)
+    for _ in 0..66 {
+        g.r.out("${g.lib.alloc_goal_state(1)} ")
+        g.r.out("${g.lib.alloc_move_state()} ")
+    }
+    g.end()
+    g.r.out("shutdown ${text_of(g.lib.variable(b"sv_step", 2))} ${Library.test()} ${g.lib.load_source(b"edge/basic.txt")}")
+    g.int(g.lib.shutdown(mut g.nav))
+    g.flag(g.lib.free_source(1))
+    g.end()
+}
+
+priv fn check_library(mission: bool, fixture: str)
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.Malformed, assets.BadPak, assets.FsError }
+{
+    let s = sample(mission)?
+    let entities = s.text("entities")
+    let g = Game {}
+    let only = std.sys.Env.var("GAMES")
+    provide { SampleFiles(s) } {
+        for number in 1..=200 {
+            // The C program starts afresh for every 20 games.
+            let group = (number - 1) / 20 * 20 + 1
+            if only is .Some(first) { if first != "$group" { continue } }
+            if number == group { g.lib = Library {} }
+            g.play(number, entities)
+            g.r.mark("game $number")
+        }
+    }
+    g.r.check(fixture)?
+}
+
+test "whole games through the public calls match C" { provide { std.sys.Host } { check_library(false, "library")? } }
+
+test "whole games on the mission pack's files match C" { provide { std.sys.Host } { check_library(true, "mission_library")? } }

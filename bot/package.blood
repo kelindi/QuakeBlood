@@ -2,5 +2,6 @@ Package {
     name: "bot"
     caps: []
     test_caps: [.Fs, .Env, .Stdio, .Clock]
-    deps: [Dep { name: "q" }, Dep { name: "aas" }]
+    deps: [Dep { name: "q" }]
+    test_deps: [Dep { name: "assets" }]
 }

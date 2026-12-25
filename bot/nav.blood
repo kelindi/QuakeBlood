@@ -1,0 +1,238 @@
+/// What the decision code asks of the navigation code and, through it, of the map.
+///
+/// The functions carry the names and argument order of the be_aas_* functions on `aas.World`,
+/// without the `aas.Host` argument: the implementation holds the world and its host together.
+namespace bot
+
+pub const PRESENCE_NORMAL: i32 = 2
+pub const PRESENCE_CROUCH: i32 = 4
+
+pub const TRAVEL_WALK: i32 = 2
+pub const TRAVEL_CROUCH: i32 = 3
+pub const TRAVEL_BARRIERJUMP: i32 = 4
+pub const TRAVEL_JUMP: i32 = 5
+pub const TRAVEL_LADDER: i32 = 6
+pub const TRAVEL_WALKOFFLEDGE: i32 = 7
+pub const TRAVEL_SWIM: i32 = 8
+pub const TRAVEL_WATERJUMP: i32 = 9
+pub const TRAVEL_TELEPORT: i32 = 10
+pub const TRAVEL_ELEVATOR: i32 = 11
+pub const TRAVEL_ROCKETJUMP: i32 = 12
+pub const TRAVEL_BFGJUMP: i32 = 13
+pub const TRAVEL_GRAPPLEHOOK: i32 = 14
+pub const TRAVEL_JUMPPAD: i32 = 18
+pub const TRAVEL_FUNCBOB: i32 = 19
+priv const TRAVELTYPE_MASK: i32 = 0xFFFFFF
+
+priv const TFL_JUMPPAD: i32 = 0x40000
+priv const TFL_DONOTENTER: i32 = 0x800000
+
+priv const SE_HITGROUND: i32 = 1
+priv const SE_ENTERWATER: i32 = 4
+priv const SE_ENTERSLIME: i32 = 8
+priv const SE_ENTERLAVA: i32 = 16
+priv const SE_HITGROUNDDAMAGE: i32 = 32
+
+priv const CONTENTS_SOLID: i32 = 1
+priv const CONTENTS_LAVA: i32 = 8
+priv const CONTENTS_SLIME: i32 = 16
+priv const CONTENTS_WATER: i32 = 32
+priv const CONTENTS_PLAYERCLIP: i32 = 0x10000
+priv const CONTENTS_BODY: i32 = 0x2000000
+
+priv const ENTITYNUM_NONE: i32 = 1023
+priv const ENTITYNUM_WORLD: i32 = 1022
+
+/// aas_reachability_t, with the fields of `aas.Reachability`.
+@derive(Copy, Eq)
+pub struct Reach {
+    pub area: i32 = 0i32
+    pub face: i32 = 0i32
+    pub edge: i32 = 0i32
+    pub start: q.Vec3 = q.Vec3.ZERO
+    pub end: q.Vec3 = q.Vec3.ZERO
+    pub travel_type: i32 = 0i32
+    pub travel_time: i32 = 0i32
+}
+
+/// Reach.travel_type without the team flags.
+@inline
+pub fn Reach.travel(r: Reach) -> i32 { r.travel_type & TRAVELTYPE_MASK }
+
+/// The brush model number of a mover's reachability.
+@inline
+pub fn Reach.model(r: Reach) -> i32 { r.face & 0xFFFF }
+
+/// An area and a point in it. Area 0 is no area.
+@derive(Copy, Eq)
+pub struct AreaPoint {
+    pub area: i32 = 0i32
+    pub origin: q.Vec3 = q.Vec3.ZERO
+}
+
+/// The parts of aas_trace_t that are used here.
+@derive(Copy, Eq)
+pub struct AreaTrace {
+    pub start_solid: bool = false
+    pub fraction: f32 = 0.0
+    pub end: q.Vec3 = q.Vec3.ZERO
+}
+
+/// The parts of aas_entityinfo_t that are used here.
+@derive(Copy, Eq)
+pub struct EntityView {
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub last_vis_origin: q.Vec3 = q.Vec3.ZERO
+    pub local_time: f32 = 0.0
+    pub weapon: i32 = 0i32
+}
+
+/// The arguments of AAS_PredictClientMovement, with the fields of `aas.MoveQuery`.
+@derive(Copy, Eq)
+pub struct MovePlan {
+    pub ent: i32 = 0i32
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub presence_type: i32 = 0i32
+    pub on_ground: bool = false
+    pub velocity: q.Vec3 = q.Vec3.ZERO
+    pub cmd_move: q.Vec3 = q.Vec3.ZERO
+    pub cmd_frames: i32 = 0i32
+    pub max_frames: i32 = 0i32
+    pub frame_time: f32 = 0.0
+    pub stop_event: i32 = 0i32
+}
+
+/// The parts of aas_clientmove_t that are used here.
+@derive(Copy, Eq)
+pub struct MoveOutcome {
+    pub end: q.Vec3 = q.Vec3.ZERO
+    pub velocity: q.Vec3 = q.Vec3.ZERO
+    pub stop_event: i32 = 0i32
+    pub frames: i32 = 0i32
+}
+
+/// The navigation service. Bot code calls these in the same order as the C code calls the
+/// AAS_ functions.
+pub trait Nav {
+    /// AAS_Setup: a BLERR_* code. Reads its settings from `core.vars`.
+    fn setup(mut n: Self, mut core: Core) -> i32
+    /// AAS_LoadMap: a BLERR_* code. The physics settings (`phys_*`, `rs_*`) are read here.
+    fn load_map(mut n: Self, mut core: Core, name: [u8]) -> i32
+    /// AAS_StartFrame: a BLERR_* code.
+    fn start_frame(mut n: Self, mut core: Core, time: f32) -> i32
+    /// AAS_UpdateEntity: a BLERR_* code. `state` holds a bot_entitystate_t as C lays it out, or is
+    /// empty for a NULL pointer, which removes the entity.
+    fn update_entity(mut n: Self, mut core: Core, ent: i32, state: [u8]) -> i32
+    /// AAS_Shutdown
+    fn shutdown(mut n: Self, mut core: Core)
+
+    /// AAS_Time: the time of the last start_frame.
+    fn time(n: Self) -> f32
+    /// AAS_Loaded
+    fn loaded(n: Self) -> bool
+
+    fn point_area_num(mut n: Self, point: q.Vec3) -> i32
+    fn area_reachability(mut n: Self, area: i32) -> i32
+    fn area_presence_type(mut n: Self, area: i32) -> i32
+    fn area_lava(mut n: Self, area: i32) -> bool
+    fn area_slime(mut n: Self, area: i32) -> bool
+    fn area_jump_pad(mut n: Self, area: i32) -> bool
+    fn area_do_not_enter(mut n: Self, area: i32) -> bool
+    fn area_contents_travel_flags(mut n: Self, area: i32) -> i32
+    fn travel_flag_for_type(n: Self, travel_type: i32) -> i32
+    /// AAS_TraceAreas: at most `max` areas, replacing what `hits` holds.
+    fn trace_areas(mut n: Self, start: q.Vec3, end: q.Vec3, max: u64, mut hits: Vec<AreaPoint>)
+    fn best_reachable_area(mut n: Self, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> AreaPoint
+    fn best_reachable_from_jump_pad_area(mut n: Self, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> i32
+
+    /// AAS_NextAreaReachability: 0 at the end.
+    fn next_area_reachability(mut n: Self, area: i32, number: i32) -> i32
+    fn next_model_reachability(mut n: Self, number: i32, model: i32) -> i32
+    /// AAS_ReachabilityFromNum: all zeros for a bad number.
+    fn reachability_from_num(mut n: Self, number: i32) -> Reach
+    /// AAS_AreaTravelTimeToGoalArea: 0 when there is no route.
+    fn area_travel_time_to_goal_area(mut n: Self, area: i32, origin: q.Vec3, goal_area: i32, travel_flags: i32) -> i32
+
+    fn on_ground(mut n: Self, origin: q.Vec3, presence_type: i32, pass_ent: i32) -> bool
+    fn swimming(mut n: Self, origin: q.Vec3) -> bool
+    fn against_ladder(mut n: Self, origin: q.Vec3) -> bool
+    fn trace_client_bbox(mut n: Self, start: q.Vec3, end: q.Vec3, presence_type: i32, pass_ent: i32) -> AreaTrace
+    fn predict_client_movement(mut n: Self, m: MovePlan) -> MoveOutcome
+    fn jump_reach_run_start(mut n: Self, reach: Reach) -> q.Vec3
+    /// AAS_HorizontalVelocityForJump: whether the jump is possible, and its speed.
+    fn horizontal_velocity_for_jump(mut n: Self, z_velocity: f32, start: q.Vec3, end: q.Vec3) -> (bool, f32)
+    /// AAS_DropToFloor: .None when it starts in solid.
+    fn drop_to_floor(mut n: Self, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> Option<q.Vec3>
+
+    /// AAS_Trace: a box swept through the world and its entities.
+    fn trace_box(mut n: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, pass_ent: i32, mask: i32) -> q.Trace
+    fn contents_at(mut n: Self, point: q.Vec3) -> i32
+    /// The box of AAS_BSPModelMinsMaxsOrigin for an unrotated model.
+    fn model_box(mut n: Self, model: i32) -> (q.Vec3, q.Vec3)
+
+    /// AAS_NextEntity: 0 at the end.
+    fn next_entity(mut n: Self, ent: i32) -> i32
+    fn entity_info(mut n: Self, ent: i32) -> EntityView
+    fn entity_type(mut n: Self, ent: i32) -> i32
+    fn entity_modelindex(mut n: Self, ent: i32) -> i32
+    fn entity_model_num(mut n: Self, ent: i32) -> i32
+    fn origin_of_mover_with_model_num(mut n: Self, model: i32) -> Option<q.Vec3>
+
+    /// AAS_NextBSPEntity: 0 at the end.
+    fn next_bsp_entity(n: Self, ent: i32) -> i32
+    fn value_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<str>
+    fn vector_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<q.Vec3>
+    fn float_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<f32>
+    fn int_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<i32>
+}
+
+/// AAS_PresenceTypeBoundingBox
+priv fn presence_box(presence_type: i32) -> (q.Vec3, q.Vec3) {
+    let top: f32 = if presence_type == PRESENCE_NORMAL { 32.0 } else { 8.0 }
+    (q.Vec3.new(-15.0, -15.0, -24.0), q.Vec3.new(15.0, 15.0, top))
+}
+
+/// VectorNormalize: returns the length. As in C, this multiplies by the inverse square root.
+priv fn normalize(mut v: q.Vec3) -> f32 {
+    let length = v.x * v.x + v.y * v.y + v.z * v.z
+    if length != 0.0 {
+        let inverse: f32 = 1.0 / std.f32.sqrt(length)
+        length *= inverse
+        v = v.scale(inverse)
+    }
+    length
+}
+
+/// VectorMA with a double scale: each component is rounded once.
+priv fn ma_double(a: q.Vec3, s: f64, b: q.Vec3) -> q.Vec3 {
+    q.Vec3.new(
+        (a.x.to_f64() + b.x.to_f64() * s).to_f32(), (a.y.to_f64() + b.y.to_f64() * s).to_f32(),
+        (a.z.to_f64() + b.z.to_f64() * s).to_f32()
+    )
+}
+
+@inline
+priv fn flat(v: q.Vec3) -> q.Vec3 { q.Vec3.new(v.x, v.y, 0.0) }
+
+@inline
+priv fn raised(v: q.Vec3, by: f32) -> q.Vec3 { q.Vec3.new(v.x, v.y, v.z + by) }
+
+/// vectoangles
+priv fn angles_of(v: q.Vec3) -> q.Vec3 {
+    let yaw: f32 = 0.0
+    let pitch: f32 = 0.0
+    if v.y == 0.0 && v.x == 0.0 {
+        pitch = if v.z > 0.0 { 90.0 } else { 270.0 }
+    } else {
+        if v.x != 0.0 {
+            yaw = (std.f64.atan2(v.y.to_f64(), v.x.to_f64()) * 180.0 / std.f64.PI).to_f32()
+        } else {
+            yaw = if v.y > 0.0 { 90.0 } else { 270.0 }
+        }
+        if yaw < 0.0 { yaw += 360.0 }
+        let forward: f32 = std.f32.sqrt(v.x * v.x + v.y * v.y)
+        pitch = (std.f64.atan2(v.z.to_f64(), forward.to_f64()) * 180.0 / std.f64.PI).to_f32()
+        if pitch < 0.0 { pitch += 360.0 }
+    }
+    q.Vec3.new(-pitch, yaw, 0.0)
+}

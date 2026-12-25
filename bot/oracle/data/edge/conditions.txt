@@ -1,0 +1,49 @@
+#define YES 1
+#define NO 0
+#ifdef YES
+a1
+#else
+a2
+#endif
+#ifndef YES
+b1
+#else
+b2
+#endif
+#if NO
+c1
+#elif YES
+c2
+#else
+c3
+#endif
+#if defined(YES) && !defined(OTHER)
+d1
+	#if NO
+	d2 "skipped string"
+	#define HIDDEN 1
+	#include "missing.txt"
+	#undef YES
+	#endif
+#endif
+#ifdef HIDDEN
+e1
+#endif
+#if defined YES
+f1
+#endif
+#ifdef NOPE
+	#ifdef YES
+	g1
+	#else
+	g2
+	#endif
+#else
+g3
+#endif
+#if 0
+"string then endif"
+#endif
+h1
+#ifdef YES
+unterminated

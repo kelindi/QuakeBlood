@@ -1,0 +1,348 @@
+/// The parts of be_ai_move.c for elevators, bobbing platforms, the grapple, weapon jumps and
+/// jump pads.
+namespace bot
+
+priv fn no_entity(mut core: Core, before: str, model: i32) {
+    core.print(PRT_MESSAGE, "${before}no entity with model $model\n")
+}
+
+/// BotOnMover: whether the bot stands on the reachability's mover.
+priv fn on_mover<N: Nav>(s: MoveState, mut core: Core, mut nav: N, r: Reach) -> bool {
+    let model = r.model()
+    let (mins, maxs) = nav.model_box(model)
+    let .Some(at) = nav.origin_of_mover_with_model_num(model) else {
+        no_entity(mut core, "", model)
+        return false
+    }
+    if s.origin.x > at.x + maxs.x + 16.0 || s.origin.x < at.x + mins.x - 16.0 { return false }
+    if s.origin.y > at.y + maxs.y + 16.0 || s.origin.y < at.y + mins.y - 16.0 { return false }
+    let hit = nav.trace_box(
+        raised(s.origin, 24.0), q.Vec3.new(-16.0, -16.0, -8.0), q.Vec3.new(16.0, 16.0, 8.0), raised(s.origin, -48.0),
+        s.entity, CONTENTS_SOLID | CONTENTS_PLAYERCLIP
+    )
+    !hit.start_solid && !hit.all_solid && hit.entity != ENTITYNUM_NONE && nav.entity_model_num(hit.entity) == model
+}
+
+/// MoverDown
+priv fn mover_down<N: Nav>(mut core: Core, mut nav: N, r: Reach) -> bool {
+    let (_, maxs) = nav.model_box(r.model())
+    let .Some(at) = nav.origin_of_mover_with_model_num(r.model()) else {
+        no_entity(mut core, "", r.model())
+        return false
+    }
+    at.z + maxs.z < r.start.z
+}
+
+/// MoverBottomCenter: the middle of the mover, at the height where the bot gets on.
+priv fn mover_center<N: Nav>(mut core: Core, mut nav: N, r: Reach) -> q.Vec3 {
+    let (mins, maxs) = nav.model_box(r.model())
+    let at = q.Vec3.ZERO
+    if nav.origin_of_mover_with_model_num(r.model()) is .Some(origin) { at = origin } else {
+        no_entity(mut core, "", r.model())
+    }
+    let center = ma_double(at, 0.5, mins.add(maxs))
+    center.z = r.start.z
+    center
+}
+
+/// On top of the mover, but not where it is to get off: go to the middle.
+priv fn go_to_center<N: Nav>(s: MoveState, mut core: Core, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let (dir, dist) = toward(s.origin, mover_center(mut core, mut nav, r))
+    if !(dist > 10.0) { return MoveResult {} }
+    a.move_to(s.client, dir, slowing(400.0, 4.0, dist, 100.0))
+    MoveResult { move_dir: dir }
+}
+
+/// On top of the mover, where it is to get off
+priv fn get_off<N: Nav>(mut s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let (dir, _) = toward(s.origin, r.end)
+    if !barrier_jump(mut s, mut a, mut nav, dir, 100.0) { a.move_to(s.client, dir, 400.0) }
+    MoveResult { move_dir: dir }
+}
+
+/// Close enough to the end of the reachability to walk there.
+priv fn step_to_end<N: Nav>(mut s: MoveState, mut a: Actions, mut nav: N, away: q.Vec3) -> MoveResult {
+    let speed = slowing(360.0, 6.0, away.length(), 60.0)
+    let swimming = (s.flags & MFL_SWIMMING) != 0
+    if swimming || !barrier_jump(mut s, mut a, mut nav, away, 50.0) {
+        if speed > 5.0 { a.move_to(s.client, away, speed) }
+    }
+    s.reach_time = 0.0
+    MoveResult { move_dir: away, flags: if swimming { MOVERESULT_SWIMVIEW } else { 0 } }
+}
+
+/// Goes to a mover that is not there yet (`waiting`, a RESULTTYPE_ number) or that can be
+/// stepped on now (0).
+priv fn go_to_mover<N: Nav>(
+    mut s: MoveState, mut a: Actions, mut nav: N, dir: q.Vec3, dist: f32, waiting: i32
+) -> MoveResult {
+    let result = MoveResult { kind: waiting, move_dir: dir }
+    check_blocked(s, mut nav, dir, false, mut result)
+    let speed = slowing(if waiting != 0 { 360.0 } else { 400.0 }, 6.0, dist, 60.0)
+    if (s.flags & MFL_SWIMMING) != 0 {
+        // The C code does not move a swimming bot here.
+        result.flags |= MOVERESULT_SWIMVIEW
+    } else if !barrier_jump(mut s, mut a, mut nav, dir, 50.0) && (waiting == 0 || speed > 5.0) {
+        a.move_to(s.client, dir, speed)
+    }
+    if waiting != 0 { result.flags |= MOVERESULT_WAITING }
+    result
+}
+
+/// The mover is at its start: go to its middle or first to the start of the reachability.
+priv fn board<N: Nav>(
+    mut s: MoveState, mut core: Core, mut a: Actions, mut nav: N, r: Reach, dir1: q.Vec3, dist1: f32
+) -> MoveResult {
+    let (dir2, dist2) = swim_toward(s, mover_center(mut core, mut nav, r))
+    if dist1 < 20.0 || dist2 < dist1 || dir1.dot(dir2) < 0.0 {
+        go_to_mover(mut s, mut a, mut nav, dir2, dist2, 0)
+    } else {
+        go_to_mover(mut s, mut a, mut nav, dir1, dist1, 0)
+    }
+}
+
+/// BotTravel_Elevator
+priv fn travel_elevator<N: Nav>(mut s: MoveState, mut core: Core, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    if on_mover(s, mut core, mut nav, r) {
+        if size_of(s.origin.z - r.end.z) < s.rules.max_barrier { return get_off(mut s, mut a, mut nav, r) }
+        return go_to_center(s, mut core, mut a, mut nav, r)
+    }
+    let away = r.end.sub(s.origin)
+    if away.length() < 64.0 { return step_to_end(mut s, mut a, mut nav, away) }
+    let (dir, dist) = swim_toward(s, r.start)
+    if !mover_down(mut core, mut nav, r) { return go_to_mover(mut s, mut a, mut nav, dir, dist, RESULTTYPE_ELEVATORUP) }
+    board(mut s, mut core, mut a, mut nav, r, dir, dist)
+}
+
+/// BotFinishTravel_Elevator
+priv fn finish_elevator<N: Nav>(s: MoveState, mut core: Core, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let bottom = mover_center(mut core, mut nav, r).sub(s.origin)
+    let top = r.end.sub(s.origin)
+    let dir = if size_of(bottom.z) < size_of(top.z) { bottom } else { top }
+    normalize(mut dir)
+    a.move_to(s.client, dir, 300.0)
+    MoveResult {}
+}
+
+/// Where a bobbing platform starts, ends and is now
+@derive(Copy)
+priv struct Bobbing {
+    start: q.Vec3 = q.Vec3.ZERO
+    end: q.Vec3 = q.Vec3.ZERO
+    now: q.Vec3 = q.Vec3.ZERO
+}
+
+/// BotFuncBobStartEnd
+priv fn bobbing<N: Nav>(mut core: Core, mut nav: N, r: Reach) -> Bobbing {
+    let .Some(at) = nav.origin_of_mover_with_model_num(r.model()) else {
+        no_entity(mut core, "BotFuncBobStartEnd: ", r.model())
+        return Bobbing {}
+    }
+    let (mins, maxs) = nav.model_box(r.model())
+    let middle = mins.add(maxs).scale(0.5)
+    let flags = r.face >> 16
+    let axis: u64 = if (flags & 1) != 0 { 0 } else if (flags & 2) != 0 { 1 } else { 2 }
+    let bob = Bobbing { start: middle, end: middle, now: middle }
+    bob.start.set(axis, (r.edge >> 16).to_f32())
+    bob.end.set(axis, ((r.edge << 16) >> 16).to_f32())
+    bob.now.set(axis, at.at(axis) + middle.at(axis))
+    bob
+}
+
+/// BotTravel_FuncBobbing
+priv fn travel_bobbing<N: Nav>(mut s: MoveState, mut core: Core, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let bob = bobbing(mut core, mut nav, r)
+    if on_mover(s, mut core, mut nav, r) {
+        if bob.now.sub(bob.end).length() < 24.0 { return get_off(mut s, mut a, mut nav, r) }
+        return go_to_center(s, mut core, mut a, mut nav, r)
+    }
+    let away = r.end.sub(s.origin)
+    if away.length() < 64.0 { return step_to_end(mut s, mut a, mut nav, away) }
+    let (dir, dist) = swim_toward(s, r.start)
+    if bob.now.sub(bob.start).length() > 16.0 {
+        return go_to_mover(mut s, mut a, mut nav, dir, dist, RESULTTYPE_WAITFORFUNCBOBBING)
+    }
+    board(mut s, mut core, mut a, mut nav, r, dir, dist)
+}
+
+/// BotFinishTravel_FuncBobbing
+priv fn finish_bobbing<N: Nav>(s: MoveState, mut core: Core, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let bob = bobbing(mut core, mut nav, r)
+    let left = bob.now.sub(bob.end)
+    if left.length() < 16.0 {
+        let (_, dist) = swim_toward(s, r.end)
+        let speed = slowing(360.0, 6.0, dist, 60.0)
+        // The C code moves along the platform's way here, not to the end of the reachability.
+        if speed > 5.0 { a.move_to(s.client, left, speed) }
+        return MoveResult { move_dir: left, flags: if (s.flags & MFL_SWIMMING) != 0 { MOVERESULT_SWIMVIEW } else { 0 } }
+    }
+    let (dir, dist) = swim_toward(s, mover_center(mut core, mut nav, r))
+    if !(dist > 5.0) { return MoveResult {} }
+    a.move_to(s.client, dir, slowing(400.0, 4.0, dist, 100.0))
+    MoveResult { move_dir: dir }
+}
+
+/// AngleDiff
+priv fn angle_difference(a: f32, b: f32) -> f32 {
+    let diff = a - b
+    if a > b { if diff > 180.0 { diff - 360.0 } else { diff } } else if diff < -180.0 { diff + 360.0 } else { diff }
+}
+
+/// Whether the bot looks along `angles` to within `error` degrees.
+priv fn looks_along(s: MoveState, angles: q.Vec3, error: f32) -> bool {
+    size_of(angle_difference(angles.x, s.view_angles.x)) < error && size_of(angle_difference(angles.y, s.view_angles.y)) < error
+}
+
+/// GrappleState: 2 when it pulls, 1 when the hook flies, 0 when there is none.
+priv fn grapple_state<N: Nav>(s: MoveState, mut nav: N) -> i32 {
+    if (s.flags & MFL_GRAPPLEPULL) != 0 { return 2 }
+    let ent = nav.next_entity(0)
+    while ent != 0 {
+        if nav.entity_type(ent) == s.rules.missile && nav.entity_info(ent).weapon == s.rules.grapple { return 1 }
+        ent = nav.next_entity(ent)
+    }
+    0
+}
+
+priv fn grapple_command(s: MoveState, mut core: Core, name: [u8]) {
+    let text = core.vars.get_text(name)
+    core.command(s.client, text)
+}
+
+priv fn stop_grapple(mut s: MoveState, mut core: Core) {
+    if s.rules.offhand_grapple != 0.0 { grapple_command(s, mut core, b"cmd_grappleoff") }
+    s.flags &= ~MFL_ACTIVEGRAPPLE
+}
+
+/// BotResetGrapple: lets go when the last reachability is not one for the grapple.
+priv fn reset_grapple<N: Nav>(mut s: MoveState, mut core: Core, mut nav: N) {
+    if nav.reachability_from_num(s.last_reach).travel() == TRAVEL_GRAPPLEHOOK { return }
+    if (s.flags & MFL_ACTIVEGRAPPLE) != 0 || s.grapple_visible_time != 0.0 {
+        stop_grapple(mut s, mut core)
+        s.grapple_visible_time = 0.0
+    }
+}
+
+/// BotTravel_Grapple
+priv fn travel_grapple<N: Nav>(mut s: MoveState, mut core: Core, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    if (s.flags & MFL_GRAPPLERESET) != 0 {
+        stop_grapple(mut s, mut core)
+        return result
+    }
+    let in_hand = s.rules.offhand_grapple.to_i32() == 0
+    if in_hand {
+        result.weapon = s.rules.grapple
+        result.flags |= MOVERESULT_MOVEMENTWEAPON
+    }
+    if (s.flags & MFL_ACTIVEGRAPPLE) != 0 {
+        let hook = grapple_state(s, mut nav)
+        let dist = flat(r.end.sub(s.origin)).length()
+        let done = false
+        if hook != 0 && dist < 48.0 {
+            // At the end, and no longer getting closer.
+            done = s.last_grapple_dist - dist < 1.0
+        } else if hook == 0 || (hook == 2 && dist > s.last_grapple_dist - 2.0) {
+            done = s.grapple_visible_time.to_f64() < nav.time().to_f64() - 0.4
+        } else {
+            s.grapple_visible_time = nav.time()
+        }
+        if done {
+            stop_grapple(mut s, mut core)
+            s.flags |= MFL_GRAPPLERESET
+            s.reach_time = 0.0
+            return result
+        }
+        if in_hand { a.act(s.client, ACTION_ATTACK) }
+        s.last_grapple_dist = dist
+        return result
+    }
+    s.grapple_visible_time = nav.time()
+    let (dir, dist) = swim_toward(s, r.start)
+    let eye = s.origin.add(s.view_offset)
+    result.ideal_view_angles = angles_of(r.end.sub(eye))
+    result.flags |= MOVERESULT_MOVEMENTVIEW
+    if dist < 5.0 && looks_along(s, result.ideal_view_angles, 2.0) {
+        let hit = nav.trace_box(eye, q.Vec3.ZERO, q.Vec3.ZERO, r.end, s.entity, CONTENTS_SOLID)
+        if r.end.sub(hit.end).length() > 16.0 {
+            result.failure = 1
+            return result
+        }
+        if s.rules.offhand_grapple != 0.0 {
+            grapple_command(s, mut core, b"cmd_grappleon")
+        } else {
+            a.act(s.client, ACTION_ATTACK)
+        }
+        s.flags |= MFL_ACTIVEGRAPPLE
+        s.last_grapple_dist = 999999.0
+    } else {
+        check_blocked(s, mut nav, dir, true, mut result)
+        a.move_to(s.client, dir, if dist < 70.0 { 300.0 - (300.0 - 4.0 * dist) } else { 400.0 })
+        result.move_dir = dir
+    }
+    let area = nav.point_area_num(s.origin)
+    if area != 0 && area != s.reach_area { s.reach_time = 0.0 }
+    result
+}
+
+/// BotTravel_RocketJump and BotTravel_BFGJump
+priv fn travel_weapon_jump(mut s: MoveState, mut a: Actions, r: Reach, bfg: bool) -> MoveResult {
+    let (dir, dist) = toward(s.origin, r.start)
+    // Only the rocket jump waits until the bot looks down. The BFG jump compares with angles
+    // that are still zero.
+    let wanted = if bfg { q.Vec3.ZERO } else { down_along(dir) }
+    if dist < 5.0 && looks_along(s, wanted, 5.0) {
+        dir = toward(s.origin, r.end).0
+        a.jump(s.client)
+        a.act(s.client, ACTION_ATTACK)
+        a.move_to(s.client, dir, 800.0)
+        s.jump_reach = s.last_reach
+    } else {
+        a.move_to(s.client, dir, slowing(400.0, 5.0, dist, 80.0))
+    }
+    let weapon = if bfg { s.rules.bfg } else { s.rules.rocket_launcher }
+    let angles = down_along(dir)
+    a.view_to(s.client, angles)
+    a.select_weapon(s.client, weapon)
+    MoveResult {
+        ideal_view_angles: angles, flags: MOVERESULT_MOVEMENTVIEWSET | MOVERESULT_MOVEMENTWEAPON, weapon, move_dir: dir
+    }
+}
+
+/// The view angles for looking straight down while turned along `dir`
+priv fn down_along(dir: q.Vec3) -> q.Vec3 {
+    let angles = angles_of(dir)
+    angles.x = 90.0
+    angles
+}
+
+/// The flight of weapon jumps and jump pads
+priv fn fly_to(s: MoveState, r: Reach) -> (q.Vec3, f32) { air_control(s, r.end) ?? (toward(s.origin, r.end).0, 400.0) }
+
+/// BotFinishTravel_WeaponJump
+priv fn finish_weapon_jump(s: MoveState, mut a: Actions, r: Reach) -> MoveResult {
+    if s.jump_reach == 0 { return MoveResult {} }
+    let (dir, speed) = fly_to(s, r)
+    a.move_to(s.client, dir, speed)
+    MoveResult { move_dir: dir }
+}
+
+/// BotTravel_JumpPad
+priv fn travel_jump_pad<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    let dir = flat(r.start.sub(s.origin))
+    check_blocked(s, mut nav, dir, true, mut result)
+    a.move_to(s.client, dir, 400.0)
+    result.move_dir = dir
+    result
+}
+
+/// BotFinishTravel_JumpPad
+priv fn finish_jump_pad<N: Nav>(s: MoveState, mut a: Actions, mut nav: N, r: Reach) -> MoveResult {
+    let result = MoveResult {}
+    let (dir, speed) = fly_to(s, r)
+    check_blocked(s, mut nav, dir, true, mut result)
+    a.move_to(s.client, dir, speed)
+    result.move_dir = dir
+    result
+}
