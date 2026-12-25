@@ -1,0 +1,163 @@
+/// The table of known sounds and music tracks, and their samples (snd_mem.c, S_FindName).
+///
+/// Reading files is the host's job. Registering a name puts it on the wanted queue; the host takes
+/// names off with `next_wanted`, decodes them and answers with `supply` or `supply_missing`.
+namespace sound
+
+/// MAX_SFX
+pub const MAX_SFX: u64 = 4096
+/// Samples in one block of C sound memory. Sounds that play past their end wrap at a block edge.
+const SND_CHUNK_SIZE: u64 = 1024
+
+@derive(Copy, Eq)
+pub enum Load {
+    /// Named, but the host has not answered yet. Silent.
+    Wanted
+    Loaded
+    /// The host has no such file. Silent, and `register` gives 0.
+    Missing
+}
+
+/// The samples given to `supply` cannot be played.
+@derive(Copy)
+pub struct BadPcm {
+    pub rate: u32
+    pub width: u32
+    pub channels: u32
+}
+
+pub struct Sfx {
+    pub name: str
+    pub state: Load = .Wanted
+    pub rate: u32 = 22050
+    /// Bytes per sample in the file; `pcm` is always 16 bits.
+    pub width: u32 = 2
+    pub channels: u32 = 1
+    pub frames: u64 = 0
+    /// Interleaved, at the file's own rate.
+    pub pcm: Vec<i16> = []
+    /// Base backend: the sound at the output rate, zero-filled to a whole number of blocks.
+    pub resampled: Vec<i16> = []
+    /// Base backend: soundLength, in frames at the output rate.
+    pub length: i32 = 0
+    /// OpenAL backend: loopCnt, loopActiveCnt and masterLoopSrc.
+    pub loop_count: i32 = 0
+    pub loop_active: i32 = 0
+    pub master: i32 = -1
+}
+
+/// The key two names share when Q_stricmp calls them equal.
+priv fn sfx_key(name: str) -> str { std.text.ascii_lower_str(name) }
+
+/// S_FindName / S_AL_BufferFind. None for a name the engine refuses.
+priv fn find_name(mut s: System, name: str) -> Option<u64> {
+    if name.len() == 0 || name.len() >= 64 || name.byte(0) == '*' { return .None }
+    let key = sfx_key(name)
+    if s.sfx_names.lookup(key) is .Some(h) { return .Some(h) }
+    if s.sfx.len() >= MAX_SFX { return .None }
+    let h = s.sfx.len()
+    s.sfx.push(Sfx { name: name.clone() })
+    s.sfx_names.insert(move key, h)
+    s.wanted.push(h.to_i32())
+    .Some(h)
+}
+
+/// S_RegisterSound. Gives the sound's handle, or 0 if the name is refused or known to be missing.
+/// A new name goes on the wanted queue. To get exactly what the C function returns, answer the
+/// queue straight away and then ask `resolve`.
+pub fn System.register(mut s: System, name: str) -> i32 {
+    match find_name(mut s, name) {
+        .Some(h) => resolve_handle(s, h.to_i32())
+        .None => 0
+    }
+}
+
+/// The handle to hand to game code: 0 once the file is known to be missing.
+pub fn System.resolve(s: System, handle: i32) -> i32 { resolve_handle(s, handle) }
+
+priv fn resolve_handle(s: System, handle: i32) -> i32 {
+    if handle < 0 || handle.to_u64() >= s.sfx.len() || s.sfx[handle.to_u64()].state == .Missing { 0 } else { handle }
+}
+
+/// Takes the next name the host has to load off the queue.
+pub fn System.next_wanted(mut s: System) -> Option<i32> {
+    if s.wanted_next >= s.wanted.len() {
+        s.wanted.clear()
+        s.wanted_next = 0
+        return .None
+    }
+    let h = s.wanted[s.wanted_next]
+    s.wanted_next += 1
+    .Some(h)
+}
+
+/// The name behind a handle; empty if there is none.
+pub fn System.name_of(s: System, handle: i32) -> view str {
+    if handle < 0 || handle.to_u64() >= s.sfx.len() { return "" }
+    s.sfx[handle.to_u64()].name
+}
+
+/// The host has no file for this name.
+pub fn System.supply_missing(mut s: System, handle: i32) {
+    if handle < 0 || handle.to_u64() >= s.sfx.len() { return }
+    s.sfx[handle.to_u64()].state = .Missing
+}
+
+/// S_LoadSound, after decoding: `data` is little-endian PCM as found in a WAV file (8-bit samples
+/// unsigned, 16-bit ones signed), interleaved when stereo. A trailing partial frame is dropped.
+pub fn System.supply(mut s: System, handle: i32, rate: u32, width: u32, channels: u32, data: [u8]) fails { BadPcm } {
+    if handle < 0 || handle.to_u64() >= s.sfx.len() { return }
+    if rate == 0 || rate > 1_000_000 || width == 0 || width > 2 || channels == 0 || channels > 2 {
+        fail BadPcm { rate, width, channels }
+    }
+    let speed = s.rate
+    let base = s.backend == .Base
+    let x = std.mem.take(mut s.sfx[handle.to_u64()].pcm)
+    decode_pcm(mut x, width, data, data.len() / (width * channels).to_u64() * channels.to_u64())
+    let frames = x.len() / channels.to_u64()
+    let r: Vec<i16> = []
+    let length: i32 = 0
+    if base { length = resample(mut r, x, rate, speed, channels.to_u64(), frames) }
+    let h = handle.to_u64()
+    s.sfx[h].state = .Loaded
+    s.sfx[h].rate = rate
+    s.sfx[h].width = width
+    s.sfx[h].channels = channels
+    s.sfx[h].frames = frames
+    s.sfx[h].pcm = move x
+    s.sfx[h].resampled = move r
+    s.sfx[h].length = length
+}
+
+/// Bytes to 16-bit samples.
+priv fn decode_pcm(mut out: Vec<i16>, width: u32, data: [u8], count: u64) {
+    out.clear()
+    out.reserve(count)
+    if width == 2 {
+        for i in 0..count { out.push((data[i * 2].to_u32() | (data[i * 2 + 1].to_u32() << 8)).to_i16()) }
+    } else {
+        for i in 0..count { out.push(((data[i].to_i32() - 128) << 8).to_i16()) }
+    }
+}
+
+/// ResampleSfx: nearest sample, stepping in 1/256ths. Gives the number of output frames.
+priv fn resample(mut out: Vec<i16>, pcm: Vec<i16>, in_rate: u32, speed: u32, channels: u64, frames: u64) -> i32 {
+    let step_scale: f32 = in_rate.to_f32() / speed.to_f32()
+    let count = (frames.to_i32().to_f32() / step_scale).to_i32()
+    let src: i64 = 0
+    let frac: i64 = 0
+    let step = (step_scale * 256.0 * channels.to_f32()).to_i32().to_i64()
+    out.clear()
+    let total = count.to_u64() * channels
+    out.reserve((total + SND_CHUNK_SIZE - 1) / SND_CHUNK_SIZE * SND_CHUNK_SIZE)
+    for _ in 0..count {
+        src += frac >> 8
+        frac = (frac & 255) + step
+        for j in 0..channels {
+            let at = src.to_u64() + j
+            out.push(if at < pcm.len() { pcm[at] } else { 0 })
+        }
+    }
+    while out.len() % SND_CHUNK_SIZE != 0 { out.push(0) }
+    count
+}

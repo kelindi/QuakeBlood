@@ -1,4 +1,270 @@
+/// Sound: registration, channels, looping sounds, music and mixing.
+///
+/// The port has both of ioquake3's back ends behind one interface, as in C (soundInterface_t):
+///
+/// - `.OpenAl`, the default, follows snd_openal.c. The browser build of Eliminate runs that on
+///   Emscripten's OpenAL, which plays through Web Audio, so this back end also does what those
+///   nodes do: equal-power panning, inverse distance (full volume inside 120 units, silent beyond
+///   1536), linear resampling, clipping at the end. It is what players hear today.
+/// - `.Base` follows snd_dma.c and snd_mix.c sample for sample.
+///
+/// Each frame the host calls, in this order: `begin_frame`, whatever the game asks for
+/// (`update_entity_position`, `start`, `add_looping_sound`, ...), `respatialize`, `update`; then it
+/// plays `out_f32` (or `out_i16`) from frame `out_start` on. `web/js/audio.js` does the last step.
+/// Until `begin_registration` has been called there are no sounds.
 namespace sound
 
-/// Package marker until the port lands.
-pub const VERSION: u32 = 1u32
+/// MAX_GENTITIES
+pub const MAX_ENTITIES: u64 = 1024
+/// MAX_RAW_STREAMS: MAX_CLIENTS * 2 + 1
+pub const MAX_RAW_STREAMS: u64 = 129
+/// THIRD_PERSON_THRESHOLD_SQ
+const THIRD_PERSON_THRESHOLD_SQ: f32 = 2304.0
+/// CHAN_ANNOUNCER
+const CHAN_ANNOUNCER: i32 = 7
+
+@derive(Copy, Eq)
+pub enum Backend { OpenAl, Base }
+
+@derive(Copy, Eq)
+pub enum Format { F32, I16 }
+
+/// The game named an entity outside 0..1024; C drops to the menu with ERR_DROP.
+@derive(Copy)
+pub struct BadEntity { pub entity: i32 }
+
+@derive(Copy)
+pub struct Config {
+    pub backend: Backend = .OpenAl
+    /// Output frames per second. Use the AudioContext's own rate.
+    pub rate: u32 = 48000
+    pub format: Format = .F32
+    /// Base only: dma.submission_chunk, a power of two.
+    pub submission_chunk: i32 = 128
+    /// Base only: dma.fullsamples, the most that is ever mixed ahead.
+    pub full_samples: i32 = 16384
+}
+
+/// Console variables, with the C defaults.
+@derive(Copy)
+pub struct Cvars {
+    pub s_volume: f32 = 0.8
+    pub s_musicvolume: f32 = 0.25
+    pub s_doppler: bool = true
+    pub s_mute_when_minimized: bool = false
+    pub s_mute_when_unfocused: bool = false
+    // OpenAL
+    pub s_al_gain: f32 = 1.0
+    pub s_al_doppler_factor: f32 = 1.0
+    pub s_al_doppler_speed: f32 = 9000.0
+    pub s_al_min_distance: f32 = 120.0
+    pub s_al_max_distance: f32 = 1024.0
+    pub s_al_grace_distance: f32 = 512.0
+    pub s_al_rolloff: f32 = 2.0
+    // Base
+    pub s_mixahead: f32 = 0.2
+    pub s_mix_pre_step: f32 = 0.05
+    pub s_testsound: bool = false
+}
+
+pub struct System {
+    /// Set these at any time; changes take effect at the next `update`.
+    pub cvars: Cvars = Cvars {}
+    /// The page is hidden / has lost the focus (com_minimized, com_unfocused).
+    pub minimized: bool = false
+    pub unfocused: bool = false
+
+    /// The block the last `update` mixed: `out_frames` interleaved stereo frames, the first of which
+    /// is number `out_start` since the start. Only the vector for the chosen format is filled.
+    /// The base back end mixes ahead of what is playing and then mixes the same time again, so its
+    /// blocks overlap; play the newest.
+    pub out_f32: Vec<f32> = []
+    pub out_i16: Vec<i16> = []
+    pub out_start: i64 = 0
+    pub out_frames: u64 = 0
+
+    priv backend: Backend = .OpenAl
+    priv format: Format = .F32
+    priv rate: u32 = 48000
+    /// s_muted
+    priv muted: bool = false
+    /// Com_Milliseconds and cls.framecount
+    priv now: i32 = 0
+    priv frame: i32 = 0
+    priv sfx: Vec<Sfx> = []
+    priv sfx_names: Map<str, u64> = Map.new()
+    priv wanted: Vec<i32> = []
+    priv wanted_next: u64 = 0
+    priv al: Al = Al {}
+    priv base: Base = Base {}
+}
+
+/// S_Init
+pub fn System.new(config: Config) -> System {
+    let s = System { backend: config.backend, format: config.format, rate: std.num.max(config.rate, 1) }
+    match config.backend {
+        .OpenAl => al_init(mut s)
+        .Base => base_init(mut s, config)
+    }
+    s
+}
+
+pub fn System.sample_rate(s: System) -> u32 { s.rate }
+pub fn System.is_muted(s: System) -> bool { s.muted }
+
+/// Start of a client frame; `now` is Com_Milliseconds.
+pub fn System.begin_frame(mut s: System, now: i32) {
+    s.now = now
+    s.frame += 1
+}
+
+priv fn check_entity(entity: i32) -> u64 fails { BadEntity } {
+    if entity < 0 || entity.to_u64() >= MAX_ENTITIES { fail BadEntity { entity } }
+    entity.to_u64()
+}
+
+/// S_BeginRegistration. Also ends the silence after `disable_sounds`.
+pub fn System.begin_registration(mut s: System) {
+    s.base.sound_muted = false
+    if s.sfx.len() > 0 { return }
+    if s.backend == .OpenAl {
+        // handle 0 means "no sound", so that a missing file is silent
+        s.sfx.push(Sfx { name: "*none", state: .Missing, master: 0 })
+    }
+    let _ = s.register("sound/weapons/noammo.wav")
+}
+
+/// S_StartSound. Without an origin the sound follows the entity.
+pub fn System.start(mut s: System, origin: Option<q.Vec3>, entity: i32, channel: i32, sfx: i32) fails { BadEntity } {
+    match s.backend {
+        .OpenAl => al_start(mut s, origin, entity, channel, sfx)?
+        .Base => {
+            if origin is .None { check_entity(entity)? }
+            base_start(mut s, origin, entity, channel, sfx, false)
+        }
+    }
+}
+
+/// S_StartLocalSound: full volume, no position.
+pub fn System.start_local(mut s: System, sfx: i32, channel: i32) {
+    match s.backend {
+        .OpenAl => al_start_local(mut s, sfx, channel)
+        .Base => base_start_local(mut s, sfx, channel)
+    }
+}
+
+/// S_ClearLoopingSounds: called before the frame's looping sounds are added again.
+pub fn System.clear_looping_sounds(mut s: System, kill_all: bool) {
+    match s.backend {
+        .OpenAl => al_clear_loops(mut s)
+        .Base => base_clear_loops(mut s, kill_all)
+    }
+}
+
+/// S_AddLoopingSound: plays for as long as it is added every frame.
+pub fn System.add_looping_sound(mut s: System, entity: i32, origin: q.Vec3, velocity: q.Vec3, sfx: i32) fails { BadEntity } {
+    let e = check_entity(entity)?
+    match s.backend {
+        .OpenAl => al_loop(mut s, PRI_ENTITY, sfx, origin, velocity, e)
+        .Base => base_add_loop(mut s, e, origin, velocity, sfx, false)
+    }
+}
+
+/// S_AddRealLoopingSound: ambient speakers. All that play the same sound stay in step, and it goes
+/// on (unheard) while they are not added. In the base back end one lasts until it is stopped.
+pub fn System.add_real_looping_sound(mut s: System, entity: i32, origin: q.Vec3, velocity: q.Vec3, sfx: i32) fails { BadEntity } {
+    let e = check_entity(entity)?
+    match s.backend {
+        .OpenAl => al_loop(mut s, PRI_AMBIENT, sfx, origin, velocity, e)
+        .Base => base_add_loop(mut s, e, origin, velocity, sfx, true)
+    }
+}
+
+/// S_StopLoopingSound
+pub fn System.stop_looping_sound(mut s: System, entity: i32) fails { BadEntity } {
+    let e = check_entity(entity)?
+    match s.backend {
+        .OpenAl => al_stop_loop(mut s, e)
+        .Base => base_stop_loop(mut s, e)
+    }
+}
+
+/// S_UpdateEntityPosition
+pub fn System.update_entity_position(mut s: System, entity: i32, origin: q.Vec3) fails { BadEntity } {
+    let e = check_entity(entity)?
+    match s.backend {
+        .OpenAl => { s.al.entities[e].origin = sanitise(origin) }
+        .Base => { s.base.loops[e].origin = origin }
+    }
+}
+
+/// S_Respatialize: the listener's entity, eye position and view axis (forward, left, up).
+pub fn System.respatialize(mut s: System, entity: i32, origin: q.Vec3, forward: q.Vec3, left: q.Vec3, up: q.Vec3) {
+    match s.backend {
+        .OpenAl => al_respatialize(mut s, entity, origin, forward, up)
+        .Base => base_respatialize(mut s, entity, origin, forward, left, up)
+    }
+}
+
+/// S_StartBackgroundTrack: plays `intro` once and then `loop_track` for ever. With only one name
+/// given that one loops; with none the music stops. Both names go on the wanted queue.
+pub fn System.start_background_track(mut s: System, intro: str, loop_track: str) {
+    match s.backend {
+        .OpenAl => al_start_music(mut s, intro, loop_track)
+        .Base => base_start_music(mut s, intro, loop_track)
+    }
+}
+
+/// S_StopBackgroundTrack
+pub fn System.stop_background_track(mut s: System) {
+    match s.backend {
+        .OpenAl => al_stop_music(mut s)
+        .Base => base_stop_music(mut s)
+    }
+}
+
+/// S_RawSamples: appends PCM (as in `supply`) to a stream, for cinematics and voice. With an
+/// entity of 0 or more it comes from that entity's position. Bad formats are ignored.
+pub fn System.raw_samples(mut s: System, stream: i32, rate: u32, width: u32, channels: u32, data: [u8], volume: f32, entity: i32) {
+    if stream < 0 || stream.to_u64() >= MAX_RAW_STREAMS { return }
+    if rate == 0 || width == 0 || width > 2 || channels == 0 || channels > 2 { return }
+    if entity >= 0 && entity.to_u64() >= MAX_ENTITIES { return }
+    match s.backend {
+        .OpenAl => al_raw_samples(mut s, stream.to_u64(), rate, width, channels, data, volume, entity)
+        .Base => base_raw_samples(mut s, stream.to_u64(), rate, width, channels, data, volume, entity)
+    }
+}
+
+/// S_StopAllSounds, the music included.
+pub fn System.stop_all_sounds(mut s: System) {
+    match s.backend {
+        .OpenAl => al_stop_all(mut s)
+        .Base => base_stop_all(mut s)
+    }
+}
+
+/// S_ClearSoundBuffer. Does nothing in the OpenAL back end, as in C.
+pub fn System.clear_sound_buffer(mut s: System) {
+    if s.backend == .Base { base_clear(mut s) }
+}
+
+/// S_DisableSounds: silence until the next `begin_registration`.
+pub fn System.disable_sounds(mut s: System) {
+    s.stop_all_sounds()
+    s.base.sound_muted = true
+}
+
+/// S_Update: mixes the next block. `played` is how many frames the device has played since the
+/// start. `ahead` is how many frames should be ready beyond that; the base back end works that out
+/// itself from s_mixahead and the frame time, and ignores it.
+pub fn System.update(mut s: System, played: i64, ahead: u32) {
+    let was = s.muted
+    s.muted = (s.cvars.s_mute_when_minimized && s.minimized) || (s.cvars.s_mute_when_unfocused && s.unfocused)
+    s.out_f32.clear()
+    s.out_i16.clear()
+    s.out_frames = 0
+    match s.backend {
+        .OpenAl => al_update(mut s, was != s.muted, played, ahead)
+        .Base => base_update(mut s, played)
+    }
+}

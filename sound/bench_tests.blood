@@ -1,0 +1,41 @@
+/// blood bench -k bench_mix
+namespace sound
+
+/// 96 sounds of 22050 Hz mixed into 800 frames, a 60th of a second at 48000 Hz.
+priv fn busy(backend: Backend) -> System {
+    let s = System.new(Config { backend })
+    s.begin_registration()
+    for i in 0..12 { let _ = s.register("t/$i") }
+    while s.next_wanted() is .Some(h) {
+        let d = Vec.filled(4_000_000, h.to_u8())
+        s.supply(h, 22050, 2, 1, d) catch { BadPcm { .. } => s.supply_missing(h) }
+    }
+    s.begin_frame(1000)
+    s.respatialize(0, q.Vec3.ZERO, q.Vec3.new(1.0, 0.0, 0.0), q.Vec3.new(0.0, 1.0, 0.0), q.Vec3.new(0.0, 0.0, 1.0))
+    for i in 0i32..96 {
+        s.start(.Some(q.Vec3.new(90.0, i.to_f32(), 0.0)), 1 + i, 0, 1 + i % 12) catch { BadEntity { .. } => s.stop_all_sounds() }
+    }
+    s
+}
+
+priv fn run_frames(mut b: std.perf.Bencher, backend: Backend, step: i64, ahead: u32) -> u64 {
+    let s = busy(backend)
+    let n: u64 = 0
+    let t: i64 = 0
+    while b.step() {
+        t += step
+        // start again before the sounds end
+        if t > 3_000_000 {
+            s = busy(backend)
+            t = step
+        }
+        s.update(t, ahead)
+        n = n.wrapping_add(s.out_frames)
+    }
+    n
+}
+
+pub fn bench_mix_openal(mut b: std.perf.Bencher) -> u64 { run_frames(mut b, .OpenAl, 800, 0) }
+
+/// Mixes 2880 frames each time, from s_mixPreStep to s_mixahead or the frame time's worth.
+pub fn bench_mix_base(mut b: std.perf.Bencher) -> u64 { run_frames(mut b, .Base, 800, 0) }

@@ -1,0 +1,467 @@
+/// What OpenAL does under snd_openal.c in the browser build: sources, streams, panning and mixing,
+/// as Emscripten's libopenal.js and the Web Audio nodes it makes do them.
+namespace sound
+
+/// The most one update mixes; the next one does the rest.
+const MAX_MIX: i64 = 16384
+/// MAX_STREAM_BUFFERS
+const MAX_STREAM_BUFFERS: u64 = 20
+
+/// alSourcePlay
+priv fn al_play(mut c: Src) {
+    if c.state != .Initial { c.offset = 0.0f64 }
+    c.state = .Playing
+    c.fresh = true
+}
+
+/// alSourceStop
+priv fn al_stop(mut c: Src) {
+    if c.state == .Initial { return }
+    c.state = .Stopped
+    c.offset = 0.0f64
+}
+
+/// One buffer given to S_AL_RawSamples.
+struct RawBuffer {
+    rate: u32 = 0
+    channels: u32 = 1
+    frames: u64 = 0
+    pcm: Vec<i16> = []
+}
+
+/// streamSourceHandles and friends: a queue of buffers on one source.
+struct RawQueue {
+    src: i32 = -1
+    playing: bool = false
+    /// AL_BUFFERS_QUEUED and AL_BUFFERS_PROCESSED; the oldest is `buffers[first]`
+    queued: u64 = 0
+    processed: u64 = 0
+    first: u64 = 0
+    buffers: Vec<RawBuffer> = []
+}
+
+/// The background track. C streams it through four small buffers; here the whole track is in memory.
+@derive(Copy)
+struct Music {
+    /// musicSourceHandle; -1 when no music plays
+    src: i32 = -1
+    /// what is playing, and what follows for ever
+    current: i32 = -1
+    again: i32 = -1
+}
+
+/// S_AL_AllocateStreamChannel for a source without a position, and S_AL_MusicSourceGet.
+priv fn stream_source(mut s: System) -> i32 {
+    let .Some(i) = src_alloc(mut s, PRI_STREAM) else { return -1 }
+    let c = s.al.srcs[i]
+    c.locked = true
+    // so that unmuting does not turn it up before its next update does
+    c.scale_gain = 0.0
+    c.repeat = false
+    c.position = q.Vec3.ZERO
+    c.velocity = q.Vec3.ZERO
+    c.rolloff = 0.0
+    c.relative = true
+    c.offset = 0.0f64
+    s.al.srcs[i] = c
+    i.to_i32()
+}
+
+/// S_AL_RawSamples
+priv fn al_raw_samples(mut s: System, n: u64, rate: u32, width: u32, channels: u32, data: [u8], volume: f32, entity: i32) {
+    if s.al.streams[n].src < 0 {
+        let src: i32 = -1
+        if entity >= 0 {
+            let .Some(i) = src_alloc(mut s, PRI_ENTITY) else { return }
+            src_setup(mut s, i, -1, PRI_ENTITY, entity, 0, false)
+            s.al.srcs[i].tracking = true
+            s.al.srcs[i].stream = true
+            src = i.to_i32()
+        } else {
+            src = stream_source(mut s)
+            if src < 0 { return }
+        }
+        s.al.streams[n].src = src
+        s.al.streams[n].queued = 0
+        s.al.streams[n].processed = 0
+        s.al.streams[n].first = 0
+    }
+    if s.al.streams[n].queued == MAX_STREAM_BUFFERS { return }
+    if s.al.streams[n].buffers.len() == 0 {
+        for _ in 0..MAX_STREAM_BUFFERS { s.al.streams[n].buffers.push(RawBuffer {}) }
+    }
+    let at = (s.al.streams[n].first + s.al.streams[n].queued) % MAX_STREAM_BUFFERS
+    let frames = data.len() / (width * channels).to_u64()
+    decode_pcm(mut s.al.streams[n].buffers[at].pcm, width, data, frames * channels.to_u64())
+    s.al.streams[n].buffers[at].rate = rate
+    s.al.streams[n].buffers[at].channels = channels
+    s.al.streams[n].buffers[at].frames = frames
+    s.al.streams[n].queued += 1
+    let i = s.al.streams[n].src.to_u64()
+    if entity < 0 { set_gain(mut s, i, volume * s.cvars.s_volume * s.cvars.s_al_gain) }
+    if !s.al.streams[n].playing { play_stream(mut s, n) }
+}
+
+priv fn play_stream(mut s: System, n: u64) {
+    let i = s.al.streams[n].src.to_u64()
+    if s.al.srcs[i].state != .Initial { s.al.streams[n].processed = 0 }
+    al_play(mut s.al.srcs[i])
+    s.al.streams[n].playing = true
+}
+
+/// S_AL_StreamUpdate
+priv fn update_stream(mut s: System, n: u64) {
+    let done = s.al.streams[n].processed
+    s.al.streams[n].first = (s.al.streams[n].first + done) % MAX_STREAM_BUFFERS
+    s.al.streams[n].queued -= done
+    s.al.streams[n].processed = 0
+    if s.al.srcs[s.al.streams[n].src.to_u64()].state == .Stopped {
+        s.al.streams[n].playing = false
+        if s.al.streams[n].queued == 0 {
+            free_stream(mut s, n)
+            return
+        }
+    }
+    if !s.al.streams[n].playing && s.al.streams[n].queued > 0 { play_stream(mut s, n) }
+}
+
+/// S_AL_FreeStreamChannel
+priv fn free_stream(mut s: System, n: u64) {
+    let i = s.al.streams[n].src.to_u64()
+    s.al.streams[n].src = -1
+    s.al.streams[n].playing = false
+    s.al.streams[n].queued = 0
+    s.al.streams[n].processed = 0
+    s.al.srcs[i].locked = false
+    s.al.srcs[i].stream = false
+    al_stop(mut s.al.srcs[i])
+    src_kill(mut s, i)
+}
+
+/// S_AL_StreamDie
+priv fn stream_die(mut s: System, n: u64) { if s.al.streams[n].src >= 0 { free_stream(mut s, n) } }
+
+/// The source of a positioned stream has been given to another sound.
+priv fn release_stream_of(mut s: System, i: u64) {
+    al_stop(mut s.al.srcs[i])
+    for n in 0..MAX_RAW_STREAMS {
+        if s.al.streams[n].src == i.to_i32() {
+            s.al.streams[n].src = -1
+            s.al.streams[n].playing = false
+            s.al.streams[n].queued = 0
+            s.al.streams[n].processed = 0
+        }
+    }
+}
+
+/// S_AL_StopBackgroundTrack
+priv fn al_stop_music(mut s: System) {
+    if s.al.music.src < 0 { return }
+    let i = s.al.music.src.to_u64()
+    s.al.music = Music {}
+    al_stop(mut s.al.srcs[i])
+    s.al.srcs[i].locked = false
+    src_kill(mut s, i)
+}
+
+/// S_AL_StartBackgroundTrack
+priv fn al_start_music(mut s: System, intro: str, loop_track: str) {
+    al_stop_music(mut s)
+    let again = if loop_track.len() == 0 { find_name(mut s, intro) } else { find_name(mut s, loop_track) }
+    let .Some(l) = again else { return }
+    let first = l
+    if intro.len() > 0 && find_name(mut s, intro) is .Some(h) { first = h }
+    let src = stream_source(mut s)
+    if src < 0 { return }
+    s.al.music = Music { src, current: first.to_i32(), again: l.to_i32() }
+    set_gain(mut s, src.to_u64(), s.cvars.s_al_gain * s.cvars.s_musicvolume)
+    al_play(mut s.al.srcs[src.to_u64()])
+}
+
+/// S_AL_MusicUpdate
+priv fn update_music(mut s: System) {
+    let m = s.al.music
+    if m.src < 0 { return }
+    // a missing intro is skipped; without the loop there is no music
+    if s.sfx[m.again.to_u64()].state == .Missing || (s.sfx[m.again.to_u64()].state == .Loaded && s.sfx[m.again.to_u64()].frames == 0) {
+        al_stop_music(mut s)
+        return
+    }
+    if s.sfx[m.current.to_u64()].state == .Missing { s.al.music.current = m.again }
+    set_gain(mut s, m.src.to_u64(), s.cvars.s_al_gain * s.cvars.s_musicvolume)
+}
+
+/// PannerNode, equalpower and inverse distance: the volume left and right of a mono source.
+///
+/// Web Audio takes the angle to the source in the listener's horizontal plane, folds the back onto
+/// the front, and gives the sides cos and sin of half of it. With `side` the sine of that angle
+/// those are sqrt((1 - side) / 2) and sqrt((1 + side) / 2).
+priv fn al_pan(a: Al, c: Src) -> (f32, f32) {
+    // relative sources are only ever at the listener's own position
+    let d = if c.relative { q.Vec3.ZERO } else { c.position.sub(a.listener_origin) }
+    let dist = d.length()
+    let side: f32 = 0.0
+    if dist > 0.0 {
+        let right = unit(a.forward.cross(a.up))
+        let up = right.cross(unit(a.forward))
+        let dir = d.scale(1.0 / dist)
+        let flat = unit(dir.ma(-(dir.dot(up)), up))
+        side = std.f32.clamp(flat.dot(right), -1.0, 1.0)
+    }
+    let near = std.f32.max(dist, c.reference) - c.reference
+    let sum = c.reference + c.rolloff * near
+    let gain = if sum > 0.0 { c.reference / sum } else { 1.0 }
+    (gain * std.f32.sqrt((1.0 - side) * 0.5), gain * std.f32.sqrt((1.0 + side) * 0.5))
+}
+
+priv fn unit(v: q.Vec3) -> q.Vec3 {
+    let n = v.length()
+    if n > 0.0 { v.scale(1.0 / n) } else { q.Vec3.ZERO }
+}
+
+/// dopplerShift in libopenal.js. The listener counts as standing still, as snd_openal.c says it does.
+priv fn al_doppler(s: System, c: Src) -> f64 {
+    let v = c.velocity
+    if !s.cvars.s_doppler || c.relative || (v.x == 0.0 && v.y == 0.0 && v.z == 0.0) { return 1.0f64 }
+    let d = s.al.listener_origin.sub(c.position)
+    let dist = d.length()
+    if dist == 0.0 { return 1.0f64 }
+    let speed = s.cvars.s_al_doppler_speed.to_f64()
+    let closing = s.cvars.s_al_doppler_factor.to_f64() * (d.dot(v) / dist).to_f64()
+    // Web Audio's upper limit for playbackRate
+    if closing >= speed * (1023.0f64 / 1024.0f64) { return 1024.0f64 }
+    speed / (speed - closing)
+}
+
+/// A volume that moves by `dl` and `dr` each frame.
+@derive(Copy)
+struct Fade {
+    l: f32
+    r: f32
+    dl: f32 = 0.0
+    dr: f32 = 0.0
+}
+
+/// 24 bits of a 32.32 fixed-point position's fraction, as 0..1.
+@inline
+@overflow(wrap)
+priv fn fraction(pos: u64) -> f32 { ((pos >> 8) & 0xff_ffff).to_i32().to_f32() * 0.000000059604644775390625 }
+
+/// The inner loop: `count` output frames from `out[at]` on, starting at sample `pos` (32.32). Every
+/// position used must have a frame after it.
+@overflow(wrap)
+priv fn mix_mono(mut out: [f32], at: u64, count: u64, pcm: [i16], pos: u64, step: u64, f: Fade) {
+    let p = pos
+    let l = f.l
+    let r = f.r
+    for i in 0..count {
+        let k = p >> 32
+        let a = pcm[k].to_f32()
+        let v = a + (pcm[k + 1].to_f32() - a) * fraction(p)
+        let o = (at + i) * 2
+        out[o] += v * l
+        out[o + 1] += v * r
+        l = l + f.dl
+        r = r + f.dr
+        p += step
+    }
+}
+
+@overflow(wrap)
+priv fn mix_stereo(mut out: [f32], at: u64, count: u64, pcm: [i16], pos: u64, step: u64, f: Fade) {
+    let p = pos
+    let l = f.l
+    let r = f.r
+    for i in 0..count {
+        let k = (p >> 32) * 2
+        let t = fraction(p)
+        let a = pcm[k].to_f32()
+        let b = pcm[k + 1].to_f32()
+        let o = (at + i) * 2
+        out[o] += (a + (pcm[k + 2].to_f32() - a) * t) * l
+        out[o + 1] += (b + (pcm[k + 3].to_f32() - b) * t) * r
+        l = l + f.dl
+        r = r + f.dr
+        p += step
+    }
+}
+
+/// Mixes one buffer from `offset` until it or the block ends. `next` is the frame that follows its
+/// last one. Gives the new offset and how many frames were mixed.
+priv fn mix_buffer(mut out: [f32], at: u64, count: u64, pcm: [i16], channels: u32, frames: u64, next: (f32, f32), offset: f64, rate: f64, fade: Fade) -> (f64, u64) {
+    let one = 4294967296.0f64
+    let step = std.num.max((rate * one).to_u64(), 1)
+    let pos = (offset * one).to_u64()
+    let last = (frames - 1) << 32
+    let n: u64 = 0
+    if pos < last { n = std.num.min((last - pos + step - 1) / step, count) }
+    if channels == 1 { mix_mono(mut out, at, n, pcm, pos, step, fade) } else { mix_stereo(mut out, at, n, pcm, pos, step, fade) }
+    pos += n * step
+    // between the last frame and the one that follows
+    let second = (channels - 1).to_u64()
+    while n < count && pos < frames << 32 {
+        let k = (frames - 1) * channels.to_u64()
+        let a = pcm[k].to_f32()
+        let b = pcm[k + second].to_f32()
+        let t = fraction(pos)
+        let m = n.to_f32()
+        out[(at + n) * 2] += (a + (next.0 - a) * t) * (fade.l + fade.dl * m)
+        out[(at + n) * 2 + 1] += (b + (next.1 - b) * t) * (fade.r + fade.dr * m)
+        n += 1
+        pos += step
+    }
+    (offset + rate * n.to_f64(), n)
+}
+
+/// The first frame of some samples, for the join after another buffer.
+priv fn first_frame(pcm: [i16], channels: u32) -> (f32, f32) { (pcm[0].to_f32(), pcm[(channels - 1).to_u64()].to_f32()) }
+
+/// The buffer source `i` is playing: which sound, or which buffer of a stream.
+@derive(Copy, Eq)
+enum Feed {
+    Sound { sfx: u64 }
+    Stream { queue: u64, buffer: u64 }
+    Silence
+}
+
+/// Finds what plays next on a source, moving on past buffers that have run out. Stops the source at
+/// the end.
+priv fn feed(mut s: System, i: u64, queue: i32) -> Feed {
+    loop {
+        let c = s.al.srcs[i]
+        if queue >= 0 {
+            let n = queue.to_u64()
+            let done = s.al.streams[n].processed
+            if done >= s.al.streams[n].queued { break }
+            let b = (s.al.streams[n].first + done) % MAX_STREAM_BUFFERS
+            let frames = s.al.streams[n].buffers[b].frames.to_f64()
+            if c.offset < frames { return .Stream { queue: n, buffer: b } }
+            s.al.srcs[i].offset = c.offset - frames
+            s.al.streams[n].processed += 1
+            continue
+        }
+        let music = s.al.music.src == i.to_i32()
+        let h = if music { s.al.music.current } else { c.buffer }
+        if h < 0 { break }
+        let f = s.sfx[h.to_u64()].frames.to_f64()
+        if s.sfx[h.to_u64()].state != .Loaded { return .Silence }
+        if c.offset < f { return .Sound(h.to_u64()) }
+        if music {
+            // the loop is still on its way
+            if s.sfx[s.al.music.again.to_u64()].state != .Loaded { return .Silence }
+            s.al.music.current = s.al.music.again
+        } else if !c.repeat || f <= 0.0f64 {
+            break
+        }
+        s.al.srcs[i].offset = c.offset - f
+    }
+    al_stop(mut s.al.srcs[i])
+    .Silence
+}
+
+/// Mixes one source into the block.
+priv fn mix_source(mut s: System, i: u64, count: u64) {
+    let queue: i32 = -1
+    if s.al.srcs[i].stream || (s.al.srcs[i].locked && s.al.music.src != i.to_i32()) {
+        for n in 0..MAX_RAW_STREAMS { if s.al.streams[n].src == i.to_i32() { queue = n.to_i32() } }
+        if queue < 0 { return }
+    }
+    let shift = al_doppler(s, s.al.srcs[i])
+    let (pan_l, pan_r) = al_pan(s.al, s.al.srcs[i])
+    let gain = s.al.srcs[i].gain / 32768.0
+    let done: u64 = 0
+    while done < count {
+        let what = feed(mut s, i, queue)
+        if what is .Silence { return }
+        let rate: u32 = 0
+        let channels: u32 = 1
+        match what {
+            .Sound(h) => {
+                rate = s.sfx[h].rate
+                channels = s.sfx[h].channels
+            }
+            .Stream { queue: n, buffer: b } => {
+                rate = s.al.streams[n].buffers[b].rate
+                channels = s.al.streams[n].buffers[b].channels
+            }
+            .Silence => {}
+        }
+        // only mono buffers go through a panner
+        let l = if channels == 1 { gain * pan_l } else { gain }
+        let r = if channels == 1 { gain * pan_r } else { gain }
+        let c = s.al.srcs[i]
+        if c.fresh {
+            c.left = l
+            c.right = r
+        }
+        // the volume glides to its new value, then stays there
+        let glide = if c.left == l && c.right == r { 0 } else { s.al.ramp }
+        let n = count - done
+        let fade = Fade { l, r }
+        if glide > 0 {
+            n = std.num.min(n, glide)
+            let k = n.to_f32()
+            fade = Fade { l: c.left, r: c.right, dl: (l - c.left) / k, dr: (r - c.right) / k }
+        }
+        let step = rate.to_f64() / s.rate.to_f64() * shift
+        let (offset, mixed) = match what {
+            .Sound(h) => {
+                let next = after_sound(s, i, h)
+                mix_buffer(mut s.out_f32, done, n, s.sfx[h].pcm, channels, s.sfx[h].frames, next, c.offset, step, fade)
+            }
+            .Stream { queue: k, buffer: b } => {
+                let next = after_buffer(s, k, b)
+                mix_buffer(mut s.out_f32, done, n, s.al.streams[k].buffers[b].pcm, channels, s.al.streams[k].buffers[b].frames, next, c.offset, step, fade)
+            }
+            .Silence => (c.offset, n)
+        }
+        done += mixed
+        let whole = glide == 0 || mixed == n
+        s.al.srcs[i].offset = offset
+        s.al.srcs[i].left = if whole { l } else { fade.l + fade.dl * mixed.to_f32() }
+        s.al.srcs[i].right = if whole { r } else { fade.r + fade.dr * mixed.to_f32() }
+        s.al.srcs[i].fresh = false
+    }
+    // a sound that ends with the block has ended
+    let _ = feed(mut s, i, queue)
+}
+
+/// What is heard after the last frame of a sound: its start if it loops, else that frame again.
+priv fn after_sound(s: System, i: u64, h: u64) -> (f32, f32) {
+    let f = s.sfx[h].frames
+    let channels = s.sfx[h].channels
+    let next = h
+    if s.al.music.src == i.to_i32() {
+        next = s.al.music.again.to_u64()
+    } else if !s.al.srcs[i].repeat {
+        return first_frame(s.sfx[h].pcm[(f - 1) * channels.to_u64()..], channels)
+    }
+    if s.sfx[next].pcm.len() == 0 { return first_frame(s.sfx[h].pcm[(f - 1) * channels.to_u64()..], channels) }
+    first_frame(s.sfx[next].pcm, s.sfx[next].channels)
+}
+
+priv fn after_buffer(s: System, n: u64, b: u64) -> (f32, f32) {
+    let c = s.al.streams[n].buffers[b].channels
+    if s.al.streams[n].processed + 1 < s.al.streams[n].queued {
+        let next = (b + 1) % MAX_STREAM_BUFFERS
+        if s.al.streams[n].buffers[next].frames > 0 {
+            return first_frame(s.al.streams[n].buffers[next].pcm, s.al.streams[n].buffers[next].channels)
+        }
+    }
+    first_frame(s.al.streams[n].buffers[b].pcm[(s.al.streams[n].buffers[b].frames - 1) * c.to_u64()..], c)
+}
+
+/// Mixes and clips a block of `count` frames.
+priv fn al_mix(mut s: System, count: u64) {
+    s.out_f32.reserve(count * 2)
+    for _ in 0..count * 2 { s.out_f32.push(0.0) }
+    for i in 0..SOURCES { if s.al.srcs[i].active && s.al.srcs[i].state == .Playing { mix_source(mut s, i, count) } }
+    s.out_frames = count
+    if s.format == .F32 {
+        for i in 0..count * 2 { s.out_f32[i] = std.f32.min(std.f32.max(s.out_f32[i], -1.0), 1.0) }
+        return
+    }
+    s.out_i16.reserve(count * 2)
+    for i in 0..count * 2 { s.out_i16.push(std.f32.min(std.f32.max(s.out_f32[i] * 32768.0, -32768.0), 32767.0).to_i16()) }
+    s.out_f32.clear()
+}

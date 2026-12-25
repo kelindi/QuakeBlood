@@ -1,0 +1,372 @@
+/// The base back end's channels, loops and positions (snd_dma.c).
+namespace sound
+
+/// MAX_CHANNELS
+const MAX_CHANNELS: u64 = 96
+const START_SAMPLE_IMMEDIATE: i32 = 2_147_483_647
+/// SOUND_FULLVOLUME, SOUND_ATTENUATE: full volume inside 80 units, silent at 1330.
+const SOUND_FULLVOLUME: f32 = 80.0
+const SOUND_ATTENUATE: f32 = 0.0008
+const MAX_DOPPLER_SCALE: f32 = 50.0
+
+/// channel_t
+@derive(Copy)
+struct Channel {
+    /// thesfx; -1 when free
+    sfx: i32 = -1
+    alloc_time: i32 = 0
+    start_sample: i32 = 0
+    entity: i32 = 0
+    channel: i32 = 0
+    left: i32 = 0
+    right: i32 = 0
+    master: i32 = 0
+    doppler_scale: f32 = 0.0
+    old_doppler_scale: f32 = 0.0
+    origin: q.Vec3 = q.Vec3.ZERO
+    fixed_origin: bool = false
+    doppler: bool = false
+    full_volume: bool = false
+}
+
+/// loopSound_t
+@derive(Copy)
+struct Loop {
+    origin: q.Vec3 = q.Vec3.ZERO
+    sfx: i32 = -1
+    merge_frame: i32 = 0
+    active: bool = false
+    /// set for sounds that must be added every frame
+    kill: bool = false
+    doppler: bool = false
+    doppler_scale: f32 = 0.0
+    old_doppler_scale: f32 = 0.0
+    frame: i32 = 0
+}
+
+struct Base {
+    submission_chunk: i32 = 128
+    full_samples: i32 = 16384
+    /// s_soundMuted: set by S_DisableSounds
+    sound_muted: bool = true
+    channels: Vec<Channel> = []
+    free: Vec<u64> = []
+    loop_channels: Vec<Channel> = []
+    loops: Vec<Loop> = []
+    /// entities with an active loop, rebuilt by add_loop_sounds
+    active: Vec<u64> = []
+    loop_frame: i32 = 0
+    listener: i32 = 0
+    listener_origin: q.Vec3 = q.Vec3.ZERO
+    axis: [q.Vec3; 3] = [q.Vec3.ZERO, q.Vec3.ZERO, q.Vec3.ZERO]
+    /// s_soundtime and s_paintedtime count from here, so that they stay small
+    epoch: i64 = 0
+    sound_time: i32 = 0
+    painted: i32 = 0
+    last_sound_time: i32 = -1
+    last_time: f32 = 0.0
+    raw: Vec<RawRing> = []
+    raw_end: Vec<i32> = []
+    /// paintbuffer: left, right, left, ...
+    paint: Vec<i32> = []
+    music: i32 = -1
+    music_loop: i32 = -1
+    music_at: u64 = 0
+    music_bytes: Vec<u8> = []
+}
+
+priv fn base_init(mut s: System, config: Config) {
+    s.base.submission_chunk = std.num.max(config.submission_chunk, 1)
+    s.base.full_samples = std.num.max(config.full_samples, 1024)
+    s.base.loops = Vec.filled(MAX_ENTITIES, Loop {})
+    s.base.raw_end = Vec.filled(MAX_RAW_STREAMS, 0)
+    for _ in 0..MAX_RAW_STREAMS { s.base.raw.push(RawRing {}) }
+    s.base.paint = Vec.filled(PAINTBUFFER_SIZE * 2, 0)
+    channel_setup(mut s)
+}
+
+/// S_ChannelSetup. Channels are handed out from the last to the first.
+priv fn channel_setup(mut s: System) {
+    s.base.channels = Vec.filled(MAX_CHANNELS, Channel {})
+    s.base.free.clear()
+    for i in 0..MAX_CHANNELS { s.base.free.push(i) }
+}
+
+/// S_SpatializeOrigin: left and right volume. C works partly in double here; so does this.
+priv fn spatialize_origin(b: Base, origin: q.Vec3, master: i32) -> (i32, i32) {
+    let v = origin.sub(b.listener_origin)
+    let dist: f32 = v.dot(v)
+    if dist != 0.0 {
+        let inv: f32 = 1.0 / std.f32.sqrt(dist)
+        dist = dist * inv
+        v = v.scale(inv)
+    }
+    dist = dist - SOUND_FULLVOLUME
+    if dist < 0.0 { dist = 0.0 }
+    dist = dist * SOUND_ATTENUATE
+    let dot: f32 = -(v.dot(b.axis[1]))
+    let right: f32 = (0.5f64 * (1.0f64 + dot.to_f64())).to_f32()
+    let left: f32 = (0.5f64 * (1.0f64 - dot.to_f64())).to_f32()
+    if right < 0.0 { right = 0.0 }
+    if left < 0.0 { left = 0.0 }
+    let near: f64 = 1.0f64 - dist.to_f64()
+    let r = (master.to_f32() * (near * right.to_f64()).to_f32()).to_i32()
+    let l = (master.to_f32() * (near * left.to_f64()).to_f32()).to_i32()
+    (if l < 0 { 0 } else { l }, if r < 0 { 0 } else { r })
+}
+
+priv fn distance_squared(a: q.Vec3, b: q.Vec3) -> f32 {
+    let v = b.sub(a)
+    v.dot(v)
+}
+
+/// S_Base_HearingThroughEntity: is this the player, seen from inside? Third person is told apart by
+/// how far the eye is from the entity.
+priv fn base_hearing_through(b: Base, entity: i32, origin: Option<q.Vec3>) -> bool {
+    if b.listener != entity { return false }
+    let at = origin ?? b.loops[entity.to_u64()].origin
+    !(distance_squared(at, b.listener_origin) > THIRD_PERSON_THRESHOLD_SQ)
+}
+
+/// The oldest channel that passes `keep`'s rules and is older than `oldest`.
+/// `entity` restricts it to that entity's channels; `any` allows the listener's and the announcer's.
+priv fn oldest_channel(b: Base, entity: Option<i32>, any: bool, now: i32) -> Option<u64> {
+    let oldest = now
+    let chosen: Option<u64> = .None
+    for i in 0..MAX_CHANNELS {
+        let c = b.channels[i]
+        if !any && (c.entity == b.listener || c.channel == CHAN_ANNOUNCER) { continue }
+        if entity is .Some(e) && c.entity != e { continue }
+        if c.alloc_time < oldest {
+            oldest = c.alloc_time
+            chosen = .Some(i)
+        }
+    }
+    chosen
+}
+
+/// Which channel to cut off when all are busy: the entity's own oldest one, then anybody's, and the
+/// listener's own only if the listener holds channel 0.
+priv fn steal_channel(b: Base, entity: i32, now: i32) -> Option<u64> {
+    if oldest_channel(b, .Some(entity), false, now) is .Some(i) { return .Some(i) }
+    if oldest_channel(b, .None, false, now) is .Some(i) { return .Some(i) }
+    if b.channels[0].entity == b.listener { return oldest_channel(b, .None, true, now) }
+    .None
+}
+
+/// S_Base_StartSoundEx
+priv fn base_start(mut s: System, origin: Option<q.Vec3>, entity: i32, channel: i32, sfx: i32, local: bool) {
+    if s.base.sound_muted { return }
+    if sfx < 0 || sfx.to_u64() >= s.sfx.len() { return }
+    let now = s.now
+    let allowed: i32 = if entity == s.base.listener { 8 } else { 4 }
+    let full_volume = local || base_hearing_through(s.base, entity, origin)
+    let in_play: i32 = 0
+    for c in s.base.channels {
+        if c.entity == entity && c.sfx == sfx {
+            // double sound start
+            if now - c.alloc_time < 50 { return }
+            in_play += 1
+        }
+    }
+    if in_play > allowed { return }
+    let i: u64 = 0
+    if s.base.free.len() > 0 {
+        i = s.base.free[s.base.free.len() - 1]
+        s.base.free.truncate(s.base.free.len() - 1)
+    } else {
+        let .Some(k) = steal_channel(s.base, entity, now) else { return }
+        i = k
+    }
+    let old = s.base.channels[i]
+    s.base.channels[i] = Channel {
+        sfx, entity, channel, full_volume
+        alloc_time: now
+        start_sample: START_SAMPLE_IMMEDIATE
+        master: 127
+        // these are worked out at the next respatialize, unless the game isn't running
+        left: 127
+        right: 127
+        origin: origin ?? old.origin
+        fixed_origin: origin is .Some(_)
+        doppler: false
+        ..old
+    }
+}
+
+priv fn base_start_local(mut s: System, sfx: i32, channel: i32) {
+    let e = s.base.listener
+    base_start(mut s, .None, e, channel, sfx, true)
+}
+
+/// S_Base_ClearSoundBuffer
+priv fn base_clear(mut s: System) {
+    for i in 0..MAX_ENTITIES { s.base.loops[i] = Loop {} }
+    s.base.loop_channels.clear()
+    channel_setup(mut s)
+    for i in 0..MAX_RAW_STREAMS { s.base.raw_end[i] = 0 }
+}
+
+priv fn base_stop_all(mut s: System) {
+    base_stop_music(mut s)
+    base_clear(mut s)
+}
+
+priv fn base_stop_loop(mut s: System, e: u64) {
+    s.base.loops[e].active = false
+    s.base.loops[e].kill = false
+}
+
+priv fn base_clear_loops(mut s: System, kill_all: bool) {
+    for e in 0..MAX_ENTITIES {
+        let l = s.base.loops[e]
+        if kill_all || l.kill || (l.sfx >= 0 && s.sfx[l.sfx.to_u64()].length == 0) { base_stop_loop(mut s, e) }
+    }
+    s.base.loop_channels.clear()
+}
+
+/// S_Base_AddLoopingSound and S_Base_AddRealLoopingSound. C drops the game when the sound has no
+/// samples; here it may just not have arrived yet, so it is skipped.
+priv fn base_add_loop(mut s: System, e: u64, origin: q.Vec3, velocity: q.Vec3, sfx: i32, real: bool) {
+    if s.base.sound_muted || sfx < 0 || sfx.to_u64() >= s.sfx.len() || s.sfx[sfx.to_u64()].length == 0 { return }
+    let l = s.base.loops[e]
+    l.origin = origin
+    l.active = true
+    l.kill = !real
+    l.doppler = false
+    l.sfx = sfx
+    if !real {
+        l.old_doppler_scale = 1.0
+        l.doppler_scale = 1.0
+        if s.cvars.s_doppler && velocity.dot(velocity) > 0.0 {
+            l.doppler = true
+            let listener = s.base.listener
+            // the listener's own loop, which this may be, has its position from this frame already
+            let ear = if listener.to_i64() == e.to_i64() { origin } else if listener >= 0 && listener.to_u64() < MAX_ENTITIES { s.base.loops[listener.to_u64()].origin } else { q.Vec3.ZERO }
+            let a = distance_squared(ear, origin)
+            let b = distance_squared(ear, origin.add(velocity))
+            // C resets dopplerScale just before it would copy it here, so this is always 1
+            l.old_doppler_scale = 1.0
+            l.doppler_scale = b / (a * 100.0)
+            if l.doppler_scale <= 1.0 {
+                l.doppler = false
+            } else if l.doppler_scale > MAX_DOPPLER_SCALE {
+                l.doppler_scale = MAX_DOPPLER_SCALE
+            }
+        }
+        l.frame = s.frame
+    }
+    s.base.loops[e] = l
+}
+
+/// S_AddLoopSounds: gives every audible loop a channel. All loops run on the same clock, so equal
+/// sounds share one channel and add up their volumes.
+priv fn add_loop_sounds(mut b: Base) {
+    b.loop_channels.clear()
+    b.loop_frame = b.loop_frame.wrapping_add(1)
+    b.active.clear()
+    for e in 0..MAX_ENTITIES { if b.loops[e].active { b.active.push(e) } }
+    for i in 0..b.active.len() {
+        let l = b.loops[b.active[i]]
+        if l.merge_frame == b.loop_frame { continue }
+        let (left, right) = spatialize_origin(b, l.origin, if l.kill { 127 } else { 90 })
+        for j in i + 1..b.active.len() {
+            let e = b.active[j]
+            let o = b.loops[e]
+            if o.doppler || o.sfx != l.sfx { continue }
+            b.loops[e].merge_frame = b.loop_frame
+            let (l2, r2) = spatialize_origin(b, o.origin, if o.kill { 127 } else { 90 })
+            left += l2
+            right += r2
+        }
+        if left == 0 && right == 0 { continue }
+        b.loop_channels.push(Channel {
+            sfx: l.sfx
+            master: 127
+            left: if left > 255 { 255 } else { left }
+            right: if right > 255 { 255 } else { right }
+            doppler: l.doppler
+            doppler_scale: l.doppler_scale
+            old_doppler_scale: l.old_doppler_scale
+        })
+        if b.loop_channels.len() == MAX_CHANNELS { return }
+    }
+}
+
+/// S_Base_Respatialize
+priv fn base_respatialize(mut s: System, entity: i32, origin: q.Vec3, forward: q.Vec3, left: q.Vec3, up: q.Vec3) {
+    if s.base.sound_muted { return }
+    s.base.listener = entity
+    s.base.listener_origin = origin
+    s.base.axis = [forward, left, up]
+    for i in 0..MAX_CHANNELS {
+        let c = s.base.channels[i]
+        if c.sfx < 0 { continue }
+        if c.full_volume {
+            c.left = c.master
+            c.right = c.master
+        } else {
+            let at = if c.fixed_origin { c.origin } else { s.base.loops[c.entity.to_u64()].origin }
+            let (l, r) = spatialize_origin(s.base, at, c.master)
+            c.left = l
+            c.right = r
+        }
+        s.base.channels[i] = c
+    }
+    add_loop_sounds(mut s.base)
+}
+
+/// S_ScanChannelStarts
+priv fn scan_channel_starts(mut s: System) {
+    for i in 0..MAX_CHANNELS {
+        let c = s.base.channels[i]
+        if c.sfx < 0 { continue }
+        if c.start_sample == START_SAMPLE_IMMEDIATE {
+            s.base.channels[i].start_sample = s.base.painted
+        } else if c.start_sample.to_i64() + s.sfx[c.sfx.to_u64()].length.to_i64() <= s.base.painted.to_i64() {
+            // S_ChannelFree
+            s.base.channels[i].sfx = -1
+            s.base.free.push(i)
+        }
+    }
+}
+
+/// S_GetSoundtime. The float sums lose whole samples late in a long session, as they do in C.
+priv fn get_sound_time(mut s: System, played: i64) {
+    if s.base.painted > 0x4000_0000 {
+        // time to chop things off to avoid 32 bit limits
+        s.base.epoch = played - played % s.base.full_samples.to_i64()
+        s.base.painted = s.base.full_samples
+        base_stop_all(mut s)
+    }
+    s.base.sound_time = (played - s.base.epoch).to_i32()
+    s.base.painted = if s.base.submission_chunk < 256 {
+        (s.base.sound_time.to_f32() + s.cvars.s_mix_pre_step * s.rate.to_f32()).to_i32()
+    } else {
+        s.base.sound_time + s.base.submission_chunk
+    }
+}
+
+/// S_Base_Update and S_Update_
+priv fn base_update(mut s: System, played: i64) {
+    if s.base.sound_muted { return }
+    update_background_track(mut s)
+    let this_time: f32 = s.now.to_f32()
+    get_sound_time(mut s, played)
+    if s.base.sound_time == s.base.last_sound_time { return }
+    s.base.last_sound_time = s.base.sound_time
+    scan_channel_starts(mut s)
+    let sane = this_time - s.base.last_time
+    if sane < 11.0 { sane = 11.0 }
+    let speed = s.rate.to_f32()
+    let ma: f32 = s.cvars.s_mixahead * speed
+    let op: f32 = (s.cvars.s_mix_pre_step.to_f64() + (sane * speed).to_f64() * 0.01f64).to_f32()
+    if op < ma { ma = op }
+    let chunk = s.base.submission_chunk
+    let end = (s.base.sound_time.to_f32() + ma).to_i32()
+    end = (end + chunk - 1) & ~(chunk - 1)
+    if end - s.base.sound_time > s.base.full_samples { end = s.base.sound_time + s.base.full_samples }
+    s.out_start = s.base.epoch + s.base.painted.to_i64()
+    paint_channels(mut s, end)
+    s.base.last_time = this_time
+}

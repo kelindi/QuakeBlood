@@ -1,0 +1,4177 @@
+synth synth/s8.wav 11025 1 1 3001 7
+synth synth/st16.wav 44100 2 2 9000 8
+synth synth/st8.wav 22050 1 2 2049 9
+synth synth/tiny.wav 22050 2 1 700 10
+synth synth/chunk.wav 22050 2 1 2048 11
+synth synth/odd.wav 28050 2 1 5000 12
+init 48000
+reg sound/feedback/15_seconds.wav
+reg sound/feedback/3_frags.wav
+reg sound/feedback/opening_13.wav
+reg sound/feedback/psa_3wavesremaining.wav
+reg sound/feedback/psa_5wavesdetected.wav
+reg sound/feedback/psa_6wavesremaining.wav
+reg sound/feedback/psa_8wavesdetected.wav
+reg sound/feedback/psa_9wavesremaining.wav
+reg sound/feedback/psa_allsystemsnormal.wav
+reg sound/feedback/psa_battledroneformationdetected.wav
+reg sound/feedback/psa_centralcontainmentunderattack.wav
+reg sound/feedback/psa_reactormeltdownimminent.wav
+reg sound/feedback/psa_selfdestructsequenceinitialized.wav
+reg sound/feedback/psa_unauthorizedmainframecomputer.wav
+reg sound/feedback/psa_waveremaining.wav
+reg sound/feedback/survival_bonus_start.wav
+reg sound/items/flight.wav
+reg sound/items/powerup.wav
+reg sound/items/wearoff.wav
+reg sound/misc/w_pkup.wav
+reg sound/player/footsteps/death1.wav
+reg sound/player/footsteps/mech1.wav
+reg sound/player/footsteps/mech4.wav
+reg sound/player/footsteps/step3.wav
+reg sound/player/gurp1.wav
+reg sound/player/mech/death1.wav
+reg sound/player/mech/pain100_1.wav
+reg sound/player/mech/pain75_1.wav
+reg sound/player/visor/death3.wav
+reg sound/player/visor/falling1.wav
+reg sound/player/visor/pain25_1.wav
+reg sound/player/visor/taunt.wav
+reg sound/player/watr_un.wav
+reg sound/weapons/gorgon/gorgon_fire.wav
+reg sound/weapons/gravityhook/grav_contact.wav
+reg sound/weapons/grenadelauncher/gl_impact.wav
+reg sound/weapons/hurricane/hurricane_fire2.wav
+reg sound/weapons/longshot/longshot_fire1.wav
+reg sound/weapons/longshot/longshot_fire4.wav
+reg sound/weapons/machinegun/machgf2b.wav
+reg synth/s8.wav
+reg synth/st16.wav
+reg synth/st8.wav
+reg synth/tiny.wav
+reg synth/chunk.wav
+reg synth/odd.wav
+reg sound/none/missing.wav
+time 1000
+frame
+listen 3 0 0 24.5 x3f800000 x00000000 x80000000 x80000000 x3f800000 x00000000 x00000000 x00000000 x3f800000
+ent 3 0 0 0
+ent 4 401.125 -60 -423.375
+ent 10 2283.25 1525.75 535.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 8 5 sound/feedback/psa_battledroneformationdetected.wav
+start 10 7 sound/items/wearoff.wav
+update 0 2160
+time 1023
+frame
+listen 3 1 -1 24.5 x3f7f2b41 x3d8f20e3 xbd23ba65 xbd8f3e32 x3f7f5f81 x00000000 x3d2353bf x3b3739cc x3f7fcb9f
+ent 3 1 -1 0
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+startat 8 3 sound/player/mech/pain100_1.wav -2464.375 10.25 586.5
+local 6 sound/feedback/psa_9wavesremaining.wav
+update 1104 2160
+time 1045
+frame
+listen 3 2 -2 24.5 x3f7cafef x3e0e6fc9 xbda364ab xbe0ee464 x3f7d7ecc x00000000 x3da1cb6b x3c366739 x3f7f2f18
+ent 3 2 -2 0
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 8 5 sound/player/gurp1.wav
+start 2 3 sound/items/powerup.wav
+update 2160 2160
+time 1060
+frame
+listen 3 3 -3 24.5 x3f7896bd x3e53f077 xbdf441b3 xbe557683 x3f7a603c x00000000 x3deee3fa x3ccbabbd x3f7e2c3a
+ent 3 3 -3 0
+ent 5 1763.5 1009.875 -543.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 2880 2160
+time 1071
+frame
+listen 3 4 -4 24.5 x3f72ede7 x3e8bb5f3 xbe2210cb xbe8d7e7d x3f7607bb x00000000 x3e1bc107 x3d3326a6 x3f7cc601
+ent 3 4 -4 0
+ent 6 -64.375 -86.625 -147
+ent 8 -91.125 -708.25 375
+ent 9 -1128.625 -127 408.375
+ent 11 -1089.625 -1220.75 37.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 3408 2160
+time 1083
+frame
+listen 3 5 -5 24.5 x3f6bc8d8 x3eac22db xbe495a49 xbeaf904d x3f707abb x00000000 x3e3d252c x3d8a1637 x3f7b008c
+ent 3 5 -5 0
+ent 8 -2002.875 1495.5 195.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+startat 7 6 sound/items/flight.wav -477.125 -767.125 -184.375
+startat 9 3 synth/tiny.wav -2245.25 2158.875 -84
+update 3984 2160
+time 1106
+frame
+listen 3 6 -6 24.5 x3f633fa9 x3ecaf74e xbe6fd75e xbed0c5fa x3f69c032 x00000000 x3e5aff15 x3dc39877 x3f78e107
+ent 3 6 -6 0
+ent 5 492.75 -1822.75 74.75
+ent 6 1924 -27.625 -142.5
+ent 7 -616.5 67 -275.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 4 7 sound/feedback/psa_3wavesremaining.wav
+update 5088 2160
+time 1119
+frame
+listen 3 7 -7 24.5 x3f596e83 x3ee7f373 xbe8ab231 xbef0f5e0 x3f61e091 x00000000 x3e74c08f x3e028c44 x3f766d9e
+ent 3 7 -7 0
+ent 6 -617.25 352.5 -536.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 10 5 sound/weapons/hurricane/hurricane_fire2.wav
+start 2 6 sound/weapons/hurricane/hurricane_fire2.wav
+update 5712 2160
+time 1136
+frame
+listen 3 8 -8 24.5 x3f4e74f1 x3f017020 xbe9cf02a xbf07fbd2 x3f58e5b6 x00000000 x3e84f776 x3e26ba0c x3f73ad61
+ent 3 8 -8 0
+ent 5 -1878.125 -926.125 594.875
+ent 7 49 -352.875 -442.625
+ent 8 -2337.375 -597.125 13
+ent 11 784.375 -1389.25 -474.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 6528 2160
+time 1156
+frame
+listen 3 9 -9 24.5 x3f427518 x3f0dc821 xbeae9690 xbf16d231 x3f4edae4 x00000000 x3e8d1270 x3e4db723 x3f70a82b
+ent 3 9 -9 0
+ent 4 -1118.75 133.25 -410.625
+ent 5 -1770.375 -445.125 -274.625
+ent 9 -2014.25 -38.375 -278
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 8 5 sound/feedback/psa_3wavesremaining.wav
+start 10 4 sound/player/footsteps/step3.wav
+update 7488 2160
+time 1173
+frame
+listen 3 10 -10 24.5 x3f3592eb x3f18f006 xbebf97ee xbf24eb73 x3f43ccb3 x00000000 x3e9289ed x3e76db17 x3f6d6685
+ent 3 10 -10 0
+ent 7 274.75 -165.125 -310.625
+ent 10 -1341.5 -1922.25 318.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 38 sound/weapons/gravityhook/grav_contact.wav 735.875 -268.375 -78.5 0 -300 0
+start 10 2 sound/feedback/survival_bonus_start.wav
+start 6 0 sound/player/visor/death3.wav
+music synth/st16.wav synth/odd.wav
+update 8304 2160
+time 1186
+frame
+listen 3 11 -11 24.5 x3f27f357 x3f22db38 xbecfe874 xbf3235eb x3f37c8fe x00000000 x3e954267 x3e90bb6b x3f69f18a
+ent 3 11 -11 0
+ent 5 -754.625 1433.875 -565.75
+ent 6 -1092.375 1094 -372.625
+ent 7 1277.375 1349.5 163.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 38 sound/weapons/gravityhook/grav_contact.wav 735.875 -273.375 -78.5 0 -300 0
+update 8928 2160
+time 1197
+frame
+listen 3 12 -12 24.5 x3f19bb73 x3f2b8236 xbedf7e02 xbf3ea0ee x3f2aded8 x00000000 x3e952c39 x3ea66c05 x3f6652c2
+ent 3 12 -12 200
+ent 4 -2286 966.625 224.75
+ent 6 -711.375 -2170.375 402.5
+ent 9 -230.625 -2145.875 204.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 38 sound/weapons/gravityhook/grav_contact.wav 735.875 -278.375 -78.5 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 6 0 sound/player/visor/falling1.wav
+update 9456 2160
+time 1211
+frame
+listen 3 13 -13 24.5 x3f0b0fbb x3f32e267 xbeee502d xbf4a1ceb x3f1d1e71 x00000000 x3e924382 x3ebc262f x3f629409
+ent 3 13 -13 0
+ent 5 -811.75 -331.25 -482.625
+ent 6 -208.125 -1787 -177.375
+ent 10 395.25 -2093 -133.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 4 1 sound/feedback/psa_battledroneformationdetected.wav
+startat 7 0 sound/player/visor/taunt.wav -633.5 -1237.375 291.875
+update 10128 2160
+time 1225
+frame
+listen 3 14 -14 24.5 x3ef826aa x3f38fdcd xbefc5834 xbf549b7a x3f0e9908 x00000000 x3e8c8fc5 x3ed1924c x3f5ebf6c
+ent 3 14 -14 0
+ent 4 -2328 -1324.75 128.375
+ent 6 -648 472.125 -266.625
+ent 7 -2191.5 430 -619.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 10800 2160
+time 1240
+frame
+listen 3 15 -15 24.5 x3ed9cedc x3f3ddaa3 xbf04c87a xbf5e0f73 x3efec1a2 x00000000 x3e842358 x3ee65bba x3f5adf0e
+ent 3 15 -15 0
+ent 8 1894.5 -402.75 41.375
+ent 10 -1667 -1124.5 -79.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+local 6 sound/feedback/psa_selfdestructsequenceinitialized.wav
+start 2 6 synth/st8.wav
+update 11520 2160
+time 1251
+frame
+listen 3 16 -16 24.5 x3ebb5553 x3f4182d8 xbf0afb68 xbf666cfc x3edf11c5 x00000000 x3e72354a x3efa3214 x3f56fd04
+ent 3 16 -16 0
+ent 7 266.375 50.75 -375.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 12048 2160
+time 1262
+frame
+listen 3 17 -17 24.5 x3e9cf15f x3f440384 xbf10c3cb xbf6da997 x3ebe4a34 x00000000 x3e57368e x3f06652a x3f532343
+ent 3 17 -17 0
+ent 6 26.375 620.125 462.625
+ent 9 -1776 23.25 -75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 2 6 sound/feedback/psa_9wavesremaining.wav
+startat 8 4 sound/feedback/15_seconds.wav 1874.5 2226.625 -399.875
+update 12576 2160
+time 1283
+frame
+listen 3 18 -18 24.5 x3e7da752 x3f456c48 xbf162130 xbf73bc31 x3e9c9409 x00000000 x3e37a613 x3f0eefde x3f4f5b7f
+ent 3 18 -18 0
+ent 5 642.125 1391.125 270.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 7 0 sound/items/flight.wav
+startat 7 2 sound/feedback/psa_allsystemsnormal.wav -942.125 -734.125 -475.5
+update 13584 2160
+time 1300
+frame
+listen 3 19 -19 24.5 x3e424b82 x3f45ceac xbf1b13b2 xbf789d2e x3e743311 x00000000 x3e13edb5 x3f169a4c x3f4baf16
+ent 3 19 -19 0
+ent 6 1897.25 2405.625 -4.125
+ent 7 -2015.875 780.5 -214
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+startat 10 4 sound/player/footsteps/mech4.wav -1739.625 -1450.25 -272.625
+start 9 6 sound/player/footsteps/death1.wav
+update 14400 2160
+time 1314
+frame
+listen 3 20 -20 24.5 x3e0813c8 x3f453d73 xbf1f9beb xbf7c466f x3e2e0bde x00000000 x3dd906c0 x3f1d4965 x3f4826fe
+ent 3 20 -20 0
+ent 4 271.375 -1026.875 429.25
+ent 5 -1772.875 -2360.25 375.375
+ent 7 2387.75 361.625 350.875
+ent 10 347 -2388.75 -318.75
+ent 11 276 -1763.5 283.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 4 1 sound/feedback/survival_bonus_start.wav
+cvar s_volume 0.5
+update 15072 2160
+time 1330
+frame
+listen 3 21 -21 24.5 x3d9e6bf1 x3f43cbfa xbf23bada xbf7eb35d x3dce14dd x00000000 x3d83cdb3 x3f22e61b x3f44cbaf
+ent 3 21 -21 0
+ent 4 -659.875 -652.375 -311.375
+ent 5 -587.375 1164.75 -278.75
+ent 6 -2330.75 507.625 -369.75
+ent 8 1603.5 -1478.25 -576.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 15840 2160
+time 1346
+frame
+listen 3 22 -22 24.5 x3cbecdb0 x3f418d95 xbf2771cb xbf7fe0ed x3cfc3e5f x00000000 x3ca4fcd0 x3f275d78 x3f41a516
+ent 3 22 -22 0
+ent 9 1914.75 -1901.75 -290.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+local 6 sound/items/flight.wav
+start 3 6 synth/st8.wav
+update 16608 2160
+time 1360
+frame
+listen 3 23 -23 24.5 xbcef3609 x3f3e9501 xbf2ac247 xbf7fcda5 xbd208980 x00000000 xbcd62a49 x3f2aa0b1 x3f3eba85
+ent 3 23 -23 0
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 11 6 sound/misc/w_pkup.wav
+start 10 3 sound/weapons/gravityhook/grav_contact.wav
+update 17280 2160
+time 1379
+frame
+listen 3 24 -24 24.5 xbda3faca x3f3af3dd xbf2dadf7 xbf7e799e xbddf3472 x00000000 xbd976e1f x3f2ca51d x3f3c12aa
+ent 3 24 -24 0
+ent 6 -1652.75 -1731 151.125
+ent 8 -310.875 -1512.75 411.5
+ent 9 1578.25 625.75 530.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 46 sound/weapons/gorgon/gorgon_fire.wav 41.5 -737.125 7.625 0 -300 0
+update 18192 2160
+time 1393
+frame
+listen 3 25 -25 24.5 xbe0466ec x3f36ba36 xbf30368e xbf7be681 xbe368622 x00000000 xbdfb463a x3f2d6427 x3f39b383
+ent 3 25 -25 0
+ent 4 -1768.25 -441.75 45.875
+ent 5 791.75 73.375 -617.25
+ent 7 2042.625 -332 -457.625
+ent 9 2250.75 -2154.25 -169.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 46 sound/weapons/gorgon/gorgon_fire.wav 41.5 -742.125 7.625 900 -300 0
+startat 9 2 sound/weapons/hurricane/hurricane_fire2.wav -1372 2215.25 -387.375
+update 18864 2160
+time 1405
+frame
+listen 3 26 -26 24.5 xbe352917 x3f31f62a xbf325dbb xbf781789 xbe7c8d2e x00000000 xbe2ff6a2 x3f2cdb34 x3f37a25b
+ent 3 26 -26 0
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 46 sound/weapons/gorgon/gorgon_fire.wav 56.5 -747.125 7.625 0 -300 0
+start 10 4 sound/player/visor/death3.wav
+local 6 synth/s8.wav
+update 19440 2160
+time 1416
+frame
+listen 3 27 -27 24.5 xbe6450c9 x3f2cb39c xbf342513 xbf73117d xbea0abc7 x00000000 xbe622019 x3f2b0b7f x3f35e3c0
+ent 3 27 -27 0
+ent 8 -1480.25 -1316.5 -106.125
+ent 9 1704.625 -2330 -230.625
+ent 10 -1944.125 -992 553.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 46 sound/weapons/gorgon/gorgon_fire.wav 56.5 -752.125 7.625 900 -300 0
+update 19968 2160
+time 1434
+frame
+listen 3 28 -28 24.5 xbe88f800 x3f26fc03 xbf358dfe xbf6cdaaa xbec24780 x00000000 xbe89c850 x3f27f9f9 x3f347b81
+ent 3 28 -28 0
+ent 7 -532.125 -1548.375 481
+ent 8 560.125 -1499 -193.875
+ent 10 2412.25 -2171.125 289.75
+ent 11 -1010.375 241.875 232.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 46 sound/weapons/gorgon/gorgon_fire.wav 71.5 -757.125 7.625 900 -300 0
+loop 33 sound/player/mech/pain100_1.wav 731.25 409.625 6.375 900 -300 0
+update 20832 2160
+time 1450
+frame
+listen 3 29 -29 24.5 xbe9f0ddf x3f20d64d xbf3699ad xbf657ad9 xbee2ef9f x00000000 xbea1de96 x3f23af17 x3f336ca9
+ent 3 29 -29 0
+ent 9 2343.125 229.125 -385
+ent 11 587 -83.75 218.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 46 sound/weapons/gorgon/gorgon_fire.wav 86.5 -762.125 7.625 900 -300 0
+loop 33 sound/player/mech/pain100_1.wav 746.25 404.625 6.375 0 -300 0
+start 11 1 sound/items/wearoff.wav
+update 21600 2160
+time 1471
+frame
+listen 3 30 -30 24.5 xbeb474f2 x3f1a46d8 xbf37490d xbf5cfb4a xbf013d98 x00000000 xbeb90fd2 x3f1e36b1 x3f32b97e
+ent 3 30 -30 0
+ent 4 -1314.5 -2462.125 -231.375
+ent 10 0.5 854.125 -482
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 46 sound/weapons/gorgon/gorgon_fire.wav 101.5 -767.125 7.625 0 -300 0
+loop 33 sound/player/mech/pain100_1.wav 746.25 399.625 6.375 900 -300 0
+loop 47 sound/feedback/psa_battledroneformationdetected.wav 363.875 -895 -10.75 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 22608 2160
+time 1493
+frame
+listen 3 31 -31 24.5 xbec93794 x3f134f8a xbf379cc0 xbf5366a5 xbf106153 x00000000 xbecf1bf4 x3f179fd1 x3f326381
+ent 3 31 -31 0
+ent 4 -218.875 -1015.375 142.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 46 sound/weapons/gorgon/gorgon_fire.wav 101.5 -772.125 7.625 0 -300 0
+loop 33 sound/player/mech/pain100_1.wav 761.25 394.625 6.375 0 -300 0
+loop 47 sound/feedback/psa_battledroneformationdetected.wav 363.875 -900 -10.75 0 -300 0
+startat 3 4 sound/feedback/psa_reactormeltdownimminent.wav 1916.625 2094.375 -496.25
+raw 1 600 22050 2 1 0.5 -1 31
+update 23664 2160
+time 1516
+frame
+listen 3 32 -32 24.5 xbedd5e89 x3f0beff3 xbf379512 xbf48c8ee xbf1ed005 x00000000 xbee3c65b x3f0ffc8d x3f326b68
+ent 3 32 -32 0
+ent 7 -1922.875 266.375 158.875
+ent 8 1823.25 563.75 605.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 46 sound/weapons/gorgon/gorgon_fire.wav 101.5 -777.125 7.625 0 -300 0
+loop 33 sound/player/mech/pain100_1.wav 761.25 389.625 6.375 900 -300 0
+loop 47 sound/feedback/psa_battledroneformationdetected.wav 363.875 -905 -10.75 0 -300 0
+raw 1 600 22050 2 1 0.5 -1 32
+update 24768 2160
+time 1539
+frame
+listen 3 33 -33 24.5 xbef0f014 x3f04258b xbf3731fd xbf3d2f73 xbf2c7794 x00000000 xbef6d651 x3f0761dc x3f32d122
+ent 3 33 -33 0
+ent 4 -1798.625 -541.375 -464.5
+ent 6 -2451.75 757 -145.375
+ent 10 2208.25 -1072.125 -203.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 33 sound/player/mech/pain100_1.wav 776.25 384.625 6.375 0 -300 0
+raw 1 600 22050 2 1 0.5 -1 33
+update 25872 2160
+time 1552
+frame
+listen 3 34 -34 24.5 xbf01f790 x3ef7d809 xbf367324 xbf30a8c1 xbf3946e3 x00000000 xbf040bba x3efbcedc x3f3393d7
+ent 3 34 -34 200
+ent 10 -549.5 386.125 274.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 33 sound/player/mech/pain100_1.wav 776.25 379.625 6.375 0 -300 0
+start 2 3 synth/st8.wav
+raw 1 600 22050 2 1 0.5 -1 34
+update 26496 2160
+time 1574
+frame
+listen 3 35 -35 24.5 xbf0b2d47 x3ee67b4f xbf3557da xbf23448c xbf452de0 x00000000 xbf0bad1a x3ee74efd x3f34b1e6
+ent 3 35 -35 0
+ent 5 266.625 -825.25 144.875
+ent 7 341.375 -316.875 -45.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+loop 33 sound/player/mech/pain100_1.wav 776.25 374.625 6.375 900 -300 0
+start 7 5 sound/feedback/psa_unauthorizedmainframecomputer.wav
+start 3 0 sound/feedback/psa_5wavesdetected.wav
+raw 1 600 22050 2 1 0.5 -1 35
+update 27552 2160
+time 1584
+frame
+listen 3 36 -36 24.5 xbf141650 x3ed42789 xbf33df26 xbf15139f xbf501da0 x00000000 xbf123a20 x3ed17d55 x3f3628e6
+ent 3 36 -36 0
+ent 4 -432.75 -2067.5 -323.75
+ent 8 -1522.875 1506.75 418.25
+ent 9 -1681.875 230.5 -193.625
+ent 10 -2352.5 -330.25 -199.25
+ent 11 448.875 -1887 -62.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+startat 11 7 sound/feedback/psa_centralcontainmentunderattack.wav 116.25 575.5 -611.25
+raw 1 600 22050 2 1 0.5 -1 36
+update 28032 2160
+time 1594
+frame
+listen 3 37 -37 24.5 xbf1cad42 x3ec0ce59 xbf3207cc xbf0627c5 xbf5a086c x00000000 xbf17a07f x3eba977a x3f37f5ac
+ent 3 37 -37 0
+ent 7 1304 -2407.375 105.875
+clear 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+local 6 synth/st8.wav
+raw 1 600 22050 2 1 0.5 -1 37
+update 28512 2160
+time 1609
+frame
+listen 3 38 -38 24.5 xbf24ea0e x3eac616c xbf2fd05a xbeed2768 xbf62e1d4 x00000000 xbf1bd107 x3ea2def4 x3f3a1448
+ent 3 38 -38 0
+ent 5 -90.625 -2165 -416.875
+ent 6 -1115.75 -1944.75 520.625
+ent 8 -1081.5 537.625 490
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 23 sound/feedback/psa_selfdestructsequenceinitialized.wav -53.75 -777.875 74.875 0 -300 0
+start 7 1 sound/feedback/opening_13.wav
+raw 1 600 22050 2 1 0.5 -1 38
+update 29232 2160
+time 1620
+frame
+listen 3 39 -39 24.5 xbf2cc1f0 x3e96d38b xbf2d3738 xbeccd5e8 xbf6a9ec0 x00000000 xbf1ebfe3 x3e8a98bd x3f3c800c
+ent 3 39 -39 200
+ent 4 -423 -1740.375 78.375
+ent 6 -1438.375 -1434.25 505.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 23 sound/feedback/psa_selfdestructsequenceinitialized.wav -53.75 -782.875 74.875 900 -300 0
+startat 7 6 synth/st8.wav -925.875 -473.875 -436.125
+startat 8 3 sound/weapons/longshot/longshot_fire4.wav -477.375 -1222.625 -370
+raw 1 600 22050 2 1 0.5 -1 39
+update 29760 2160
+dump
+time 1634
+frame
+listen 3 40 -40 24.5 xbf34277c x3e8019b5 xbf2a3ab4 xbeab8391 xbf71357c x00000000 xbf2064d4 x3e641966 x3f3f3390
+ent 3 40 -40 0
+ent 7 -1666.25 -647.125 -246.875
+ent 8 -540.625 408 -341.375
+ent 9 -160 -563.375 141.25
+ent 10 1225 -1220.375 347.875
+ent 11 -2219.875 454.5 460.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+loop 23 sound/feedback/psa_selfdestructsequenceinitialized.wav -38.75 -787.875 74.875 0 -300 0
+local 1 sound/weapons/grenadelauncher/gl_impact.wav
+local 7 sound/player/gurp1.wav
+raw 1 600 22050 2 1 0.5 -1 40
+update 30432 2160
+time 1650
+frame
+listen 3 41 -41 24.5 xbf3b0ac6 x3e505858 xbf26d91b xbe895a2b xbf769dc5 x00000000 xbf20bb73 x3e3309e8 x3f4228b5
+ent 3 41 -41 0
+ent 11 1754.625 -889.875 -50
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 23 sound/feedback/psa_selfdestructsequenceinitialized.wav -38.75 -792.875 74.875 900 -300 0
+raw 1 600 22050 2 1 0.5 -1 41
+update 31200 2160
+time 1661
+frame
+listen 3 42 -42 24.5 xbf415999 x3e1e0f09 xbf2310c7 xbe4d0917 xbf7ad0d3 x00000000 xbf1fc367 x3e029a3a x3f4558b2
+ent 3 42 -42 0
+ent 4 -56.5 -2311.875 335
+ent 7 -972.375 -2244.5 -149
+ent 8 -1498.5 -930.875 13.125
+ent 9 -197.25 -1340.125 -577.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 7 5 synth/tiny.wav
+local 6 sound/feedback/psa_5wavesdetected.wav
+raw 1 600 22050 2 1 0.5 -1 42
+update 31728 2160
+time 1683
+frame
+listen 3 43 -43 24.5 xbf46ffd0 x3dd2b661 xbf1ee03a xbe065cc0 xbf7dc963 x00000000 xbf1d8095 x3da6c5dc x3f48bc1b
+ent 3 43 -43 0
+ent 5 -2140.5 1772.25 -165.875
+ent 7 -315.25 2020.125 510.25
+ent 10 1722.75 -543.25 -92.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 9 3 sound/items/flight.wav
+local 7 sound/weapons/gravityhook/grav_contact.wav
+raw 1 600 22050 2 1 0.5 -1 43
+update 32784 2160
+time 1703
+frame
+listen 3 44 -44 24.5 xbf4be7be x3d493314 xbf1a4631 xbd7c1fc0 xbf7f83bb x00000000 xbf19fb4d x3d17f03b x3f4c4ae9
+ent 3 44 -44 0
+ent 4 -2311.75 -422.75 -327.125
+ent 5 -1838.25 1156.375 -570.5
+ent 6 -58.5 1978.75 -607
+ent 10 -1894.25 1732.375 -59.375
+ent 11 1064.25 626.875 368.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+raw 1 600 22050 2 1 0.5 -1 44
+update 33744 2160
+time 1722
+frame
+listen 3 45 -45 24.5 xbf4ffaad xbbdfd1f1 xbf1541be x3c09be8d xbf7ffdaf x00000000 xbf154064 xbba09e8f x3f4ffc8f
+ent 3 45 -45 0
+ent 4 -2211.125 -992.75 -494.125
+ent 5 -1918.875 -1494.375 56.375
+ent 8 -274 -2006.875 -621.875
+ent 9 2243.125 -1710.125 -614.625
+ent 10 -1041.875 -208.125 70.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 5 0 sound/feedback/psa_waveremaining.wav
+local 6 sound/feedback/psa_selfdestructsequenceinitialized.wav
+raw 1 600 22050 2 1 0.5 -1 45
+update 34656 2160
+time 1742
+frame
+listen 3 46 -46 24.5 xbf532173 xbd84b4a3 xbf0fd25a x3da069ec xbf7f36a8 x00000000 xbf0f613c xbd343df4 x3f53c804
+ent 3 46 -46 0
+ent 4 2064.375 -1733.375 -236.625
+ent 6 -1582.875 -1015.125 110.625
+ent 9 1458.125 -321.625 163.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+local 7 sound/weapons/longshot/longshot_fire4.wav
+raw 1 600 22050 2 1 0.5 -1 46
+update 35616 2160
+time 1763
+frame
+listen 3 47 -47 24.5 xbf55450a xbdff14ee xbf09f7ff x3e176972 xbf7d2f9e x00000000 xbf0873c1 xbda33437 x3f57a3da
+ent 3 47 -47 0
+ent 11 -1645.375 7.5 80
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+local 6 synth/chunk.wav
+raw 1 600 22050 2 1 0.5 -1 47
+update 36624 2160
+time 1776
+frame
+listen 3 48 -48 24.5 xbf564f3f xbe3e4317 xbf03b33e x3e5de013 xbf79eb1d x00000000 xbf00924c xbde44a06 x3f5b864f
+ent 3 48 -48 0
+ent 7 -2168 -1808.5 -199.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+local 7 sound/feedback/3_frags.wav
+startat 3 0 sound/feedback/psa_8wavesdetected.wav -537.25 -994.625 247.875
+raw 1 600 22050 2 1 0.5 -1 48
+update 37248 2160
+time 1797
+frame
+listen 3 49 -49 24.5 xbf562b60 xbe7e288d xbefa0a97 x3e91a03f xbf756d3d x00000000 xbeefb6d5 xbe0e3c84 x3f5f6568
+ent 3 49 -49 0
+ent 5 -2058.75 -620.5 -438.75
+ent 7 743.625 785.25 427
+ent 8 -1791.25 -2398.5 -223
+ent 11 -1559 -1662.125 -32.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+raw 1 600 22050 2 1 0.5 -1 49
+update 38256 2160
+time 1808
+frame
+listen 3 50 -50 24.5 xbf54c6eb xbe9f680c xbeebe02c x3eb399dc xbf6fbba0 x00000000 xbedce329 xbe257b82 x3f63370c
+ent 3 50 -50 0
+ent 4 -1378.5 -520.375 -506
+ent 7 -884.875 1124 -517.875
+ent 9 -840 -2450.75 -94.625
+ent 11 -1922.25 1583.25 -210.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+local 6 synth/tiny.wav
+raw 1 600 22050 2 1 0.5 -1 50
+update 38784 2160
+time 1818
+frame
+listen 3 51 -51 24.5 xbf52123d xbebfe07b xbedceca2 x3ed4b246 xbf68dd6a x00000000 xbec8f587 xbe378dcf x3f66f119
+ent 3 51 -51 0
+ent 4 -1989.375 -967.5 -36.625
+ent 7 -197 502.25 -225.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 4 4 sound/weapons/gravityhook/grav_contact.wav
+start 8 6 sound/feedback/opening_13.wav
+raw 1 600 22050 2 1 0.5 -1 51
+update 39264 2160
+time 1834
+frame
+listen 3 52 -52 24.5 xbf4e012e xbee03afa xbecd3701 x3ef4bffd xbf60db38 x00000000 xbeb43fdc xbe443254 x3f6a8988
+ent 3 52 -52 0
+ent 8 -2277.875 -168.5 -304.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 11 5 sound/feedback/psa_battledroneformationdetected.wav
+local 7 synth/tiny.wav
+raw 1 600 22050 2 1 0.5 -1 52
+update 40032 2160
+time 1844
+frame
+listen 3 53 -53 24.5 xbf488bab xbf0017df xbebcc7fe x3f09cd68 xbf57bf14 x00000000 xbe9f18de xbe4b3d00 x3f6df68a
+ent 3 53 -53 0
+ent 7 1468.625 2186.875 -18.75
+ent 8 411.875 -2144.5 -273
+ent 10 -520.125 1008.375 -527
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 21 sound/feedback/psa_centralcontainmentunderattack.wav -635.125 884.375 61.75 900 -300 0
+raw 1 600 22050 2 1 0.5 -1 53
+update 40512 2160
+time 1856
+frame
+listen 3 54 -54 24.5 xbf41ae2d xbf0fb982 xbeabaa01 x3f188e08 xbf4d946a x00000000 xbe89daa8 xbe4c985c x3f712ea6
+ent 3 54 -54 0
+ent 6 -1255.5 1579 -1.5
+ent 10 1708.125 95.25 502.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 21 sound/feedback/psa_centralcontainmentunderattack.wav -620.125 879.375 61.75 0 -300 0
+startat 5 5 sound/player/mech/pain100_1.wav -1966 2297.875 -2.25
+start 11 5 sound/feedback/opening_13.wav
+raw 1 600 22050 2 1 0.5 -1 54
+update 41088 2160
+time 1868
+frame
+listen 3 55 -55 24.5 xbf396a1e xbf1edb38 xbe99e922 x3f268f5e xbf4267fa x00000000 xbe69c25d xbe4846bc x3f7428d7
+ent 3 55 -55 0
+ent 5 -228.75 -784.875 483.625
+ent 7 2355.75 -2137.25 501.375
+ent 8 -2188.625 44.625 -77.375
+ent 9 487.25 1151.75 -77.625
+ent 11 -949.125 -2364.5 584.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 21 sound/feedback/psa_centralcontainmentunderattack.wav -620.125 874.375 61.75 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 3 1 sound/feedback/survival_bonus_start.wav
+raw 1 600 22050 2 1 0.5 -1 55
+update 41664 2160
+time 1878
+frame
+listen 3 56 -56 24.5 xbf2fc61c xbf2d5552 xbe87931c x3f33bfdc xbf3647c7 x00000000 xbe411131 xbe3e62ef x3f76dcb0
+ent 3 56 -56 0
+ent 4 -975.75 -1220.375 183.625
+ent 5 78.375 1773.125 408.625
+ent 9 -808.75 216.25 253.875
+ent 10 -207.625 -606.75 -310.375
+ent 11 -1589.125 -2288.375 -614.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 21 sound/feedback/psa_centralcontainmentunderattack.wav -605.125 869.375 61.75 900 -300 0
+raw 1 600 22050 2 1 0.5 -1 56
+update 42144 2160
+time 1893
+frame
+listen 3 57 -57 24.5 xbf24ce21 xbf3b006b xbe696e73 x3f400ef7 xbf294304 x00000000 xbe1a5706 xbe2f207b x3f794277
+ent 3 57 -57 0
+ent 8 -936.75 -2406.125 -24.75
+ent 11 -653 -957 -248.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 21 sound/feedback/psa_centralcontainmentunderattack.wav -590.125 864.375 61.75 900 -300 0
+start 7 2 sound/items/flight.wav
+raw 1 600 22050 2 1 0.5 -1 57
+update 42864 2160
+time 1915
+frame
+listen 3 58 -58 24.5 xbf18937d xbf47b644 xbe42cc70 x3f4b6d40 xbf1b6a05 x00000000 xbdec84e9 xbe1acb3e x3f7b533f
+ent 3 58 -58 0
+ent 7 1885.125 1863 -402.875
+ent 8 -2015.5 2012.625 371.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+raw 1 600 22050 2 1 0.5 -1 58
+update 43920 2160
+time 1927
+frame
+listen 3 59 -59 24.5 xbf0b2cb4 xbf53529a xbe1b643e x3f55cc75 xbf0cce27 x00000000 xbdaaefe9 xbe01c683 x3f7d0907
+ent 3 59 -59 0
+ent 5 -1036.75 -1539 -385.625
+ent 9 190 -317.5 326.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+startat 1 2 sound/feedback/psa_5wavesdetected.wav 123.375 -94.5 24.75
+raw 1 600 22050 2 1 0.5 -1 59
+update 44496 2160
+time 1946
+frame
+listen 3 60 -60 24.5 xbef96a64 xbf5db3f8 xbde6b85e x3f5f1f97 xbefb0377 x00000000 xbd6239e4 xbdc91712 x3f7e5ecc
+ent 3 60 -60 0
+ent 4 -1103.125 292.625 -455.125
+ent 5 -2298.625 1417.5 618.125
+ent 8 -2397.875 -79.25 -242.625
+ent 9 1449.375 412.625 -289.25
+ent 11 -2024.25 -1475.25 -536
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 7 3 sound/player/footsteps/mech4.wav
+cvar s_volume 1.0
+update 45408 2160
+time 1957
+frame
+listen 3 61 0 24.5 xbeda99bc xbf66bc77 xbd95b8d4 x3f675af3 xbedb2fe2 x00000000 xbd00311e xbd874ef8 x3f7f50a3
+ent 3 61 0 0
+ent 6 -376.625 -1187.125 -404.625
+ent 7 987.75 -2410.375 -160.875
+ent 8 521.75 385.75 -565.125
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+local 6 sound/feedback/3_frags.wav
+update 45936 2160
+time 1980
+frame
+listen 3 62 -1 24.5 xbeba2f14 xbf6e5272 xbd0839f5 x3f6e7437 xbeba4976 x00000000 xbc464266 xbcfdc772 x3f7fdbbf
+ent 3 62 -1 0
+ent 4 -707.875 -1909 355.625
+ent 6 2387 772.875 246.75
+ent 9 2060.5 1851.25 45.5
+ent 10 21.625 -2083 519.625
+ent 11 -111.25 425 -21
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 8 7 sound/feedback/psa_allsystemsnormal.wav
+start 8 4 sound/player/watr_un.wav
+update 47040 2160
+time 2000
+frame
+listen 3 63 -2 24.5 xbe987893 xbf746112 x3bdc63a8 x3f74627c xbe987975 x00000000 x3b0343bc x3bd263c5 x3f7ffe85
+ent 3 63 -2 0
+ent 6 -1493.375 -1713.75 -116.125
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -856 763.125 -38.625 900 -300 0
+startat 1 1 sound/weapons/longshot/longshot_fire4.wav 1850.875 -2155.125 -583.625
+start 5 1 sound/player/mech/pain75_1.wav
+update 48000 2160
+time 2023
+frame
+listen 3 64 -3 24.5 xbe6b92b7 xbf78d8cc x3d3f35fc x3f791e53 xbe6bd489 x00000000 x3c30254d x3d3a1229 x3f7fb88d
+ent 3 64 -3 200
+ent 5 1231.375 -754.5 -349
+ent 8 2082.375 -360.875 -205.75
+ent 9 -1446.625 -153 373.875
+ent 11 -670.25 2123.875 64
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -841 758.125 -38.625 900 -300 0
+startat 6 4 sound/misc/w_pkup.wav -295.25 -2485.875 361.125
+local 6 sound/feedback/psa_waveremaining.wav
+update 49104 2160
+time 2043
+frame
+listen 3 65 -4 24.5 xbe24efc9 xbf7bafaf x3db10baf x3f7ca1cd xbe258e73 x00000000 x3c64fe18 x3daeb766 x3f7f0aa8
+ent 3 65 -4 0
+ent 6 275.375 -455 -20.5
+ent 8 -512.375 1513.625 -139.5
+ent 9 789 252 595.5
+ent 10 -524.25 -1062 -238.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -826 753.125 -38.625 0 -300 0
+startat 11 4 sound/player/visor/death3.wav 1744.75 -819.75 384.875
+update 50064 2160
+time 2058
+frame
+listen 3 66 -5 24.5 xbdbb70e8 xbf7ce191 x3e00e1ef x3f7ee880 xbdbcf18e x00000000 x3c3e3f0f x3e005538 x3f7df6d8
+ent 3 66 -5 0
+ent 10 379.25 -1074 429.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -826 748.125 -38.625 900 -300 0
+start 8 5 sound/feedback/survival_bonus_start.wav
+start 4 4 sound/player/visor/pain25_1.wav
+update 50784 2160
+time 2068
+frame
+listen 3 67 -6 24.5 xbcb4e37f xbf7c7017 x3e28b8a1 x3f7fef93 xbcb7652c x00000000 x3b71bd52 x3e28adce x3f7c804a
+ent 3 67 -6 200
+ent 4 -2225.5 631.125 -260.75
+ent 5 681.875 -831.875 -304.75
+ent 6 397.125 304.875 582.875
+ent 7 -1274.125 1403.125 291.75
+ent 9 -337.625 -127.125 176
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -811 743.125 -38.625 900 -300 0
+update 51264 2160
+time 2079
+frame
+listen 3 68 -7 24.5 x3d3ee1b5 xbf7a6294 x3e4fe259 x3f7fb5bc x3d42f0ea x00000000 xbc1e4d29 x3e4fa60a x3f7aab4c
+ent 3 68 -7 0
+ent 5 -2169.875 2239.25 -480.5
+ent 7 -304 615.375 267.625
+ent 9 -971.125 110.75 509.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -796 738.125 -38.625 0 -300 0
+startat 1 7 sound/player/visor/falling1.wav -1054.5 1227.375 624.125
+start 3 6 sound/feedback/psa_waveremaining.wav
+update 51792 2160
+time 2097
+frame
+listen 3 69 -8 24.5 x3de94308 xbf76c5c3 x3e76397d x3f7e3b44 x3df04ffd x00000000 xbce722d4 x3e74860a x3f787d37
+ent 3 69 -8 0
+ent 4 -328.375 206.25 247.25
+ent 5 -207.125 -1932.25 104.125
+ent 7 -1413 27.625 -200.875
+ent 9 2250.25 -761.75 -421.625
+ent 10 -1367.25 -656.375 -363.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -796 733.125 -38.625 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 52656 2160
+time 2110
+frame
+listen 3 70 -9 24.5 x3e378481 xbf71ab5e x3e8dcd69 x3f7b8204 x3e3efd19 x00000000 xbd53954c x3e8b506a x3f75fc5e
+ent 3 70 -9 200
+ent 7 -2442.125 -285 519.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -796 728.125 -38.625 0 -300 0
+start 2 2 synth/st8.wav
+cvar s_doppler 0
+update 53280 2160
+time 2127
+frame
+listen 3 71 -10 24.5 x3e77d417 xbf6b299a x3e9ff2e8 x3f778d67 x3e82715d x00000000 xbda3005c x3e9aabb7 x3f732ff7
+ent 3 71 -10 0
+ent 6 -257 -1031.375 -243.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -796 723.125 -38.625 900 -300 0
+start 8 5 sound/player/watr_un.wav
+update 54096 2160
+time 2139
+frame
+listen 3 72 -11 24.5 x3e9a8928 xbf635a84 x3eb17e74 x3f726263 x3ea4c09d x00000000 xbde4751c x3ea80dc1 x3f701ffa
+ent 3 72 -11 0
+ent 4 1363.625 122.75 -109.5
+ent 5 -1560.5 14.375 169.5
+ent 9 2315.75 513.5 547.375
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -781 718.125 -38.625 900 -300 0
+startat 4 5 sound/feedback/psa_battledroneformationdetected.wav 1240 2137.125 -618.5
+update 54672 2160
+time 2150
+frame
+listen 3 73 -12 24.5 x3eb7692d xbf5a5b4c x3ec262dd x3f6c0773 x3ec64149 x00000000 xbe168a0a x3eb338cc x3f6cd50d
+ent 3 73 -12 0
+ent 4 -454.25 -559.5 -476.125
+ent 6 -462.875 -419.125 252.875
+ent 8 -111.625 1111.875 214.625
+ent 9 1653.375 -1525.75 278.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/player/visor/falling1.wav -766 713.125 -38.625 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+local 1 synth/s8.wav
+startat 9 6 sound/feedback/psa_selfdestructsequenceinitialized.wav 558.625 -395.5 491.375
+update 55200 2160
+time 2163
+frame
+listen 3 74 -13 24.5 x3ed25cef xbf504b86 x3ed2949c x3f64848f x3ee6c95e x00000000 xbe3dd728 x3ebbf965 x3f69585c
+ent 3 74 -13 0
+ent 4 335.375 -1096.5 595.5
+ent 5 635.5 -244.375 251.875
+ent 8 -1337.25 -123.875 342
+ent 9 2496.375 -885.625 197.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+startat 11 1 sound/player/mech/pain75_1.wav -1892.25 -2431.75 -80.125
+start 10 0 sound/player/visor/death3.wav
+update 55824 2160
+time 2185
+frame
+listen 3 75 -14 24.5 x3eeb40d9 xbf454c5d x3ee209db x3f5be322 x3f031809 x00000000 xbe678087 x3ec226fb x3f65b383
+ent 3 75 -14 0
+ent 9 -1156 1960.875 -477.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+start 6 3 sound/feedback/3_frags.wav
+start 7 4 sound/feedback/survival_bonus_start.wav
+update 56880 2160
+time 2202
+frame
+listen 3 76 -15 24.5 x3f00fd88 xbf397fcb x3ef0ba76 x3f522dfd x3f122702 x00000000 xbe896f05 x3ec5a434 x3f61f067
+ent 3 76 -15 200
+ent 11 -330.125 1703.125 -111.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav -70.25 -602.375 -69.875 0 -300 0
+start 6 5 sound/player/visor/taunt.wav
+update 57696 2160
+time 2222
+frame
+listen 3 77 -16 24.5 x3f0b3da2 xbf2d07d1 x3efe9ff3 x3f47714f x3f207eb9 x00000000 xbe9fa203 x3ec65f09 x3f5e191b
+ent 3 77 -16 0
+ent 8 1976.5 -2059.375 -467.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav -70.25 -607.375 -69.875 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 8 3 sound/player/visor/death3.wav
+update 58656 2160
+time 2245
+frame
+listen 3 78 -17 24.5 x3f145d24 xbf2005bd x3f05daba x3f3bba8c x3f2e0d32 x00000000 xbeb60321 x3ec4509f x3f5a37c1
+ent 3 78 -17 0
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav -55.25 -612.375 -69.875 0 -300 0
+startat 6 3 sound/player/watr_un.wav -2026 -752.625 -168.125
+update 59760 2160
+time 2257
+frame
+listen 3 79 -18 24.5 x3f1c5cbc xbf12997f x3f0bfbcd x3f2f1865 x3f3ac16d x00000000 xbecc3d6e x3ebf7cef x3f56566b
+ent 3 79 -18 200
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav -55.25 -617.375 -69.875 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 60336 2160
+dump
+time 2279
+frame
+listen 3 80 -19 24.5 x3f2340ef xbf04e113 x3f11b237 x3f219ab1 x3f468b7c x00000000 xbee1fe71 x3eb7f23c x3f527f04
+ent 3 80 -19 0
+ent 5 -2493.875 404.25 468.125
+ent 11 1195.875 1986 268.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav -55.25 -622.375 -69.875 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+local 1 sound/weapons/longshot/longshot_fire1.wav
+start 3 4 sound/feedback/psa_waveremaining.wav
+update 61392 2160
+time 2291
+frame
+listen 3 81 -20 24.5 x3f29119c xbeedf001 x3f16fd9d x3f13525b x3f515c98 x00000000 xbef6f753 x3eadc867 x3f4ebb34
+ent 3 81 -20 0
+ent 4 -247 -2330.625 218.125
+ent 10 410.125 1388.125 -178.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav -40.25 -627.375 -69.875 900 -300 0
+local 6 sound/feedback/15_seconds.wav
+update 61968 2160
+time 2313
+frame
+listen 3 82 -21 24.5 x3f2dd971 xbed1ede6 x3f1bde32 x3f04514b x3f5b272f x00000000 xbf056ef0 x3ea12022 x3f4b144a
+ent 3 82 -21 0
+ent 6 -1143.625 -1133.375 427.125
+ent 7 -239.75 -2056.375 -326.375
+ent 9 743.875 -466.875 424
+ent 10 -207 2376.375 -123.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav -25.25 -632.375 -69.875 900 -300 0
+startat 7 0 sound/feedback/opening_13.wav -118.625 -1922.875 -226.625
+startat 4 2 synth/s8.wav -290.125 381.25 -532.375
+update 63024 2160
+time 2326
+frame
+listen 3 83 -22 24.5 x3f31a550 xbeb5e6ea x3f2054a2 x3ee954a5 x3f63defb x00000000 xbf0eb6b3 x3e92220b x3f479326
+ent 3 83 -22 0
+ent 10 -1318.625 -903.5 41.75
+ent 11 -1953.5 -534.5 -597
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav -10.25 -637.375 -69.875 900 -300 0
+start 5 2 sound/player/visor/falling1.wav
+update 63648 2160
+time 2342
+frame
+listen 3 84 -23 24.5 x3f3483b4 xbe99ff7b x3f2461fb x3ec8e221 x3f6b790e x00000000 xbf1733ad x3e80fdc0 x3f44402a
+ent 3 84 -23 0
+ent 5 -1470.875 -740 28.625
+ent 6 404.5 -596 378.5
+ent 10 -1075.5 -123.625 -398.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav 4.75 -642.375 -69.875 900 -300 0
+update 64416 2160
+time 2361
+frame
+listen 3 85 -24 24.5 x3f36840f xbe7caa80 x3f280796 x3ea773bb x3f71ebdf x00000000 xbf1ec9f6 x3e5bd1d2 x3f41232a
+ent 3 85 -24 0
+ent 4 -183 344.25 480.625
+ent 5 -2094 439.875 -415.125
+ent 7 282.125 -1203.875 -492.625
+ent 11 -1026.75 100 -237
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav 19.75 -647.375 -69.875 900 -300 0
+startat 2 4 sound/feedback/psa_unauthorizedmainframecomputer.wav 2302.5 1927.75 403
+update 65328 2160
+time 2378
+frame
+listen 3 86 -25 24.5 x3f37b630 xbe45fe58 x3f2b4701 x3e85335d x3f772f59 x00000000 xbf25612f x3e323c81 x3f3e435e
+ent 3 86 -25 0
+ent 7 -946.375 2298 323.75
+ent 9 -1309.125 -1338.75 -548.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav 34.75 -652.375 -69.875 0 -300 0
+startat 7 5 sound/feedback/psa_5wavesdetected.wav -670 -1858.125 -44.5
+update 66144 2160
+time 2390
+frame
+listen 3 87 -26 24.5 x3f3829b1 xbe101b81 x3f2e21e8 x3e4497f5 x3f7b3ce1 x00000000 xbf2ae4a7 x3e05b952 x3f3ba756
+ent 3 87 -26 0
+ent 9 1680.875 565 -498.5
+ent 10 633.625 -731.75 611.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 synth/s8.wav 34.75 -657.375 -69.875 900 -300 0
+start 7 4 sound/feedback/psa_5wavesdetected.wav
+update 66720 2160
+time 2401
+frame
+listen 3 88 -27 24.5 x3f37ed6c xbdb62e01 x3f309a00 x3dfba55c x3f7e0f63 x00000000 xbf2f436a x3dad9911 x3f3954f3
+ent 3 88 -27 200
+ent 7 478.625 -122.125 -94.75
+ent 9 399.125 -1673 -139
+ent 11 2489.375 1092.75 483.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/feedback/15_seconds.wav -469 -192 69 0 -300 0
+start 4 5 sound/feedback/psa_battledroneformationdetected.wav
+start 9 6 sound/feedback/psa_allsystemsnormal.wav
+update 67248 2160
+time 2420
+frame
+listen 3 89 -28 24.5 x3f370f04 xbd1bec6d x3f32b0f5 x3d59be8c x3f7fa355 x00000000 xbf327046 x3d17fd01 x3f375160
+ent 3 89 -28 0
+ent 5 645.875 2422.875 -132.25
+ent 9 892.625 -2110.875 426
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/feedback/15_seconds.wav -469 -197 69 900 -300 0
+update 68160 2160
+time 2443
+frame
+listen 3 90 -29 24.5 x3f359a78 x3c4372fd x3f346854 xbc89bd4e x3f7ff6bc x00000000 xbf3461cd xbc42227a x3f35a10b
+ent 3 90 -29 0
+ent 5 478.375 -288 42.75
+ent 7 1474.875 -1010 -486.125
+ent 8 2131.375 -2419.25 -278.375
+ent 11 -2297.125 212.75 -276.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/feedback/15_seconds.wav -454 -202 69 0 -300 0
+startat 5 4 sound/feedback/psa_3wavesremaining.wav -221.75 -1439.625 211.75
+cvar s_doppler 1
+update 69264 2160
+time 2463
+frame
+listen 3 91 -30 24.5 x3f3399d4 x3d7a19bf x3f35c17e xbdb192c0 x3f7f0931 x00000000 xbf351243 xbd7c25f2 x3f3447a3
+ent 3 91 -30 0
+ent 5 408.875 2062.625 199
+ent 8 2415.75 -1491.5 320.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/feedback/15_seconds.wav -454 -207 69 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 70224 2160
+time 2476
+frame
+listen 3 92 -31 24.5 x3f3114ea x3ddffdbc x3f36bd99 xbe1febc2 x3f7cdbdb x00000000 xbf347f94 xbde4501a x3f334812
+ent 3 92 -31 0
+ent 6 -585.25 -469.5 574
+ent 8 -1486.875 -1255.875 -0.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/feedback/15_seconds.wav -454 -212 69 900 -300 0
+start 2 1 sound/weapons/gorgon/gorgon_fire.wav
+update 70848 2160
+time 2489
+frame
+listen 3 93 -32 24.5 x3f2e112c x3e20b05d x3f375d86 xbe66459e x3f797178 x00000000 xbf32ab3e xbe24efe4 x3f32a47d
+ent 3 93 -32 0
+ent 4 1619 -991.5 -465.375
+ent 5 -1972.875 -326.625 -198.5
+ent 10 695.5 -734.875 -424
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/feedback/15_seconds.wav -439 -217 69 900 -300 0
+loop 49 sound/items/wearoff.wav -201.25 24.375 -31.625 0 -300 0
+update 71472 2160
+time 2505
+frame
+listen 3 94 -33 24.5 x3f2a9195 x3e50ac66 x3f37a1d8 xbe95bf5f x3f74ce4e x00000000 xbf2f9a3f xbe56d4f2 x3f325e42
+ent 3 94 -33 0
+ent 11 -441.125 -1215.125 -466.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/feedback/15_seconds.wav -424 -222 69 900 -300 0
+loop 49 sound/items/wearoff.wav -201.25 19.375 -31.625 900 -300 0
+update 72240 2160
+time 2526
+frame
+listen 3 95 -34 24.5 x3f2696ae x3e8001fb x3f378acf xbeb7a02b x3f6ef82f x00000000 xbf2b54fc xbe83a70f x3f3275f6
+ent 3 95 -34 0
+ent 5 391.625 1763.625 -467.5
+ent 10 -1498.625 -584.375 -583.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/feedback/15_seconds.wav -409 -227 69 900 -300 0
+loop 49 sound/items/wearoff.wav -186.25 14.375 -31.625 900 -300 0
+loop 32 sound/player/footsteps/mech1.wav -110.875 810.625 56.75 900 -300 0
+start 2 3 sound/player/mech/pain75_1.wav
+update 73248 2160
+time 2536
+frame
+listen 3 96 -35 24.5 x3f221ea4 x3e9762c1 x3f371855 xbed89ab8 x3f67f66b x00000000 xbf25e733 xbe9aeb2f x3f32eb68
+ent 3 96 -35 0
+ent 4 2434.75 341.375 -390.375
+ent 7 -2189.875 -1291.125 484.875
+ent 9 143.25 -1438.125 197.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/feedback/15_seconds.wav -394 -232 69 900 -300 0
+loop 49 sound/items/wearoff.wav -171.25 9.375 -31.625 0 -300 0
+loop 32 sound/player/footsteps/mech1.wav -95.875 805.625 56.75 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+local 7 sound/weapons/gravityhook/grav_contact.wav
+update 73728 2160
+time 2552
+frame
+listen 3 0 -36 24.5 x3f1d2578 x3eae7d89 x3f3649ff xbef885ab x3f5fd1cd x00000000 xbf1f5fda xbeb0f6de x3f33bd9c
+ent 3 0 -36 0
+ent 5 352.625 -2338.5 540.625
+ent 6 2224 763.25 9.375
+ent 7 -1667.25 318.125 207.25
+ent 8 -2157.125 -952.625 58.5
+ent 9 -4.25 -1882.75 495.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/items/wearoff.wav -171.25 4.375 -31.625 0 -300 0
+loop 32 sound/player/footsteps/mech1.wav -95.875 800.625 56.75 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 74496 2160
+time 2567
+frame
+listen 3 1 -37 24.5 x3f17a543 x3ec55431 x3f351f13 xbf0b9c80 x3f56948a x00000000 xbf17d112 xbec58d32 x3f34eacf
+ent 3 1 -37 0
+ent 6 1827 1385.125 -234.375
+ent 7 -1687.5 968.75 -197.75
+ent 10 -443 -435.25 279.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/items/wearoff.wav -171.25 -0.625 -31.625 0 -300 0
+loop 32 sound/player/footsteps/mech1.wav -95.875 795.625 56.75 900 -300 0
+start 10 4 sound/feedback/opening_13.wav
+local 6 sound/feedback/psa_9wavesremaining.wav
+update 75216 2160
+time 2582
+frame
+listen 3 2 -38 24.5 x3f119685 x3edbe4ae x3f33968c xbf1a471c x3f4c4a38 x00000000 xbf0f5008 xbed874e6 x3f36707a
+ent 3 2 -38 0
+ent 5 -1477.5 -729.375 -160.625
+ent 7 139.25 1016.875 618.5
+ent 8 1564.75 608.625 18.125
+ent 9 -83.75 76.75 -283.125
+ent 10 -2361.25 -1878.75 -266.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+loop 49 sound/items/wearoff.wav -171.25 -5.625 -31.625 900 -300 0
+loop 32 sound/player/footsteps/mech1.wav -80.875 790.625 56.75 0 -300 0
+start 3 2 sound/player/footsteps/mech1.wav
+start 7 3 sound/items/powerup.wav
+update 75936 2160
+time 2597
+frame
+listen 3 3 -39 24.5 x3f0af096 x3ef22858 x3f31af25 xbf283046 x3f40ffbd x00000000 xbf05f4dc xbee978e4 x3f384b4e
+ent 3 3 -39 0
+ent 6 -2407 -99.125 -109
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/items/wearoff.wav -156.25 -10.625 -31.625 900 -300 0
+loop 32 sound/player/footsteps/mech1.wav -80.875 785.625 56.75 900 -300 0
+local 6 synth/s8.wav
+local 6 sound/player/watr_un.wav
+cvar s_muted 1
+update 76656 2160
+time 2620
+frame
+listen 3 4 -40 24.5 x3f03aa10 x3f0409b0 x3f2f6764 xbf35468c x3f34c343 x00000000 xbef7b4f7 xbef868e0 x3f3a773d
+ent 3 4 -40 200
+ent 6 -1242.625 -556.5 -372.125
+ent 8 -1993.625 449.25 407.75
+ent 9 963.125 -1414.25 -550.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/items/wearoff.wav -141.25 -15.625 -31.625 900 -300 0
+loop 32 sound/player/footsteps/mech1.wav -65.875 780.625 56.75 0 -300 0
+update 77760 2160
+time 2636
+frame
+listen 3 5 -41 24.5 x3ef772b0 x3f0eca38 x3f2cbdaa xbf417985 x3f27a420 x00000000 xbee23cf3 xbf028cfd x3f3cef77
+ent 3 5 -41 200
+ent 4 1893.375 -155.25 168.75
+ent 5 2428.875 -1653.875 348.375
+ent 8 -1956 -1497.875 89.5
+ent 10 -944.75 -1988 268.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 78528 2160
+time 2646
+frame
+listen 3 6 -42 24.5 x3ee62a46 x3f194a37 x3f29b046 xbf4cb9e6 x3f19b2ca x00000000 xbecbc1b8 xbf07b3b1 x3f3fae76
+ent 3 6 -42 200
+ent 4 -2301.625 -1329.5 -136.75
+ent 6 -1718.5 -296 -616.375
+ent 9 269 1226.125 439.75
+ent 10 -444.875 -1809.75 443.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 79008 2160
+time 2656
+frame
+listen 3 7 -43 24.5 x3ed36a0f x3f237b3d x3f263d83 xbf56f993 x3f0b00bb x00000000 xbeb487bf xbf0b997d x3f42adfe
+ent 3 7 -43 0
+ent 8 -1575.375 -1661.75 -575
+ent 11 1493.625 -2468 201.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 10 4 sound/weapons/machinegun/machgf2b.wav
+update 79488 2160
+time 2673
+frame
+listen 3 8 -44 24.5 x3ebf2419 x3f2d4c0c x3f2263c2 xbf602bb2 x3ef740c2 x00000000 xbe9cd754 xbf0e3301 x3f45e72a
+ent 3 8 -44 0
+ent 7 -1206.875 -809 -617.875
+ent 10 27.75 -722.375 -239.625
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 9 4 sound/feedback/psa_5wavesdetected.wav
+startat 10 7 sound/player/gurp1.wav -1124.125 -9.625 306.125
+cvar s_muted 0
+update 80304 2160
+time 2687
+frame
+listen 3 9 -45 24.5 x3ea94e75 x3f36a8c4 x3f1e218d xbf6844bb x3ed74a07 x00000000 xbe84fbe7 xbf0f78dc x3f495272
+ent 3 9 -45 0
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 80976 2160
+time 2707
+frame
+listen 3 10 -46 24.5 x3e91e43f x3f3f7b2e x3f1975ae xbf6f3a87 x3eb64559 x00000000 xbe5a8677 xbf0f67f2 x3f4ce7b9
+ent 3 10 -46 0
+ent 4 708.125 -428.375 421.5
+ent 5 -1146.875 -983.375 -136.25
+ent 8 1121.625 -881 -306.625
+ent 9 -1066.75 2065.25 36.875
+ent 10 1751.875 -203.25 407.875
+ent 11 -1546.25 -1697.875 -482.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav -81.75 94.75 -10.375 0 -300 0
+start 9 4 sound/feedback/psa_5wavesdetected.wav
+startat 4 6 sound/player/gurp1.wav -1868.375 -552.25 -388.75
+update 81936 2160
+time 2719
+frame
+listen 3 11 -47 24.5 x3e71cd3d x3f47ab19 x3f145f45 xbf75045b x3e945c1f x00000000 xbe2bf8f0 xbf0e01b3 x3f509e5b
+ent 3 11 -47 0
+ent 4 -956.25 2139.875 -491.75
+ent 7 935.625 -1755.125 -476.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav -81.75 89.75 -10.375 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 82512 2160
+time 2741
+frame
+listen 3 12 -48 24.5 x3e3cbb3c x3f4f1ed6 x3f0edde1 xbf799af7 x3e6371bc x00000000 xbdfddc6f xbf0b4c4b x3f546d3c
+ent 3 12 -48 0
+ent 4 -1318.75 -2441 566
+ent 5 -1897.5 1140.375 564.25
+ent 9 -599.75 2232.875 -174.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav -66.75 84.75 -10.375 0 -300 0
+start 2 0 sound/feedback/psa_3wavesremaining.wav
+start 7 3 sound/player/visor/pain25_1.wav
+update 83568 2160
+time 2754
+frame
+listen 3 13 -49 24.5 x3e04b1c7 x3f55bbbc x3f08f195 xbf7cf898 x3e1d0e0a x00000000 xbda80755 xbf0752ca x3f584adf
+ent 3 13 -49 0
+ent 4 15 -1971.125 -199
+ent 6 -2001 -1072.5 179.75
+ent 8 288 -382.875 -265.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav -66.75 79.75 -10.375 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 7 6 sound/player/footsteps/death1.wav
+local 6 sound/weapons/machinegun/machgf2b.wav
+update 84192 2160
+time 2766
+frame
+listen 3 14 -50 24.5 x3d93c0d0 x3f5b66d0 x3f029b09 xbf7f1907 x3dabcad3 x00000000 xbd2f4a11 xbf022532 x3f5c2d77
+ent 3 14 -50 0
+ent 5 -1834.875 46.75 -611.125
+ent 6 -1438.875 330.5 600.875
+ent 9 -1193.125 801.625 607.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav -66.75 74.75 -10.375 900 -300 0
+local 6 sound/player/gurp1.wav
+local 6 sound/feedback/psa_selfdestructsequenceinitialized.wav
+raw 2 400 11025 2 1 0.75 -1 111
+update 84768 2160
+time 2784
+frame
+listen 3 15 -51 24.5 x3c487901 x3f600568 x3ef7b723 xbf7ff998 x3c651150 x00000000 xbbdda793 xbef7b0f0 x3f600b03
+ent 3 15 -51 0
+ent 9 -725.625 387.75 4.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav -51.75 69.75 -10.375 900 -300 0
+raw 2 400 11025 2 1 0.75 -1 112
+update 85632 2160
+time 2794
+frame
+listen 3 16 -52 24.5 xbd4c1cf0 x3f637de5 x3ee96a7a xbf7f9933 xbd6554cc x00000000 x3cd11991 xbee90cbf x3f63d964
+ent 3 16 -52 0
+ent 8 -954.125 201.75 -402.5
+ent 11 1007.5 -748 -221.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav -36.75 64.75 -10.375 0 -300 0
+raw 2 400 11025 2 1 0.75 -1 113
+update 86112 2160
+time 2808
+frame
+listen 3 17 -53 24.5 xbde8d360 x3f65b86b x3eda55c4 xbf7df850 xbe00b398 x00000000 x3d5b881b xbed89a8a x3f678e7d
+ent 3 17 -53 0
+ent 5 -4.125 -1986 -214.125
+ent 10 253.375 -944.375 -355.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav -36.75 59.75 -10.375 900 -300 0
+stoploop 34
+start 9 1 synth/odd.wav
+raw 2 400 11025 2 1 0.75 -1 114
+update 86784 2160
+time 2829
+frame
+listen 3 18 -54 24.5 xbe372d88 x3f669f9b x3eca8050 xbf7b18fa xbe47709b x00000000 x3d9dc2d1 xbec69f8f x3f6b204c
+ent 3 18 -54 0
+ent 4 -2295.75 95.5 -276.25
+ent 5 2219.875 -995.625 21.375
+ent 6 -1683.625 2234.75 -256.625
+ent 8 1882.75 -1516.5 499.375
+ent 11 637.375 -418 -172.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav -21.75 54.75 -10.375 900 -300 0
+start 6 1 sound/items/flight.wav
+raw 2 400 11025 2 1 0.75 -1 115
+update 87792 2160
+time 2850
+frame
+listen 3 19 -55 24.5 xbe7ad1d9 x3f662142 x3eb9f31a xbf76feca xbe8699c6 x00000000 x3dc389e4 xbeb368ad x3f6e8510
+ent 3 19 -55 0
+ent 5 446.75 494.125 165.75
+ent 7 177.375 71.875 -219.125
+ent 8 229 519.875 126.875
+ent 10 -1006.625 2050.25 -107.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav -6.75 49.75 -10.375 900 -300 0
+loop 42 sound/feedback/psa_9wavesremaining.wav 456.75 219.375 -62.75 0 -300 0
+local 1 sound/feedback/psa_3wavesremaining.wav
+startat 9 0 sound/items/flight.wav -717.125 -1809 233.625
+raw 2 400 11025 2 1 0.75 -1 116
+update 88800 2160
+time 2870
+frame
+listen 3 20 -56 24.5 xbe9f646e x3f642eff x3ea8b8d6 xbf71aee6 xbea8d278 x00000000 x3dde8806 xbe9f4947 x3f71b360
+ent 3 20 -56 0
+ent 4 -1256.5 -2009.25 -103.5
+ent 5 676 478.625 -433.5
+ent 6 935.875 211.125 -229.375
+ent 9 -2332.375 658 10.375
+ent 10 621.25 -2272.125 619.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 41 sound/player/visor/taunt.wav 8.25 44.75 -10.375 900 -300 0
+loop 42 sound/feedback/psa_9wavesremaining.wav 456.75 214.375 -62.75 900 -300 0
+local 7 sound/feedback/psa_waveremaining.wav
+raw 2 400 11025 2 1 0.75 -1 117
+update 89760 2160
+time 2887
+frame
+listen 3 21 -57 24.5 xbec13d18 x3f60bed6 x3e96dde1 xbf6b2ff8 xbeca377b x00000000 x3dee578c xbe8a99f2 x3f74a250
+ent 3 21 -57 0
+ent 4 -925.625 -2273.5 -74.5
+ent 7 1573.75 -2137 0.375
+ent 10 -2201.875 -1995.25 -91.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 42 sound/feedback/psa_9wavesremaining.wav 471.75 209.375 -62.75 900 -300 0
+start 7 6 sound/player/visor/pain25_1.wav
+local 1 sound/player/footsteps/mech4.wav
+raw 2 400 11025 2 1 0.75 -1 118
+update 90576 2160
+time 2905
+frame
+listen 3 22 -58 24.5 xbee2a2c2 x3f5bcba7 x3e84703d xbf638a23 xbeea9ef0 x00000000 x3df2c1a2 xbe6b6df9 x3f77498d
+ent 3 22 -58 200
+ent 4 2225.875 -1460 -555.25
+ent 6 976.75 -2317.125 349.75
+ent 9 -1714.25 976.875 77.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 42 sound/feedback/psa_9wavesremaining.wav 486.75 204.375 -62.75 900 -300 0
+raw 2 400 11025 2 1 0.75 -1 119
+update 91440 2160
+dump
+time 2922
+frame
+listen 3 23 -59 24.5 xbf01a166 x3f555591 x3e62fee8 xbf5ac6fe xbf04f01a x00000000 x3debc0ab xbe41fd84 x3f79a17f
+ent 3 23 -59 0
+ent 5 2494.5 2073.375 62
+ent 7 -1323.125 1580 296.25
+ent 8 -983.75 801.25 402
+ent 10 -989.5 -2352.5 -271.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 42 sound/feedback/psa_9wavesremaining.wav 501.75 199.375 -62.75 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 7 6 sound/weapons/machinegun/machgf2b.wav
+local 1 sound/weapons/gravityhook/grav_contact.wav
+raw 2 400 11025 2 1 0.75 -1 120
+update 92256 2160
+time 2932
+frame
+listen 3 24 -60 24.5 xbf1164de x3f4d6227 x3e3c38fb xbf50f188 xbf13ea0c x00000000 x3dd98199 xbe199fe2 x3f7ba35f
+ent 3 24 -60 0
+ent 6 -816 -1218.5 157.75
+ent 7 -381.25 668.375 56.625
+ent 9 -2135.375 623 227.25
+ent 10 1346.875 338.375 269.25
+ent 11 581.5 1737.75 -549.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 42 sound/feedback/psa_9wavesremaining.wav 501.75 194.375 -62.75 900 -300 0
+startat 9 4 sound/feedback/psa_5wavesdetected.wav 1319.625 1609.75 162
+raw 2 400 11025 2 1 0.75 -1 121
+update 92736 2160
+time 2943
+frame
+listen 3 25 0 24.5 xbf207279 x3f43fc8f x3e14b32c xbf461613 xbf222a85 x00000000 x3dbc6429 xbde61ecd x3f7d4954
+ent 3 25 0 0
+ent 7 -1159.5 1076 -238.875
+ent 9 -650.25 485.875 -393.875
+ent 10 1480.375 -506 384.625
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 42 sound/feedback/psa_9wavesremaining.wav 516.75 189.375 -62.75 900 -300 0
+loop 28 sound/misc/w_pkup.wav -518 -608.75 73.125 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+startat 11 5 sound/feedback/psa_centralcontainmentunderattack.wav -483 1140 389.5
+start 5 2 sound/weapons/longshot/longshot_fire4.wav
+raw 2 400 11025 2 1 0.75 -1 122
+update 93264 2160
+time 2966
+frame
+listen 3 26 -1 24.5 xbf2ea233 x3f393570 x3dd92843 xbf3a423e xbf2f9fa9 x00000000 x3d94f9f5 xbd9dff72 x3f7e8e8b
+ent 3 26 -1 200
+ent 4 1865.375 497.375 -363.875
+ent 6 423.875 67.375 409.5
+ent 8 -1299.375 -641.125 -579
+ent 10 525.5 2419 -13.625
+ent 11 -839.25 -710.25 341.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 42 sound/feedback/psa_9wavesremaining.wav 531.75 184.375 -62.75 0 -300 0
+loop 28 sound/misc/w_pkup.wav -518 -613.75 73.125 0 -300 0
+raw 2 400 11025 2 1 0.75 -1 123
+update 94368 2160
+time 2981
+frame
+listen 3 27 -2 24.5 xbf3bce2c x3f2d22c3 x3d880890 xbf2d84dd xbf3c3896 x00000000 x3d4808b7 xbd3868c6 x3f7f6f45
+ent 3 27 -2 0
+ent 9 -307.75 -449.75 228.875
+ent 10 494.375 1250 -508.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -518 -618.75 73.125 0 -300 0
+raw 2 400 11025 2 1 0.75 -1 124
+update 95088 2160
+time 2998
+frame
+listen 3 28 -3 24.5 xbf47d37a x3f1fdf7d x3cd96af4 xbf1fede9 xbf47e581 x00000000 x3ca9c50d xbc87d37b x3f7fe8ea
+ent 3 28 -3 0
+ent 5 -540.75 -2108.375 301.625
+ent 7 -692.5 2290.125 -329.625
+ent 8 2028.125 -1392.75 -367
+ent 9 -287.875 2025.25 -312.375
+ent 11 -596.875 -1144.875 -505.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -518 -623.75 73.125 900 -300 0
+loop 31 sound/player/visor/taunt.wav -206.875 -730.5 -45.125 0 -300 0
+start 5 6 synth/odd.wav
+startat 8 5 sound/player/visor/death3.wav -2419 -1773.875 -621.75
+raw 2 400 11025 2 1 0.75 -1 125
+update 95904 2160
+time 3009
+frame
+listen 3 29 -4 24.5 xbf5292e5 x3f118b0d xbc5c6063 xbf118e6c xbf5297c6 x00000000 xbc3549b8 x3bfa9a65 x3f7ffa12
+ent 3 29 -4 0
+ent 4 1678 170.625 -592.25
+ent 9 605.625 -2210.875 -190
+ent 10 1777.25 70.25 227.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -503 -628.75 73.125 0 -300 0
+loop 31 sound/player/visor/taunt.wav -206.875 -735.5 -45.125 0 -300 0
+start 10 6 sound/player/visor/taunt.wav
+raw 2 400 11025 2 1 0.75 -1 126
+update 96432 2160
+time 3031
+frame
+listen 3 30 -5 24.5 xbf5bf192 x3f0248cb xbd5aabe9 xbf02786c xbf5c41fc x00000000 xbd3c2418 x3cdee452 x3f7fa28a
+ent 3 30 -5 0
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -503 -633.75 73.125 0 -300 0
+loop 31 sound/player/visor/taunt.wav -206.875 -740.5 -45.125 900 -300 0
+start 4 6 sound/feedback/psa_battledroneformationdetected.wav
+raw 2 400 11025 2 1 0.75 -1 127
+update 97488 2160
+time 3050
+frame
+listen 3 31 -6 24.5 xbf63d98c x3ee47e79 xbdbead7b xbee57da9 xbf64d804 x00000000 xbdaa7367 x3d2aeec7 x3f7ee356
+ent 3 31 -6 0
+ent 8 -1813.5 -316.5 31.375
+ent 10 -705.875 2492.125 -594.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -503 -638.75 73.125 900 -300 0
+loop 31 sound/player/visor/taunt.wav -191.875 -745.5 -45.125 900 -300 0
+raw 2 400 11025 2 1 0.75 -1 128
+update 98400 2160
+time 3071
+frame
+listen 3 32 -7 24.5 xbf6a3a2c x3ec32ea0 xbe079f3e xbec4eab7 xbf6c4f1a x00000000 xbdfa6169 x3d50a488 x3f7dbeaa
+ent 3 32 -7 0
+ent 5 -969.5 2239.875 -332.125
+ent 6 1921.75 -1248.75 482.375
+ent 7 39 -1018.125 -188.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -488 -643.75 73.125 0 -300 0
+loop 31 sound/player/visor/taunt.wav -176.875 -750.5 -45.125 900 -300 0
+stoploop 34
+raw 2 400 11025 2 1 0.75 -1 129
+update 99408 2160
+time 3084
+frame
+listen 3 33 -8 24.5 xbf6f0865 x3ea0f706 xbe2f5b92 xbea360dc xbf729de2 x00000000 xbe2630b6 x3d5fd34f x3f7c37e7
+ent 3 33 -8 0
+ent 6 -2357.25 -1819 10.25
+ent 9 933.375 -187.5 18.375
+ent 11 -147.125 564.875 -541.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -488 -648.75 73.125 900 -300 0
+loop 31 sound/player/visor/taunt.wav -161.875 -755.5 -45.125 0 -300 0
+update 100032 2160
+time 3100
+frame
+listen 3 34 -9 24.5 xbf723edd x3e7c5c06 xbe566473 xbe810a26 xbf77bc73 x00000000 xbe4f78be x3d58223b x3f7a5387
+ent 3 34 -9 0
+ent 6 -384.875 -1742.875 -246.875
+ent 7 -1877.375 -2444.625 331.875
+ent 8 -698.25 -707.625 -320.5
+ent 11 -430.125 -1814.75 -504.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -473 -653.75 73.125 0 -300 0
+loop 31 sound/player/visor/taunt.wav -161.875 -760.5 -45.125 900 -300 0
+loop 49 sound/feedback/psa_centralcontainmentunderattack.wav -531.625 696.875 -45.875 0 -300 0
+local 6 synth/st16.wav
+update 100800 2160
+time 3121
+frame
+listen 3 35 -10 24.5 xbf73ddea x3e36531c xbe7c94a7 xbe3c2344 xbf7ba463 x00000000 xbe7847f1 x3d399ff6 x3f78170f
+ent 3 35 -10 0
+ent 4 350.375 2387.875 -569.25
+ent 5 -1183.125 87.125 -75.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -473 -658.75 73.125 900 -300 0
+loop 31 sound/player/visor/taunt.wav -146.875 -765.5 -45.125 900 -300 0
+loop 49 sound/feedback/psa_centralcontainmentunderattack.wav -531.625 691.875 -45.875 900 -300 0
+startat 1 6 sound/feedback/psa_8wavesdetected.wav 598.875 2302.625 -118.5
+local 6 sound/weapons/hurricane/hurricane_fire2.wav
+update 101808 2160
+time 3142
+frame
+listen 3 36 -11 24.5 xbf73eb66 x3de0f621 xbe90e4b1 xbdea8cab xbf7e50ca x00000000 xbe8ff0a1 x3d04c0a7 x3f7588fc
+ent 3 36 -11 0
+ent 4 -1915.875 -1554.25 -459.5
+ent 5 173 -249.5 518.25
+ent 6 -2237.125 -1631.625 352.625
+ent 8 2225.375 -495.625 457.375
+ent 9 -2025.125 2275.625 -33.5
+ent 11 -1673.75 -1170.375 -251.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -458 -663.75 73.125 900 -300 0
+loop 31 sound/player/visor/taunt.wav -131.875 -770.5 -45.125 0 -300 0
+loop 49 sound/feedback/psa_centralcontainmentunderattack.wav -516.625 686.875 -45.875 0 -300 0
+update 102816 2160
+time 3158
+frame
+listen 3 37 -12 24.5 xbf72725d x3d2dd107 xbea2f14b xbd375968 xbf7fbe4f x00000000 xbea2c77b x3c6966c9 x3f72b0a3
+ent 3 37 -12 0
+ent 7 -1088 -785.25 -59.625
+ent 8 -413.5 918.875 585.25
+ent 9 619.375 -1854.125 -468.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -443 -668.75 73.125 900 -300 0
+loop 49 sound/feedback/psa_centralcontainmentunderattack.wav -516.625 681.875 -45.875 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 6 6 sound/feedback/psa_3wavesremaining.wav
+start 3 4 sound/feedback/opening_13.wav
+update 103584 2160
+time 3181
+frame
+listen 3 38 -13 24.5 xbf6f829d xbcc159d8 xbeb4619d x3cce98d8 xbf7feb28 x00000000 xbeb452ed xbc11923e x3f6f961f
+ent 3 38 -13 0
+ent 5 -2207.625 -551.875 294.25
+ent 10 -1355.25 2093.375 -247.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/misc/w_pkup.wav -428 -673.75 73.125 0 -300 0
+start 2 0 synth/chunk.wav
+update 104688 2160
+time 3196
+frame
+listen 3 39 -14 24.5 xbf6b302c xbdb3b44a xbec528be x3dc2b85d xbf7ed71c x00000000 xbec44417 xbd15f6dd x3f6c422b
+ent 3 39 -14 200
+ent 4 -1453.375 1221.25 -585.375
+ent 5 -2007.5 -693.625 -499.375
+ent 6 1490.875 -2376.375 522
+ent 8 1462.5 907.125 452.625
+ent 11 405.25 -2365.375 411.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 8 2 sound/feedback/psa_9wavesremaining.wav
+update 105408 2160
+time 3210
+frame
+listen 3 40 -15 24.5 xbf6592a6 xbe191e29 xbed53b6f x3e286b2d xbf7c8386 x00000000 xbed2540e xbd8c4847 x3f68be0c
+ent 3 40 -15 0
+ent 8 2303.5 -394.625 351.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/feedback/psa_battledroneformationdetected.wav 465.5 696.625 -69 900 -300 0
+start 2 6 sound/player/visor/pain25_1.wav
+update 106080 2160
+time 3225
+frame
+listen 3 41 -16 24.5 xbf5ec486 xbe558d7b xbee49023 x3e6ea6ff xbf78f34f x00000000 xbede44de xbdd5131a x3f651369
+ent 3 41 -16 0
+ent 10 2267.5 -2046.625 -345.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/feedback/psa_battledroneformationdetected.wav 480.5 691.625 -69 0 -300 0
+update 106800 2160
+time 3244
+frame
+listen 3 42 -17 24.5 xbf56e26c xbe8767f8 xbef31f00 x3e99dbc9 xbf742af1 x00000000 xbee7e254 xbe121e42 x3f614c33
+ent 3 42 -17 0
+ent 7 454 -348.875 -596
+ent 11 -2440.875 1661.75 545.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/feedback/psa_battledroneformationdetected.wav 480.5 686.625 -69 0 -300 0
+loop 28 sound/weapons/longshot/longshot_fire4.wav -844.25 567.25 -14.625 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 107712 2160
+time 3267
+frame
+listen 3 43 -18 24.5 xbf4e0a55 xbea24fc6 xbf0070e8 x3ebba327 xbf6e306b x00000000 xbeef0285 xbe3c48aa x3f5d7281
+ent 3 43 -18 0
+ent 8 -1717.875 -1785.5 -477.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/weapons/longshot/longshot_fire4.wav -844.25 562.25 -14.625 0 -300 0
+startat 9 3 sound/feedback/15_seconds.wav 1902 147.5 597.5
+startat 11 5 sound/player/watr_un.wav 1479.625 -1055 -410.875
+update 108816 2160
+time 3283
+frame
+listen 3 44 -19 24.5 xbf445ae3 xbebb6447 xbf06e9fd x3edc7f3e xbf670b3a x00000000 xbef3861b xbe686848 x3f599074
+ent 3 44 -19 0
+ent 6 1643.875 112.25 -495.375
+ent 7 158 -2486.125 201.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/weapons/longshot/longshot_fire4.wav -844.25 557.25 -14.625 0 -300 0
+local 1 sound/feedback/psa_6wavesremaining.wav
+startat 8 5 sound/feedback/psa_reactormeltdownimminent.wav 1238.625 -70.75 -311.375
+update 109584 2160
+time 3302
+frame
+listen 3 45 -20 24.5 xbf39f299 xbed2947e xbf0cf92d x3efc46db xbf5ec456 x00000000 xbef55866 xbe8aec4d x3f55b01a
+ent 3 45 -20 0
+ent 4 1699.75 2163.625 178.75
+ent 5 984.5 -859.125 552.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/weapons/longshot/longshot_fire4.wav -844.25 552.25 -14.625 0 -300 0
+update 110496 2160
+time 3323
+frame
+listen 3 46 -21 24.5 xbf2eef33 xbee7d7dd xbf129d9b x3f0d6912 xbf55661e x00000000 xbef46f3c xbea1f9f6 x3f51db54
+ent 3 46 -21 0
+ent 7 153 802.25 -506.625
+ent 8 -1081.5 -1015.75 -63.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/weapons/longshot/longshot_fire4.wav -844.25 547.25 -14.625 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 6 1 sound/feedback/psa_centralcontainmentunderattack.wav
+start 2 3 sound/feedback/psa_reactormeltdownimminent.wav
+update 111504 2160
+time 3336
+frame
+listen 3 47 -22 24.5 xbf236d08 xbefb2d9d xbf17d704 x3f1bfd66 xbf4afc53 x00000000 xbef0caa3 xbeb90af7 x3f4e1bbc
+ent 3 47 -22 0
+ent 4 -1699.75 -1228.625 252.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/weapons/longshot/longshot_fire4.wav -829.25 542.25 -14.625 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 3 7 sound/player/mech/pain75_1.wav
+startat 11 0 sound/feedback/opening_13.wav 58.25 -1235.25 -89.375
+update 112128 2160
+time 3348
+frame
+listen 3 48 -23 24.5 xbf178681 xbf064df3 xbf1ca5b1 x3f29ce23 xbf3f9402 x00000000 xbeea7460 xbecfcf09 x3f4a7a8f
+ent 3 48 -23 0
+ent 4 2348.625 815.5 -66.75
+ent 5 -1299 2283 -458.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/weapons/longshot/longshot_fire4.wav -829.25 537.25 -14.625 0 -300 0
+update 112704 2160
+time 3360
+frame
+listen 3 49 -24 24.5 xbf0b53a8 xbf0e176c xbf210a60 x3f36c9f4 xbf333b79 x00000000 xbee17f56 xbee5f8d7 x3f47009c
+ent 3 49 -24 0
+ent 6 -1792.125 1744.625 258.125
+ent 11 -768.25 -2287.125 148.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/weapons/longshot/longshot_fire4.wav -829.25 532.25 -14.625 900 -300 0
+loop 42 sound/player/mech/pain100_1.wav -491 -275.5 -36.75 0 -300 0
+startat 4 4 sound/weapons/longshot/longshot_fire1.wav -904.375 53.625 68.5
+startat 4 7 sound/weapons/longshot/longshot_fire4.wav 2285.625 -1158.625 116.25
+update 113280 2160
+time 3376
+frame
+listen 3 50 -25 24.5 xbefdd39f xbf14fbbe xbf25062e x3f42e094 xbf260234 x00000000 xbed606da xbefb3ee7 x3f43b62c
+ent 3 50 -25 0
+ent 5 -380.375 -1459.375 -215.375
+ent 7 -483.125 1153.25 -10.75
+ent 8 -380 -2132.5 435.125
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/weapons/longshot/longshot_fire4.wav -814.25 527.25 -14.625 0 -300 0
+loop 42 sound/player/mech/pain100_1.wav -491 -280.5 -36.75 900 -300 0
+loop 27 synth/tiny.wav 821.375 232.5 -43 0 -300 0
+local 1 sound/feedback/psa_centralcontainmentunderattack.wav
+update 114048 2160
+time 3399
+frame
+listen 3 51 -26 24.5 xbee4b6a9 xbf1b0549 xbf289a7d x3f4e02d8 xbf17f8c6 x00000000 xbec82df0 xbf07ae30 x3f40a2fa
+ent 3 51 -26 0
+ent 7 -2363 -396.75 -101.875
+ent 9 -398 -373.125 302.125
+ent 10 313.375 1389.25 193.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 28 sound/weapons/longshot/longshot_fire4.wav -814.25 522.25 -14.625 0 -300 0
+loop 42 sound/player/mech/pain100_1.wav -476 -285.5 -36.75 0 -300 0
+loop 27 synth/tiny.wav 821.375 227.5 -43 0 -300 0
+start 3 7 sound/weapons/gorgon/gorgon_fire.wav
+start 2 4 sound/weapons/machinegun/machgf2b.wav
+update 115152 2160
+time 3420
+frame
+listen 3 52 -27 24.5 xbecb6efa xbf203fb9 xbf2bc8e3 x3f5822cc xbf0930cb x00000000 xbeb81e7e xbf1108d9 x3f3dce22
+ent 3 52 -27 0
+ent 6 -1920.375 2316.625 210.875
+ent 8 -2092 -176.5 31.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 42 sound/player/mech/pain100_1.wav -476 -290.5 -36.75 0 -300 0
+loop 27 synth/tiny.wav 821.375 222.5 -43 900 -300 0
+update 116160 2160
+time 3439
+frame
+listen 3 53 -28 24.5 xbeb214dc xbf24b76a xbf2e930e x3f6133be xbef37994 x00000000 xbea6087e xbf199288 x3f3b3e17
+ent 3 53 -28 0
+ent 5 -2013.375 1515.875 -172.75
+ent 6 -1753.875 618.125 -222.25
+ent 7 -333.875 -571.5 -611.75
+ent 10 -773.75 -680.375 259.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 42 sound/player/mech/pain100_1.wav -476 -295.5 -36.75 0 -300 0
+loop 27 synth/tiny.wav 836.375 217.5 -43 0 -300 0
+start 5 1 sound/items/powerup.wav
+start 6 0 sound/player/gurp1.wav
+music sound/feedback/opening_13.wav -
+update 117072 2160
+time 3456
+frame
+listen 3 54 -29 24.5 xbe98ba7a xbf2878d8 xbf30fab4 x3f692a4e xbed36047 x00000000 xbe922131 xbf21316d x3f38f89d
+ent 3 54 -29 200
+ent 8 568.25 -779 561.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 42 sound/player/mech/pain100_1.wav -476 -300.5 -36.75 0 -300 0
+loop 27 synth/tiny.wav 836.375 212.5 -43 0 -300 0
+update 117888 2160
+time 3471
+frame
+listen 3 55 -30 24.5 xbe7ed860 xbf2b9014 xbf33017b x3f6ffc82 xbeb23df0 x00000000 xbe7944ad xbf27cef3 x3f3702bf
+ent 3 55 -30 0
+ent 4 -292.5 -1711.375 322.25
+ent 11 2453 -258 -47.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 42 sound/player/mech/pain100_1.wav -476 -305.5 -36.75 900 -300 0
+loop 27 synth/tiny.wav 836.375 207.5 -43 900 -300 0
+startat 7 5 sound/feedback/psa_9wavesremaining.wav 2159.75 645 -125.625
+update 118608 2160
+time 3487
+frame
+listen 3 56 -31 24.5 xbe4c620f xbf2e0845 xbf34a8ec x3f75a1cb xbe903c1a x00000000 xbe4b92dd xbf2d57d7 x3f3560cc
+ent 3 56 -31 200
+ent 9 -1618.75 -2291.375 281.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 27 synth/tiny.wav 851.375 202.5 -43 0 -300 0
+startat 9 4 sound/weapons/gravityhook/grav_contact.wav 1332.5 905.125 405.375
+update 119376 2160
+time 3507
+frame
+listen 3 57 -32 24.5 xbe1a16b3 xbf2feb37 xbf35f25d x3f7a1316 xbe5b0ad2 x00000000 xbe1bae06 xbf31bc40 x3f341650
+ent 3 57 -32 0
+ent 4 -555.125 -2343.5 44.25
+ent 11 -998.625 472.5 -396.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 27 synth/tiny.wav 851.375 197.5 -43 0 -300 0
+loop 40 sound/feedback/psa_3wavesremaining.wav 227.125 737.125 4.25 900 -300 0
+start 5 5 sound/feedback/psa_selfdestructsequenceinitialized.wav
+update 120336 2160
+time 3530
+frame
+listen 3 58 -33 24.5 xbdcfe647 xbf3140fe xbf36deeb x3f7d4acf xbe148ac9 x00000000 xbdd43806 xbf34efbf x3f332616
+ent 3 58 -33 0
+ent 5 500 -952.25 617.125
+ent 7 1635.75 -1407.875 -390.875
+ent 10 -1759.375 -2094.875 447.625
+ent 11 29.5 2023.375 -207.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/feedback/psa_3wavesremaining.wav 242.125 732.125 4.25 0 -300 0
+startat 7 0 sound/weapons/gravityhook/grav_contact.wav 264.125 1590.625 -446.5
+start 10 5 synth/chunk.wav
+update 121440 2160
+time 3542
+frame
+listen 3 59 -34 24.5 xbd57b865 xbf320fa4 xbf376f69 x3f7f44ef xbd9aa0fc x00000000 xbd5d98bf xbf36e95e x3f329220
+ent 3 59 -34 0
+ent 6 -1621 -297.625 -599.5
+ent 8 19.125 -2316 256.125
+ent 11 -860.5 -1035.375 -199.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/feedback/psa_3wavesremaining.wav 242.125 727.125 4.25 0 -300 0
+loop 40 sound/feedback/3_frags.wav -828.625 -482.25 -48.375 0 -300 0
+startat 7 0 synth/s8.wav -1352.625 -2222.125 469.75
+startat 8 0 sound/feedback/15_seconds.wav 2134.625 -1864.25 -57
+update 122016 2160
+time 3559
+frame
+listen 3 60 -35 24.5 xbb7e84d1 xbf325af6 xbf37a45c x3f7ffefb xbbb6a845 x00000000 xbb83078f xbf37a3a1 x3f325bab
+ent 3 60 -35 0
+ent 7 1883 1827.5 -564.25
+ent 8 2418 256 -598.125
+ent 9 -390.625 -2491.75 325.875
+ent 10 2058 -86.75 173.125
+ent 11 -306 -2430.125 -388
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/feedback/psa_3wavesremaining.wav 242.125 722.125 4.25 0 -300 0
+loop 40 sound/feedback/3_frags.wav -828.625 -487.25 -48.375 900 -300 0
+loop 35 sound/feedback/psa_selfdestructsequenceinitialized.wav -515.375 36.375 16.5 900 -300 0
+start 10 1 sound/items/wearoff.wav
+update 122832 2160
+time 3578
+frame
+listen 3 61 -36 24.5 x3d37e2a5 xbf32245d xbf377df6 x3f7f780a x3d83da44 x00000000 x3d3d03ce xbf371c82 x3f32832c
+ent 3 61 -36 0
+ent 9 396.375 1548 -482.375
+ent 10 -2182.625 -2384.125 -332.75
+ent 11 -2401.25 -397.125 93.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/feedback/psa_3wavesremaining.wav 242.125 717.125 4.25 0 -300 0
+loop 40 sound/feedback/3_frags.wav -813.625 -492.25 -48.375 900 -300 0
+loop 35 sound/feedback/psa_selfdestructsequenceinitialized.wav -500.375 31.375 16.5 900 -300 0
+update 123744 2160
+time 3589
+frame
+listen 3 62 -37 24.5 x3dbff402 xbf316ad3 xbf36fc14 x3f7db0c4 x3e093cdc x00000000 x3dc430ce xbf355578 x3f33084d
+ent 3 62 -37 0
+ent 5 -791.875 2492 -547.75
+ent 10 -340.25 -145.25 -360.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/feedback/psa_3wavesremaining.wav 242.125 712.125 4.25 0 -300 0
+loop 35 sound/feedback/psa_selfdestructsequenceinitialized.wav -485.375 26.375 16.5 0 -300 0
+loop 26 sound/feedback/psa_battledroneformationdetected.wav -514 671 -69 0 -300 0
+update 124272 2160
+dump
+time 3609
+frame
+listen 3 63 -38 24.5 x3e1217f3 xbf302aeb xbf361e3c x3f7aab64 x3e4fe082 x00000000 x3e13e229 xbf325374 x3f33e9f3
+ent 3 63 -38 0
+ent 7 1886.25 -1224.25 -83.375
+ent 10 529 586.875 29.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/feedback/psa_3wavesremaining.wav 242.125 707.125 4.25 0 -300 0
+loop 26 sound/feedback/psa_battledroneformationdetected.wav -514 666 -69 0 -300 0
+update 125232 2160
+time 3620
+frame
+listen 3 64 -39 24.5 x3e445c95 xbf2e5ef2 xbf34e3a7 x3f766bb5 x3e8abfc0 x00000000 x3e44146b xbf2e1edd x3f352639
+ent 3 64 -39 0
+ent 5 -663.5 -1860.125 46.125
+ent 7 155.875 -1661.75 141.25
+ent 8 -2073 1130.125 -440.125
+ent 10 502.625 -223.375 -22.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/feedback/psa_3wavesremaining.wav 242.125 702.125 4.25 0 -300 0
+loop 26 sound/feedback/psa_battledroneformationdetected.wav -514 661 -69 900 -300 0
+start 9 7 sound/player/visor/taunt.wav
+update 125760 2160
+time 3635
+frame
+listen 3 65 -40 24.5 x3e76cc26 xbf2bff24 xbf334b44 x3f70f70a x3eace145 x00000000 x3e7228af xbf28c395 x3f36ba77
+ent 3 65 -40 0
+ent 6 -1631 -981.875 -194.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/feedback/psa_3wavesremaining.wav 242.125 697.125 4.25 900 -300 0
+loop 26 sound/feedback/psa_battledroneformationdetected.wav -499 656 -69 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 126480 2160
+time 3653
+frame
+listen 3 66 -41 24.5 x3e94b1a8 xbf2901f4 xbf3153c5 x3f6a543a x3ece2a05 x00000000 x3e8ece84 xbf2250ea x3f38a33c
+ent 3 66 -41 0
+ent 4 -1970 -2488.75 133.125
+ent 6 2112.625 2.625 61.875
+ent 8 46.375 -1176.875 -575.5
+ent 11 -1026 -1624.5 323.625
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 26 sound/feedback/psa_battledroneformationdetected.wav -499 651 -69 900 -300 0
+update 127344 2160
+time 3672
+frame
+listen 3 67 -42 24.5 x3eae0acc xbf255c6c xbf2efba8 x3f628b98 x3eee7043 x00000000 x3ea2fab2 xbf1ad995 x3f3adc5a
+ent 3 67 -42 0
+ent 4 -533.75 -309.875 -63
+ent 11 84 -9.125 448.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 26 sound/feedback/psa_battledroneformationdetected.wav -484 646 -69 900 -300 0
+local 6 sound/weapons/machinegun/machgf2b.wav
+update 128256 2160
+time 3695
+frame
+listen 3 68 -43 24.5 x3ec76605 xbf210297 xbf2c414b x3f59a6e6 x3f06c5c3 x00000000 x3eb55e7e xbf1273a6 x3f3d60e2
+ent 3 68 -43 0
+ent 10 487 658.25 -88.875
+ent 11 -729.5 -1674.375 -127.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 26 sound/feedback/psa_battledroneformationdetected.wav -469 641 -69 900 -300 0
+update 129360 2160
+time 3715
+frame
+listen 3 69 -44 24.5 x3ee0b21b xbf1be801 xbf2922f9 x3f4fb14b x3f15aa68 x00000000 x3ec5c3e2 xbf09386a x3f402b2f
+ent 3 69 -44 0
+ent 4 -1167 -2053.375 416.5
+ent 10 1168.125 -1196.75 -226.25
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 26 sound/feedback/psa_battledroneformationdetected.wav -454 636 -69 0 -300 0
+start 6 2 synth/chunk.wav
+start 2 0 synth/odd.wav
+update 130320 2160
+time 3726
+frame
+listen 3 70 -45 24.5 x3ef9d7c0 xbf160040 xbf259f01 x3f44b743 x3f23d363 x00000000 x3ed3fa00 xbefe889a x3f4334e9
+ent 3 70 -45 0
+ent 4 -2462.375 1747 -48.625
+ent 5 -2392 2102.875 182.625
+ent 8 -1904.375 348.625 -327.125
+ent 10 -2367.5 -297.25 -175.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 26 sound/feedback/psa_battledroneformationdetected.wav -454 631 -69 0 -300 0
+loop 37 sound/feedback/3_frags.wav -147.625 312 -13.75 0 -300 0
+start 4 4 sound/player/footsteps/step3.wav
+update 130848 2160
+time 3737
+frame
+listen 3 71 -46 24.5 x3f095cb5 xbf0f3f83 xbf21b3c9 x3f38c692 x3f312ef2 x00000000 x3edfd5eb xbee96d4c x3f46770d
+ent 3 71 -46 0
+ent 4 -619.375 -399.125 -459.375
+ent 5 1414.375 -2460.5 40.625
+ent 6 -2480.25 -2216.5 -591.125
+ent 8 104.5 -1322.75 -588.375
+ent 9 -1774.5 95.75 150.25
+ent 11 2213.5 2281.625 -415.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 26 sound/feedback/psa_battledroneformationdetected.wav -454 626 -69 0 -300 0
+loop 37 sound/feedback/3_frags.wav -147.625 307 -13.75 900 -300 0
+loop 34 sound/player/mech/death1.wav -815.25 222 70.625 900 -300 0
+start 9 7 sound/player/footsteps/step3.wav
+local 6 sound/weapons/gravityhook/grav_contact.wav
+update 131376 2160
+time 3753
+frame
+listen 3 72 -47 24.5 x3f1599ab xbf079b28 xbf1d5fe3 x3f2bee31 x3f3dac57 x00000000 x3ee93379 xbed362f4 x3f49e9fa
+ent 3 72 -47 0
+ent 6 -856.25 -1846.625 213
+ent 7 -2194.75 -439.875 -606.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 37 sound/feedback/3_frags.wav -132.625 302 -13.75 0 -300 0
+loop 34 sound/player/mech/death1.wav -800.25 217 70.625 900 -300 0
+start 7 7 sound/player/footsteps/mech4.wav
+start 6 0 sound/weapons/longshot/longshot_fire4.wav
+update 132144 2160
+time 3774
+frame
+listen 3 73 -48 24.5 x3f218de4 xbefe14b0 xbf18a227 x3f1e3e3c x3f493be7 x00000000 x3eeff60f xbebcb25d x3f4d857a
+ent 3 73 -48 0
+ent 10 890.125 1970 -547.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 34 sound/player/mech/death1.wav -785.25 212 70.625 900 -300 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 529.875 65.75 -55.625 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+local 7 synth/st8.wav
+update 133152 2160
+time 3791
+frame
+listen 3 74 -49 24.5 x3f2d21c1 xbeeb0d28 xbf1379c5 x3f0fc7db x3f53cf24 x00000000 x3ef40964 xbea5a84e x3f5140d6
+ent 3 74 -49 0
+ent 6 1583.125 -53.125 -313.375
+ent 11 -593.625 -2431.625 132.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 34 sound/player/mech/death1.wav -770.25 207 70.625 900 -300 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 544.875 60.75 -55.625 900 -300 0
+update 133968 2160
+time 3801
+frame
+listen 3 75 -50 24.5 x3f383b32 xbed6188a xbf0de663 x3f009d31 x3f5d58cc x00000000 x3ef56236 xbe8e94a6 x3f5512df
+ent 3 75 -50 0
+ent 5 1368 -941.375 -60
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 34 sound/player/mech/death1.wav -755.25 202 70.625 900 -300 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 559.875 55.75 -55.625 0 -300 0
+start 3 0 sound/weapons/grenadelauncher/gl_impact.wav
+start 11 7 synth/s8.wav
+update 134448 2160
+time 3819
+frame
+listen 3 76 -51 24.5 x3f42be27 xbebf3674 xbf07e828 x3ee1a286 x3f65cce8 x00000000 x3ef3fee8 xbe6f92a6 x3f58f208
+ent 3 76 -51 0
+ent 5 -1058.75 -1044.375 108.625
+ent 6 -1690.5 -1042.5 115.125
+ent 9 716.75 131.125 452.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 34 sound/player/mech/death1.wav -740.25 197 70.625 900 -300 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 559.875 50.75 -55.625 900 -300 0
+start 6 0 sound/weapons/machinegun/machgf2b.wav
+update 135312 2160
+time 3830
+frame
+listen 3 77 -52 24.5 x3f4c8d11 xbea66e2a xbf017fdb x3ec0efbd x3f6d20df x00000000 x3eefe7fe xbe433255 x3f5cd47c
+ent 3 77 -52 0
+ent 5 -860.75 -87.75 25.5
+ent 7 1058.25 -498.875 -162.375
+ent 8 -964.375 -1297.5 352.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 34 sound/player/mech/death1.wav -725.25 192 70.625 900 -300 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 574.875 45.75 -55.625 900 -300 0
+start 9 0 sound/player/footsteps/death1.wav
+startat 11 1 synth/st8.wav 646.25 -890.5 -20.625
+update 135840 2160
+time 3843
+frame
+listen 3 78 -53 24.5 x3f558983 xbe8bcf4a xbef55ddc x3e9f4b09 x3f734b81 x00000000 x3ee93076 xbe18ad37 x3f60b030
+ent 3 78 -53 200
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 34 sound/player/mech/death1.wav -710.25 187 70.625 900 -300 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 589.875 40.75 -55.625 900 -300 0
+update 136464 2160
+time 3862
+frame
+listen 3 79 -54 24.5 x3f5d94d3 xbe5ee484 xbee6ef20 x3e79bd32 x3f784513 x00000000 x3edff5f6 xbde14941 x3f647b05
+ent 3 79 -54 0
+ent 6 -1819.5 -269.5 -480.5
+ent 7 2496 -2050.625 -254.125
+ent 8 378.125 -1346.625 -433
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 604.875 35.75 -55.625 900 -300 0
+startat 11 6 sound/feedback/15_seconds.wav -1808.375 -1610.25 360.5
+startat 1 5 sound/feedback/psa_8wavesdetected.wav -1077.25 828.625 288.625
+update 137376 2160
+time 3882
+frame
+listen 3 80 -55 24.5 x3f6490dd xbe22f138 xbed7b972 x3e33ab2c x3f7c0757 x00000000 x3ed460bc xbd9766e9 x3f682ae1
+ent 3 80 -55 0
+ent 6 926.625 907.125 274.75
+ent 7 -744.375 -530.125 -12.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 619.875 30.75 -55.625 900 -300 0
+loop 49 sound/feedback/psa_unauthorizedmainframecomputer.wav -98.625 -410.125 -59 0 -300 0
+start 8 0 sound/feedback/psa_selfdestructsequenceinitialized.wav
+update 138336 2160
+time 3899
+frame
+listen 3 81 -56 24.5 x3f6a60bd xbdc833f8 xbec7c46b x3dd96fba x3f7e8d97 x00000000 x3ec6a35f xbd29acae x3f6bb5ca
+ent 3 81 -56 0
+ent 5 -808.625 -2068.75 -193.75
+ent 11 -1148.25 -1037.5 -621
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 634.875 25.75 -55.625 0 -300 0
+loop 49 sound/feedback/psa_unauthorizedmainframecomputer.wav -98.625 -415.125 -59 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 139152 2160
+time 3918
+frame
+listen 3 82 -57 24.5 x3f6ee992 xbd0b1772 xbeb71951 x3d14f0f2 x3f7fd4a9 x00000000 x3eb6fa51 xbc550df0 x3f6f120c
+ent 3 82 -57 0
+ent 4 -1230.75 1453.5 31.25
+ent 9 2489.25 -278.5 -54.125
+ent 10 1312.25 -2430.625 -143.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 634.875 20.75 -55.625 0 -300 0
+loop 49 sound/feedback/psa_unauthorizedmainframecomputer.wav -98.625 -420.125 -59 0 -300 0
+startat 4 0 sound/player/visor/falling1.wav -881.5 -2326 554
+start 8 2 sound/feedback/psa_waveremaining.wav
+update 140064 2160
+time 3940
+frame
+listen 3 83 -58 24.5 x3f721340 x3d024d75 xbea5c31f xbd09b852 x3f7fdaf2 x00000000 x3ea5ab20 x3c325989 x3f72364f
+ent 3 83 -58 0
+ent 7 -803.375 1868 -513
+ent 9 666.875 -1722.625 -562.875
+ent 11 492.25 -1997.25 -272.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 634.875 15.75 -55.625 0 -300 0
+local 6 sound/feedback/psa_8wavesdetected.wav
+stopmusic
+update 141120 2160
+time 3960
+frame
+listen 3 84 -59 24.5 x3f73c924 x3dcad561 xbe93ce7a xbdd3da73 x3f7ea06b x00000000 x3e93037c x3cf4a29e x3f7519c1
+ent 3 84 -59 0
+ent 7 -2418.75 -358.75 139.375
+ent 8 -339.75 -369.375 -121.75
+ent 9 -2499.5 490.5 -235.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 634.875 10.75 -55.625 900 -300 0
+update 142080 2160
+time 3983
+frame
+listen 3 85 -60 24.5 x3f73fab9 x3e2b2bea xbe8149a8 xbe30e78d x3f7c269e x00000000 x3e7eb004 x3d32af28 x3f77b42c
+ent 3 85 -60 0
+ent 4 2096.5 536.875 -611.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 649.875 5.75 -55.625 0 -300 0
+update 143184 2160
+time 4005
+frame
+listen 3 86 0 24.5 x3f729c28 x3e71381f xbe5c88e6 xbe77040f x3f7870a6 x00000000 x3e5605aa x3d54cb95 x3f79fe18
+ent 3 86 0 0
+ent 5 1617.125 1305.625 -372.5
+ent 10 -1080.25 -536 -256.25
+ent 11 -406.625 -1708.5 -27.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 35 sound/feedback/psa_allsystemsnormal.wav 649.875 0.75 -55.625 0 -300 0
+start 3 2 sound/weapons/gravityhook/grav_contact.wav
+update 144240 2160
+time 4016
+frame
+listen 3 87 -1 24.5 x3f6fa6be x3e9b7443 xbe35a018 xbe9df56b x3f738329 x00000000 x3e2cc405 x3d602299 x3f7bf0e5
+ent 3 87 -1 0
+ent 4 -907.75 -413 -177
+ent 5 230.25 1203.125 -490.25
+ent 6 610.625 -2030.25 -345.875
+ent 7 -291.5 596.625 323
+ent 11 232 -360 -569.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+local 7 sound/feedback/psa_6wavesremaining.wav
+startat 7 7 sound/player/mech/death1.wav 335.75 2025.875 -487.125
+update 144768 2160
+time 4029
+frame
+listen 3 88 -2 24.5 x3f6b1941 x3ebdc8d0 xbe0dfdc3 xbebfa2be x3f6d6457 x00000000 x3e03ab95 x3d549531 x3f7d86e5
+ent 3 88 -2 200
+ent 5 2032.125 -2156.25 -253.375
+ent 6 -1193.625 -1103.25 443
+ent 9 2237.5 -2286 167.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/player/footsteps/mech1.wav 493.875 582 -45 900 -300 0
+startat 3 0 synth/odd.wav -2445.375 869.625 399.375
+startat 0 3 sound/feedback/psa_5wavesdetected.wav 1511.875 -365.5 188.75
+update 145392 2160
+time 4041
+frame
+listen 3 89 -3 24.5 x3f64f81f x3edf4351 xbdcb91c5 xbee05fc7 x3f661bdb x00000000 x3db6fb1d x3d326bb6 x3f7ebb71
+ent 3 89 -3 0
+ent 7 -401.5 -2256 212.25
+ent 9 1259.625 -733.25 4.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/player/footsteps/mech1.wav 508.875 577 -45 0 -300 0
+start 11 7 synth/st16.wav
+local 1 sound/player/footsteps/mech4.wav
+update 145968 2160
+time 4053
+frame
+listen 3 90 -4 24.5 x3f5d4d81 x3eff8e74 xbd74a88e xbf0001bd x3f5db2d6 x00000000 x3d53e06c x3cf4abe0 x3f7f8afc
+ent 3 90 -4 0
+ent 4 661.5 -687.5 -269.75
+ent 5 -1420.375 2187.75 -98.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/player/footsteps/mech1.wav 508.875 572 -45 900 -300 0
+loop 43 sound/feedback/3_frags.wav -269.125 76.5 43.75 900 -300 0
+local 1 sound/feedback/survival_bonus_start.wav
+update 146544 2160
+time 4070
+frame
+listen 3 91 -5 24.5 x3f54292b x3f0f2be1 xbca25b8c xbf0f3314 x3f5433d6 x00000000 x3c8694b0 x3c35a310 x3f7ff321
+ent 3 91 -5 0
+ent 4 -1543.125 -573 -348.875
+ent 7 -1834.5 884.375 431.125
+ent 11 -518.875 -2249.25 159.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/player/footsteps/mech1.wav 523.875 567 -45 0 -300 0
+loop 43 sound/feedback/3_frags.wav -254.125 71.5 43.75 0 -300 0
+update 147360 2160
+time 4089
+frame
+listen 3 92 -6 24.5 x3f49a040 x3f1da8a6 x3ca54434 xbf1db0dd x3f49aac2 x00000000 xbc8230c9 xbc4b9a03 x3f7ff2aa
+ent 3 92 -6 0
+ent 7 158.5 1920.125 485
+ent 8 -2060.125 1125.375 537.75
+ent 9 -1381.625 77.375 -622
+ent 10 -1791.625 -1051.375 26.5
+ent 11 -2151.125 1580.375 260.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/player/footsteps/mech1.wav 523.875 562 -45 900 -300 0
+loop 43 sound/feedback/3_frags.wav -254.125 66.5 43.75 900 -300 0
+start 6 3 sound/feedback/psa_8wavesdetected.wav
+start 5 3 sound/items/powerup.wav
+update 148272 2160
+time 4108
+frame
+listen 3 93 -7 24.5 x3f3dccdd x3f2b19a5 x3d761b5c xbf2b68ed x3f3e24cf x00000000 xbd36cbb1 xbd24c925 x3f7f8998
+ent 3 93 -7 0
+ent 6 1908.25 2195.125 -183
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/player/footsteps/mech1.wav 538.875 557 -45 0 -300 0
+loop 43 sound/feedback/3_frags.wav -239.125 61.5 43.75 0 -300 0
+loop 49 sound/player/visor/pain25_1.wav -508.875 806.5 -37 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+startat 3 5 synth/odd.wav 349.875 1203.125 -508.125
+start 4 7 sound/weapons/longshot/longshot_fire4.wav
+update 149184 2160
+time 4121
+frame
+listen 3 94 -8 24.5 x3f30cd92 x3f375ec1 x3dcc49a8 xbf384a0e x3f31b072 x00000000 xbd8dcbbb xbd931009 x3f7eb924
+ent 3 94 -8 0
+ent 4 -330.25 26.625 18.375
+ent 9 -1675.625 640.5 -152.375
+ent 10 -600.375 -1951.125 -499.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/player/footsteps/mech1.wav 538.875 552 -45 900 -300 0
+loop 43 sound/feedback/3_frags.wav -239.125 56.5 43.75 0 -300 0
+loop 49 sound/player/visor/pain25_1.wav -493.875 801.5 -37 0 -300 0
+start 11 0 sound/feedback/psa_waveremaining.wav
+start 11 5 sound/player/footsteps/death1.wav
+update 149808 2160
+time 4144
+frame
+listen 3 95 -9 24.5 x3f22c4bf x3f425c49 x3e0e5895 xbf44441b x3f245d46 x00000000 xbdb6c93a xbdda4362 x3f7d83b6
+ent 3 95 -9 0
+ent 8 -594.375 -2192.375 -597.5
+ent 9 -2279.625 -947.625 -380.125
+ent 11 -2338 2469.5 -340
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 43 sound/feedback/3_frags.wav -239.125 51.5 43.75 0 -300 0
+loop 49 sound/player/visor/pain25_1.wav -493.875 796.5 -37 900 -300 0
+local 6 sound/feedback/psa_allsystemsnormal.wav
+update 150912 2160
+time 4164
+frame
+listen 3 96 -10 24.5 x3f13d7d8 x3f4bfb72 x3e35f96f xbf4f4810 x3f163c03 x00000000 xbdd595a0 xbe1357eb x3f7becdd
+ent 3 96 -10 0
+ent 4 168.375 -1364.875 -505
+ent 5 1972.875 -766.875 -252
+ent 7 70.375 -288.5 -590.125
+ent 9 919.25 -1326.875 -450.875
+ent 11 -2075.25 -91.875 623.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/player/visor/pain25_1.wav -478.875 791.5 -37 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 151872 2160
+time 4185
+frame
+listen 3 0 -11 24.5 x3f042e99 x3f542ab4 x3e5ce06c xbf59481d x3f075e5f x00000000 xbde9978b xbe3b7874 x3f79f944
+ent 3 0 -11 0
+ent 5 -118 891.25 -268.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/player/visor/pain25_1.wav -478.875 786.5 -37 900 -300 0
+start 11 3 sound/feedback/psa_6wavesremaining.wav
+startat 2 7 synth/chunk.wav -1767.625 917.375 -179.125
+update 152880 2160
+time 4196
+frame
+listen 3 1 -12 24.5 x3ee7e457 x3f5ade0a x3e81745a xbf6237b7 x3eefadfd x00000000 xbdf26737 xbe64c9c8 x3f77ae99
+ent 3 1 -12 0
+ent 4 -1834.625 2440.5 607.125
+ent 5 713.75 497.125 -130.875
+ent 11 -1650.875 -146.625 -513.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+loop 49 sound/player/visor/pain25_1.wav -463.875 781.5 -37 900 -300 0
+update 153408 2160
+time 4213
+frame
+listen 3 2 -13 24.5 x3ec69893 x3f600efd x3e93f7f6 xbf6a0baa x3ecf72b4 x00000000 xbdefcf98 xbe874764 x3f75137f
+ent 3 2 -13 0
+ent 7 -760.5 -1876.5 622.5
+ent 8 -338.625 1548.125 -317.375
+ent 9 -1906.625 -847.375 -610.75
+ent 11 -2050.125 -1317.875 136.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/player/visor/pain25_1.wav -448.875 776.5 -37 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+startat 5 0 synth/st8.wav 426.875 33 -239.5
+start 2 2 sound/items/powerup.wav
+update 154224 2160
+time 4234
+frame
+listen 3 3 -14 24.5 x3ea4ccc7 x3f63bc94 x3ea5eb41 xbf70ba26 x3eae334d x00000000 xbde1ce4c xbe9c0533 x3f722f70
+ent 3 3 -14 0
+ent 9 2336.875 406.25 -613.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/player/visor/pain25_1.wav -448.875 771.5 -37 0 -300 0
+startat 0 1 sound/weapons/gravityhook/grav_contact.wav 708.125 -480.5 -326.375
+startat 5 4 sound/player/visor/falling1.wav -1538.625 1572.625 368.875
+update 155232 2160
+time 4246
+frame
+listen 3 4 -15 24.5 x3e82d19a x3f65eb1d x3eb73ffd xbf763ac9 x3e8c1978 x00000000 xbdc89273 xbeb04191 x3f6f0aa3
+ent 3 4 -15 0
+ent 7 582.625 1807.125 -428.75
+ent 10 -1833.375 -1755.875 59.75
+ent 11 -2413.875 60.75 -608.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/player/visor/pain25_1.wav -448.875 766.5 -37 0 -300 0
+loop 32 sound/player/visor/taunt.wav -450 -563.375 -0.5 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+local 1 sound/player/footsteps/mech1.wav
+update 155808 2160
+time 4267
+frame
+listen 3 5 -16 24.5 x3e41e7eb x3f66a3d7 x3ec7e984 xbf7a86ae x3e529ff1 x00000000 xbda47a74 xbec3a337 x3f6baded
+ent 3 5 -16 0
+ent 5 -2396.125 1291.75 343.875
+ent 6 1230.25 -302.875 -417.875
+ent 9 -355.5 -2029.75 -46.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/player/visor/pain25_1.wav -448.875 761.5 -37 900 -300 0
+loop 32 sound/player/visor/taunt.wav -450 -568.375 -0.5 900 -300 0
+startat 6 1 sound/player/mech/pain100_1.wav -328.875 -475.375 281.5
+local 6 sound/items/wearoff.wav
+update 156816 2160
+dump
+time 4288
+frame
+listen 3 6 -17 24.5 x3dfdeeac x3f65f478 x3ed7dce2 xbf7d9872 x3e0c04d7 x00000000 xbd6c21c1 xbed5d5d6 x3f6822a5
+ent 3 6 -17 0
+ent 5 -809.625 -1069 180.5
+ent 9 1898.375 582.125 -334.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/player/visor/pain25_1.wav -433.875 756.5 -37 0 -300 0
+loop 32 sound/player/visor/taunt.wav -435 -573.375 -0.5 900 -300 0
+stopall
+update 157824 2160
+time 4310
+frame
+listen 3 7 -18 24.5 x3d755235 x3f63eea2 x3ee710d3 xbf7f6c3a x3d897459 x00000000 xbcf8220b xbee68b72 x3f647281
+ent 3 7 -18 0
+ent 4 -2009.125 2378.25 584.625
+ent 5 -1494.75 1617.5 -38.75
+ent 10 -2043.375 68.75 233.875
+ent 11 149.875 -655.25 -411.125
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 49 sound/player/visor/pain25_1.wav -433.875 751.5 -37 0 -300 0
+loop 32 sound/player/visor/taunt.wav -420 -578.375 -0.5 0 -300 0
+local 7 sound/items/powerup.wav
+update 158880 2160
+time 4331
+frame
+listen 3 8 -19 24.5 xbb22eee5 x3f60a73e x3ef57dc4 xbf7fffbd xbb39aac7 x00000000 x3ab20ba7 xbef57d83 x3f60a77a
+ent 3 8 -19 0
+ent 4 1253 -149 -418.125
+ent 6 -1986.5 386.625 -570.5
+ent 10 -703 1789.125 240.125
+ent 11 -1765.125 -1959.75 -319.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 32 sound/player/visor/taunt.wav -420 -583.375 -0.5 0 -300 0
+loop 40 sound/feedback/psa_selfdestructsequenceinitialized.wav -653.75 -680.375 -87.625 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+local 1 sound/feedback/psa_6wavesremaining.wav
+update 159888 2160
+time 4347
+frame
+listen 3 9 -20 24.5 xbd808939 x3f5c35d0 x3f018ee3 xbf7f5241 xbd9507bf x00000000 x3d16d82c xbf0136f5 x3f5ccbaa
+ent 3 9 -20 0
+ent 6 -1177.25 -1497.75 196
+ent 8 -2494.75 1423.5 -478.5
+ent 9 445.5 -982.875 -343.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 32 sound/player/visor/taunt.wav -420 -588.375 -0.5 0 -300 0
+loop 40 sound/feedback/psa_selfdestructsequenceinitialized.wav -638.75 -685.375 -87.625 900 -300 0
+local 7 sound/weapons/hurricane/hurricane_fire2.wav
+startat 10 6 sound/weapons/gravityhook/grav_contact.wav -744.75 -885.875 -46
+update 160656 2160
+time 4364
+frame
+listen 3 10 -21 24.5 xbdf703b7 x3f56b3bb x3f07f641 xbf7d64a0 xbe11c3a5 x00000000 x3d9ad4c6 xbf0693cf x3f58e933
+ent 3 10 -21 0
+ent 9 -1682.375 -2173.875 -606.75
+ent 11 1750.375 1001.125 476.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 32 sound/player/visor/taunt.wav -420 -593.375 -0.5 900 -300 0
+loop 40 sound/feedback/psa_selfdestructsequenceinitialized.wav -623.75 -690.375 -87.625 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 9 0 sound/player/footsteps/step3.wav
+update 161472 2160
+time 4380
+frame
+listen 3 11 -22 24.5 xbe340051 x3f503b89 x3f0df389 xbf7a3946 xbe584ca5 x00000000 x3defdff6 xbf0abf95 x3f550a1d
+ent 3 11 -22 0
+ent 4 -508.625 -2200.875 34.5
+ent 9 399.5 -29.125 31.875
+ent 10 -2421.75 1426.5 497.25
+ent 11 -604.625 -1026.875 -602.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 32 sound/player/visor/taunt.wav -405 -598.375 -0.5 900 -300 0
+loop 40 sound/feedback/psa_selfdestructsequenceinitialized.wav -623.75 -695.375 -87.625 0 -300 0
+start 7 5 sound/weapons/machinegun/machgf2b.wav
+start 3 7 sound/weapons/gorgon/gorgon_fire.wav
+update 162240 2160
+time 4402
+frame
+listen 3 12 -23 24.5 xbe698dc7 x3f48e837 x3f1385f8 xbf75d42b xbe8ee337 x00000000 x3e24ae7e xbf0da97a x3f51383c
+ent 3 12 -23 0
+ent 4 -252.25 -2047.375 239.25
+ent 5 -576.625 -646.125 -615
+ent 6 -1504.875 -1699.25 362.75
+ent 8 -229.75 52.375 481
+ent 11 -1107.5 1167.375 -483.75
+clear 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 32 sound/player/visor/taunt.wav -390 -603.375 -0.5 0 -300 0
+loop 40 sound/feedback/psa_selfdestructsequenceinitialized.wav -623.75 -700.375 -87.625 900 -300 0
+update 163296 2160
+time 4421
+frame
+listen 3 13 -24 24.5 xbe8e0436 x3f40d484 x3f18ad66 xbf703ad1 xbeb0ecf1 x00000000 x3e53090c xbf0f45a4 x3f4d7d1f
+ent 3 13 -24 0
+ent 7 275.5 -1480.625 374.875
+ent 11 1787 1295.875 479.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 32 sound/player/visor/taunt.wav -390 -608.375 -0.5 900 -300 0
+loop 40 sound/feedback/psa_selfdestructsequenceinitialized.wav -608.75 -705.375 -87.625 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+local 6 sound/player/visor/death3.wav
+start 9 7 synth/chunk.wav
+update 164208 2160
+time 4443
+frame
+listen 3 14 -25 24.5 xbea5aeeb x3f381a51 x3f1d6a31 xbf697440 xbed218d3 x00000000 x3e813060 xbf0f8d22 x3f49e1f1
+ent 3 14 -25 200
+ent 4 -934.25 -535.125 355.25
+ent 7 896.25 -1200.75 -221
+ent 8 -1677.625 -2258.125 -534.625
+ent 9 -2149.875 -1685.5 59.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 32 sound/player/visor/taunt.wav -375 -613.375 -0.5 0 -300 0
+loop 40 sound/feedback/psa_selfdestructsequenceinitialized.wav -593.75 -710.375 -87.625 0 -300 0
+start 4 4 sound/player/mech/pain100_1.wav
+local 6 sound/feedback/psa_unauthorizedmainframecomputer.wav
+update 165264 2160
+time 4461
+frame
+listen 3 15 -26 24.5 xbebbc4d0 x3f2ed215 x3f21bd27 xbf6188f4 xbef23d45 x00000000 x3e990b85 xbf0e7dc6 x3f466f6a
+ent 3 15 -26 0
+ent 5 656.875 491.25 -556.75
+ent 7 -1902.875 -2497.125 -142.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/feedback/psa_selfdestructsequenceinitialized.wav -593.75 -715.375 -87.625 0 -300 0
+startat 1 7 sound/feedback/psa_9wavesremaining.wav -1400.5 -1722.625 -266.75
+startat 9 5 sound/player/gurp1.wav -348.625 2078.75 352.5
+update 166128 2160
+time 4471
+frame
+listen 3 16 -27 24.5 xbed049e1 x3f25125e x3f25a773 xbf5882dd xbf0898fd x00000000 x3eb0c7e8 xbf0c19f8 x3f432dbe
+ent 3 16 -27 0
+ent 10 1121.375 -2101.625 457.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 40 sound/feedback/psa_selfdestructsequenceinitialized.wav -593.75 -720.375 -87.625 900 -300 0
+loop 29 sound/feedback/survival_bonus_start.wav -538.375 -594.75 -6.75 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+disable
+begin
+update 166608 2160
+time 4481
+frame
+listen 3 17 -28 24.5 xbee34753 x3f1aef71 x3f292a82 xbf4e6d4b xbf17680f x00000000 x3ec819ad xbf08686e x3f40248d
+ent 3 17 -28 0
+ent 7 1923.625 652.875 206.125
+ent 11 169.25 1523.5 -376.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -523.375 -599.75 -6.75 0 -300 0
+loop 41 sound/player/footsteps/mech1.wav 886.125 -112.5 66.5 0 -300 0
+start 6 4 sound/weapons/longshot/longshot_fire4.wav
+update 167088 2160
+time 4501
+frame
+listen 3 18 -29 24.5 xbef4ca87 x3f107afc x3f2c47ef xbf4354e3 xbf257949 x00000000 x3edeb7f9 xbf0373eb x3f3d5ad8
+ent 3 18 -29 0
+ent 4 -482.875 1309.875 -368.25
+ent 6 -636.375 77.375 622.625
+ent 7 -1731.25 -1158.75 -408
+ent 9 194.875 -340.75 -216.5
+ent 11 -770.25 -755.25 97.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -523.375 -604.75 -6.75 0 -300 0
+loop 41 sound/player/footsteps/mech1.wav 886.125 -117.5 66.5 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 168048 2160
+time 4520
+frame
+listen 3 19 -30 24.5 xbf0271f6 x3f05c3e2 x3f2f016b xbf37478e xbf32bb07 x00000000 x3ef45daf xbefa95dc x3f3ad6f5
+ent 3 19 -30 200
+ent 4 438.875 26.5 96.625
+ent 7 -444.25 468.875 392.25
+ent 8 -1365.375 -2386 -62
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -523.375 -609.75 -6.75 0 -300 0
+loop 41 sound/player/footsteps/mech1.wav 901.125 -122.5 66.5 0 -300 0
+start 2 5 sound/items/flight.wav
+update 168960 2160
+time 4531
+frame
+listen 3 20 -31 24.5 xbf09d2f3 x3ef5ac4d x3f3158aa xbf2a546a xbf3f1ca9 x00000000 x3f046502 xbeebfeb6 x3f389e88
+ent 3 20 -31 0
+ent 5 75.25 441.625 200.5
+ent 6 1594 450.375 603
+ent 7 530.25 1435 -153.5
+ent 9 -1539.625 -419.625 112.375
+ent 10 -465.375 1059.75 40.25
+ent 11 -1881.125 -1293.375 172.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -523.375 -614.75 -6.75 900 -300 0
+loop 41 sound/player/footsteps/mech1.wav 901.125 -127.5 66.5 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 169488 2160
+time 4553
+frame
+listen 3 21 -32 24.5 xbf1091d2 x3edf75d3 x3f334f4f xbf1c8bb2 xbf4a8ea9 x00000000 x3f0de081 xbedb4c5a x3f36b67f
+ent 3 21 -32 0
+ent 7 439.25 -1070.75 -575.875
+ent 8 1254.25 -2005.625 266
+ent 11 -730 2074.75 45.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -508.375 -619.75 -6.75 900 -300 0
+loop 41 sound/player/footsteps/mech1.wav 916.125 -132.5 66.5 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 170544 2160
+time 4563
+frame
+listen 3 22 -33 24.5 xbf16b809 x3ec8f0ff x3f34e6db xbf0dfeb0 xbf5502ae x00000000 x3f1685f9 xbec8ae40 x3f352306
+ent 3 22 -33 0
+ent 4 -1377.625 -2014 163.25
+ent 6 365.125 -593 561
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -493.375 -624.75 -6.75 900 -300 0
+loop 41 sound/player/footsteps/mech1.wav 916.125 -137.5 66.5 900 -300 0
+update 171024 2160
+time 4584
+frame
+listen 3 23 -34 24.5 xbf1c4e69 x3eb22544 x3f36209c xbefd7f44 xbf5e6b9a x00000000 x3f1e3cd5 xbeb458c5 x3f33e78b
+ent 3 23 -34 200
+ent 4 171.375 1113.875 518.625
+ent 5 -1388 -2492.125 -66.875
+ent 6 -2105 -2173.375 498.375
+ent 9 409 -2027.75 -140.25
+ent 11 38 -1582.125 -174.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -478.375 -629.75 -6.75 0 -300 0
+loop 41 sound/player/footsteps/mech1.wav 931.125 -142.5 66.5 0 -300 0
+start 2 1 sound/player/watr_un.wav
+startat 1 2 sound/feedback/psa_6wavesremaining.wav -1567.25 -2191.25 481
+update 172032 2160
+time 4595
+frame
+listen 3 24 -35 24.5 xbf215ca5 x3e9b155f x3f36fda2 xbeddc34d xbf66bda3 x00000000 x3f24ef6e xbe9e8490 x3f3306b6
+ent 3 24 -35 0
+ent 4 984.875 67.5 -610.875
+ent 5 1273.625 -91.5 369.375
+ent 6 -779.25 -1814 -259.375
+ent 7 134.375 2359.5 -34.625
+ent 9 -2266 -549.5 -478.25
+ent 11 -1658.75 -1796.375 597.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -478.375 -634.75 -6.75 900 -300 0
+loop 41 sound/player/footsteps/mech1.wav 931.125 -147.5 66.5 900 -300 0
+startat 8 1 sound/player/visor/pain25_1.wav 374.5 -2271.625 125.5
+update 172560 2160
+time 4611
+frame
+listen 3 25 -36 24.5 xbf25e8ee x3e83c002 x3f377eb4 xbebcf146 xbf6dee59 x00000000 x3f2a8b25 xbe876dfd x3f328268
+ent 3 25 -36 0
+ent 4 -0.375 348.375 -405.625
+ent 6 -184.875 -931 122.625
+ent 7 -2492.625 -1441 9.75
+ent 10 -554.5 -133.625 -506.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -463.375 -639.75 -6.75 0 -300 0
+loop 41 sound/player/footsteps/mech1.wav 946.125 -152.5 66.5 900 -300 0
+start 6 2 sound/weapons/longshot/longshot_fire1.wav
+update 173328 2160
+time 4626
+frame
+listen 3 26 -37 24.5 xbf29f795 x3e584138 x3f37a44b xbe9b3254 xbf73f4b9 x00000000 x3f2f0080 xbe5ea927 x3f325bbd
+ent 3 26 -37 0
+ent 4 -1791.25 -1494.625 -271.875
+ent 6 437.125 -2268 514.125
+ent 10 628.125 -178.375 526.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -463.375 -644.75 -6.75 0 -300 0
+loop 41 sound/player/footsteps/mech1.wav 961.125 -157.5 66.5 900 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+update 174048 2160
+time 4641
+frame
+listen 3 27 -38 24.5 xbf2d8ac9 x3e28607a x3f376e87 xbe716193 xbf78c934 x00000000 x3f32433e xbe2cf4f8 x3f329307
+ent 3 27 -38 0
+ent 6 -2353 -2019.5 -372.375
+ent 10 2206.875 -1925.875 291
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 29 sound/feedback/survival_bonus_start.wav -463.375 -649.75 -6.75 0 -300 0
+loop 41 sound/player/footsteps/mech1.wav 976.125 -162.5 66.5 900 -300 0
+loop 33 synth/tiny.wav -309 120.625 -1.375 0 -300 0
+update 174768 2160
+time 4651
+frame
+listen 3 28 -39 24.5 xbf30a263 x3def9a21 x3f36dd39 xbe2b2fd3 xbf7c65bb x00000000 x3f344a6f xbdf48fdd x3f3327d1
+ent 3 28 -39 0
+ent 8 2371.375 -2085.375 -190.5
+ent 9 -796.625 2323.375 505.625
+ent 11 -1155.875 -1285.875 354.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 33 synth/tiny.wav -309 115.625 -1.375 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+start 7 1 sound/weapons/longshot/longshot_fire1.wav
+startat 0 2 sound/feedback/psa_selfdestructsequenceinitialized.wav 2171.125 2066.625 -440.25
+update 175248 2160
+time 4663
+frame
+listen 3 29 -40 24.5 xbf333bcd x3d8ceae4 x3f35efd9 xbdc84edb xbf7ec5c9 x00000000 x3f35108a xbd8e5b6c x3f3418db
+ent 3 29 -40 0
+ent 6 -2041.375 -394.625 -503.125
+ent 7 -1739 513.375 131.5
+ent 11 -2341.5 -1262.125 342.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 33 synth/tiny.wav -309 110.625 -1.375 900 -300 0
+local 7 sound/items/powerup.wav
+start 9 3 sound/feedback/survival_bonus_start.wav
+update 175824 2160
+time 4686
+frame
+listen 3 30 -41 24.5 xbf3551f9 x3ca24ac6 x3f34a593 xbce50b95 xbf7fe661 x00000000 x3f34937f xbca1a049 x3f356421
+ent 3 30 -41 0
+ent 8 -1842.875 2107.625 -187.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 33 synth/tiny.wav -294 105.625 -1.375 0 -300 0
+loop 3 sound/feedback/psa_5wavesdetected.wav 0 0 0 0 0 0
+local 1 sound/feedback/15_seconds.wav
+start 9 0 synth/chunk.wav
+update 176928 2160
+time 4699
+frame
+listen 3 31 -42 24.5 xbf36dd73 xbcf6216c x3f32fd4c x3d2c21ba xbf7fc61b x00000000 x3f32d4d1 x3cf0b388 x3f3706d7
+ent 3 31 -42 0
+ent 5 1373.5 -1132.75 -413.5
+ent 7 1600.125 976.625 -477.625
+ent 9 -148.375 2142 65.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 177552 2160
+time 4721
+frame
+listen 3 32 -43 24.5 xbf37d486 xbda5756f x3f30f5aa x3de4f8b5 xbf7e651e x00000000 x3f2fd9a4 x3d9e46b6 x3f38fd6f
+ent 3 32 -43 0
+ent 8 -2368.625 429.5 -235.125
+ent 9 -1103.25 2131.375 458
+ent 10 75.5 -2304 155.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 178608 2160
+time 4733
+frame
+listen 3 33 -44 24.5 xbf382b7e xbe079a9a x3f2e8d26 x3e3960b9 xbf7bc526 x00000000 x3f2baad1 x3dfccbe6 x3f3b4399
+ent 3 33 -44 0
+ent 8 -2301 -1052 105
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+local 1 sound/player/visor/taunt.wav
+start 3 5 sound/feedback/psa_5wavesdetected.wav
+update 179184 2160
+time 4750
+frame
+listen 3 34 -45 24.5 xbf37d4f3 xbe3d5b25 x3f2bc219 x3e7f5ca6 xbf77e97d x00000000 x3f2654ed x3e2b547f x3f3dd446
+ent 3 34 -45 0
+ent 9 2349.5 1465.625 -586.75
+ent 10 -1628.75 -1631.5 -384.75
+ent 11 790.125 -442 -410.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 180000 2160
+time 4766
+frame
+listen 3 35 -46 24.5 xbf36c236 xbe73e921 x3f2892cd x3ea20c30 xbf72d6fa x00000000 x3f1fe855 x3e5569d9 x3f40a9b4
+ent 3 35 -46 0
+ent 7 -1957.125 1537 174.375
+ent 8 -23.625 -48.5 584.5
+ent 9 1393.625 1075.75 303
+ent 11 -331.5 363.25 -175.875
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 180768 2160
+time 4782
+frame
+listen 3 36 -47 24.5 xbf34e3c3 xbe9592c1 x3f24fd94 x3ec39edd xbf6c93f8 x00000000 x3f187922 x3e7c2716 x3f43bd6c
+ent 3 36 -47 0
+ent 6 1894.5 -851 503.875
+ent 7 2388.375 -2416.75 12.625
+ent 11 -1154.5 -625.75 479.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+update 181536 2160
+time 4805
+frame
+listen 3 37 -48 24.5 xbf3229c9 xbeb17240 x3f2100da x3ee43c41 xbf652851 x00000000 x3f101f1e x3e8f8aa7 x3f470851
+ent 3 37 -48 0
+ent 7 -1321.875 -1651.375 490.625
+ent 8 -1724.25 -1952.75 190.25
+ent 9 2222.125 1075 502
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+startat 7 5 synth/odd.wav -1834.875 -676.75 -165.5
+start 3 0 sound/weapons/grenadelauncher/gl_impact.wav
+update 182640 2160
+time 4828
+frame
+listen 3 38 -49 24.5 xbf2e84bc xbecd767a x3f1c9b3b x3f01ddbb xbf5c9d54 x00000000 x3f06f5a5 x3e9ee3ba x3f4a82a7
+ent 3 38 -49 0
+ent 4 -1907.125 459.875 -102.875
+ent 7 -1632.25 -275 175.875
+ent 9 1902.5 -1401.125 -43.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 22 sound/player/mech/pain75_1.wav 30.875 -78.625 -63.5 0 -300 0
+update 183744 2160
+time 4839
+frame
+listen 3 39 -50 24.5 xbf29e5f1 xbee97c13 x3f17cb9b x3f10fa7f xbf52fdb7 x00000000 x3efa36ec x3eabee1f x3f4e2423
+ent 3 39 -50 0
+ent 4 2426.375 -1955.875 -153.625
+ent 6 -1726.625 1487.875 225.375
+ent 9 1096.125 -995.25 -78.5
+ent 10 1084.125 -1283.5 -345.625
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 22 sound/player/mech/pain75_1.wav 30.875 -83.625 -63.5 0 -300 0
+local 7 sound/feedback/psa_centralcontainmentunderattack.wav
+startat 2 1 sound/feedback/psa_8wavesdetected.wav 1052.75 -928.125 24
+update 184272 2160
+time 4849
+frame
+listen 3 40 -51 24.5 xbf24403a xbf02ac81 x3f12913f x3f1f617a xbf48558b x00000000 x3ee564e6 x3eb6800a x3f51e3f5
+ent 3 40 -51 0
+ent 4 -391.75 -73.875 40.375
+ent 5 -255.75 -2026.5 573.625
+ent 7 1282.5 -2224 -219.75
+ent 8 514.625 -1883.5 -373.875
+ent 9 -914.75 -1171.125 446.125
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 22 sound/player/mech/pain75_1.wav 30.875 -88.625 -63.5 900 -300 0
+update 184752 2160
+time 4859
+frame
+listen 3 41 -52 24.5 xbf1d8884 xbf106e72 x3f0cebde x3f2d009c xbf3cb22c x00000000 x3ecfbe97 x3ebe7777 x3f55b8e1
+ent 3 41 -52 0
+ent 4 207.125 -816.75 -53.5
+ent 9 -979.25 1017.5 350.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 22 sound/player/mech/pain75_1.wav 45.875 -93.625 -63.5 900 -300 0
+stoploop 30
+update 185232 2160
+time 4870
+frame
+listen 3 42 -53 24.5 xbf15b674 xbf1de8c5 x3f06dbbc x3f39c6d2 xbf302233 x00000000 x3eb9922a x3ec3bb0e x3f59994a
+ent 3 42 -53 0
+ent 5 -414.375 -2160.125 195.25
+ent 6 -247.875 336.125 -435.25
+ent 8 -1310.375 470.75 29.625
+ent 9 -80.75 928.125 -533.25
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 22 sound/player/mech/pain75_1.wav 60.875 -98.625 -63.5 900 -300 0
+startat 7 2 sound/feedback/15_seconds.wav 2055 -752.375 -550.25
+start 6 1 sound/feedback/survival_bonus_start.wav
+update 185760 2160
+time 4892
+frame
+listen 3 43 -54 24.5 xbf0cc4f3 xbf2afdda x3f0061b8 x3f45a416 xbf22b560 x00000000 x3ea33197 x3ec63af9 x3f5d7b4f
+ent 3 43 -54 0
+ent 7 -1410.375 -142.75 -211.75
+ent 10 -1825.75 1717.375 -198.5
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 22 sound/player/mech/pain75_1.wav 75.875 -103.625 -63.5 900 -300 0
+update 186816 2160
+time 4902
+frame
+listen 3 44 -55 24.5 xbf02b2b0 xbf378e06 x3ef2feca x3f508988 xbf147c88 x00000000 x3e8cf181 x3ec5f18f x3f6154e3
+ent 3 44 -55 0
+ent 7 293.125 -2254.125 -35.625
+ent 8 -607.375 960.625 -317.375
+ent 11 -1117.25 -2191.875 -207.375
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 104 sound/feedback/3_frags.wav 1347.625 -745.375 280.125 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 22 sound/player/mech/pain75_1.wav 90.875 -108.625 -63.5 0 -300 0
+local 6 sound/feedback/psa_9wavesremaining.wav
+update 187296 2160
+time 4914
+frame
+listen 3 45 -56 24.5 xbeef0518 xbf437829 x3ee46e24 x3f5a697e xbf058980 x00000000 x3e6e4fd4 x3ec2e3ed x3f651be3
+ent 3 45 -56 200
+ent 7 -2226.375 -930.375 -495.75
+clear 0
+real 100 sound/feedback/15_seconds.wav 831.875 653.125 202 0 0 0
+real 101 sound/feedback/3_frags.wav -515.375 870.125 216.5 0 0 0
+real 102 sound/feedback/opening_13.wav 763 -445.625 292.5 0 0 0
+real 103 sound/feedback/15_seconds.wav -959 -720.375 20.5 0 0 0
+real 105 sound/feedback/opening_13.wav 623.125 -907.25 94.125 0 0 0
+loop 22 sound/player/mech/pain75_1.wav 90.875 -113.625 -63.5 0 -300 0
+update 187872 2160
+dump

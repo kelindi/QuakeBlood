@@ -1,0 +1,320 @@
+/// Runs the scenarios in sound/oracle through both back ends and compares with what the C engine
+/// printed for them (*.out). See sound/oracle/README.md.
+namespace sound
+
+/// Relative to the workspace, where `blood test` runs.
+const ORACLE: str = "sound/oracle"
+
+/// A WAV file or made-up noise.
+struct TestFile {
+    rate: u32 = 0
+    width: u32 = 0
+    channels: u32 = 0
+    data: Vec<u8> = []
+}
+
+struct Rig {
+    s: System
+    files: Map<str, TestFile>
+    painted: i64 = 0
+}
+
+@overflow(wrap)
+priv fn noise(count: u64, seed: u32) -> Vec<u8> {
+    let x = seed
+    let v: Vec<u8> = []
+    for _ in 0..count {
+        x = x * 1103515245 + 12345
+        v.push((x >> 16).to_u8())
+    }
+    v
+}
+
+@overflow(wrap)
+priv fn fnv(h: u32, d: [u8]) -> u32 {
+    let x = h
+    for b in d { x = (x ^ b.to_u32()) * 16777619 }
+    x
+}
+
+/// Just enough of a WAV reader for the game's files.
+priv fn read_wav(d: Vec<u8>) -> TestFile {
+    let f = TestFile {}
+    let at: u64 = 12
+    while at + 8 <= d.len() {
+        let size = q.read_u32(d, at + 4).to_u64()
+        if d[at] == 'f' && d[at + 1] == 'm' {
+            f.channels = q.read_u16(d, at + 10)
+            f.rate = q.read_u32(d, at + 12)
+            f.width = q.read_u16(d, at + 22) / 8
+        } else if d[at] == 'd' && d[at + 1] == 'a' {
+            let end = std.num.min(at + 8 + size, d.len())
+            for i in at + 8..end { f.data.push(d[i]) }
+            break
+        }
+        at += 8 + size + size % 2
+    }
+    f
+}
+
+/// Does the host's part: loads what the engine asks for.
+priv fn answer_wanted(mut r: Rig) needs { std.sys.Fs } {
+    while r.s.next_wanted() is .Some(h) {
+        let name = r.s.name_of(h).to_owned()
+        if !r.files.contains(name) {
+            let d = std.sys.Fs.read("${q.GAME_DATA}/$name") catch { std.sys.IoError { .. } => {
+                r.s.supply_missing(h)
+                continue
+            } }
+            r.files.insert(name.clone(), read_wav(d))
+        }
+        let .Some(f) = r.files.get_view(name) else { continue }
+        r.s.supply(h, f.rate, f.width, f.channels, f.data) catch { BadPcm { .. } => r.s.supply_missing(h) }
+    }
+}
+
+priv fn reg(mut r: Rig, name: str) -> i32 needs { std.sys.Fs } {
+    let h = r.s.register(name)
+    answer_wanted(mut r)
+    r.s.resolve(h)
+}
+
+priv fn int(w: str) -> i32 { (std.num.parse_i64(w) ?? 0).to_i32() }
+
+priv fn flt(w: str) -> f32 {
+    if w.starts_with("x") {
+        let x: u32 = 0
+        for i in 1..w.len() {
+            let c = w.byte(i).to_u32()
+            x = (x << 4) | (if c >= 'a' { c - 'a' + 10 } else { c - '0' })
+        }
+        return std.f32.from_bits(x)
+    }
+    (std.num.parse_f64(w) ?? 0.0).to_f32()
+}
+
+priv fn vec_at(w: Vec<str>, i: u64) -> q.Vec3 { q.Vec3.new(flt(w[i]), flt(w[i + 1]), flt(w[i + 2])) }
+
+priv fn opt(w: str) -> str { if w == "-" { "" } else { w.clone() } }
+
+priv fn set_cvar(mut s: System, name: str, v: str) {
+    if name == "s_volume" { s.cvars.s_volume = flt(v) }
+    else if name == "s_doppler" { s.cvars.s_doppler = flt(v) != 0.0 }
+    else if name == "s_muted" {
+        s.cvars.s_mute_when_minimized = true
+        s.minimized = flt(v) != 0.0
+    }
+}
+
+priv fn bits(x: f32) -> str { std.text.fmt_hex_u64(std.f32.to_bits(if x == 0.0 { 0.0 } else { x }).to_u64(), 8) }
+
+/// The channels in use, one per line, as base_oracle.c prints them.
+priv fn base_state(s: System) -> str {
+    let o: str = ""
+    for i in 0..MAX_CHANNELS {
+        let c = s.base.channels[i]
+        if c.sfx >= 0 { o.push("c $i ${s.name_of(c.sfx)} ${c.entity} ${c.channel} ${c.start_sample} ${c.left} ${c.right}\n") }
+    }
+    for i in 0..s.base.loop_channels.len() {
+        let c = s.base.loop_channels[i]
+        o.push("l $i ${s.name_of(c.sfx)} ${c.left} ${c.right} ${flag(c.doppler)}\n")
+    }
+    o
+}
+
+priv fn flag(b: bool) -> str { if b { "1" } else { "0" } }
+
+/// The sources in use, as al_oracle.c prints them.
+priv fn al_state(s: System, offsets: bool) -> str {
+    let o: str = ""
+    for i in 0..SOURCES {
+        let c = s.al.srcs[i]
+        if !c.active { continue }
+        let stream = c.stream || c.locked
+        let name = if stream { "*stream" } else { s.name_of(c.sfx).to_owned() }
+        o.push("a $i $name ${c.priority} ${c.entity} ${c.channel} ${flag(c.playing)} ${flag(c.state == .Playing)} ${bits(c.gain)} ${flag(c.relative)} ${flag(c.repeat)}")
+        if !c.relative {
+            for k in 0..3 { o.push(" ${bits(c.position.at(k))} ${bits(c.velocity.at(k))}") }
+        }
+        if offsets && !stream { o.push(" @ ${c.offset}") }
+        o.push("\n")
+    }
+    o
+}
+
+priv fn hex8(x: u32) -> str { std.text.fmt_hex_u64(x.to_u64(), 8) }
+
+priv fn base_report(r: Rig) -> str {
+    let s = r.s
+    if s.out_frames == 0 { return "u none\n" }
+    let h: u32 = 2166136261
+    let peak: i32 = 0
+    if s.format == .I16 {
+        for i in 0..s.out_i16.len() {
+            let v = s.out_i16[i].to_i32()
+            h = fnv(h, [v.to_u8(), (v >> 8).to_u8()])
+            if i % 2 == 0 { peak = std.num.max(peak, if v < 0 { -v } else { v }) }
+        }
+    } else {
+        for x in s.out_f32 {
+            let v = std.f32.to_bits(x)
+            h = fnv(h, [v.to_u8(), (v >> 8).to_u8(), (v >> 16).to_u8(), (v >> 24).to_u8()])
+        }
+    }
+    let state = base_state(s)
+    "u ${s.out_start} ${s.out_start + s.out_frames.to_i64()} ${hex8(h)} $peak s ${hex8(fnv(2166136261, state))}\n"
+}
+
+priv fn al_report(r: Rig) -> str {
+    let s = r.s
+    let n = s.out_frames
+    let state = al_state(s, false)
+    let l: f64 = 0.0
+    let rr: f64 = 0.0
+    for i in 0..n {
+        l += std.f64.abs(s.out_f32[i * 2].to_f64())
+        rr += std.f64.abs(s.out_f32[i * 2 + 1].to_f64())
+    }
+    let d = std.num.max(n, 1).to_f64()
+    let o = "u ${s.al.painted} ${hex8(fnv(2166136261, state))} @ ${l / d} ${rr / d}"
+    for i in 0..6 { o.push(" ${if n > 0 { s.out_f32[(n - 1) * i / 5 * 2 + i % 2] } else { 0.0 }}") }
+    o.push("\n")
+    o
+}
+
+/// One command of a scenario; gives what it prints.
+priv fn step(mut r: Rig, w: Vec<str>, al: bool) -> str needs { std.sys.Fs } fails { BadEntity } {
+    let c = w[0].clone()
+    if c == "synth" {
+        let width = int(w[3]).to_u32()
+        let channels = int(w[4]).to_u32()
+        let count = int(w[5]).to_u64() * (width * channels).to_u64()
+        r.files.insert(w[1].clone(), TestFile { rate: int(w[2]).to_u32(), width, channels, data: noise(count, int(w[6]).to_u32()) })
+    } else if c == "init" {
+        if al {
+            r.s = System.new(Config { rate: int(w[1]).to_u32() })
+            // C has no ramps
+            r.s.al.ramp = 0
+        } else {
+            r.s = System.new(Config { backend: .Base, rate: int(w[1]).to_u32(), submission_chunk: int(w[2]), full_samples: int(w[3]), format: if w[4] == "1" { .F32 } else { .I16 } })
+        }
+        r.s.frame = 1
+        r.s.begin_registration()
+        answer_wanted(mut r)
+    } else if c == "reg" {
+        let h = reg(mut r, w[1])
+        return "reg ${w[1]} ${flag(h != 0)}\n"
+    } else if c == "time" { r.s.now = int(w[1]) }
+    else if c == "frame" { r.s.frame += 1 }
+    else if c == "cvar" { set_cvar(mut r.s, w[1], w[2]) }
+    else if c == "ent" { r.s.update_entity_position(int(w[1]), vec_at(w, 2))? }
+    else if c == "listen" { r.s.respatialize(int(w[1]), vec_at(w, 2), vec_at(w, 5), vec_at(w, 8), vec_at(w, 11)) }
+    else if c == "start" {
+        let h = reg(mut r, w[3])
+        r.s.start(.None, int(w[1]), int(w[2]), h)?
+    } else if c == "startat" {
+        let h = reg(mut r, w[3])
+        r.s.start(.Some(vec_at(w, 4)), int(w[1]), int(w[2]), h)?
+    } else if c == "local" {
+        let h = reg(mut r, w[2])
+        r.s.start_local(h, int(w[1]))
+    } else if c == "loop" {
+        let h = reg(mut r, w[2])
+        r.s.add_looping_sound(int(w[1]), vec_at(w, 3), vec_at(w, 6), h)?
+    } else if c == "real" {
+        let h = reg(mut r, w[2])
+        r.s.add_real_looping_sound(int(w[1]), vec_at(w, 3), vec_at(w, 6), h)?
+    } else if c == "stoploop" { r.s.stop_looping_sound(int(w[1]))? }
+    else if c == "clear" { r.s.clear_looping_sounds(int(w[1]) != 0) }
+    else if c == "music" {
+        r.s.start_background_track(opt(w[1]), opt(w[2]))
+        answer_wanted(mut r)
+    } else if c == "stopmusic" { r.s.stop_background_track() }
+    else if c == "stopall" { r.s.stop_all_sounds() }
+    else if c == "disable" { r.s.disable_sounds() }
+    else if c == "begin" { r.s.begin_registration() }
+    else if c == "raw" {
+        let width = int(w[4]).to_u32()
+        let channels = int(w[5]).to_u32()
+        let d = noise(int(w[2]).to_u64() * (width * channels).to_u64(), int(w[8]).to_u32())
+        r.s.raw_samples(int(w[1]), int(w[3]).to_u32(), width, channels, d, flt(w[6]), int(w[7]))
+    } else if c == "update" {
+        if al {
+            r.s.update(int(w[1]).to_i64(), int(w[2]).to_u32())
+            return al_report(r)
+        }
+        r.s.update(int(w[1]).to_i64(), 0)
+        return base_report(r)
+    } else if c == "dump" {
+        return if al { al_state(r.s, true) } else { base_state(r.s) }
+    } else {
+        assert c == "a command"
+    }
+    ""
+}
+
+/// Equal text; numbers after an @ may differ by `slack`.
+priv fn same_line(a: str, b: str, slack: f64) -> bool {
+    if a == b { return true }
+    let x = a.split(" ")
+    let y = b.split(" ")
+    if x.len() != y.len() { return false }
+    let loose = false
+    for i in 0..x.len() {
+        if loose {
+            let d = (std.num.parse_f64(x[i]) ?? 1.0e9) - (std.num.parse_f64(y[i]) ?? -1.0e9)
+            if !(std.f64.abs(d) <= slack) { return false }
+        } else if x[i] != y[i] {
+            return false
+        }
+        if x[i] == "@" { loose = true }
+    }
+    true
+}
+
+/// Runs `name`.txt; gives the first line that differs from `name`.out, or nothing.
+priv fn run_scenario(name: str, al: bool, slack: f64) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadEntity } {
+    let script = std.sys.Fs.read_text("${ORACLE}/$name.txt")?
+    let want = std.sys.Fs.read_text("${ORACLE}/$name.out")?.lines()
+    let r = Rig { s: System.new(Config {}), files: Map.new() }
+    let at: u64 = 0
+    let line: u64 = 0
+    for l in script.lines() {
+        line += 1
+        if l.len() == 0 { continue }
+        let out = step(mut r, l.split(" "), al)?
+        for got in out.lines() {
+            if got.len() == 0 { continue }
+            if at >= want.len() || !same_line(got, want[at], slack) {
+                return "line $line: $l\n  C:     ${if at < want.len() { want[at].clone() } else { "end" }}\n  Blood: $got"
+            }
+            at += 1
+        }
+    }
+    if at != want.len() || at < 200 { return "only $at of ${want.len()} lines" }
+    ""
+}
+
+test "base: calm scenario equals C" {
+    provide { std.sys.Host } { assert run_scenario("base_calm", false, 0.0)? == "" }
+}
+
+test "base: every channel busy equals C" {
+    provide { std.sys.Host } { assert run_scenario("base_busy", false, 0.0)? == "" }
+}
+
+test "base: float output equals C" {
+    provide { std.sys.Host } { assert run_scenario("base_float", false, 0.0)? == "" }
+}
+
+test "openal: calm scenario equals C" {
+    provide { std.sys.Host } { assert run_scenario("al_calm", true, 0.0005)? == "" }
+}
+
+test "openal: every source busy equals C" {
+    provide { std.sys.Host } { assert run_scenario("al_busy", true, 0.0005)? == "" }
+}
+
+test "openal: 44100 Hz equals C" {
+    provide { std.sys.Host } { assert run_scenario("al_44100", true, 0.0005)? == "" }
+}

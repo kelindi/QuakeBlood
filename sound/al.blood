@@ -1,0 +1,520 @@
+/// The OpenAL back end's rules: which source plays what (snd_openal.c). al_mix.blood is the OpenAL
+/// underneath it.
+namespace sound
+
+// alSrcPriority_t
+const PRI_AMBIENT: i32 = 0
+const PRI_ENTITY: i32 = 1
+const PRI_ONESHOT: i32 = 2
+const PRI_LOCAL: i32 = 3
+const PRI_STREAM: i32 = 4
+/// s_alSources
+const SOURCES: u64 = 96
+
+@derive(Copy, Eq)
+enum Play { Initial, Playing, Stopped }
+
+/// src_t, followed by the state of its OpenAL source.
+@derive(Copy)
+struct Src {
+    sfx: i32 = 0
+    last_used: i32 = 0
+    priority: i32 = 0
+    /// -1 for none, -2 for the music and unpositioned streams
+    entity: i32 = 0
+    channel: i32 = 0
+    active: bool = false
+    playing: bool = false
+    /// belongs to the music or to an unpositioned stream
+    locked: bool = false
+    looping: bool = false
+    /// follows its entity
+    tracking: bool = false
+    stream: bool = false
+    /// relative to the listener
+    local: bool = false
+    cur_gain: f32 = 0.0
+    scale_gain: f32 = 0.0
+    /// where a stopped loop was, in seconds, and when
+    last_time_pos: f32 = 0.0
+    last_sample_time: i32 = 0
+    loop_origin: q.Vec3 = q.Vec3.ZERO
+
+    /// AL_SOURCE_STATE, AL_GAIN, ...
+    state: Play = .Initial
+    gain: f32 = 1.0
+    /// the sound bound as AL_BUFFER; -1 for none
+    buffer: i32 = -1
+    position: q.Vec3 = q.Vec3.ZERO
+    velocity: q.Vec3 = q.Vec3.ZERO
+    relative: bool = false
+    repeat: bool = false
+    rolloff: f32 = 1.0
+    reference: f32 = 1.0
+    /// frames into the buffer
+    offset: f64 = 0.0f64
+    /// volumes at the end of the last block; `fresh` until there was one
+    left: f32 = 0.0
+    right: f32 = 0.0
+    fresh: bool = true
+}
+
+/// sentity_t
+@derive(Copy)
+struct AlEntity {
+    origin: q.Vec3 = q.Vec3.ZERO
+    allocated: bool = false
+    src: i32 = -1
+    added: bool = false
+    priority: i32 = 0
+    sfx: i32 = 0
+    start: bool = false
+}
+
+struct Al {
+    srcs: Vec<Src> = []
+    active_count: i32 = 0
+    entities: Vec<AlEntity> = []
+    listener: i32 = -1
+    listener_origin: q.Vec3 = q.Vec3.ZERO
+    forward: q.Vec3 = q.Vec3.ZERO
+    up: q.Vec3 = q.Vec3.ZERO
+    streams: Vec<RawQueue> = []
+    music: Music = Music {}
+    /// the console variables the last update saw
+    seen: Cvars = Cvars {}
+    painted: i64 = 0
+    /// Frames over which a changed volume is reached, against zipper noise.
+    ramp: u64 = 256
+}
+
+priv fn al_init(mut s: System) {
+    s.al.srcs = Vec.filled(SOURCES, Src {})
+    s.al.entities = Vec.filled(MAX_ENTITIES, AlEntity {})
+    for _ in 0..MAX_RAW_STREAMS { s.al.streams.push(RawQueue {}) }
+}
+
+/// S_AL_SanitiseVector
+priv fn sanitise(v: q.Vec3) -> q.Vec3 {
+    if std.f32.is_finite(v.x) && std.f32.is_finite(v.y) && std.f32.is_finite(v.z) { v } else { q.Vec3.ZERO }
+}
+
+/// S_AL_Gain
+priv fn set_gain(mut s: System, i: u64, gain: f32) { s.al.srcs[i].gain = if s.muted { 0.0 } else { gain } }
+
+/// S_AL_ScaleGain: beyond s_alMaxDistance the volume falls to nothing over s_alGraceDistance.
+priv fn scale_gain(mut s: System, i: u64, origin: q.Vec3) {
+    let c = s.al.srcs[i]
+    let gain = c.cur_gain
+    if !c.local {
+        let far = origin.sub(s.al.listener_origin).length() - s.cvars.s_al_max_distance
+        if far > 0.0 {
+            let grace = s.cvars.s_al_grace_distance
+            gain = if far >= grace { 0.0 } else { (1.0 - far / grace) * gain }
+        }
+    }
+    if c.scale_gain != gain {
+        s.al.srcs[i].scale_gain = gain
+        set_gain(mut s, i, gain)
+    }
+}
+
+/// S_AL_HearingThroughEntity
+priv fn al_hearing_through(a: Al, entity: i32) -> bool {
+    a.listener == entity && !(distance_squared(a.entities[entity.to_u64()].origin, a.listener_origin) > THIRD_PERSON_THRESHOLD_SQ)
+}
+
+/// S_AL_SrcSetup. `sfx` is -1 for a stream.
+priv fn src_setup(mut s: System, i: u64, sfx: i32, priority: i32, entity: i32, channel: i32, local: bool) {
+    let gain = s.cvars.s_al_gain * s.cvars.s_volume
+    let old = s.al.srcs[i]
+    let bind = sfx >= 0 && old.state != .Playing
+    s.al.srcs[i] = Src {
+        sfx, priority, entity, channel, local
+        last_used: s.now
+        playing: false
+        locked: false
+        looping: false
+        tracking: false
+        stream: false
+        cur_gain: gain
+        scale_gain: gain
+        gain: if s.muted { 0.0 } else { gain }
+        buffer: if bind { sfx } else { old.buffer }
+        offset: if bind { 0.0f64 } else { old.offset }
+        position: q.Vec3.ZERO
+        velocity: q.Vec3.ZERO
+        repeat: false
+        reference: s.cvars.s_al_min_distance
+        relative: local
+        rolloff: if local { 0.0 } else { s.cvars.s_al_rolloff }
+        ..old
+    }
+}
+
+/// S_AL_SaveLoopPos
+priv fn save_loop_pos(mut s: System, to: u64, from: u64) {
+    let f = s.al.srcs[from]
+    let rate = if f.buffer >= 0 { s.sfx[f.buffer.to_u64()].rate } else { 22050 }
+    s.al.srcs[to].last_time_pos = (f.offset / rate.to_f64()).to_f32()
+    s.al.srcs[to].last_sample_time = s.now
+}
+
+/// S_AL_NewLoopMaster: `rm` stops playing its loop, for good if `killed`. If the other sources with
+/// the same sound took their time from it, another one takes over.
+priv fn new_loop_master(mut s: System, rm: u64, killed: bool) {
+    let r = s.al.srcs[rm]
+    let h = r.sfx.to_u64()
+    if r.playing { s.sfx[h].loop_active -= 1 }
+    if killed { s.sfx[h].loop_count -= 1 }
+    if s.sfx[h].loop_count == 0 {
+        s.sfx[h].master = -1
+        return
+    }
+    if r.priority == PRI_ENTITY {
+        // only ambient loops are kept in step
+        if !killed && r.playing { save_loop_pos(mut s, rm, rm) }
+        return
+    }
+    if s.sfx[h].master != rm.to_i32() { return }
+    let first_inactive: i32 = -1
+    if killed || s.sfx[h].loop_active != 0 {
+        for i in 0..SOURCES {
+            let c = s.al.srcs[i]
+            if c.sfx == r.sfx && i != rm && c.active && c.looping && c.priority == PRI_AMBIENT {
+                if c.playing {
+                    s.sfx[h].master = i.to_i32()
+                    break
+                }
+                if first_inactive < 0 { first_inactive = i.to_i32() }
+            }
+        }
+    }
+    if s.sfx[h].loop_active != 0 { return }
+    let heir = rm
+    if first_inactive >= 0 {
+        heir = first_inactive.to_u64()
+    } else if killed {
+        s.sfx[h].master = -1
+        return
+    }
+    if r.playing {
+        // this was the last one playing
+        save_loop_pos(mut s, heir, rm)
+    } else {
+        // all of them were out of range, and now the master goes
+        s.al.srcs[heir].last_time_pos = r.last_time_pos
+        s.al.srcs[heir].last_sample_time = r.last_sample_time
+    }
+}
+
+/// S_AL_SrcKill
+priv fn src_kill(mut s: System, i: u64) {
+    let c = s.al.srcs[i]
+    if c.locked { return }
+    if c.looping {
+        s.al.srcs[i].looping = false
+        if c.entity >= 0 {
+            let e = c.entity.to_u64()
+            s.al.entities[e].allocated = false
+            s.al.entities[e].src = -1
+            s.al.entities[e].added = false
+            s.al.entities[e].start = false
+        }
+        new_loop_master(mut s, i, true)
+    }
+    // C leaves a stream whose source is taken away pointing at it
+    if c.stream { release_stream_of(mut s, i) }
+    if c.playing { al_stop(mut s.al.srcs[i]) }
+    let n = s.al.srcs[i]
+    if n.state != .Playing { n.offset = 0.0f64 }
+    n.buffer = -1
+    n.playing = false
+    n.sfx = 0
+    n.last_used = 0
+    n.priority = 0
+    n.entity = -1
+    n.channel = -1
+    n.locked = false
+    n.tracking = false
+    n.stream = false
+    n.local = false
+    n.active = false
+    s.al.srcs[i] = n
+    if c.active { s.al.active_count -= 1 }
+}
+
+/// S_AL_SrcAlloc: a free source, or else the least important one, which must have a lower priority
+/// than `priority` if it is playing.
+priv fn src_alloc(mut s: System, priority: i32) -> Option<u64> {
+    let found: Option<u64> = .None
+    let weakest: Option<u64> = .None
+    let weakest_time = s.now
+    let weakest_priority: i32 = 999
+    let weakest_gain: f32 = 1000.0
+    let weakest_playing = true
+    let weakest_loops: i32 = 0
+    for i in 0..SOURCES {
+        let c = s.al.srcs[i]
+        if c.locked { continue }
+        if !c.active {
+            found = .Some(i)
+            break
+        }
+        if c.playing {
+            if weakest_playing && c.priority < priority && (c.priority < weakest_priority || (!c.looping && (c.scale_gain < weakest_gain || c.last_used < weakest_time))) {
+                weakest_priority = c.priority
+                weakest_time = c.last_used
+                weakest_gain = c.scale_gain
+                weakest = .Some(i)
+            }
+        } else {
+            weakest_playing = false
+            let loops = if c.sfx >= 0 { s.sfx[c.sfx.to_u64()].loop_count } else { 0 }
+            if weakest is .None || loops > weakest_loops || c.priority < weakest_priority || c.last_used < weakest_time {
+                weakest_priority = c.priority
+                weakest_time = c.last_used
+                weakest_loops = loops
+                weakest = .Some(i)
+            }
+        }
+    }
+    if found is .None { found = weakest }
+    if found is .Some(i) {
+        src_kill(mut s, i)
+        s.al.srcs[i].active = true
+        s.al.active_count += 1
+    }
+    found
+}
+
+/// S_AL_CheckInput, for the sound: can it be heard at all?
+priv fn al_playable(s: System, sfx: i32) -> bool {
+    sfx > 0 && sfx.to_u64() < s.sfx.len() && s.sfx[sfx.to_u64()].state == .Loaded
+}
+
+/// S_AL_StartLocalSound
+priv fn al_start_local(mut s: System, sfx: i32, channel: i32) {
+    if !al_playable(s, sfx) { return }
+    let .Some(i) = src_alloc(mut s, PRI_LOCAL) else { return }
+    src_setup(mut s, i, sfx, PRI_LOCAL, -1, channel, true)
+    s.al.srcs[i].playing = true
+    al_play(mut s.al.srcs[i])
+}
+
+/// S_AL_StartSound
+priv fn al_start(mut s: System, origin: Option<q.Vec3>, entity: i32, channel: i32, sfx: i32) fails { BadEntity } {
+    let at = q.Vec3.ZERO
+    if origin is .Some(o) {
+        if !al_playable(s, sfx) { return }
+        at = o
+    } else {
+        let e = check_entity(entity)?
+        if !al_playable(s, sfx) { return }
+        if al_hearing_through(s.al, entity) {
+            al_start_local(mut s, sfx, channel)
+            return
+        }
+        at = s.al.entities[e].origin
+    }
+    at = sanitise(at)
+    let far = s.cvars.s_al_max_distance + s.cvars.s_al_grace_distance
+    if s.al.active_count > 5 * SOURCES.to_i32() / 3 && distance_squared(at, s.al.listener_origin) >= far * far { return }
+    let .Some(i) = src_alloc(mut s, PRI_ONESHOT) else { return }
+    src_setup(mut s, i, sfx, PRI_ONESHOT, entity, channel, false)
+    if origin is .None { s.al.srcs[i].tracking = true }
+    s.al.srcs[i].position = at
+    scale_gain(mut s, i, at)
+    s.al.srcs[i].playing = true
+    al_play(mut s.al.srcs[i])
+}
+
+/// S_AL_ClearLoopingSounds
+priv fn al_clear_loops(mut s: System) {
+    for i in 0..SOURCES {
+        let c = s.al.srcs[i]
+        if c.looping && c.entity != -1 { s.al.entities[c.entity.to_u64()].added = false }
+    }
+}
+
+/// S_AL_SrcLoop
+priv fn al_loop(mut s: System, priority: i32, sfx: i32, origin: q.Vec3, velocity: q.Vec3, e: u64) {
+    if !al_playable(s, sfx) { return }
+    let i: u64 = 0
+    if s.al.entities[e].allocated {
+        i = s.al.entities[e].src.to_u64()
+    } else {
+        let .Some(k) = src_alloc(mut s, priority) else { return }
+        i = k
+        s.al.entities[e].start = true
+        s.al.srcs[i].last_time_pos = -1.0
+        s.al.srcs[i].last_sample_time = s.now
+    }
+    s.al.entities[e].allocated = true
+    s.al.entities[e].src = i.to_i32()
+    s.al.entities[e].priority = priority
+    s.al.entities[e].sfx = sfx
+    s.al.entities[e].added = true
+    let local = al_hearing_through(s.al, e.to_i32())
+    let c = s.al.srcs[i]
+    c.entity = e.to_i32()
+    c.looping = true
+    c.local = local
+    if local {
+        c.position = q.Vec3.ZERO
+        c.velocity = q.Vec3.ZERO
+    } else {
+        c.loop_origin = sanitise(origin)
+        c.position = c.loop_origin
+        c.velocity = sanitise(velocity)
+    }
+    s.al.srcs[i] = c
+}
+
+/// S_AL_StopLoopingSound
+priv fn al_stop_loop(mut s: System, e: u64) {
+    if s.al.entities[e].allocated { src_kill(mut s, s.al.entities[e].src.to_u64()) }
+}
+
+/// secofs in S_AL_SrcUpdate: where a loop would be now had it never stopped.
+priv fn resumed_offset(s: System, pos: f32, since: i32, sfx: Sfx) -> f64 {
+    let t: f32 = pos + s.now.wrapping_sub(since).to_f32() / 1000.0
+    let length: f32 = sfx.frames.to_f32() / sfx.rate.to_f32()
+    let x = t.to_f64()
+    let y = length.to_f64()
+    if y <= 0.0f64 { return 0.0f64 }
+    (x - y * std.f64.trunc(x / y)).to_f32().to_f64() * sfx.rate.to_f64()
+}
+
+/// Starts the sound of a loop that has come within hearing.
+priv fn start_loop(mut s: System, i: u64) {
+    let h = s.al.srcs[i].sfx.to_u64()
+    s.al.srcs[i].repeat = true
+    s.al.srcs[i].playing = true
+    al_play(mut s.al.srcs[i])
+    if s.al.srcs[i].priority == PRI_AMBIENT {
+        // ambient loops with the same sound are kept in step
+        let master = s.sfx[h].master
+        if s.sfx[h].loop_active != 0 {
+            if master >= 0 { s.al.srcs[i].offset = std.f64.trunc(s.al.srcs[master.to_u64()].offset) }
+        } else {
+            if s.sfx[h].loop_count != 0 && master >= 0 {
+                let m = s.al.srcs[master.to_u64()]
+                if m.last_time_pos >= 0.0 { s.al.srcs[i].offset = resumed_offset(s, m.last_time_pos, m.last_sample_time, s.sfx[h]) }
+            }
+            s.sfx[h].master = i.to_i32()
+        }
+    } else if s.al.srcs[i].last_time_pos >= 0.0 {
+        let c = s.al.srcs[i]
+        s.al.srcs[i].offset = resumed_offset(s, c.last_time_pos, c.last_sample_time, s.sfx[h])
+    }
+    s.sfx[h].loop_active += 1
+}
+
+/// The looping half of S_AL_SrcUpdate.
+priv fn update_loop(mut s: System, i: u64) {
+    let e = s.al.srcs[i].entity.to_u64()
+    if !s.al.entities[e].added {
+        if s.al.srcs[i].priority != PRI_AMBIENT {
+            src_kill(mut s, i)
+        } else if s.al.srcs[i].playing {
+            new_loop_master(mut s, i, false)
+            al_stop(mut s.al.srcs[i])
+            s.al.srcs[i].playing = false
+        }
+        return
+    }
+    // the sound has changed without an intervening removal
+    if !s.al.entities[e].start && s.al.srcs[i].sfx != s.al.entities[e].sfx {
+        new_loop_master(mut s, i, true)
+        s.al.srcs[i].playing = false
+        al_stop(mut s.al.srcs[i])
+        s.al.srcs[i].buffer = -1
+        s.al.entities[e].start = true
+    }
+    if s.al.entities[e].start {
+        let n = s.al.entities[e]
+        src_setup(mut s, i, n.sfx, n.priority, e.to_i32(), -1, s.al.srcs[i].local)
+        s.al.srcs[i].looping = true
+        s.sfx[n.sfx.to_u64()].loop_count += 1
+        s.al.entities[e].start = false
+    }
+    let h = s.al.srcs[i].sfx.to_u64()
+    scale_gain(mut s, i, s.al.srcs[i].loop_origin)
+    if s.al.srcs[i].scale_gain == 0.0 {
+        if s.al.srcs[i].playing {
+            // out of range: stop until it is back
+            new_loop_master(mut s, i, false)
+            al_stop(mut s.al.srcs[i])
+            s.al.srcs[i].playing = false
+        } else if s.sfx[h].loop_active == 0 && s.sfx[h].master < 0 {
+            s.sfx[h].master = i.to_i32()
+        }
+        return
+    }
+    if !s.al.srcs[i].playing { start_loop(mut s, i) }
+    let local = s.al.srcs[i].local
+    s.al.srcs[i].relative = local
+    s.al.srcs[i].rolloff = if local { 0.0 } else { s.cvars.s_al_rolloff }
+}
+
+/// S_AL_SrcUpdate
+priv fn update_sources(mut s: System) {
+    let v = s.cvars
+    let gain_changed = v.s_al_gain != s.al.seen.s_al_gain || v.s_volume != s.al.seen.s_volume
+    let rolloff_changed = v.s_al_rolloff != s.al.seen.s_al_rolloff
+    let reference_changed = v.s_al_min_distance != s.al.seen.s_al_min_distance
+    s.al.seen = v
+    for i in 0..SOURCES {
+        let c = s.al.srcs[i]
+        if c.locked || !c.active { continue }
+        if gain_changed { s.al.srcs[i].cur_gain = v.s_al_gain * v.s_volume }
+        if rolloff_changed && !c.local { s.al.srcs[i].rolloff = v.s_al_rolloff }
+        if reference_changed { s.al.srcs[i].reference = v.s_al_min_distance }
+        if c.looping {
+            update_loop(mut s, i)
+            continue
+        }
+        if !c.stream && c.state == .Stopped {
+            s.al.srcs[i].playing = false
+            src_kill(mut s, i)
+            continue
+        }
+        if c.tracking && !c.relative {
+            let at = s.al.entities[c.entity.to_u64()].origin
+            s.al.srcs[i].position = at
+            scale_gain(mut s, i, at)
+        }
+    }
+}
+
+/// S_AL_StopAllSounds
+priv fn al_stop_all(mut s: System) {
+    for i in 0..SOURCES { src_kill(mut s, i) }
+    al_stop_music(mut s)
+    for i in 0..MAX_RAW_STREAMS { stream_die(mut s, i) }
+}
+
+/// S_AL_Respatialize
+priv fn al_respatialize(mut s: System, entity: i32, origin: q.Vec3, forward: q.Vec3, up: q.Vec3) {
+    s.al.listener = entity
+    s.al.listener_origin = sanitise(origin)
+    s.al.forward = sanitise(forward)
+    s.al.up = sanitise(up)
+}
+
+/// S_AL_Update, then the mixing that Web Audio would do.
+priv fn al_update(mut s: System, mute_changed: bool, played: i64, ahead: u32) {
+    if mute_changed {
+        for i in 0..SOURCES { if s.al.srcs[i].active { set_gain(mut s, i, s.al.srcs[i].scale_gain) } }
+    }
+    update_sources(mut s)
+    for i in 0..MAX_RAW_STREAMS { if s.al.streams[i].src >= 0 { update_stream(mut s, i) } }
+    update_music(mut s)
+    let end = played + ahead.to_i64()
+    s.out_start = s.al.painted
+    if end <= s.al.painted { return }
+    let count = std.num.min(end - s.al.painted, MAX_MIX).to_u64()
+    al_mix(mut s, count)
+    s.al.painted += count.to_i64()
+}
