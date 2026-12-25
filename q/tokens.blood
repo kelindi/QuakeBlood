@@ -1,6 +1,7 @@
 /// COM_ParseExt: the tokenizer behind shader scripts, arenas, skins and entity strings.
 namespace q
 
+@derive(Copy)
 pub struct Tokens {
     pub at: u64 = 0u64
     pub line: u32 = 1u32

@@ -1,0 +1,126 @@
+namespace q
+
+const SPECIAL: [f32; 16] = [0.0, -0.0, 1.0, -1.0, 45.0, 90.0, -90.0, 180.0, -180.0, 270.0, 360.0, 0.5, 1e-20, 720.5, 100000.0, -32768.0]
+
+priv fn flag(b: bool) -> i32 { if b { 1 } else { 0 } }
+
+/// one_math in q/oracle/oracle.c
+priv fn check_math(mut f: Fixture, a: Vec3, b: Vec3, c: Vec3, s: f32) {
+    let d = angle_vectors(a)
+    check_vecs(mut f, "angle_vectors", d.forward, d.right, d.up)
+    let axis = angles_to_axis(a)
+    check_vecs(mut f, "angles_to_axis", axis.forward, axis.left, axis.up)
+    check_vec(mut f, "vectoangles", vector_to_angles(a))
+    check_float(mut f, "normalize_len", a.normalize().length)
+    check_vec(mut f, "normalize", a.normalize().dir)
+    check_float(mut f, "normalize2_len", b.normalize().length)
+    check_vec(mut f, "normalize2", b.normalize().dir)
+    check_vec(mut f, "normalize_fast", b.normalize_fast())
+    check_float(mut f, "length", a.length())
+    check_float(mut f, "length_squared", a.length_squared())
+    check_float(mut f, "distance", a.distance(b))
+    check_float(mut f, "distance_squared", a.distance_squared(b))
+    check_float(mut f, "dot", a.dot(b))
+    check_vec(mut f, "cross", a.cross(b))
+    check_float(mut f, "rsqrt", rsqrt(s.abs()))
+    check_float(mut f, "fabs", fabs(s))
+    check_float(mut f, "lerp_angle", lerp_angle(a.x, b.x, c.x / 100.0))
+    if (a.x - b.x).abs() < 1000000.0 { check_float(mut f, "angle_subtract", angle_subtract(a.x, b.x)) }
+    check_float(mut f, "angle_mod", angle_normalize_360(s))
+    check_float(mut f, "normalize360", angle_normalize_360(s))
+    check_float(mut f, "normalize180", angle_normalize_180(s))
+    check_float(mut f, "angle_delta", angle_delta(a.y, b.y))
+    check_float(mut f, "radius", Bounds { mins: a, maxs: b }.radius())
+    check_float(mut f, "acos", acos(c.x / 128.0))
+    check_float(mut f, "clamp", clamp(-10.0, 10.0, s))
+    let n = b.normalize().dir
+    let normal = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+    if n.length() > 0.5 {
+        let v = normal_vectors(n)
+        check_vec(mut f, "normal_right", v.right)
+        check_vec(mut f, "normal_up", v.up)
+        check_vec(mut f, "perpendicular", perpendicular(n))
+        check_vec(mut f, "project", project_on_plane(a, n))
+        check_vec(mut f, "rotate_point", rotate_around(n, a, s))
+        let turned = axis_around(n, s)
+        check_vecs(mut f, "rotate_around", turned.forward, turned.left, turned.up)
+        check_int(mut f, "dir_to_byte", dir_to_byte(n))
+        normal = n
+    }
+    let plane = plane_from_points(a, b, c)
+    check_int(mut f, "plane_ok", flag(plane.is_some()))
+    check_vec(mut f, "plane", if plane is .Some(p) { p.normal } else { Vec3.ZERO })
+    let side = SidePlane.new(normal, s)
+    check_int(mut f, "plane_type", side.kind.to_i32() | (side.signbits.to_i32() << 8))
+    let box = Bounds.EMPTY
+    box.add(a)
+    box.add(b)
+    check_vec(mut f, "bounds_lo", box.mins)
+    check_vec(mut f, "bounds_hi", box.maxs)
+    check_int(mut f, "box_side", box_on_plane_side(box.mins, box.maxs, side))
+    side.kind = 1
+    check_int(mut f, "box_side_axial", box_on_plane_side(box.mins, box.maxs, side))
+    check_int(mut f, "bounds_sphere", flag(box.touches_sphere(c, s.abs())))
+    check_int(mut f, "bounds_point", flag(box.contains(c)))
+    check_int(mut f, "bounds_bounds", flag(box.touches(Bounds { mins: c, maxs: c.ma(0.5, b) })))
+    let color = normalize_color(a)
+    check_float(mut f, "color_max", color.length)
+    check_vec(mut f, "color", color.dir)
+    check_int(mut f, "color_bytes", color_bytes(c.x.abs() / 128.0, c.y.abs() / 128.0, c.z.abs() / 128.0, 1.0).to_i32())
+    check_int(mut f, "log2", log2(s.abs().to_i32()))
+    check_int(mut f, "clamp_char", clamp_char(a.x.to_i32()))
+    check_int(mut f, "clamp_short", clamp_short((a.x * 1000.0).to_i32()))
+    check_int(mut f, "angle2short", angle_to_short(s))
+    check_float(mut f, "short2angle", short_to_angle(angle_to_short(s).to_i16().to_i32()))
+    check_vec(mut f, "snap_round", a.snap())
+    check_vec(mut f, "snap_trunc", a.truncate())
+    check_int(mut f, "isnan", flag(is_nan(s)))
+    let seed = a.x.to_i32()
+    check_int(mut f, "rand", rand(mut seed))
+    check_float(mut f, "random", random(mut seed))
+    check_float(mut f, "crandom", crandom(mut seed))
+}
+
+priv fn next_vec(mut f: Fixture, scale: f32) -> Vec3 {
+    let x = next_float(mut f, scale)
+    let y = next_float(mut f, scale)
+    let z = next_float(mut f, scale)
+    Vec3 { x, y, z }
+}
+
+test "vector maths matches q_math.c bit for bit" {
+    provide { std.sys.SystemFs } {
+        let f = open_fixture("math")?
+        for i in 0u64..16 {
+            let a = Vec3 { x: SPECIAL[i], y: SPECIAL[(i * 3 + 1) & 15], z: SPECIAL[(i * 5 + 2) & 15] }
+            let b = Vec3 { x: SPECIAL[(i * 7 + 3) & 15], y: SPECIAL[(i + 4) & 15], z: SPECIAL[(i * 3 + 5) & 15] }
+            check_math(mut f, a, b, Vec3 { x: SPECIAL[(i + 1) & 15] / 1024.0, y: 0.25, z: 0.75 }, SPECIAL[i])
+        }
+        for i in 0u64..150 {
+            let scale: f32 = if i % 3 == 0 { 1.0 / 65536.0 } else if i % 3 == 1 { 1.0 / 16384.0 } else { 1.0 / 1024.0 }
+            let a = next_vec(mut f, scale)
+            let b = next_vec(mut f, scale)
+            let c = next_vec(mut f, 1.0 / 65536.0)
+            let s = next_float(mut f, scale)
+            check_math(mut f, a, b, c, s)
+            let first = Axis { forward: a, left: Vec3 { x: c.x, ..a }, up: Vec3 { y: b.y, ..a } }
+            let second = Axis {
+                forward: Vec3 { x: b.x, y: c.x, z: a.x },
+                left: Vec3 { x: b.y, y: c.y, z: a.y },
+                up: Vec3 { x: b.z, y: c.z, z: a.z },
+            }
+            let product = first.multiply(second)
+            check_vecs(mut f, "matrix", product.forward, product.left, product.up)
+            check_vec(mut f, "vector_rotate", first.rotate(b))
+        }
+        for i in 0i32..164 { check_vec(mut f, "byte_dir", byte_to_dir(i - 1)) }
+        for _ in 0u64..1500 {
+            let a = next_vec(mut f, 1.0 / 16384.0)
+            let d = angle_vectors(a)
+            check_vec(mut f, "f", d.forward)
+            check_vec(mut f, "r", d.right)
+            check_vec(mut f, "v", vector_to_angles(a))
+        }
+        assert all_matched(f)
+    }
+}

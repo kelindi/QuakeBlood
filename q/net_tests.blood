@@ -1,0 +1,96 @@
+namespace q
+
+priv fn drain(mut f: Fixture, mut n: Net) {
+    check_lines(mut f, n.log)
+    n.log.clear()
+}
+
+/// pump in q/oracle/oracle_msg.c: receives everything waiting, losing one packet in every drop.
+priv fn pump(mut f: Fixture, mut n: Net, mut c: NetChan, mut m: Msg, drop_every: u64) {
+    let count: u64 = 0
+    while n.receive(c.side, mut m) {
+        let out: Vec<u8> = []
+        out.push_str("packet ${m.cur_size} ")
+        push_x(mut out, fnv(m.bytes()))
+        out.push(' ')
+        push_hex_bytes(mut out, m.bytes()[0..std.num.min(m.cur_size, 24)])
+        check_text(mut f, out)
+        count += 1
+        if drop_every > 0 && count % drop_every == 0 {
+            check_text(mut f, "lost")
+            continue
+        }
+        let whole = c.process(mut n, mut m)
+        drain(mut f, mut n)
+        let line: Vec<u8> = []
+        line.push_str("process ${if whole { 1u64 } else { 0u64 }} in=${c.incoming_sequence} dropped=${c.dropped} frag=${c.fragments.len()} size=${m.cur_size} read=${m.read_count} bit=${m.bit} ")
+        push_x(mut line, if whole { fnv(m.bytes()) } else { 0 })
+        check_text(mut f, line)
+    }
+}
+
+const SIZES: [u64; 13] = [0, 1, 4, 100, 1299, 1300, 1301, 2599, 2600, 2601, 5000, 16000, 16380]
+
+test "the channel matches net_chan.c packet for packet" {
+    provide { std.sys.SystemFs } {
+        let f = open_fixture("net")?
+        let vars = Cvars.new()
+        vars.get("showpackets", "1", 0)?
+        vars.get("showdrop", "1", 0)?
+        let n = Net.new(mut vars, 0x1a2b3)?
+        assert n.qport == 0xa2b3
+        let client = NetChan.new(.Client, .Loopback, n.qport, 0x12345678)
+        let server = NetChan.new(.Server, .Loopback, n.qport, 0x12345678)
+        let m = Msg.new(MAX_MSGLEN)
+        let data: Vec<u8> = Vec.zeroed_u8(MAX_MSGLEN)
+        let now: i32 = 1000
+        for round in 0u64..3 {
+            for i in 0u64..13 {
+                for j in 0..SIZES[i] { data[j] = next_random(mut f).to_u8() }
+                now += 50
+                let from_client = ((i + round) & 1) == 0
+                if from_client { send_all(mut f, mut n, mut client, data.view_of()[0..SIZES[i]], now)? } else { send_all(mut f, mut n, mut server, data.view_of()[0..SIZES[i]], now)? }
+                if from_client { pump(mut f, mut n, mut server, mut m, round * 3) } else { pump(mut f, mut n, mut client, mut m, round * 3) }
+            }
+        }
+        for i in 0u64..20 { client.transmit(mut n, data.view_of()[0..i], now)? }
+        drain(mut f, mut n)
+        pump(mut f, mut n, mut server, mut m, 0)
+        server.challenge += 1
+        client.transmit(mut n, data.view_of()[0..10], now)?
+        drain(mut f, mut n)
+        pump(mut f, mut n, mut server, mut m, 0)
+        n.out_of_band_print(.Client, .Loopback, "getinfo xxx")
+        n.out_of_band_data(.Client, .Loopback, "connect \"\\name\\Player\\rate\\25000\\protocol\\71\"")
+        drain(mut f, mut n)
+        while n.receive(.Server, mut m) {
+            let out: Vec<u8> = []
+            push_hex_bytes(mut out, m.bytes())
+            check_text(mut f, out)
+        }
+        assert all_matched(f)
+    }
+}
+
+priv fn send_all(mut f: Fixture, mut n: Net, mut c: NetChan, data: [u8], now: i32) fails { ComError } {
+    c.transmit(mut n, data, now)?
+    while c.unsent_fragments { c.send_next_fragment(mut n, now) }
+    drain(mut f, mut n)
+    check_text(mut f, "sent out=${c.outgoing_sequence} time=${c.last_sent_time} size=${c.last_sent_size}")
+}
+
+test "hostile packets are refused without trapping" {
+    let vars = Cvars.new()
+    let n = Net.new(mut vars, 7)?
+    let m = Msg.new(MAX_MSGLEN)
+    let seed: i32 = 9
+    for size in 0u64..80 {
+        let c = NetChan.new(.Server, .Loopback, 7, 0)
+        let packet: Vec<u8> = [(rand(mut seed) >> 16).to_u8() for _ in 0..size]
+        // A zero challenge makes the checksum zero, so the rest of the header is reached.
+        for i in 6u64..std.num.max(std.num.min(size, 10), 6) { packet[i] = 0 }
+        m.load(packet)
+        c.process(mut n, mut m)
+        assert c.fragments.len() <= size
+    }
+}

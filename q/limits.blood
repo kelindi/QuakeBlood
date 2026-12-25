@@ -1,0 +1,78 @@
+/// Limits and flag values from q_shared.h and qcommon.h that the server, client and game agree on.
+namespace q
+
+pub const MAX_CLIENTS: u64 = 64
+pub const GENTITYNUM_BITS: i32 = 10
+pub const MAX_GENTITIES: u64 = 1024
+pub const ENTITYNUM_NONE: i32 = 1023
+pub const ENTITYNUM_WORLD: i32 = 1022
+pub const ENTITYNUM_MAX_NORMAL: i32 = 1022
+pub const MAX_MODELS: u64 = 256
+pub const MAX_SOUNDS: u64 = 256
+pub const MAX_CONFIGSTRINGS: u64 = 1024
+pub const CS_SERVERINFO: u64 = 0
+pub const CS_SYSTEMINFO: u64 = 1
+pub const RESERVED_CONFIGSTRINGS: u64 = 2
+pub const MAX_GAMESTATE_CHARS: u64 = 16000
+
+pub const MAX_STATS: u64 = 16
+pub const MAX_PERSISTANT: u64 = 16
+pub const MAX_POWERUPS: u64 = 16
+/// Eliminate's change: Quake III has 16.
+pub const MAX_WEAPONS: u64 = 32
+
+pub const MAX_STRING_CHARS: u64 = 1024
+pub const MAX_STRING_TOKENS: u64 = 1024
+pub const MAX_QPATH: u64 = 64
+pub const MAX_NAME_LENGTH: u64 = 32
+
+pub const PACKET_BACKUP: u64 = 32
+pub const PACKET_MASK: u64 = 31
+pub const MAX_PACKET_USERCMDS: u64 = 32
+pub const MAX_SNAPSHOT_ENTITIES: u64 = 256
+pub const MAX_RELIABLE_COMMANDS: u64 = 64
+pub const MAX_MSGLEN: u64 = 16384
+pub const PROTOCOL_VERSION: i32 = 71
+
+pub const SNAPFLAG_RATE_DELAYED: i32 = 1
+pub const SNAPFLAG_NOT_ACTIVE: i32 = 2
+pub const SNAPFLAG_SERVERCOUNT: i32 = 4
+
+pub const SOLID_BMODEL: i32 = 0xffffff
+
+pub const TR_STATIONARY: i32 = 0
+pub const TR_INTERPOLATE: i32 = 1
+pub const TR_LINEAR: i32 = 2
+pub const TR_LINEAR_STOP: i32 = 3
+pub const TR_SINE: i32 = 4
+pub const TR_GRAVITY: i32 = 5
+/// Eliminate's addition: Hellfire grenades fall at their own rate.
+pub const TR_GRAVITY_GUN: i32 = 6
+
+pub const BUTTON_ATTACK: i32 = 1
+pub const BUTTON_TALK: i32 = 2
+pub const BUTTON_USE_HOLDABLE: i32 = 4
+pub const BUTTON_GESTURE: i32 = 8
+pub const BUTTON_WALKING: i32 = 16
+pub const BUTTON_AFFIRMATIVE: i32 = 32
+pub const BUTTON_NEGATIVE: i32 = 64
+pub const BUTTON_ANY: i32 = 2048
+/// Eliminate's addition, sent by +button14.
+pub const BUTTON_RELOAD: i32 = 16384
+
+/// svc_ops_e: what a server message can hold.
+pub const SVC_NOP: i32 = 1
+pub const SVC_GAMESTATE: i32 = 2
+pub const SVC_CONFIGSTRING: i32 = 3
+pub const SVC_BASELINE: i32 = 4
+pub const SVC_SERVER_COMMAND: i32 = 5
+pub const SVC_DOWNLOAD: i32 = 6
+pub const SVC_SNAPSHOT: i32 = 7
+pub const SVC_EOF: i32 = 8
+
+/// clc_ops_e: what a client message can hold.
+pub const CLC_NOP: i32 = 1
+pub const CLC_MOVE: i32 = 2
+pub const CLC_MOVE_NO_DELTA: i32 = 3
+pub const CLC_CLIENT_COMMAND: i32 = 4
+pub const CLC_EOF: i32 = 5

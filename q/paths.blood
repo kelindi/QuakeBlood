@@ -1,6 +1,10 @@
-/// Where tests find the real Eliminate data and the original C sources.
+/// Where tests find the reference engine and sample content. All of it is outside version control.
 namespace q
 
+/// Unmodified ioquake3 source: the specification for this port.
+pub const C_SOURCE: str = ".reference/ioq3/code"
+/// Game modules built from that source: baseq3/vm and missionpack/vm hold cgame, qagame and ui.
+pub const QVM_DIR: str = ".reference/build/Release/baseq3/vm"
+pub const TEAM_ARENA_QVM_DIR: str = ".reference/build/Release/missionpack/vm"
+/// Sample maps, models, textures and sounds from a third-party Quake 3 mod. Test content only.
 pub const GAME_DATA: str = "../eliminate-pro/gamedata/baseq3"
-pub const C_SOURCE: str = "../eliminate-pro/engine/code"
-pub const QVM_DIR: str = "../eliminate-pro/build/web/Release/baseq3/vm"

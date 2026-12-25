@@ -1,0 +1,714 @@
+client send   10 : s=1 ack=0
+sent out=2 time=1050 size=10
+packet 10 dbbb265 01000000b3a200000000
+server recv   10 : s=1
+process 1 in=1 dropped=0 frag=0 size=10 read=10 bit=80 dbbb265
+server send    9 : s=1 ack=1
+sent out=2 time=1100 size=9
+packet 9 809c83a7 010000000000000059
+client recv    9 : s=1
+process 1 in=1 dropped=0 frag=0 size=9 read=8 bit=64 809c83a7
+client send   14 : s=2 ack=1
+sent out=3 time=1150 size=14
+packet 14 a8ca4f6b 02000000b3a288fa5c3613ccd78f
+server recv   14 : s=2
+process 1 in=2 dropped=0 frag=0 size=14 read=10 bit=80 a8ca4f6b
+server send  108 : s=2 ack=2
+sent out=3 time=1200 size=108
+packet 108 cdf3bc2b 0200000088fa5c36ebdcd48bdc4eacaea9c311b5d3f53139
+client recv  108 : s=2
+process 1 in=2 dropped=0 frag=0 size=108 read=8 bit=64 cdf3bc2b
+client send 1309 : s=3 ack=2
+sent out=4 time=1250 size=1309
+packet 1309 2f6ce2db 03000000b3a21055a924c6fbccb12f2f3fce4174098d58c3
+server recv 1309 : s=3
+process 1 in=3 dropped=0 frag=0 size=1309 read=10 bit=80 2f6ce2db
+server send 1312 : s=3 fragment=0,1300
+server send   12 : s=3 fragment=1300,0
+sent out=4 time=1300 size=12
+packet 1312 e5c43beb 030000801055a92400001405a824983d5a8aefadc1145a16
+client recv 1312 : s=3 fragment=0,1300
+process 0 in=2 dropped=0 frag=1300 size=1312 read=12 bit=96 0
+packet 12 52b2ada3 030000801055a92414050000
+client recv   12 : s=3 fragment=1300,0
+process 1 in=3 dropped=0 frag=0 size=1304 read=4 bit=32 83d6ea9a
+client send 1314 : s=4 fragment=0,1300
+client send   15 : s=4 fragment=1300,1
+sent out=5 time=1350 size=15
+packet 1314 d494c039 04000080b3a2980fe55a00001405c19794bcdfd30ac1fb0c
+server recv 1314 : s=4 fragment=0,1300
+process 0 in=3 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 15 56cde4c6 04000080b3a2980fe55a140501001e
+server recv   15 : s=4 fragment=1300,1
+process 1 in=4 dropped=0 frag=0 size=1305 read=4 bit=32 65d396a1
+server send 1312 : s=4 fragment=0,1300
+server send 1311 : s=4 fragment=1300,1299
+sent out=5 time=1400 size=1311
+packet 1312 7cd8c2bb 04000080980fe55a000014058d8a6d0244c629a9abd0f42e
+client recv 1312 : s=4 fragment=0,1300
+process 0 in=3 dropped=0 frag=1300 size=1312 read=12 bit=96 0
+packet 1311 5e6edec6 04000080980fe55a140513056e712da29148cf9573a3f673
+client recv 1311 : s=4 fragment=1300,1299
+process 1 in=4 dropped=0 frag=0 size=2603 read=4 bit=32 ff440724
+client send 1314 : s=5 fragment=0,1300
+client send 1314 : s=5 fragment=1300,1300
+client send   14 : s=5 fragment=2600,0
+sent out=6 time=1450 size=14
+packet 1314 bf4e764f 05000080b3a220e6314900001405881e1d1836690e5aa35f
+server recv 1314 : s=5 fragment=0,1300
+process 0 in=4 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 1314 e5de207 05000080b3a220e63149140514054b7dbc0355fa74ad5669
+server recv 1314 : s=5 fragment=1300,1300
+process 0 in=4 dropped=0 frag=2600 size=1314 read=14 bit=112 0
+packet 14 bf6eaea3 05000080b3a220e63149280a0000
+server recv   14 : s=5 fragment=2600,0
+process 1 in=5 dropped=0 frag=0 size=2604 read=4 bit=32 3ee5493
+server send 1312 : s=5 fragment=0,1300
+server send 1312 : s=5 fragment=1300,1300
+server send   13 : s=5 fragment=2600,1
+sent out=6 time=1500 size=13
+packet 1312 ae1bdb0a 0500008020e6314900001405c1e85c00306c32654b051758
+client recv 1312 : s=5 fragment=0,1300
+process 0 in=4 dropped=0 frag=1300 size=1312 read=12 bit=96 0
+packet 1312 ea457920 0500008020e6314914051405c9b762df1462da5ebba20850
+client recv 1312 : s=5 fragment=1300,1300
+process 0 in=4 dropped=0 frag=2600 size=1312 read=12 bit=96 0
+packet 13 209099b4 0500008020e63149280a010063
+client recv   13 : s=5 fragment=2600,1
+process 1 in=5 dropped=0 frag=0 size=2605 read=4 bit=32 da32c79a
+client send 1314 : s=6 fragment=0,1300
+client send 1314 : s=6 fragment=1300,1300
+client send 1314 : s=6 fragment=2600,1300
+client send 1114 : s=6 fragment=3900,1100
+sent out=7 time=1550 size=1114
+packet 1314 725d0d4c 06000080b3a2a8500e7f00001405bf12a9eb7e5c2cfb2e3e
+server recv 1314 : s=6 fragment=0,1300
+process 0 in=5 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 1314 8b1978e2 06000080b3a2a8500e7f14051405cf0c25badc84a4fe9032
+server recv 1314 : s=6 fragment=1300,1300
+process 0 in=5 dropped=0 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 67d20baa 06000080b3a2a8500e7f280a140535cb5622947953cf2e37
+server recv 1314 : s=6 fragment=2600,1300
+process 0 in=5 dropped=0 frag=3900 size=1314 read=14 bit=112 0
+packet 1114 920c082 06000080b3a2a8500e7f3c0f4c043926f9e03b3d031967fb
+server recv 1114 : s=6 fragment=3900,1100
+process 1 in=6 dropped=0 frag=0 size=5004 read=4 bit=32 f4cda92
+server send 1312 : s=6 fragment=0,1300
+server send 1312 : s=6 fragment=1300,1300
+server send 1312 : s=6 fragment=2600,1300
+server send 1312 : s=6 fragment=3900,1300
+server send 1312 : s=6 fragment=5200,1300
+server send 1312 : s=6 fragment=6500,1300
+server send 1312 : s=6 fragment=7800,1300
+server send 1312 : s=6 fragment=9100,1300
+server send 1312 : s=6 fragment=10400,1300
+server send 1312 : s=6 fragment=11700,1300
+server send 1312 : s=6 fragment=13000,1300
+server send 1312 : s=6 fragment=14300,1300
+server send  412 : s=6 fragment=15600,400
+sent out=7 time=1600 size=412
+packet 1312 ef560d33 06000080a8500e7f00001405f923b44e833f3b8c2d194299
+client recv 1312 : s=6 fragment=0,1300
+process 0 in=5 dropped=0 frag=1300 size=1312 read=12 bit=96 0
+packet 1312 4c8a95d0 06000080a8500e7f14051405bb282ea3e18fcbdd37695ef3
+client recv 1312 : s=6 fragment=1300,1300
+process 0 in=5 dropped=0 frag=2600 size=1312 read=12 bit=96 0
+packet 1312 79702359 06000080a8500e7f280a14053c61c25dbb9230c15529a509
+client recv 1312 : s=6 fragment=2600,1300
+process 0 in=5 dropped=0 frag=3900 size=1312 read=12 bit=96 0
+packet 1312 c844503c 06000080a8500e7f3c0f14055dff46113da64cba806286ca
+client recv 1312 : s=6 fragment=3900,1300
+process 0 in=5 dropped=0 frag=5200 size=1312 read=12 bit=96 0
+packet 1312 f3b51bdc 06000080a8500e7f50141405790bcdf29081be642df6acbf
+client recv 1312 : s=6 fragment=5200,1300
+process 0 in=5 dropped=0 frag=6500 size=1312 read=12 bit=96 0
+packet 1312 73a56073 06000080a8500e7f64191405eaef254b58b760f9cc247d8d
+client recv 1312 : s=6 fragment=6500,1300
+process 0 in=5 dropped=0 frag=7800 size=1312 read=12 bit=96 0
+packet 1312 ee51bf48 06000080a8500e7f781e140583ed59073637c8cf49089b75
+client recv 1312 : s=6 fragment=7800,1300
+process 0 in=5 dropped=0 frag=9100 size=1312 read=12 bit=96 0
+packet 1312 7142ec91 06000080a8500e7f8c23140515a42f2c45ccc9d78d1965d4
+client recv 1312 : s=6 fragment=9100,1300
+process 0 in=5 dropped=0 frag=10400 size=1312 read=12 bit=96 0
+packet 1312 286a260c 06000080a8500e7fa0281405ed90a9599f9ef11efcac75a5
+client recv 1312 : s=6 fragment=10400,1300
+process 0 in=5 dropped=0 frag=11700 size=1312 read=12 bit=96 0
+packet 1312 a79f98ea 06000080a8500e7fb42d14055289854dd7b00b4ef76e21fc
+client recv 1312 : s=6 fragment=11700,1300
+process 0 in=5 dropped=0 frag=13000 size=1312 read=12 bit=96 0
+packet 1312 6b30ee2e 06000080a8500e7fc83214050941bf627e629c2b59ebfc8c
+client recv 1312 : s=6 fragment=13000,1300
+process 0 in=5 dropped=0 frag=14300 size=1312 read=12 bit=96 0
+packet 1312 c6618bb3 06000080a8500e7fdc371405d3c80c0ca1ee6818fb0c5420
+client recv 1312 : s=6 fragment=14300,1300
+process 0 in=5 dropped=0 frag=15600 size=1312 read=12 bit=96 0
+packet 412 2c77a355 06000080a8500e7ff03c9001ec0a5f5d47eded923392b423
+client recv  412 : s=6 fragment=15600,400
+process 1 in=6 dropped=0 frag=0 size=16004 read=4 bit=32 e7e475fe
+client send 1314 : s=7 fragment=0,1300
+client send 1314 : s=7 fragment=1300,1300
+client send 1314 : s=7 fragment=2600,1300
+client send 1314 : s=7 fragment=3900,1300
+client send 1314 : s=7 fragment=5200,1300
+client send 1314 : s=7 fragment=6500,1300
+client send 1314 : s=7 fragment=7800,1300
+client send 1314 : s=7 fragment=9100,1300
+client send 1314 : s=7 fragment=10400,1300
+client send 1314 : s=7 fragment=11700,1300
+client send 1314 : s=7 fragment=13000,1300
+client send 1314 : s=7 fragment=14300,1300
+client send  794 : s=7 fragment=15600,780
+sent out=8 time=1650 size=794
+packet 1314 305e5466 07000080b3a2300b5a6d0000140565fad3e238ed18de76c9
+server recv 1314 : s=7 fragment=0,1300
+process 0 in=6 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 1314 addb747a 07000080b3a2300b5a6d1405140581a3f55a6cbd8cee51f7
+server recv 1314 : s=7 fragment=1300,1300
+process 0 in=6 dropped=0 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 24be2e5c 07000080b3a2300b5a6d280a1405c8cd5c43070e811dade0
+server recv 1314 : s=7 fragment=2600,1300
+process 0 in=6 dropped=0 frag=3900 size=1314 read=14 bit=112 0
+packet 1314 4d59bcd2 07000080b3a2300b5a6d3c0f14059a2761b2b8ba596c030d
+server recv 1314 : s=7 fragment=3900,1300
+process 0 in=6 dropped=0 frag=5200 size=1314 read=14 bit=112 0
+packet 1314 e204f59c 07000080b3a2300b5a6d50141405d53d945924fa33f945e2
+server recv 1314 : s=7 fragment=5200,1300
+process 0 in=6 dropped=0 frag=6500 size=1314 read=14 bit=112 0
+packet 1314 b4024e2d 07000080b3a2300b5a6d641914054ff6440672e1687e661d
+server recv 1314 : s=7 fragment=6500,1300
+process 0 in=6 dropped=0 frag=7800 size=1314 read=14 bit=112 0
+packet 1314 3a62e075 07000080b3a2300b5a6d781e14055e14fb21c2dd11ced15a
+server recv 1314 : s=7 fragment=7800,1300
+process 0 in=6 dropped=0 frag=9100 size=1314 read=14 bit=112 0
+packet 1314 a1c5bf5a 07000080b3a2300b5a6d8c23140553b80130af3c7d5def90
+server recv 1314 : s=7 fragment=9100,1300
+process 0 in=6 dropped=0 frag=10400 size=1314 read=14 bit=112 0
+packet 1314 b76d936d 07000080b3a2300b5a6da0281405f8ddd755d3a2bdb7a493
+server recv 1314 : s=7 fragment=10400,1300
+process 0 in=6 dropped=0 frag=11700 size=1314 read=14 bit=112 0
+packet 1314 1c0f3179 07000080b3a2300b5a6db42d140517dbbbcc41951b05d092
+server recv 1314 : s=7 fragment=11700,1300
+process 0 in=6 dropped=0 frag=13000 size=1314 read=14 bit=112 0
+packet 1314 aaa51024 07000080b3a2300b5a6dc8321405f4e4296f0af49c8ed199
+server recv 1314 : s=7 fragment=13000,1300
+process 0 in=6 dropped=0 frag=14300 size=1314 read=14 bit=112 0
+packet 1314 3dc1dc3a 07000080b3a2300b5a6ddc371405d0885534ba7a8432fd0e
+server recv 1314 : s=7 fragment=14300,1300
+process 0 in=6 dropped=0 frag=15600 size=1314 read=14 bit=112 0
+packet 794 d6d833fc 07000080b3a2300b5a6df03c0c036733b4acda3ed1ee2a36
+server recv  794 : s=7 fragment=15600,780
+process 1 in=7 dropped=0 frag=0 size=16384 read=4 bit=32 63ca3952
+server send    8 : s=7 ack=7
+sent out=8 time=1700 size=8
+packet 8 e11d3b9e 07000000300b5a6d
+client recv    8 : s=7
+process 1 in=7 dropped=0 frag=0 size=8 read=8 bit=64 e11d3b9e
+client send   11 : s=8 ack=7
+sent out=9 time=1750 size=11
+packet 11 5784c31b 08000000b3a2b8e59683a1
+server recv   11 : s=8
+process 1 in=8 dropped=0 frag=0 size=11 read=10 bit=80 5784c31b
+server send   12 : s=8 ack=8
+sent out=9 time=1800 size=12
+packet 12 f8ab0cb5 08000000b8e59683e407719c
+client recv   12 : s=8
+process 1 in=8 dropped=0 frag=0 size=12 read=8 bit=64 f8ab0cb5
+client send  110 : s=9 ack=8
+sent out=10 time=1850 size=110
+packet 110 d2e91adc 09000000b3a2405ce3b1dd42be5f4178298e8d3a4f885d95
+server recv  110 : s=9
+process 1 in=9 dropped=0 frag=0 size=110 read=10 bit=80 d2e91adc
+server send 1307 : s=9 ack=9
+sent out=10 time=1900 size=1307
+packet 1307 f1809616 09000000405ce3b1b2b066bfe6e74a89f25587a7afa49112
+client recv 1307 : s=9
+process 1 in=9 dropped=0 frag=0 size=1307 read=8 bit=64 f1809616
+client send 1314 : s=10 fragment=0,1300
+client send   14 : s=10 fragment=1300,0
+sent out=11 time=1950 size=14
+packet 1314 8c0624fe 0a000080b3a2c8363fa40000140584da633edd9472802b89
+server recv 1314 : s=10 fragment=0,1300
+process 0 in=9 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 14 83fff350 0a000080b3a2c8363fa414050000
+server recv   14 : s=10 fragment=1300,0
+process 1 in=10 dropped=0 frag=0 size=1304 read=4 bit=32 491eb9bd
+server send 1312 : s=10 fragment=0,1300
+server send   13 : s=10 fragment=1300,1
+sent out=11 time=2000 size=13
+packet 1312 2e1aff13 0a000080c8363fa400001405e7d0ecd3a2eb4abc8860ff6b
+client recv 1312 : s=10 fragment=0,1300
+process 0 in=9 dropped=0 frag=1300 size=1312 read=12 bit=96 0
+packet 13 9114dc80 0a000080c8363fa41405010004
+client recv   13 : s=10 fragment=1300,1
+process 1 in=10 dropped=0 frag=0 size=1305 read=4 bit=32 eca6db9f
+client send 1314 : s=11 fragment=0,1300
+client send 1313 : s=11 fragment=1300,1299
+sent out=12 time=2050 size=1313
+packet 1314 7ef567f2 0b000080b3a250e10bda000014058ecd44a5937e8b844d3e
+server recv 1314 : s=11 fragment=0,1300
+process 0 in=10 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 1313 dfa0ec9b 0b000080b3a250e10bda140513056d44d1fa105617007d4d
+server recv 1313 : s=11 fragment=1300,1299
+process 1 in=11 dropped=0 frag=0 size=2603 read=4 bit=32 3896fa8f
+server send 1312 : s=11 fragment=0,1300
+server send 1312 : s=11 fragment=1300,1300
+server send   12 : s=11 fragment=2600,0
+sent out=12 time=2100 size=12
+packet 1312 206963e6 0b00008050e10bda00001405079fcd51b23fdba457fd3f82
+client recv 1312 : s=11 fragment=0,1300
+process 0 in=10 dropped=0 frag=1300 size=1312 read=12 bit=96 0
+packet 1312 6c826285 0b00008050e10bda1405140572b59dbb5ade4e16e333e2df
+client recv 1312 : s=11 fragment=1300,1300
+process 0 in=10 dropped=0 frag=2600 size=1312 read=12 bit=96 0
+packet 12 b8a314e2 0b00008050e10bda280a0000
+lost
+client send 1314 : s=12 fragment=0,1300
+client send 1314 : s=12 fragment=1300,1300
+client send   15 : s=12 fragment=2600,1
+sent out=13 time=2150 size=15
+packet 1314 db97e0f2 0c000080b3a2d85b40c8000014059f1827a07903ae677764
+server recv 1314 : s=12 fragment=0,1300
+process 0 in=11 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 1314 2db36cfe 0c000080b3a2d85b40c814051405499299ad15a23433e52e
+server recv 1314 : s=12 fragment=1300,1300
+process 0 in=11 dropped=0 frag=2600 size=1314 read=14 bit=112 0
+packet 15 fb84de4d 0c000080b3a2d85b40c8280a0100a1
+lost
+server send 1312 : s=12 fragment=0,1300
+server send 1312 : s=12 fragment=1300,1300
+server send 1312 : s=12 fragment=2600,1300
+server send 1112 : s=12 fragment=3900,1100
+sent out=13 time=2200 size=1112
+packet 1312 5cddfe8d 0c000080d85b40c800001405c55e2c2d0ad92f770d8736c9
+client recv 1312 : s=12 fragment=0,1300
+loopback:Dropped 1 packets at 12
+process 0 in=10 dropped=1 frag=1300 size=1312 read=12 bit=96 0
+packet 1312 e9e03b8e 0c000080d85b40c814051405b09b823d66ccab78d92eadfc
+client recv 1312 : s=12 fragment=1300,1300
+loopback:Dropped 1 packets at 12
+process 0 in=10 dropped=1 frag=2600 size=1312 read=12 bit=96 0
+packet 1312 8c995abd 0c000080d85b40c8280a140530b4b0bf3efe16aa4413257e
+lost
+packet 1112 c928d555 0c000080d85b40c83c0f4c047ac6d4a7f69978cf5feb125b
+client recv 1112 : s=12 fragment=3900,1100
+loopback:Dropped 1 packets at 12
+loopback:Dropped a message fragment
+process 0 in=10 dropped=1 frag=2600 size=1112 read=12 bit=96 0
+client send 1314 : s=13 fragment=0,1300
+client send 1314 : s=13 fragment=1300,1300
+client send 1314 : s=13 fragment=2600,1300
+client send 1314 : s=13 fragment=3900,1300
+client send 1314 : s=13 fragment=5200,1300
+client send 1314 : s=13 fragment=6500,1300
+client send 1314 : s=13 fragment=7800,1300
+client send 1314 : s=13 fragment=9100,1300
+client send 1314 : s=13 fragment=10400,1300
+client send 1314 : s=13 fragment=11700,1300
+client send 1314 : s=13 fragment=13000,1300
+client send 1314 : s=13 fragment=14300,1300
+client send  414 : s=13 fragment=15600,400
+sent out=14 time=2250 size=414
+packet 1314 cac69163 0d000080b3a260329cfe0000140564b08c40c9aceae3d128
+server recv 1314 : s=13 fragment=0,1300
+loopback:Dropped 1 packets at 13
+process 0 in=11 dropped=1 frag=1300 size=1314 read=14 bit=112 0
+packet 1314 8579492a 0d000080b3a260329cfe14051405e0614e2692ef5b20ffd1
+server recv 1314 : s=13 fragment=1300,1300
+loopback:Dropped 1 packets at 13
+process 0 in=11 dropped=1 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 b3505bb1 0d000080b3a260329cfe280a14052013746080cd3e29ec4c
+lost
+packet 1314 36328e70 0d000080b3a260329cfe3c0f1405b3fdf3794c8975560069
+server recv 1314 : s=13 fragment=3900,1300
+loopback:Dropped 1 packets at 13
+loopback:Dropped a message fragment
+process 0 in=11 dropped=1 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 d8d4827e 0d000080b3a260329cfe5014140504905efa0f22fc7c7f31
+server recv 1314 : s=13 fragment=5200,1300
+loopback:Dropped 1 packets at 13
+loopback:Dropped a message fragment
+process 0 in=11 dropped=1 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 81136c9 0d000080b3a260329cfe64191405dbfc60e7bbd36e6b066b
+lost
+packet 1314 8165c361 0d000080b3a260329cfe781e1405dcaa4541a0907f6f131a
+server recv 1314 : s=13 fragment=7800,1300
+loopback:Dropped 1 packets at 13
+loopback:Dropped a message fragment
+process 0 in=11 dropped=1 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 8479b866 0d000080b3a260329cfe8c23140505c17083ea8d81d07cfb
+server recv 1314 : s=13 fragment=9100,1300
+loopback:Dropped 1 packets at 13
+loopback:Dropped a message fragment
+process 0 in=11 dropped=1 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 1e2676c 0d000080b3a260329cfea028140531a3e42620b9e154f509
+lost
+packet 1314 c01ff8d0 0d000080b3a260329cfeb42d1405996fbd1fa43da9bb8dfb
+server recv 1314 : s=13 fragment=11700,1300
+loopback:Dropped 1 packets at 13
+loopback:Dropped a message fragment
+process 0 in=11 dropped=1 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 55af3ef5 0d000080b3a260329cfec8321405507fb65e3800fd402fc2
+server recv 1314 : s=13 fragment=13000,1300
+loopback:Dropped 1 packets at 13
+loopback:Dropped a message fragment
+process 0 in=11 dropped=1 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 667ff934 0d000080b3a260329cfedc371405c5e9a3507524a11c230d
+lost
+packet 414 5392d69c 0d000080b3a260329cfef03c90014400f65c54886f048cc7
+server recv  414 : s=13 fragment=15600,400
+loopback:Dropped 1 packets at 13
+loopback:Dropped a message fragment
+process 0 in=11 dropped=1 frag=2600 size=414 read=14 bit=112 0
+server send 1312 : s=13 fragment=0,1300
+server send 1312 : s=13 fragment=1300,1300
+server send 1312 : s=13 fragment=2600,1300
+server send 1312 : s=13 fragment=3900,1300
+server send 1312 : s=13 fragment=5200,1300
+server send 1312 : s=13 fragment=6500,1300
+server send 1312 : s=13 fragment=7800,1300
+server send 1312 : s=13 fragment=9100,1300
+server send 1312 : s=13 fragment=10400,1300
+server send 1312 : s=13 fragment=11700,1300
+server send 1312 : s=13 fragment=13000,1300
+server send 1312 : s=13 fragment=14300,1300
+server send  792 : s=13 fragment=15600,780
+sent out=14 time=2300 size=792
+packet 1312 e75b9f6a 0d00008060329cfe00001405c512dbe7612c577fcdd36451
+client recv 1312 : s=13 fragment=0,1300
+loopback:Dropped 2 packets at 13
+process 0 in=10 dropped=2 frag=1300 size=1312 read=12 bit=96 0
+packet 1312 ba9cfdcb 0d00008060329cfe14051405c64ba0848c33676eb8fbacad
+client recv 1312 : s=13 fragment=1300,1300
+loopback:Dropped 2 packets at 13
+process 0 in=10 dropped=2 frag=2600 size=1312 read=12 bit=96 0
+packet 1312 a2e488d0 0d00008060329cfe280a1405d7b1d560a6817595ae237c97
+lost
+packet 1312 b39ec91d 0d00008060329cfe3c0f140507faef87ebd9e2cc9797a131
+client recv 1312 : s=13 fragment=3900,1300
+loopback:Dropped 2 packets at 13
+loopback:Dropped a message fragment
+process 0 in=10 dropped=2 frag=2600 size=1312 read=12 bit=96 0
+packet 1312 c0062df4 0d00008060329cfe50141405411a0101f3ba2d6736e3849d
+client recv 1312 : s=13 fragment=5200,1300
+loopback:Dropped 2 packets at 13
+loopback:Dropped a message fragment
+process 0 in=10 dropped=2 frag=2600 size=1312 read=12 bit=96 0
+packet 1312 310662a 0d00008060329cfe64191405cdbd365430de6db8ab4dac77
+lost
+packet 1312 b5ba023 0d00008060329cfe781e1405cecf59ff72bcd98af0583957
+client recv 1312 : s=13 fragment=7800,1300
+loopback:Dropped 2 packets at 13
+loopback:Dropped a message fragment
+process 0 in=10 dropped=2 frag=2600 size=1312 read=12 bit=96 0
+packet 1312 f058a6e8 0d00008060329cfe8c231405c4f65000650542a55e416852
+client recv 1312 : s=13 fragment=9100,1300
+loopback:Dropped 2 packets at 13
+loopback:Dropped a message fragment
+process 0 in=10 dropped=2 frag=2600 size=1312 read=12 bit=96 0
+packet 1312 90de75e9 0d00008060329cfea02814050a149a4d0f28954f28831477
+lost
+packet 1312 3a568a2d 0d00008060329cfeb42d140557c8d65c55d05bc7dd543254
+client recv 1312 : s=13 fragment=11700,1300
+loopback:Dropped 2 packets at 13
+loopback:Dropped a message fragment
+process 0 in=10 dropped=2 frag=2600 size=1312 read=12 bit=96 0
+packet 1312 6a6ac6e3 0d00008060329cfec83214053eec3e9d75633bcae8275271
+client recv 1312 : s=13 fragment=13000,1300
+loopback:Dropped 2 packets at 13
+loopback:Dropped a message fragment
+process 0 in=10 dropped=2 frag=2600 size=1312 read=12 bit=96 0
+packet 1312 893ca67e 0d00008060329cfedc371405b01626fc8b837511112a22d1
+lost
+packet 792 85e09c51 0d00008060329cfef03c0c0377197f620f8f67cffbc8ec76
+client recv  792 : s=13 fragment=15600,780
+loopback:Dropped 2 packets at 13
+loopback:Dropped a message fragment
+process 0 in=10 dropped=2 frag=2600 size=792 read=12 bit=96 0
+client send   10 : s=14 ack=10
+sent out=15 time=2350 size=10
+packet 10 9c4af1ae 0e000000b3a2e8ece8ec
+server recv   10 : s=14
+loopback:Dropped 2 packets at 14
+process 1 in=14 dropped=2 frag=2600 size=10 read=10 bit=80 9c4af1ae
+server send    9 : s=14 ack=14
+sent out=15 time=2400 size=9
+packet 9 e8a17c2f 0e000000e8ece8ec8e
+client recv    9 : s=14
+loopback:Dropped 3 packets at 14
+process 1 in=14 dropped=3 frag=2600 size=9 read=8 bit=64 e8a17c2f
+client send   14 : s=15 ack=14
+sent out=16 time=2450 size=14
+packet 14 eb983837 0f000000b3a2704725030f600228
+server recv   14 : s=15
+process 1 in=15 dropped=0 frag=2600 size=14 read=10 bit=80 eb983837
+server send  108 : s=15 ack=15
+sent out=16 time=2500 size=108
+packet 108 fa989c40 0f0000007047250301378f350c221611a2a0d838b10851c1
+client recv  108 : s=15
+process 1 in=15 dropped=0 frag=2600 size=108 read=8 bit=64 fa989c40
+client send 1309 : s=16 ack=15
+sent out=17 time=2550 size=1309
+packet 1309 e5cd1996 10000000b3a2f83171319bd832970fbbac2298aeca04c106
+server recv 1309 : s=16
+process 1 in=16 dropped=0 frag=2600 size=1309 read=10 bit=80 e5cd1996
+server send 1312 : s=16 fragment=0,1300
+server send   12 : s=16 fragment=1300,0
+sent out=17 time=2600 size=12
+packet 1312 ae214d27 10000080f831713100001405f6e8f9edca0f4cf601ae8889
+client recv 1312 : s=16 fragment=0,1300
+process 0 in=15 dropped=0 frag=1300 size=1312 read=12 bit=96 0
+packet 12 f9737afb 10000080f831713114050000
+client recv   12 : s=16 fragment=1300,0
+process 1 in=16 dropped=0 frag=0 size=1304 read=4 bit=32 10f7e7e5
+client send 1314 : s=17 fragment=0,1300
+client send   15 : s=17 fragment=1300,1
+sent out=18 time=2650 size=15
+packet 1314 d39913ad 11000080b3a280eb4d27000014057dd3b404f604a291502a
+server recv 1314 : s=17 fragment=0,1300
+process 0 in=16 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 15 f253a3ae 11000080b3a280eb4d27140501009c
+server recv   15 : s=17 fragment=1300,1
+process 1 in=17 dropped=0 frag=0 size=1305 read=4 bit=32 7f626536
+server send 1312 : s=17 fragment=0,1300
+server send 1311 : s=17 fragment=1300,1299
+sent out=18 time=2700 size=1311
+packet 1312 1c96879e 1100008080eb4d27000014053c8c71225aabc243875680da
+client recv 1312 : s=17 fragment=0,1300
+process 0 in=16 dropped=0 frag=1300 size=1312 read=12 bit=96 0
+packet 1311 c89aecdb 1100008080eb4d2714051305c31da731beefc969fc195499
+client recv 1311 : s=17 fragment=1300,1299
+process 1 in=17 dropped=0 frag=0 size=2603 read=4 bit=32 ed8f16b1
+client send 1314 : s=18 fragment=0,1300
+client send 1314 : s=18 fragment=1300,1300
+client send   14 : s=18 fragment=2600,0
+sent out=19 time=2750 size=14
+packet 1314 136bcc73 12000080b3a208429a55000014055b42a217629413632dfa
+server recv 1314 : s=18 fragment=0,1300
+process 0 in=17 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 1314 237d6b20 12000080b3a208429a55140514057e506faed27f5b4957b1
+server recv 1314 : s=18 fragment=1300,1300
+process 0 in=17 dropped=0 frag=2600 size=1314 read=14 bit=112 0
+packet 14 85aa92ff 12000080b3a208429a55280a0000
+server recv   14 : s=18 fragment=2600,0
+process 1 in=18 dropped=0 frag=0 size=2604 read=4 bit=32 79bf30c3
+server send 1312 : s=18 fragment=0,1300
+server send 1312 : s=18 fragment=1300,1300
+server send   13 : s=18 fragment=2600,1
+sent out=19 time=2800 size=13
+packet 1312 bb5d0c16 1200008008429a55000014053fbe7653f7de22ae8b8a738c
+client recv 1312 : s=18 fragment=0,1300
+process 0 in=17 dropped=0 frag=1300 size=1312 read=12 bit=96 0
+packet 1312 46b8b4b2 1200008008429a5514051405c41bc46b244b62c3c7ac6209
+client recv 1312 : s=18 fragment=1300,1300
+process 0 in=17 dropped=0 frag=2600 size=1312 read=12 bit=96 0
+packet 13 1bfb86c7 1200008008429a55280a010012
+client recv   13 : s=18 fragment=2600,1
+process 1 in=18 dropped=0 frag=0 size=2605 read=4 bit=32 bc4c7d1e
+client send 1314 : s=19 fragment=0,1300
+client send 1314 : s=19 fragment=1300,1300
+client send 1314 : s=19 fragment=2600,1300
+client send 1114 : s=19 fragment=3900,1100
+sent out=20 time=2850 size=1114
+packet 1314 8f464019 13000080b3a2903cd64b00001405320357091c3034e77978
+server recv 1314 : s=19 fragment=0,1300
+process 0 in=18 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 1314 73d8a2dd 13000080b3a2903cd64b1405140589f8f332e53fab2210d5
+server recv 1314 : s=19 fragment=1300,1300
+process 0 in=18 dropped=0 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 4d7019eb 13000080b3a2903cd64b280a1405e2051686f25a4a8ccb30
+server recv 1314 : s=19 fragment=2600,1300
+process 0 in=18 dropped=0 frag=3900 size=1314 read=14 bit=112 0
+packet 1114 bb680f1c 13000080b3a2903cd64b3c0f4c04bca617c8cfed3393c060
+server recv 1114 : s=19 fragment=3900,1100
+process 1 in=19 dropped=0 frag=0 size=5004 read=4 bit=32 37797cd2
+server send 1312 : s=19 fragment=0,1300
+server send 1312 : s=19 fragment=1300,1300
+server send 1312 : s=19 fragment=2600,1300
+server send 1312 : s=19 fragment=3900,1300
+server send 1312 : s=19 fragment=5200,1300
+server send 1312 : s=19 fragment=6500,1300
+server send 1312 : s=19 fragment=7800,1300
+server send 1312 : s=19 fragment=9100,1300
+server send 1312 : s=19 fragment=10400,1300
+server send 1312 : s=19 fragment=11700,1300
+server send 1312 : s=19 fragment=13000,1300
+server send 1312 : s=19 fragment=14300,1300
+server send  412 : s=19 fragment=15600,400
+sent out=20 time=2900 size=412
+packet 1312 b3894898 13000080903cd64b00001405bbcf6813a586fc040db96e5a
+client recv 1312 : s=19 fragment=0,1300
+process 0 in=18 dropped=0 frag=1300 size=1312 read=12 bit=96 0
+packet 1312 270bfb 13000080903cd64b14051405fc16aff0f22f45a79b91b347
+client recv 1312 : s=19 fragment=1300,1300
+process 0 in=18 dropped=0 frag=2600 size=1312 read=12 bit=96 0
+packet 1312 aabaf20c 13000080903cd64b280a140524c1215fa1291159a3a4317a
+client recv 1312 : s=19 fragment=2600,1300
+process 0 in=18 dropped=0 frag=3900 size=1312 read=12 bit=96 0
+packet 1312 ef7073e6 13000080903cd64b3c0f1405cb23a97c56b618e1539feae7
+client recv 1312 : s=19 fragment=3900,1300
+process 0 in=18 dropped=0 frag=5200 size=1312 read=12 bit=96 0
+packet 1312 3ff5763c 13000080903cd64b50141405c33030be6f338ee216cce0dd
+client recv 1312 : s=19 fragment=5200,1300
+process 0 in=18 dropped=0 frag=6500 size=1312 read=12 bit=96 0
+packet 1312 76b4aa54 13000080903cd64b641914059af31a798598a55b11908f87
+lost
+packet 1312 46715d76 13000080903cd64b781e14051a18c75cf0fc0828a8ec6f6d
+client recv 1312 : s=19 fragment=7800,1300
+loopback:Dropped a message fragment
+process 0 in=18 dropped=0 frag=6500 size=1312 read=12 bit=96 0
+packet 1312 4e777e3b 13000080903cd64b8c231405cb6214f242105f81f9fe74f2
+client recv 1312 : s=19 fragment=9100,1300
+loopback:Dropped a message fragment
+process 0 in=18 dropped=0 frag=6500 size=1312 read=12 bit=96 0
+packet 1312 7b2e0a2 13000080903cd64ba02814056d34d923c9a1d0785d7f90d6
+client recv 1312 : s=19 fragment=10400,1300
+loopback:Dropped a message fragment
+process 0 in=18 dropped=0 frag=6500 size=1312 read=12 bit=96 0
+packet 1312 4a6a407f 13000080903cd64bb42d1405800b6bb30f197a7eec442eb4
+client recv 1312 : s=19 fragment=11700,1300
+loopback:Dropped a message fragment
+process 0 in=18 dropped=0 frag=6500 size=1312 read=12 bit=96 0
+packet 1312 942eb54c 13000080903cd64bc8321405bfff1ac05bfdfadcf8c0b683
+client recv 1312 : s=19 fragment=13000,1300
+loopback:Dropped a message fragment
+process 0 in=18 dropped=0 frag=6500 size=1312 read=12 bit=96 0
+packet 1312 a02a2886 13000080903cd64bdc3714059e47b245306ee93c8e7e0e17
+lost
+packet 412 c7d93894 13000080903cd64bf03c9001d2b4fc9ccbaa5920fbaa159f
+client recv  412 : s=19 fragment=15600,400
+loopback:Dropped a message fragment
+process 0 in=18 dropped=0 frag=6500 size=412 read=12 bit=96 0
+client send 1314 : s=20 fragment=0,1300
+client send 1314 : s=20 fragment=1300,1300
+client send 1314 : s=20 fragment=2600,1300
+client send 1314 : s=20 fragment=3900,1300
+client send 1314 : s=20 fragment=5200,1300
+client send 1314 : s=20 fragment=6500,1300
+client send 1314 : s=20 fragment=7800,1300
+client send 1314 : s=20 fragment=9100,1300
+client send 1314 : s=20 fragment=10400,1300
+client send 1314 : s=20 fragment=11700,1300
+client send 1314 : s=20 fragment=13000,1300
+client send 1314 : s=20 fragment=14300,1300
+client send  794 : s=20 fragment=15600,780
+sent out=21 time=2950 size=794
+packet 1314 e075c150 14000080b3a21897227e0000140560da0297c80deb4bbbaa
+server recv 1314 : s=20 fragment=0,1300
+process 0 in=19 dropped=0 frag=1300 size=1314 read=14 bit=112 0
+packet 1314 25636d48 14000080b3a21897227e140514050804e0b4b936c68ba91d
+server recv 1314 : s=20 fragment=1300,1300
+process 0 in=19 dropped=0 frag=2600 size=1314 read=14 bit=112 0
+packet 1314 b455c681 14000080b3a21897227e280a1405c59dd330b83b8f263dd7
+server recv 1314 : s=20 fragment=2600,1300
+process 0 in=19 dropped=0 frag=3900 size=1314 read=14 bit=112 0
+packet 1314 5dff90a3 14000080b3a21897227e3c0f1405ac7a49a6e9de80622505
+server recv 1314 : s=20 fragment=3900,1300
+process 0 in=19 dropped=0 frag=5200 size=1314 read=14 bit=112 0
+packet 1314 656b7b 14000080b3a21897227e501414050f0eaa0d29fe4d644b71
+server recv 1314 : s=20 fragment=5200,1300
+process 0 in=19 dropped=0 frag=6500 size=1314 read=14 bit=112 0
+packet 1314 f0eaef9a 14000080b3a21897227e64191405fee4da399412a5aa56ff
+lost
+packet 1314 7729e1f3 14000080b3a21897227e781e1405c227b958ffb1b6902932
+server recv 1314 : s=20 fragment=7800,1300
+loopback:Dropped a message fragment
+process 0 in=19 dropped=0 frag=6500 size=1314 read=14 bit=112 0
+packet 1314 61f52 14000080b3a21897227e8c231405631da4787c0ca8ce61a7
+server recv 1314 : s=20 fragment=9100,1300
+loopback:Dropped a message fragment
+process 0 in=19 dropped=0 frag=6500 size=1314 read=14 bit=112 0
+packet 1314 ed41d423 14000080b3a21897227ea028140521a5f3fedb701ef6da97
+server recv 1314 : s=20 fragment=10400,1300
+loopback:Dropped a message fragment
+process 0 in=19 dropped=0 frag=6500 size=1314 read=14 bit=112 0
+packet 1314 554cc29a 14000080b3a21897227eb42d1405fcbf7b2e25c7baf82857
+server recv 1314 : s=20 fragment=11700,1300
+loopback:Dropped a message fragment
+process 0 in=19 dropped=0 frag=6500 size=1314 read=14 bit=112 0
+packet 1314 d811c5f6 14000080b3a21897227ec83214052e020ba8211698a020da
+server recv 1314 : s=20 fragment=13000,1300
+loopback:Dropped a message fragment
+process 0 in=19 dropped=0 frag=6500 size=1314 read=14 bit=112 0
+packet 1314 820db5f2 14000080b3a21897227edc371405ae25f1e7d2fed0154f2b
+lost
+packet 794 d96925f9 14000080b3a21897227ef03c0c03ad7975c2f53cf7597ff5
+server recv  794 : s=20 fragment=15600,780
+loopback:Dropped a message fragment
+process 0 in=19 dropped=0 frag=6500 size=794 read=14 bit=112 0
+client send   10 : s=21 ack=18
+client send   11 : s=22 ack=18
+client send   12 : s=23 ack=18
+client send   13 : s=24 ack=18
+client send   14 : s=25 ack=18
+client send   15 : s=26 ack=18
+client send   16 : s=27 ack=18
+client send   17 : s=28 ack=18
+client send   18 : s=29 ack=18
+client send   19 : s=30 ack=18
+client send   20 : s=31 ack=18
+client send   21 : s=32 ack=18
+client send   22 : s=33 ack=18
+client send   23 : s=34 ack=18
+client send   24 : s=35 ack=18
+client send   25 : s=36 ack=18
+client send   26 : s=37 ack=18
+client send   27 : s=38 ack=18
+client send   28 : s=39 ack=18
+client send   29 : s=40 ack=18
+packet 14 1b6665fe 19000000b3a2c02728d560da0297
+server recv   14 : s=25
+loopback:Dropped 5 packets at 25
+process 1 in=25 dropped=5 frag=6500 size=14 read=10 bit=80 1b6665fe
+packet 15 ae5a3088 1a000000b3a2489e64cb60da0297c8
+server recv   15 : s=26
+process 1 in=26 dropped=0 frag=6500 size=15 read=10 bit=80 ae5a3088
+packet 16 511592f3 1b000000b3a2d048b1f960da0297c80d
+server recv   16 : s=27
+process 1 in=27 dropped=0 frag=6500 size=16 read=10 bit=80 511592f3
+packet 17 bc31afc 1c000000b3a258238def60da0297c80deb
+server recv   17 : s=28
+process 1 in=28 dropped=0 frag=6500 size=17 read=10 bit=80 bc31afc
+packet 18 c584eb1c 1d000000b3a2e09dd91d60da0297c80deb4b
+server recv   18 : s=29
+process 1 in=29 dropped=0 frag=6500 size=18 read=10 bit=80 c584eb1c
+packet 19 5858eb95 1e000000b3a26874163060da0297c80deb4bbb
+server recv   19 : s=30
+process 1 in=30 dropped=0 frag=6500 size=19 read=10 bit=80 5858eb95
+packet 20 de2d225c 1f000000b3a2f02e622660da0297c80deb4bbbaa
+server recv   20 : s=31
+process 1 in=31 dropped=0 frag=6500 size=20 read=10 bit=80 de2d225c
+packet 21 e740904b 20000000b3a27899be5460da0297c80deb4bbbaa7d
+server recv   21 : s=32
+process 1 in=32 dropped=0 frag=6500 size=21 read=10 bit=80 e740904b
+packet 22 e0860ab5 21000000b3a200738b4a60da0297c80deb4bbbaa7d10
+server recv   22 : s=33
+process 1 in=33 dropped=0 frag=6500 size=22 read=10 bit=80 e0860ab5
+packet 23 bc73f361 22000000b3a2882dc77860da0297c80deb4bbbaa7d1005
+server recv   23 : s=34
+process 1 in=34 dropped=0 frag=6500 size=23 read=10 bit=80 bc73f361
+packet 24 7c8d6f83 23000000b3a21084136f60da0297c80deb4bbbaa7d1005e9
+server recv   24 : s=35
+process 1 in=35 dropped=0 frag=6500 size=24 read=10 bit=80 7c8d6f83
+packet 25 5360afcd 24000000b3a2987e689d60da0297c80deb4bbbaa7d1005e9
+server recv   25 : s=36
+process 1 in=36 dropped=0 frag=6500 size=25 read=10 bit=80 5360afcd
+packet 26 dfb7c3a8 25000000b3a22029a4b360da0297c80deb4bbbaa7d1005e9
+server recv   26 : s=37
+process 1 in=37 dropped=0 frag=6500 size=26 read=10 bit=80 dfb7c3a8
+packet 27 c0409243 26000000b3a2a883f0a160da0297c80deb4bbbaa7d1005e9
+server recv   27 : s=38
+process 1 in=38 dropped=0 frag=6500 size=27 read=10 bit=80 c0409243
+packet 28 ed7d0a4a 27000000b3a2307acdd760da0297c80deb4bbbaa7d1005e9
+server recv   28 : s=39
+process 1 in=39 dropped=0 frag=6500 size=28 read=10 bit=80 ed7d0a4a
+packet 29 78f365f3 28000000b3a2b8d419ca60da0297c80deb4bbbaa7d1005e9
+server recv   29 : s=40
+process 1 in=40 dropped=0 frag=6500 size=29 read=10 bit=80 78f365f3
+client send   20 : s=41 ack=18
+packet 20 24ea8888 29000000b3a2408f55f860da0297c80deb4bbbaa
+process 0 in=40 dropped=0 frag=6500 size=20 read=10 bit=80 0
+send packet   15
+send packet   50
+ffffffff676574696e666f20787878
+ffffffff636f6e6e6563742000254474b08b216cc79450001b1c4f1627ec8c4b58980ed684617406872eec7b9a187b9ac11e

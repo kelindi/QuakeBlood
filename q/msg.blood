@@ -1,0 +1,317 @@
+/// msg.c: messages written and read bit by bit, bytes Huffman coded with a fixed tree. Out of band
+/// messages (oob) hold plain bytes instead.
+///
+/// Running out of room is not an error, as in C: writing sets overflowed, and reading past the
+/// end sets read_count beyond cur_size and gives 0 (or -1 from the byte, short and long readers).
+namespace q
+
+/// msg_t together with its buffer.
+pub struct Msg {
+    pub data: Vec<u8> = []
+    pub max_size: u64 = 0
+    /// Bytes written so far, or received.
+    pub cur_size: u64 = 0
+    /// Bytes read so far.
+    pub read_count: u64 = 0
+    /// Bits written or read so far.
+    pub bit: u64 = 0
+    pub overflowed: bool = false
+    pub oob: bool = false
+}
+
+/// MSG_Init. The buffer keeps a few spare bytes, because reassembling a fragmented packet adds
+/// its sequence number in front of a message that may already fill max_size.
+pub fn Msg.new(max_size: u64) -> Msg { Msg { data: Vec.zeroed_u8(max_size + 8), max_size } }
+
+/// MSG_InitOOB
+pub fn Msg.new_oob(max_size: u64) -> Msg { Msg { oob: true, ..Msg.new(max_size) } }
+
+/// MSG_Clear: empties the message for writing. Keeps the oob setting.
+pub fn Msg.clear(mut m: Msg) {
+    m.cur_size = 0
+    m.overflowed = false
+    m.bit = 0
+}
+
+/// Replaces the content with a received packet, cut to max_size, ready for begin_reading.
+pub fn Msg.load(mut m: Msg, packet: [u8]) {
+    m.clear()
+    let n = std.num.min(packet.len(), m.max_size)
+    m.data.copy_from_slice(0, packet, 0, n)
+    m.cur_size = n
+    m.read_count = 0
+}
+
+/// What has been written.
+pub fn Msg.bytes(m: Msg) -> [u8] from { m } { m.data.view_of()[0..m.cur_size] }
+
+/// MSG_Bitstream: the rest is written compressed.
+pub fn Msg.bitstream(mut m: Msg) { m.oob = false }
+
+/// MSG_BeginReading
+pub fn Msg.begin_reading(mut m: Msg) {
+    m.read_count = 0
+    m.bit = 0
+    m.oob = false
+}
+
+/// MSG_BeginReadingOOB
+pub fn Msg.begin_reading_oob(mut m: Msg) {
+    m.read_count = 0
+    m.bit = 0
+    m.oob = true
+}
+
+/// Whether a reader has asked for more than the message holds.
+pub fn Msg.read_past_end(m: Msg) -> bool { m.read_count > m.cur_size }
+
+// ---- bits ----
+
+/// Appends up to 32 bits, lowest first. The room must have been checked.
+priv fn put_run(mut m: Msg, bits: u32, count: u64) {
+    let rest = bits
+    let left = count
+    while left > 0 {
+        let at = m.bit >> 3
+        let shift = m.bit & 7
+        let take = std.num.min(8 - shift, left)
+        let part = ((rest & ((1u32 << take.to_u32()) - 1)) << shift.to_u32()).to_u8()
+        if shift == 0 { m.data[at] = part } else { m.data[at] |= part }
+        rest >>= take.to_u32()
+        m.bit += take
+        left -= take
+    }
+}
+
+/// The next bits from the buffer, at least 11 of them, with zeros after its end.
+@inline
+priv fn peek(m: Msg) -> u32 {
+    let at = m.bit >> 3
+    let shift = (m.bit & 7).to_u32()
+    if at + 4 <= m.data.len() { return read_u32(m.data, at) >> shift }
+    let v: u32 = 0
+    for i in at..m.data.len() { v |= m.data[i].to_u32() << ((i - at) * 8).to_u32() }
+    v >> shift
+}
+
+/// MSG_WriteBits: 1 to 32 bits; a negative count means the reader restores the sign. Any other
+/// count traps, as does one other than 8, 16 or 32 in an out of band message.
+pub fn Msg.write_bits(mut m: Msg, value: i32, bits: i32) {
+    if m.overflowed { return }
+    assert bits != 0 && bits >= -31 && bits <= 32
+    let count = bits.abs().to_u64()
+    let v = value.to_u32()
+    if m.oob {
+        let size = count >> 3
+        if m.cur_size + size > m.max_size {
+            m.overflowed = true
+            return
+        }
+        assert count == 8 || count == 16 || count == 32
+        for i in 0..size { m.data[m.cur_size + i] = (v >> (i * 8).to_u32()).to_u8() }
+        m.cur_size += size
+        m.bit += count
+        return
+    }
+    let limit = m.max_size << 3
+    let part = count & 7
+    if part != 0 {
+        if m.bit + part >= limit {
+            m.overflowed = true
+            return
+        }
+        put_run(mut m, v, part)
+        v >>= part.to_u32()
+    }
+    let left = count - part
+    while left > 0 {
+        let entry = MSG_CODES[(v & 255).to_u64()]
+        let size = (entry >> 16).to_u64()
+        if m.bit + size <= limit {
+            put_run(mut m, entry & 0xffff, size)
+        } else {
+            put_run(mut m, entry & 0xffff, limit - m.bit)
+            m.bit = limit + 1
+        }
+        v >>= 8
+        left -= 8
+        if m.bit >= limit {
+            m.overflowed = true
+            return
+        }
+    }
+    m.cur_size = (m.bit >> 3) + 1
+}
+
+/// MSG_ReadBits: a negative count restores the sign, though only of the whole bytes in the
+/// count, which is C's behaviour.
+pub fn Msg.read_bits(mut m: Msg, bits: i32) -> i32 {
+    if m.read_count > m.cur_size { return 0 }
+    let count = bits.abs().to_u64()
+    if m.oob {
+        let size = count >> 3
+        if m.read_count + size > m.cur_size {
+            m.read_count = m.cur_size + 1
+            return 0
+        }
+        assert count == 8 || count == 16 || count == 32
+        let at = m.read_count
+        m.read_count += size
+        m.bit += count
+        return if count == 8 { m.data[at].to_i32() } else if count == 16 { read_i16(m.data, at) } else { read_i32(m.data, at) }
+    }
+    let limit = m.cur_size << 3
+    let value: u32 = 0
+    let part = count & 7
+    if part != 0 {
+        if m.bit + part > limit {
+            m.read_count = m.cur_size + 1
+            return 0
+        }
+        value = peek(m) & ((1u32 << part.to_u32()) - 1)
+        m.bit += part
+    }
+    let whole = (count - part).to_u32()
+    let at: u32 = 0
+    while at < whole {
+        let entry = MSG_SYMBOLS[(peek(m) & 2047).to_u64()]
+        let size = (entry >> 16).to_u64()
+        if m.bit + size > limit {
+            m.bit = limit + 1
+            m.read_count = m.cur_size + 1
+            return 0
+        }
+        value |= (entry & 0xffff) << (at + part.to_u32())
+        m.bit += size
+        at += 8
+    }
+    m.read_count = (m.bit >> 3) + 1
+    if bits < 0 && whole > 0 && whole < 32 && (value & (1u32 << (whole - 1))) != 0 {
+        value |= ~((1u32 << whole) - 1)
+    }
+    value.to_i32()
+}
+
+// ---- writing values ----
+
+/// MSG_WriteByte and MSG_WriteChar
+pub fn Msg.write_byte(mut m: Msg, c: i32) { m.write_bits(c, 8) }
+
+/// MSG_WriteShort
+pub fn Msg.write_short(mut m: Msg, c: i32) { m.write_bits(c, 16) }
+
+/// MSG_WriteLong
+pub fn Msg.write_long(mut m: Msg, c: i32) { m.write_bits(c, 32) }
+
+/// MSG_WriteFloat
+pub fn Msg.write_float(mut m: Msg, f: f32) { m.write_bits(f.to_bits().to_i32(), 32) }
+
+/// MSG_WriteData
+pub fn Msg.write_data(mut m: Msg, d: [u8]) {
+    for c in d { m.write_bits(c.to_i32(), 8) }
+}
+
+/// MSG_WriteString: 1024 bytes or more are sent as an empty string.
+pub fn Msg.write_string(mut m: Msg, s: [u8]) { write_text(mut m, s, MAX_STRING_CHARS) }
+
+/// MSG_WriteBigString: 8192 bytes or more are sent as an empty string.
+pub fn Msg.write_big_string(mut m: Msg, s: [u8]) { write_text(mut m, s, BIG_INFO_STRING) }
+
+@inline
+priv fn safe_char(c: u8) -> u8 { if c > 127 || c == '%' { '.' } else { c } }
+
+priv fn write_text(mut m: Msg, s: [u8], size: u64) {
+    let line = cstr(s)
+    if line.len() < size {
+        for c in line { m.write_bits(safe_char(c).to_i32(), 8) }
+    }
+    m.write_bits(0, 8)
+}
+
+/// MSG_WriteAngle
+pub fn Msg.write_angle(mut m: Msg, f: f32) { m.write_bits((f * 256.0 / 360.0).to_i32() & 255, 8) }
+
+/// MSG_WriteAngle16
+pub fn Msg.write_angle16(mut m: Msg, f: f32) { m.write_bits(angle_to_short(f), 16) }
+
+// ---- reading values ----
+
+/// MSG_ReadChar: -1 past the end.
+pub fn Msg.read_char(mut m: Msg) -> i32 {
+    let c = m.read_bits(8).to_i8().to_i32()
+    if m.read_past_end() { -1 } else { c }
+}
+
+/// MSG_ReadByte: -1 past the end.
+pub fn Msg.read_byte(mut m: Msg) -> i32 {
+    let c = m.read_bits(8) & 255
+    if m.read_past_end() { -1 } else { c }
+}
+
+/// MSG_LookaheadByte: the next byte, left in place.
+pub fn Msg.lookahead_byte(mut m: Msg) -> i32 {
+    let read_count = m.read_count
+    let bit = m.bit
+    let c = m.read_byte()
+    m.read_count = read_count
+    m.bit = bit
+    c
+}
+
+/// MSG_ReadShort: signed; -1 past the end.
+pub fn Msg.read_short(mut m: Msg) -> i32 {
+    let c = m.read_bits(16).to_i16().to_i32()
+    if m.read_past_end() { -1 } else { c }
+}
+
+/// MSG_ReadLong: -1 past the end.
+pub fn Msg.read_long(mut m: Msg) -> i32 {
+    let c = m.read_bits(32)
+    if m.read_past_end() { -1 } else { c }
+}
+
+/// MSG_ReadFloat: -1 past the end.
+pub fn Msg.read_float(mut m: Msg) -> f32 {
+    let bits = m.read_bits(32).to_u32()
+    if m.read_past_end() { -1.0 } else { std.f32.from_bits(bits) }
+}
+
+/// MSG_ReadString: up to 1023 characters.
+pub fn Msg.read_string(mut m: Msg) -> Vec<u8> { read_text(mut m, MAX_STRING_CHARS, false) }
+
+/// MSG_ReadBigString: up to 8191 characters.
+pub fn Msg.read_big_string(mut m: Msg) -> Vec<u8> { read_text(mut m, BIG_INFO_STRING, false) }
+
+/// MSG_ReadStringLine: also stops after a line break.
+pub fn Msg.read_string_line(mut m: Msg) -> Vec<u8> { read_text(mut m, MAX_STRING_CHARS, true) }
+
+priv fn read_text(mut m: Msg, size: u64, one_line: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    loop {
+        let c = m.read_byte()
+        if c <= 0 || (one_line && c == '\n') || out.len() + 1 >= size { break }
+        out.push(safe_char(c.to_u8()))
+    }
+    out
+}
+
+/// MSG_ReadAngle16
+pub fn Msg.read_angle16(mut m: Msg) -> f32 { short_to_angle(m.read_short()) }
+
+/// MSG_ReadData: bytes past the end are 255.
+pub fn Msg.read_data(mut m: Msg, count: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(count)
+    for _ in 0..count { out.push(m.read_byte().to_u8()) }
+    out
+}
+
+/// MSG_HashKey: the same for a string before and after write_string changes it.
+@overflow(wrap)
+pub fn msg_hash_key(s: [u8], max: u64) -> i32 {
+    let hash: i32 = 0
+    for i in 0..std.num.min(s.len(), max) {
+        if s[i] == 0 { break }
+        hash += safe_char(s[i]).to_i32() * (119 + i.to_i32())
+    }
+    hash ^ (hash >> 10) ^ (hash >> 20)
+}

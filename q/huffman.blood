@@ -1,0 +1,260 @@
+/// huffman.c: adaptive Huffman coding, used whole for the packet that opens a connection, and to
+/// build the fixed tree in msg_tables.blood. Nodes refer to each other by number.
+namespace q
+
+const NYT: u64 = 256
+const INTERNAL_NODE: u32 = 257
+const NIL: u32 = 0xffffffff
+
+@derive(Copy)
+priv struct Node {
+    priv left: u32 = NIL
+    priv right: u32 = NIL
+    priv parent: u32 = NIL
+    priv next: u32 = NIL
+    priv prev: u32 = NIL
+    /// The slot that names the highest ranked node of this weight.
+    priv head: u32 = NIL
+    priv weight: u32 = 0u32
+    priv symbol: u32 = 0u32
+}
+
+/// huff_t
+pub struct Huffman {
+    priv nodes: Vec<Node> = []
+    /// nodePtrs: each slot holds a node, or the next free slot.
+    priv slots: Vec<u32> = []
+    priv free_slot: u32 = NIL
+    priv tree: u32 = 0u32
+    priv list_head: u32 = 0u32
+    priv symbols: Vec<u32> = []
+}
+
+/// An empty tree: only the "not yet transmitted" leaf.
+pub fn Huffman.new() -> Huffman {
+    let h = Huffman { symbols: Vec.filled(257, NIL) }
+    h.nodes.push(Node { symbol: NYT.to_u32() })
+    h.symbols[NYT] = 0
+    h
+}
+
+priv fn take_slot(mut h: Huffman, node: u32) -> u32 {
+    let slot = h.free_slot
+    if slot == NIL {
+        h.slots.push(node)
+        return (h.slots.len() - 1).to_u32()
+    }
+    h.free_slot = h.slots[slot.to_u64()]
+    h.slots[slot.to_u64()] = node
+    slot
+}
+
+/// Swaps two nodes' places in the tree.
+priv fn swap_nodes(mut h: Huffman, a: u32, b: u32) {
+    let above_a = h.nodes[a.to_u64()].parent
+    let above_b = h.nodes[b.to_u64()].parent
+    replace_child(mut h, above_a, a, b)
+    replace_child(mut h, above_b, b, a)
+    h.nodes[a.to_u64()].parent = above_b
+    h.nodes[b.to_u64()].parent = above_a
+}
+
+priv fn replace_child(mut h: Huffman, parent: u32, old: u32, new: u32) {
+    if parent == NIL {
+        h.tree = new
+    } else if h.nodes[parent.to_u64()].left == old {
+        h.nodes[parent.to_u64()].left = new
+    } else {
+        h.nodes[parent.to_u64()].right = new
+    }
+}
+
+/// Swaps two nodes' places in the list ordered by rank.
+priv fn swap_ranks(mut h: Huffman, a: u32, b: u32) {
+    let i = a.to_u64()
+    let j = b.to_u64()
+    let next = h.nodes[i].next
+    h.nodes[i].next = h.nodes[j].next
+    h.nodes[j].next = next
+    let prev = h.nodes[i].prev
+    h.nodes[i].prev = h.nodes[j].prev
+    h.nodes[j].prev = prev
+    if h.nodes[i].next == a { h.nodes[i].next = b }
+    if h.nodes[j].next == b { h.nodes[j].next = a }
+    for n in [a, b] {
+        let after = h.nodes[n.to_u64()].next
+        if after != NIL { h.nodes[after.to_u64()].prev = n }
+    }
+    for n in [a, b] {
+        let before = h.nodes[n.to_u64()].prev
+        if before != NIL { h.nodes[before.to_u64()].next = n }
+    }
+}
+
+priv fn same_weight(h: Huffman, other: u32, weight: u32) -> bool {
+    other != NIL && h.nodes[other.to_u64()].weight == weight
+}
+
+/// Counts one more use of a node and of everything above it.
+priv fn increment(mut h: Huffman, node: u32) {
+    if node == NIL { return }
+    let n = node.to_u64()
+    let weight = h.nodes[n].weight
+    if same_weight(h, h.nodes[n].next, weight) {
+        let highest = h.slots[h.nodes[n].head.to_u64()]
+        if highest != h.nodes[n].parent { swap_nodes(mut h, highest, node) }
+        swap_ranks(mut h, highest, node)
+    }
+    let head = h.nodes[n].head
+    if same_weight(h, h.nodes[n].prev, weight) {
+        h.slots[head.to_u64()] = h.nodes[n].prev
+    } else {
+        h.slots[head.to_u64()] = h.free_slot
+        h.free_slot = head
+    }
+    h.nodes[n].weight = weight + 1
+    let next = h.nodes[n].next
+    let new_head = if same_weight(h, next, weight + 1) { h.nodes[next.to_u64()].head } else { take_slot(mut h, node) }
+    h.nodes[n].head = new_head
+    if h.nodes[n].parent == NIL { return }
+    increment(mut h, h.nodes[n].parent)
+    let parent = h.nodes[n].parent
+    if h.nodes[n].prev == parent {
+        swap_ranks(mut h, node, parent)
+        let slot = h.nodes[n].head.to_u64()
+        if h.slots[slot] == node { h.slots[slot] = parent }
+    }
+}
+
+/// Puts a new node of weight 1 just above the list's head.
+priv fn link_node(mut h: Huffman, node: u32) {
+    let first = h.nodes[h.list_head.to_u64()].next
+    h.nodes[node.to_u64()].next = first
+    let head = if same_weight(h, first, 1) { h.nodes[first.to_u64()].head } else { take_slot(mut h, node) }
+    h.nodes[node.to_u64()].head = head
+    if first != NIL { h.nodes[first.to_u64()].prev = node }
+    h.nodes[h.list_head.to_u64()].next = node
+    h.nodes[node.to_u64()].prev = h.list_head
+}
+
+/// Huff_addRef: counts one use of a byte.
+pub fn Huffman.add(mut h: Huffman, c: u8) {
+    let known = h.symbols[c.to_u64()]
+    if known != NIL {
+        increment(mut h, known)
+        return
+    }
+    // The empty leaf becomes a branch holding itself and the new byte.
+    let leaf = h.nodes.len().to_u32()
+    let branch = leaf + 1
+    let empty = h.list_head
+    let above = h.nodes[empty.to_u64()].parent
+    h.nodes.push(Node { symbol: c.to_u32(), weight: 1, parent: branch })
+    h.nodes.push(Node { symbol: INTERNAL_NODE, weight: 1, parent: above, left: empty, right: leaf })
+    link_node(mut h, branch)
+    link_node(mut h, leaf)
+    replace_child(mut h, above, empty, branch)
+    h.nodes[empty.to_u64()].parent = branch
+    h.symbols[c.to_u64()] = leaf
+    increment(mut h, above)
+}
+
+/// The code of a symbol (0 to 255, or 256 for "not yet transmitted"), first bit first; .None if
+/// the tree does not hold it.
+pub fn Huffman.code(h: Huffman, symbol: u64) -> Option<Vec<bool>> {
+    if h.symbols[symbol] == NIL { return .None }
+    let path: Vec<bool> = []
+    let node = h.symbols[symbol]
+    loop {
+        let parent = h.nodes[node.to_u64()].parent
+        if parent == NIL { break }
+        path.push(h.nodes[parent.to_u64()].right == node)
+        node = parent
+    }
+    path.reverse()
+    .Some(move path)
+}
+
+/// Growing output, which C writes to a zeroed buffer.
+priv fn add_bit(mut out: Vec<u8>, mut bit: u64, on: bool) {
+    let at = bit >> 3
+    if at >= out.len() { out.resize_u8(at + 1, 0) }
+    if (bit & 7) == 0 { out[at] = 0 }
+    if on { out[at] |= 1u8 << (bit & 7).to_u8() }
+    bit += 1
+}
+
+/// send: past limit no more bits are kept.
+priv fn send_code(h: Huffman, symbol: u64, mut out: Vec<u8>, mut bit: u64, limit: u64) {
+    let path = h.code(symbol) ?? []
+    for on in path {
+        if bit >= limit {
+            bit = limit + 1
+        } else {
+            add_bit(mut out, mut bit, on)
+        }
+    }
+}
+
+/// Huff_Compress: replaces everything after offset. As in C, data that does not get smaller loses
+/// its end; the engine only sends connect strings this way.
+pub fn huffman_compress(mut data: Vec<u8>, offset: u64) {
+    if data.len() <= offset { return }
+    let size = data.len() - offset
+    let limit = size << 3
+    let h = Huffman.new()
+    let out: Vec<u8> = Vec.with_capacity(size + 2)
+    out.push((size >> 8).to_u8())
+    out.push(size.to_u8())
+    let bit: u64 = 16
+    for i in 0..size {
+        let c = data[offset + i]
+        if h.symbols[c.to_u64()] == NIL {
+            send_code(h, NYT, mut out, mut bit, limit)
+            for k in 0u64..8 { add_bit(mut out, mut bit, ((c.to_u64() >> (7 - k)) & 1) != 0) }
+        } else {
+            send_code(h, c.to_u64(), mut out, mut bit, limit)
+        }
+        h.add(c)
+    }
+    out.resize_u8((bit + 8) >> 3, 0)
+    data.truncate(offset)
+    data.push_bytes(out)
+}
+
+/// Huff_Decompress: replaces everything after offset, with at most max_size bytes in all. Damaged
+/// data ends early.
+pub fn huffman_decompress(mut data: Vec<u8>, offset: u64, max_size: u64) {
+    if data.len() <= offset { return }
+    let size = data.len() - offset
+    if size == 1 {
+        data.truncate(offset)
+        return
+    }
+    let bits: Vec<u8> = data.view_of()[offset..].to_vec()
+    let limit = size << 3
+    let count = std.num.min(bits[0].to_u64() * 256 + bits[1].to_u64(), max_size - std.num.min(offset, max_size))
+    let h = Huffman.new()
+    let bit: u64 = 16
+    data.truncate(offset)
+    for _ in 0..count {
+        let node = h.tree
+        while node != NIL && h.nodes[node.to_u64()].symbol == INTERNAL_NODE && bit < limit {
+            let n = h.nodes[node.to_u64()]
+            node = if ((bits[bit >> 3] >> (bit & 7).to_u8()) & 1) != 0 { n.right } else { n.left }
+            bit += 1
+        }
+        let symbol = h.nodes[node.to_u64()].symbol
+        if symbol == INTERNAL_NODE { break }
+        if symbol == NYT.to_u32() {
+            if bit + 8 > limit { break }
+            symbol = 0
+            for _ in 0u64..8 {
+                symbol = (symbol << 1) | ((bits[bit >> 3] >> (bit & 7).to_u8()) & 1).to_u32()
+                bit += 1
+            }
+        }
+        data.push(symbol.to_u8())
+        h.add(symbol.to_u8())
+    }
+}

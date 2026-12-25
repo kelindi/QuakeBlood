@@ -1,0 +1,392 @@
+/// cmd.c: the command buffer, tokenizing, and finding what a line means.
+///
+/// C calls a function for each command. Here the caller asks for lines and is told what to do:
+///
+///     while cmds.next_line() is .Some(line) {
+///         match cmds.execute(mut vars, line)? {
+///             .Done => {}
+///             .Host(id) => run the command registered with id, using cmds.args
+///             .Exec { path, quiet } => read the file, then cmds.exec_text or cmds.exec_missing
+///             .Game => offer cmds.args to cgame, game and ui, then send cmds.args.line to the server
+///         }
+///         print and clear cmds.log
+///     }
+namespace q
+
+pub const MAX_CMD_BUFFER: u64 = 131072
+pub const MAX_CMD_LINE: u64 = 1024
+
+/// A tokenized line: Cmd_Argc, Cmd_Argv and Cmd_Args.
+pub struct Args {
+    /// Cmd_Cmd: the line as it was given, for sending on without losing its quotes.
+    pub line: Vec<u8> = []
+    priv words: Vec<u8> = []
+    /// Where each word starts and ends in words.
+    priv spans: Vec<(u32, u32)> = []
+}
+
+/// Signed C chars: white space includes every byte above 127.
+@inline
+priv fn is_blank(c: u8) -> bool { c <= 32 || c > 127 }
+
+@inline
+priv fn starts_at(s: [u8], at: u64, a: u8, b: u8) -> bool { at + 1 < s.len() && s[at] == a && s[at + 1] == b }
+
+/// Cmd_TokenizeString: words split at white space, with "quoted words" and both kinds of comment.
+pub fn Args.tokenize(mut a: Args, line: [u8]) { split_line(mut a, line, false) }
+
+/// Cmd_TokenizeStringIgnoreQuotes
+pub fn Args.tokenize_ignore_quotes(mut a: Args, line: [u8]) { split_line(mut a, line, true) }
+
+priv fn split_line(mut a: Args, line: [u8], ignore_quotes: bool) {
+    let s = cstr(line)
+    a.line.clear()
+    a.line.push_bytes(s[0..std.num.min(s.len(), BIG_INFO_STRING - 1)])
+    a.words.clear()
+    a.spans.clear()
+    let i: u64 = 0
+    while a.spans.len() < MAX_STRING_TOKENS {
+        while i < s.len() && is_blank(s[i]) { i += 1 }
+        if i >= s.len() || starts_at(s, i, '/', '/') { return }
+        if starts_at(s, i, '/', '*') {
+            while i < s.len() && !starts_at(s, i, '*', '/') { i += 1 }
+            if i >= s.len() { return }
+            i += 2
+            continue
+        }
+        let start = a.words.len().to_u32()
+        if !ignore_quotes && s[i] == '"' {
+            let end = s.find_byte(i + 1, s.len(), '"')
+            a.words.push_bytes(s[i + 1..end])
+            a.spans.push((start, a.words.len().to_u32()))
+            i = end + 1
+            continue
+        }
+        let from = i
+        while i < s.len() && !is_blank(s[i]) {
+            if (!ignore_quotes && s[i] == '"') || starts_at(s, i, '/', '/') || starts_at(s, i, '/', '*') { break }
+            i += 1
+        }
+        a.words.push_bytes(s[from..i])
+        a.spans.push((start, a.words.len().to_u32()))
+    }
+}
+
+/// Cmd_Argc
+pub fn Args.argc(a: Args) -> u64 { a.spans.len() }
+
+/// Cmd_Argv: empty past the last word.
+pub fn Args.argv(a: Args, i: u64) -> [u8] from { a } {
+    if i >= a.spans.len() { return a.words.view_of()[0..0] }
+    let (from, to) = a.spans[i]
+    a.words.view_of()[from.to_u64()..to.to_u64()]
+}
+
+/// Cmd_ArgsFrom: the words from one on, joined by single spaces.
+pub fn Args.args_from(a: Args, first: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in first..std.num.max(a.argc(), first) {
+        if i > first { out.push(' ') }
+        out.push_bytes(a.argv(i))
+    }
+    out
+}
+
+/// Cmd_Args: everything after the command.
+pub fn Args.args(a: Args) -> Vec<u8> { a.args_from(1) }
+
+/// Cmd_Args_Sanitize: keeps the game from passing on text that would run as more commands.
+pub fn Args.sanitize(mut a: Args) {
+    for i in 1..std.num.max(a.argc(), 1) {
+        let (from, end) = a.spans[i]
+        let to = std.num.min(end, from + 255)
+        a.spans[i] = (from, to)
+        for k in from.to_u64()..to.to_u64() {
+            let c = a.words[k]
+            if c == '\n' || c == '\r' || c == ';' { a.words[k] = ' ' }
+        }
+    }
+}
+
+@derive(Copy)
+priv enum Handler {
+    Host(u32)
+    /// Added by a compiled game file: known by name only.
+    Game
+    List
+    Exec
+    Vstr
+    Echo
+    Wait
+    Cvar(CvarCommand)
+}
+
+priv struct Command {
+    priv name: Vec<u8>
+    priv handler: Handler
+}
+
+/// What Commands.execute leaves for the caller to do.
+pub enum Run {
+    Done
+    /// A command added with Commands.add; its words are in Commands.args.
+    Host(u32)
+    /// Read this file and call exec_text, or exec_missing.
+    Exec { path: Vec<u8>, quiet: bool }
+    /// Neither a command nor a variable: for the game's compiled files, then the server.
+    Game
+}
+
+pub struct Commands {
+    /// The line last executed.
+    pub args: Args = Args {}
+    /// cmd_wait: frames before the buffer goes on.
+    pub wait: i32 = 0i32
+    /// Text for the console. The caller prints and clears it.
+    pub log: Vec<u8> = []
+    /// Most recently used last; C's list has it first.
+    priv list: Vec<Command> = []
+    priv buffer: Vec<u8> = []
+    priv in_star_comment: bool = false
+    priv in_slash_comment: bool = false
+}
+
+/// Cbuf_Init and Cmd_Init, with the commands of Cvar_Init.
+pub fn Commands.new() -> Commands {
+    let c = Commands {}
+    c.link("cmdlist", .List)
+    c.link("exec", .Exec)
+    c.link("execq", .Exec)
+    c.link("vstr", .Vstr)
+    c.link("echo", .Echo)
+    c.link("wait", .Wait)
+    c.link("print", .Cvar(.Print))
+    c.link("toggle", .Cvar(.Toggle))
+    for name in ["set", "sets", "setu", "seta"] { c.link(name, .Cvar(.Set)) }
+    c.link("reset", .Cvar(.Reset))
+    c.link("unset", .Cvar(.Unset))
+    c.link("cvarlist", .Cvar(.List))
+    c.link("cvar_modified", .Cvar(.ListModified))
+    c.link("cvar_restart", .Cvar(.Restart))
+    c
+}
+
+priv fn Commands.link(mut c: Commands, name: [u8], move handler: Handler) {
+    c.list.push(Command { name: name.to_vec(), handler: move handler })
+}
+
+priv fn Commands.position(c: Commands, name: [u8]) -> Option<u64> { c.list.find_index { x => same_name(name, x.name) } }
+
+/// Cmd_FindCommand, as a test.
+pub fn Commands.has(c: Commands, name: [u8]) -> bool { c.position(name).is_some() }
+
+/// Cmd_AddCommand for an engine command. id comes back in Run.Host.
+pub fn Commands.add(mut c: Commands, name: [u8], id: u32) {
+    if c.has(name) {
+        c.log.push_str("Cmd_AddCommand: ")
+        c.log.push_bytes(name)
+        c.log.push_str(" already defined\n")
+        return
+    }
+    c.link(name, .Host(id))
+}
+
+/// Cmd_AddCommand without a function: a name the game handles itself.
+pub fn Commands.add_game(mut c: Commands, name: [u8]) {
+    if !c.has(name) { c.link(name, .Game) }
+}
+
+/// Cmd_RemoveCommand: only this one minds upper and lower case.
+pub fn Commands.remove(mut c: Commands, name: [u8]) { c.list.retain { x => !x.name.view_of().eq(name) } }
+
+/// Cmd_RemoveCommandSafe: the game may only remove commands without a function.
+pub fn Commands.remove_game(mut c: Commands, name: [u8]) fails { ComError } {
+    let .Some(i) = c.position(name) else { return }
+    if !(c.list[i].handler is .Game) {
+        fail ComError { message: "Restricted source tried to remove system command \"${text(name)}\"" }
+    }
+    c.remove(name)
+}
+
+/// Cmd_CommandCompletion: every name, most recently used first.
+pub fn Commands.names(c: Commands) -> Vec<Vec<u8>> {
+    let out = [x.name.clone() for x in c.list]
+    out.reverse()
+    out
+}
+
+/// Cbuf_AddText: to run after everything waiting. Does not add a line break.
+pub fn Commands.add_text(mut c: Commands, s: [u8]) {
+    let line = cstr(s)
+    if c.buffer.len() + line.len() >= MAX_CMD_BUFFER {
+        c.log.push_str("Cbuf_AddText: overflow\n")
+        return
+    }
+    c.buffer.push_bytes(line)
+}
+
+/// Cbuf_InsertText: to run before everything waiting. Adds a line break.
+pub fn Commands.insert_text(mut c: Commands, s: [u8]) {
+    let line = cstr(s)
+    if line.len() + 1 + c.buffer.len() > MAX_CMD_BUFFER {
+        c.log.push_str("Cbuf_InsertText overflowed\n")
+        return
+    }
+    let all: Vec<u8> = Vec.with_capacity(line.len() + 1 + c.buffer.len())
+    all.push_bytes(line)
+    all.push('\n')
+    all.push_bytes(c.buffer)
+    c.buffer = all
+}
+
+/// One step of Cbuf_Execute: takes the next line out of the buffer. .None when it is empty, or
+/// when a wait command holds the rest until the next frame's calls.
+pub fn Commands.next_line(mut c: Commands) -> Option<Vec<u8>> {
+    if c.buffer.len() == 0 || c.wait > 0 {
+        if c.buffer.len() > 0 { c.wait -= 1 }
+        c.in_star_comment = false
+        c.in_slash_comment = false
+        return .None
+    }
+    let quoted = false
+    let size = c.buffer.len()
+    let i: u64 = 0
+    while i < size {
+        let ch = c.buffer[i]
+        if ch == '"' { quoted = !quoted }
+        if !quoted {
+            if !c.in_star_comment && starts_at(c.buffer, i, '/', '/') {
+                c.in_slash_comment = true
+            } else if !c.in_slash_comment && starts_at(c.buffer, i, '/', '*') {
+                c.in_star_comment = true
+            } else if c.in_star_comment && starts_at(c.buffer, i, '*', '/') {
+                c.in_star_comment = false
+                i += 1
+                break
+            }
+            if !c.in_slash_comment && !c.in_star_comment && ch == ';' { break }
+        }
+        if !c.in_star_comment && (ch == '\n' || ch == '\r') {
+            c.in_slash_comment = false
+            break
+        }
+        i += 1
+    }
+    let end = std.num.min(i, MAX_CMD_LINE - 1)
+    let line = c.buffer.view_of()[0..end].to_vec()
+    c.buffer.consume(std.num.min(end + 1, size))
+    .Some(move line)
+}
+
+/// Cmd_ExecuteString: runs a line as far as commands and variables go, and says what is left.
+/// Console text from vars ends up in log, in order.
+pub fn Commands.execute(mut c: Commands, mut vars: Cvars, line: [u8]) -> Run fails { ComError } {
+    c.take_log(mut vars)
+    let result = try c.dispatch(mut vars, line)
+    c.take_log(mut vars)
+    match move result {
+        .Ok(run) => run,
+        .Err(e) => {
+            // C's jump out of Cbuf_Execute forgets a comment it was inside.
+            c.in_star_comment = false
+            c.in_slash_comment = false
+            fail e
+        },
+    }
+}
+
+priv fn Commands.take_log(mut c: Commands, mut vars: Cvars) {
+    c.log.push_bytes(vars.log)
+    vars.log.clear()
+}
+
+priv fn Commands.dispatch(mut c: Commands, mut vars: Cvars, line: [u8]) -> Run fails { ComError } {
+    c.args.tokenize(line)
+    if c.args.argc() == 0 { return .Done }
+    if c.position(c.args.argv(0)) is .Some(i) {
+        // To the front, so that it is found sooner next time and listed first.
+        for k in i + 1..c.list.len() { c.list.swap(k - 1, k) }
+        let handler = c.list[c.list.len() - 1].handler
+        match handler {
+            .Host(id) => { return .Host(id) },
+            .Game => {},
+            .List => {
+                c.list_command()
+                return .Done
+            },
+            .Exec => { return c.exec_command() },
+            .Vstr => {
+                c.vstr_command(vars)
+                return .Done
+            },
+            .Echo => {
+                c.log.push_bytes(c.args.args())
+                c.log.push('\n')
+                return .Done
+            },
+            .Wait => {
+                c.wait = if c.args.argc() == 2 { atoi(c.args.argv(1)) } else { 1 }
+                if c.wait < 0 { c.wait = 1 }
+                return .Done
+            },
+            .Cvar(command) => {
+                vars.run(command, c.args)?
+                return .Done
+            },
+        }
+    }
+    if vars.console_line(c.args)? { .Done } else { .Game }
+}
+
+/// Cmd_Exec_f
+priv fn Commands.exec_command(mut c: Commands) -> Run {
+    let quiet = same_name(c.args.argv(0), "execq")
+    if c.args.argc() != 2 {
+        c.log.push_str(if quiet { "execq <filename> : execute a script file without notification\n" } else { "exec <filename> : execute a script file\n" })
+        return .Done
+    }
+    let name = c.args.argv(1)
+    let path = name[0..std.num.min(name.len(), MAX_QPATH - 1)].to_vec()
+    default_extension(mut path, MAX_QPATH, ".cfg")
+    .Exec { path: move path, quiet }
+}
+
+/// Finishes Run.Exec with the file's text.
+pub fn Commands.exec_text(mut c: Commands, path: [u8], quiet: bool, script: [u8]) {
+    if !quiet {
+        c.log.push_str("execing ")
+        c.log.push_bytes(path)
+        c.log.push('\n')
+    }
+    c.insert_text(script)
+}
+
+/// Finishes Run.Exec when there is no such file.
+pub fn Commands.exec_missing(mut c: Commands, path: [u8]) {
+    c.log.push_str("couldn't exec ")
+    c.log.push_bytes(path)
+    c.log.push('\n')
+}
+
+/// Cmd_Vstr_f: runs a variable's value.
+priv fn Commands.vstr_command(mut c: Commands, vars: Cvars) {
+    if c.args.argc() != 2 {
+        c.log.push_str("vstr <variablename> : execute a variable command\n")
+        return
+    }
+    let script = vars.string(c.args.argv(1)).to_vec()
+    script.push('\n')
+    c.insert_text(script)
+}
+
+/// Cmd_List_f
+priv fn Commands.list_command(mut c: Commands) {
+    let n: u64 = 0
+    for name in c.names() {
+        if c.args.argc() > 1 && !filter(c.args.argv(1), name, false) { continue }
+        c.log.push_bytes(name)
+        c.log.push('\n')
+        n += 1
+    }
+    c.log.push_str("$n commands\n")
+}

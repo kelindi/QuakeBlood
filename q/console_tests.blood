@@ -1,0 +1,283 @@
+namespace q
+
+const STRINGS: [str; 13] = ["", "a", "A", "b", "abc", "ABD", "models/players/x.md3", "models.x/readme", ".cfg", "maps/q3dm1.BSP", "^1red^7white^", "^^1x", "^x"]
+const NUMBERS: [str; 21] = ["1", "-1.5", "  12abc", "1e3", ".5", "5.", "0x1F", "+7", "", "abc", "1e", "-", "3.14159265358979", "16777217", "0.1", "1e-3x", "-0", "123456.789", "inf", "nan", "1.0 "]
+const FLOATS: [f32; 12] = [0.5, 0.1, 0.0078125, 0.0234375, 123456.789, -2.25, 1e10, 3e38, 1e-7, 5e-7, 0.9999999, -0.0000001]
+const PATTERNS: [str; 9] = ["*", "a*", "*b*c", "?b", "[a-c]b", "[[x", "ab[!", "CG_*", "*fov"]
+const NAMES: [str; 6] = ["abc", "cg_fov", "bb", "", "[x", "ab"]
+
+priv fn one(b: bool) -> i32 { if b { 1 } else { 0 } }
+
+priv fn put(mut out: Vec<u8>, before: str, s: [u8], after: str) {
+    out.push_str(before)
+    out.push_bytes(s)
+    out.push_str(after)
+}
+
+priv fn sample(i: u64) -> Vec<u8> { if i < 13 { std.bytes.of_str(STRINGS[i]) } else { b"z\x80\xff" } }
+
+priv fn check_strings(mut f: Fixture) {
+    for i in 0u64..14 {
+        let a = sample(i)
+        let out: Vec<u8> = []
+        for j in 0u64..14 {
+            let b = sample(j)
+            out.push_str("${stricmp(a, b)} ${stricmpn(a, b, 1)} ${strncmp(a, b, 2)} ${one(has_extension(a, b))} ")
+        }
+        out.push_str("${print_len(a)}")
+        put(mut out, " [", skip_path(a), "]")
+        put(mut out, " [", extension(a), "]")
+        put(mut out, " [", strip_extension(a), "]")
+        let path = a.clone()
+        default_extension(mut path, 64, ".cfg")
+        put(mut out, " [", path, "]")
+        put(mut out, " [", clean_str(a), "]")
+        check_text(mut f, out)
+    }
+    for s in NUMBERS {
+        let v = atof(s).to_f32()
+        check_float(mut f, "atof", if is_nan(v) { 0.0 } else { v })
+        check_text(mut f, "${atoi(s)} ${one(is_number(s))}")
+    }
+    for v in FLOATS { check_f(mut f, v) }
+    for i in 0u32..300 {
+        let bits = next_random(mut f) & 0x7fffffff
+        if (i & 1) != 0 { bits = next_float(mut f, 1.0 / (1u32 << (i % 24)).to_f32()).to_bits() }
+        if ((bits >> 23) & 255) != 255 { check_f(mut f, std.f32.from_bits(bits)) }
+    }
+    let out: Vec<u8> = []
+    for p in PATTERNS {
+        for s in NAMES { out.push_str("${one(filter(p, s, false))}${one(s.len() > 0 && filter(p, s, true))} ") }
+    }
+    check_text(mut f, out)
+    check_text(mut f, "${hex_to_int("0x1fE")} ${hex_to_int("12")} ${hex_to_int("0xg")}")
+    let small = compress_script("  // gone\n a   b /* x\n y */ \"q  // r\"\r\n\r\nc /**/ d ")
+    let line: Vec<u8> = []
+    line.push_str("${small.len()} [")
+    line.push_bytes(small)
+    line.push_str("]\n")
+    check_lines(mut f, line)
+}
+
+priv fn check_f(mut f: Fixture, v: f32) {
+    let out: Vec<u8> = []
+    push_f32(mut out, v)
+    check_text(mut f, out)
+}
+
+priv fn error_line(mut log: Vec<u8>, fatal: bool, message: str) {
+    log.push_str("ERROR ${if fatal { 0u64 } else { 1u64 }} $message\n")
+}
+
+priv fn put_line(mut log: Vec<u8>, s: [u8]) {
+    log.push_bytes(s)
+    log.push('\n')
+}
+
+priv fn info_session(mut log: Vec<u8>) fails { ComError } {
+    let s: Vec<u8> = b"\\a\\1\\B\\two\\empty\\\\c\\3"
+    for key in ["A", "b", "empty", "c", "no"] { put(mut log, if key.eq("A") { "[" } else { " [" }, info_value(s, key)?, "]") }
+    log.push('\n')
+    put(mut log, "[", info_value("x\\y\\z", "x")?, "]\n")
+    let at: u64 = 0
+    while at < s.len() {
+        let pair = info_next(s, at)
+        put(mut log, "", s.view_of()[pair.key..pair.key_end], "=")
+        put(mut log, "", s.view_of()[pair.value..pair.end], "\n")
+        at = pair.end
+    }
+    for (key, value) in [("b", "2"), ("new", "n"), ("a", ""), ("a;", "x"), ("a", "x\"y"), ("a", "x\\y")] {
+        info_set(mut s, key, value, mut log)?
+        put_line(mut log, s)
+    }
+    info_set_big(mut s, "big", "", mut log)?
+    put_line(mut log, s)
+    info_set_big(mut s, "C", "three", mut log)?
+    put_line(mut log, s)
+    info_remove(mut s, "EMPTY")?
+    put_line(mut log, s)
+    log.push_str("${one(info_valid("abc"))} ${one(info_valid("a;b"))} ${one(info_valid("a\nb"))}\n")
+    let long: Vec<u8> = Vec.filled(1010, 'v')
+    info_set(mut s, "long", long, mut log)?
+    put_line(mut log, s)
+    let big: Vec<u8> = Vec.filled(BIG_INFO_STRING, 'v')
+    info_value(big, "x") catch {
+        ComError { fatal, message } => {
+            error_line(mut log, fatal, message)
+            log.view_of()[0..0]
+        }
+    }
+    info_set(mut big, "x", "y", mut log) catch { ComError { fatal, message } => error_line(mut log, fatal, message) }
+}
+
+/// What q/oracle/oracle_console.c keeps in globals.
+priv struct Session {
+    vars: Cvars
+    cmds: Commands
+    mem: Vec<u8>
+    out: Vec<u8> = []
+}
+
+/// Three vmCvar_t in a row.
+priv fn show_vm(mut s: Session, i: u64) {
+    let at = i * VM_CVAR_SIZE
+    s.vars.update_vm(mut s.mem, at) catch {
+        ComError { fatal, message } => {
+            error_line(mut s.out, fatal, message)
+            return
+        }
+    }
+    s.out.push_str("vm ${read_i32(s.mem, at)} ${read_i32(s.mem, at + 4)} ")
+    // C's %g: at most six digits, and no zeros at the end.
+    let digits = float_text(read_f32(s.mem, at + 8))
+    while digits.len() > 0 && digits[digits.len() - 1] == '0' && has_byte(digits, '.') { digits.truncate(digits.len() - 1) }
+    if digits.len() > 0 && digits[digits.len() - 1] == '.' { digits.truncate(digits.len() - 1) }
+    s.out.push_bytes(digits)
+    s.out.push_str(" ${read_i32(s.mem, at + 12)} ")
+    put(mut s.out, "[", cstr_at(s.mem, at + 16), "]\n")
+}
+
+priv fn take_logs(mut s: Session) {
+    s.out.push_bytes(s.cmds.log)
+    s.cmds.log.clear()
+    s.out.push_bytes(s.vars.log)
+    s.vars.log.clear()
+}
+
+priv fn register(mut s: Session, i: u64, name: str, value: str, flags: u32) fails { ComError } {
+    let handle = s.vars.register_vm(name, value, flags)?
+    s.vars.attach_vm(handle, mut s.mem, i * VM_CVAR_SIZE)?
+}
+
+priv fn show_args(mut out: Vec<u8>, a: Args) {
+    out.push_str("argc ${a.argc()}")
+    for i in 0..a.argc() { put(mut out, " [", a.argv(i), "]") }
+    put(mut out, " args [", a.args(), "]")
+    put(mut out, " from2 [", a.args_from(2), "]")
+    put(mut out, " cmd [", a.line, "]\n")
+}
+
+/// Cbuf_Execute as a host writes it.
+priv fn run_buffer(mut s: Session) fails { ComError } {
+    while s.cmds.next_line() is .Some(line) {
+        let run = s.cmds.execute(mut s.vars, line)?
+        take_logs(mut s)
+        match run {
+            .Done => {},
+            .Host(id) => {
+                if id == 2 { s.cmds.args.sanitize() }
+                show_args(mut s.out, s.cmds.args)
+            },
+            .Exec { path, quiet } => {
+                if path.view_of().eq("auto.cfg") {
+                    s.cmds.exec_text(path, quiet, "seta from_file 1\nset x \"a b\"; echo nested $$x\nwait\necho after wait\n")
+                } else {
+                    s.cmds.exec_missing(path)
+                }
+                take_logs(mut s)
+            },
+            .Game => put(mut s.out, "FORWARD ", s.cmds.args.line, "\n"),
+        }
+    }
+}
+
+priv fn note(mut s: Session, result: Result<(), ComError>) {
+    take_logs(mut s)
+    if result is .Err(e) { error_line(mut s.out, e.fatal, e.message) }
+}
+
+test "strings, info strings, cvars and commands match a C console session" {
+    provide { std.sys.SystemFs } {
+        let f = open_fixture("console")?
+        check_strings(mut f)
+        let s = Session { vars: Cvars.new(), cmds: Commands.new(), mem: Vec.zeroed_u8(3 * 272) }
+        info_session(mut s.out)?
+        s.cmds.add("tok", 1)
+        s.cmds.add("tok", 1)
+        s.cmds.add("sanitize", 2)
+        s.cmds.add_game("vmcmd")
+        s.cmds.add_game("vmcmd")
+        s.vars.get("developer", "0", CVAR_TEMP)?
+        s.vars.get("r_mode", "3", CVAR_ARCHIVE | CVAR_LATCH)?
+        s.vars.get("g_cheat", "7", CVAR_CHEAT)?
+        s.vars.get("g_init", "i", CVAR_INIT)?
+        s.vars.get("hostname", "noname", CVAR_SERVERINFO | CVAR_ARCHIVE)?
+        s.vars.get("gravity", "800", CVAR_SERVERINFO)?
+        s.vars.get("secret", "s", CVAR_PROTECTED)?
+        s.vars.get("keep", "k", CVAR_NORESTART)?
+        let described = s.vars.get("described", "1.5", CVAR_USERINFO)?
+        s.vars.describe(described, "about it")
+        let ranged = s.vars.get("ranged", "50", 0)?
+        s.vars.check_range(ranged, 0.0, 100.0, true)?
+        let ranged2 = s.vars.get("ranged2", "5", 0)?
+        s.vars.check_range(ranged2, 0.5, 1.25, false)?
+        register(mut s, 0, "vm_a", "1", CVAR_ARCHIVE | CVAR_ROM)?
+        register(mut s, 1, "gravity", "900", CVAR_USER_CREATED | CVAR_PROTECTED)?
+        register(mut s, 2, "secret", "x", 0)?
+        take_logs(mut s)
+        for i in 0u64..3 { show_vm(mut s, i) }
+        let first = try s.vars.set_safe("secret", "y")
+        note(mut s, first)
+        let second = try s.vars.set_safe("vm_a", "y")
+        note(mut s, second)
+        let third = try s.cmds.remove_game("tok")
+        note(mut s, third)
+        s.cmds.remove_game("vmcmd")?
+        s.cmds.add_game("vmcmd")
+
+        let script = std.sys.Fs.read("q/oracle/script.txt")?
+        let at: u64 = 0
+        while at < script.len() {
+            let end = script.view_of().find_byte(at, script.len(), '\n')
+            let line = script.view_of()[at..end].to_vec()
+            at = end + 1
+            if line.len() > 0 && line[0] == '@' {
+                s.cmds.add_text(line.view_of()[1..])
+                continue
+            }
+            if line.len() > 0 && line[0] == '!' {
+                s.cmds.insert_text(line.view_of()[1..])
+                continue
+            }
+            put(mut s.out, "> ", line, "\n")
+            line.push('\n')
+            s.cmds.add_text(line)
+            let done = try run_buffer(mut s)
+            note(mut s, done)
+            for i in 0u64..3 {
+                if s.mem[i * VM_CVAR_SIZE + 16] != 0 { show_vm(mut s, i) }
+            }
+            s.out.push_str("flags ")
+            push_x(mut s.out, s.vars.modified_flags)
+            s.out.push('\n')
+            s.vars.modified_flags = 0
+        }
+        let config = s.vars.archive_text()
+        take_logs(mut s)
+        s.out.push_bytes(config)
+        for flags in [CVAR_SERVERINFO, CVAR_SYSTEMINFO, CVAR_USERINFO] {
+            let info = if flags == CVAR_SYSTEMINFO { s.vars.info_string_big(flags)? } else { s.vars.info_string(flags)? }
+            put_line(mut s.out, info)
+        }
+        s.vars.set_value("gravity", 12.5)?
+        s.vars.set_value("gravity", -3.0)?
+        s.vars.get("r_mode", "3", CVAR_LATCH)?
+        take_logs(mut s)
+        put(mut s.out, "", s.vars.string("R_MODE"), " ")
+        push_x(mut s.out, s.vars.flags("r_mode"))
+        s.out.push(' ')
+        push_x(mut s.out, s.vars.flags("nothing"))
+        s.out.push('\n')
+        s.vars.set("sv_cheats", "0")?
+        s.vars.set_cheat_state()?
+        s.vars.restart(true)?
+        s.cmds.add_text("cvarlist\n")
+        run_buffer(mut s)?
+        for i in 0u64..3 { show_vm(mut s, i) }
+        s.vars.force_reset("gravity")?
+        take_logs(mut s)
+        put(mut s.out, "", s.vars.string("gravity"), "\n")
+        check_lines(mut f, s.out)
+        assert all_matched(f)
+    }
+}

@@ -1,0 +1,112 @@
+tok a b c
+tok "a b"c d"e f" // comment
+tok a/*x*/b /* y ; z */ c; tok second
+tok "unterminated ; still
+tok a;;tok b ; ;
+tok "" "" x
+tok 	tab	s;tok "semi;colon"
+sanitize "a;b" "c;d" e
+tok // nothing here ; tok hidden
+TOK upper
+nosuchcommand some args
+vmcmd 1 2
+wait
+tok delayed
+echo one   two "three  four"
+echo
+@tok partial
+@ joined
+; tok rest
+!tok front
+tok back
+wait 2; tok later
+tok x
+tok y
+wait -5; tok later2
+tok z
+exec
+exec missing
+exec auto
+tok flush
+execq auto.cfg
+tok flush2
+set
+set foo
+set foo bar
+foo
+foo baz qux
+set foo "quoted value"
+print foo
+print
+print nothing
+seta foo arch
+setu foo user
+sets foo serv
+reset foo
+reset
+unset foo
+print foo
+unset
+unset gravity
+unset nothing
+r_mode
+r_mode 4
+r_mode
+r_mode 4
+r_mode 5
+r_mode 3
+r_mode
+seta r_mode 6
+sv_cheats 0
+sv_cheats
+g_cheat 9
+g_cheat
+g_init z
+toggle
+toggle bool
+toggle bool
+toggle bool a
+toggle bool a b c
+toggle bool a b c
+toggle bool a b c
+toggle bool a b c
+ranged 101
+ranged 5.5
+ranged abc
+ranged -3.25
+ranged 7
+ranged2 9
+ranged2 0.75
+ranged2 0.1
+ranged2 junk
+described
+described 2
+vm_a 5
+vm_a hello
+gravity 300
+secret z
+developer 1
+set bad\name x
+set hostname first second
+set gravity 0x10
+hostname "a;b"
+vstr
+set cmds "tok from vstr; tok two"
+vstr cmds
+vstr nothing
+cvarlist g*
+cvarlist
+cvar_modified
+cvar_modified *mode
+cmdlist
+cmdlist *e*
+tok 1; set y 2; tok 3 // ; tok 4
+/* multi
+line comment */ tok after
+tok "a // b" c
+tok a //b "c
+tok done
+cvar_restart
+cvarlist
+seta archived "with space"
+set r_mode 8

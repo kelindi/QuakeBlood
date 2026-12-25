@@ -1,0 +1,248 @@
+/// The delta half of msg.c: commands, entities and players sent as changes from an earlier copy.
+namespace q
+
+/// MSG_WriteDeltaKey
+priv fn write_delta_key(mut m: Msg, key: i32, old: i32, new: i32, bits: i32) {
+    if old == new {
+        m.write_bits(0, 1)
+        return
+    }
+    m.write_bits(1, 1)
+    m.write_bits(new ^ key, bits)
+}
+
+/// MSG_ReadDeltaKey
+priv fn read_delta_key(mut m: Msg, key: i32, old: i32, bits: i32) -> i32 {
+    if m.read_bits(1) == 0 { return old }
+    m.read_bits(bits) ^ (key & ((1i32 << bits) - 1))
+}
+
+/// MSG_WriteDeltaUsercmdKey
+@overflow(wrap)
+pub fn Msg.write_delta_usercmd(mut m: Msg, key: i32, from: UserCmd, to: UserCmd) {
+    let step = to.server_time - from.server_time
+    if step < 256 {
+        m.write_bits(1, 1)
+        m.write_bits(step, 8)
+    } else {
+        m.write_bits(0, 1)
+        m.write_bits(to.server_time, 32)
+    }
+    let unmoved = UserCmd { server_time: to.server_time, ..from }
+    if unmoved == to {
+        m.write_bits(0, 1)
+        return
+    }
+    let k = key ^ to.server_time
+    m.write_bits(1, 1)
+    for i in 0u64..3 { write_delta_key(mut m, k, from.angles[i], to.angles[i], 16) }
+    write_delta_key(mut m, k, from.forward.to_i32(), to.forward.to_i32(), 8)
+    write_delta_key(mut m, k, from.right.to_i32(), to.right.to_i32(), 8)
+    write_delta_key(mut m, k, from.up.to_i32(), to.up.to_i32(), 8)
+    write_delta_key(mut m, k, from.buttons, to.buttons, 16)
+    write_delta_key(mut m, k, from.weapon.to_i32(), to.weapon.to_i32(), 8)
+}
+
+/// MSG_ReadDeltaUsercmdKey
+@overflow(wrap)
+pub fn Msg.read_delta_usercmd(mut m: Msg, key: i32, from: UserCmd) -> UserCmd {
+    let to = from
+    to.server_time = if m.read_bits(1) != 0 { from.server_time + m.read_bits(8) } else { m.read_bits(32) }
+    if m.read_bits(1) == 0 { return to }
+    let k = key ^ to.server_time
+    for i in 0u64..3 { to.angles[i] = read_delta_key(mut m, k, from.angles[i], 16) }
+    to.forward = read_move(mut m, k, from.forward)
+    to.right = read_move(mut m, k, from.right)
+    to.up = read_move(mut m, k, from.up)
+    to.buttons = read_delta_key(mut m, k, from.buttons, 16)
+    to.weapon = read_delta_key(mut m, k, from.weapon.to_i32(), 8).to_u8()
+    to
+}
+
+/// One of the three moves; -128 becomes -127 so that left and right are equally fast.
+priv fn read_move(mut m: Msg, key: i32, old: i8) -> i8 {
+    let v = read_delta_key(mut m, key, old.to_i32(), 8).to_i8()
+    if v == -128 { -127 } else { v }
+}
+
+const FLOAT_INT_BITS: i32 = 13
+const FLOAT_INT_BIAS: i32 = 4096
+
+/// How many fields must be sent: the last changed one and all before it.
+priv fn change_count(fields: [NetField], from: [u32], to: [u32]) -> u64 {
+    let last = fields.len()
+    while last > 0 {
+        let word = fields[last - 1].word.to_u64()
+        if from[word] != to[word] { break }
+        last -= 1
+    }
+    last
+}
+
+/// A float field, as 13 bits when it is a small whole number.
+@overflow(wrap)
+priv fn write_float_field(mut m: Msg, bits: u32) {
+    let full = std.f32.from_bits(bits)
+    let whole = full.to_i32()
+    let biased = whole + FLOAT_INT_BIAS
+    if whole.to_f32() == full && biased >= 0 && biased < 8192 {
+        m.write_bits(0, 1)
+        m.write_bits(biased, FLOAT_INT_BITS)
+    } else {
+        m.write_bits(1, 1)
+        m.write_bits(bits.to_i32(), 32)
+    }
+}
+
+priv fn read_float_field(mut m: Msg) -> u32 {
+    if m.read_bits(1) == 0 {
+        (m.read_bits(FLOAT_INT_BITS) - FLOAT_INT_BIAS).to_f32().to_bits()
+    } else {
+        m.read_bits(32).to_u32()
+    }
+}
+
+/// MSG_WriteDeltaEntity with no new state: tells the client the entity is gone.
+pub fn Msg.write_remove_entity(mut m: Msg, number: i32) {
+    m.write_bits(number, GENTITYNUM_BITS)
+    m.write_bits(1, 1)
+}
+
+/// MSG_WriteDeltaEntity, entity number included. Writes nothing for an unchanged entity unless
+/// force is set.
+pub fn Msg.write_delta_entity(mut m: Msg, from: EntityState, to: EntityState, force: bool) fails { ComError } {
+    if to.number < 0 || to.number.to_u64() >= MAX_GENTITIES {
+        fail ComError { fatal: true, message: "MSG_WriteDeltaEntity: Bad entity number: ${to.number}" }
+    }
+    let a = from.to_words()
+    let b = to.to_words()
+    let count = change_count(ENTITY_FIELDS, a, b)
+    if count == 0 && !force { return }
+    m.write_bits(to.number, GENTITYNUM_BITS)
+    m.write_bits(0, 1)
+    if count == 0 {
+        m.write_bits(0, 1)
+        return
+    }
+    m.write_bits(1, 1)
+    m.write_byte(count.to_i32())
+    for i in 0..count {
+        let field = ENTITY_FIELDS[i]
+        let word = field.word.to_u64()
+        let v = b[word]
+        if a[word] == v {
+            m.write_bits(0, 1)
+            continue
+        }
+        m.write_bits(1, 1)
+        // Zero, and for floats minus zero, is one more bit.
+        if v == 0 || (field.bits == 0 && v == 0x80000000) {
+            m.write_bits(0, 1)
+            continue
+        }
+        m.write_bits(1, 1)
+        if field.bits == 0 { write_float_field(mut m, v) } else { m.write_bits(v.to_i32(), field.bits) }
+    }
+}
+
+/// MSG_ReadDeltaEntity: the number has already been read, to find from. A removed entity comes
+/// back with number ENTITYNUM_NONE and everything else zero.
+pub fn Msg.read_delta_entity(mut m: Msg, from: EntityState, number: i32) -> EntityState fails { ComError } {
+    if number < 0 || number.to_u64() >= MAX_GENTITIES { fail ComError { message: "Bad delta entity number: $number" } }
+    if m.read_bits(1) == 1 { return EntityState { number: ENTITYNUM_NONE } }
+    if m.read_bits(1) == 0 { return EntityState { number, ..from } }
+    let count = m.read_byte()
+    if count < 0 || count.to_u64() > ENTITY_FIELDS.len() { fail ComError { message: "invalid entityState field count" } }
+    let w = from.to_words()
+    w[0] = number.to_u32()
+    for i in 0..count.to_u64() {
+        if m.read_bits(1) == 0 { continue }
+        let field = ENTITY_FIELDS[i]
+        let v: u32 = 0
+        if m.read_bits(1) != 0 {
+            v = if field.bits == 0 { read_float_field(mut m) } else { m.read_bits(field.bits).to_u32() }
+        }
+        w[field.word.to_u64()] = v
+    }
+    EntityState.from_words(w)
+}
+
+/// MSG_WriteDeltaPlayerstate. Pass PlayerState {} as from when there is no earlier state.
+pub fn Msg.write_delta_player(mut m: Msg, from: PlayerState, to: PlayerState) {
+    let a = from.to_words()
+    let b = to.to_words()
+    let count = change_count(PLAYER_FIELDS, a, b)
+    m.write_byte(count.to_i32())
+    for i in 0..count {
+        let field = PLAYER_FIELDS[i]
+        let word = field.word.to_u64()
+        if a[word] == b[word] {
+            m.write_bits(0, 1)
+            continue
+        }
+        m.write_bits(1, 1)
+        if field.bits == 0 { write_float_field(mut m, b[word]) } else { m.write_bits(b[word].to_i32(), field.bits) }
+    }
+    let stats = changed(from.stats, to.stats)
+    let persistent = changed(from.persistent, to.persistent)
+    let ammo = changed(from.ammo, to.ammo)
+    let powerups = changed(from.powerups, to.powerups)
+    if (stats | persistent | ammo | powerups) == 0 {
+        m.write_bits(0, 1)
+        return
+    }
+    m.write_bits(1, 1)
+    write_array(mut m, stats, to.stats, 16)
+    write_array(mut m, persistent, to.persistent, 16)
+    write_array(mut m, ammo, to.ammo, 16)
+    write_array(mut m, powerups, to.powerups, 32)
+}
+
+/// One bit for each entry that differs.
+priv fn changed(from: [i32], to: [i32]) -> u32 {
+    let bits: u32 = 0
+    for i in 0..to.len() {
+        if from[i] != to[i] { bits |= 1u32 << i.to_u32() }
+    }
+    bits
+}
+
+priv fn write_array(mut m: Msg, bits: u32, to: [i32], size: i32) {
+    if bits == 0 {
+        m.write_bits(0, 1)
+        return
+    }
+    m.write_bits(1, 1)
+    m.write_bits(bits.to_i32(), to.len().to_i32())
+    for i in 0..to.len() {
+        if ((bits >> i.to_u32()) & 1) != 0 { m.write_bits(to[i], size) }
+    }
+}
+
+/// MSG_ReadDeltaPlayerstate. Pass PlayerState {} as from when there is no earlier state.
+pub fn Msg.read_delta_player(mut m: Msg, from: PlayerState) -> PlayerState fails { ComError } {
+    let count = m.read_byte()
+    if count < 0 || count.to_u64() > PLAYER_FIELDS.len() { fail ComError { message: "invalid playerState field count" } }
+    let w = from.to_words()
+    for i in 0..count.to_u64() {
+        if m.read_bits(1) == 0 { continue }
+        let field = PLAYER_FIELDS[i]
+        w[field.word.to_u64()] = if field.bits == 0 { read_float_field(mut m) } else { m.read_bits(field.bits).to_u32() }
+    }
+    let to = PlayerState.from_words(w)
+    if m.read_bits(1) != 0 {
+        read_array(mut m, mut to.stats, 16)
+        read_array(mut m, mut to.persistent, 16)
+        read_array(mut m, mut to.ammo, 16)
+        read_array(mut m, mut to.powerups, 32)
+    }
+    to
+}
+
+priv fn read_array(mut m: Msg, mut to: [i32], size: i32) {
+    if m.read_bits(1) == 0 { return }
+    let bits = m.read_bits(to.len().to_i32()).to_u32()
+    for i in 0..to.len() {
+        if ((bits >> i.to_u32()) & 1) != 0 { to[i] = if size == 16 { m.read_short() } else { m.read_long() } }
+    }
+}

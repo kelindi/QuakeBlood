@@ -1,0 +1,467 @@
+/// cvar.c: console variables. A variable is known by its handle, its place in vars, which is what
+/// the game's compiled files keep. Names ignore case.
+///
+/// Calls that can create a variable fail when the table is full, as Com_Error does in C.
+namespace q
+
+pub const CVAR_ARCHIVE: u32 = 0x0001
+pub const CVAR_USERINFO: u32 = 0x0002
+pub const CVAR_SERVERINFO: u32 = 0x0004
+pub const CVAR_SYSTEMINFO: u32 = 0x0008
+pub const CVAR_INIT: u32 = 0x0010
+pub const CVAR_LATCH: u32 = 0x0020
+pub const CVAR_ROM: u32 = 0x0040
+pub const CVAR_USER_CREATED: u32 = 0x0080
+pub const CVAR_TEMP: u32 = 0x0100
+pub const CVAR_CHEAT: u32 = 0x0200
+pub const CVAR_NORESTART: u32 = 0x0400
+pub const CVAR_SERVER_CREATED: u32 = 0x0800
+pub const CVAR_VM_CREATED: u32 = 0x1000
+pub const CVAR_PROTECTED: u32 = 0x2000
+/// Only from Cvars.flags.
+pub const CVAR_MODIFIED: u32 = 0x40000000
+/// Only from Cvars.flags.
+pub const CVAR_NONEXISTENT: u32 = 0x80000000
+
+pub const MAX_CVARS: u64 = 2048
+pub const MAX_CVAR_VALUE_STRING: u64 = 256
+/// sizeof( vmCvar_t )
+pub const VM_CVAR_SIZE: u64 = 272
+
+const NO_VAR: u32 = 0xffffffff
+
+/// cvar_t. Change values only through Cvars.
+pub struct Cvar {
+    /// False for a slot whose variable was unset.
+    pub used: bool = false
+    pub name: Vec<u8> = []
+    pub string: Vec<u8> = []
+    pub reset: Vec<u8> = []
+    /// The value waiting for the next Cvars.get, for CVAR_LATCH variables.
+    pub latched: Option<Vec<u8>> = .None
+    pub flags: u32 = 0u32
+    /// Set on every change; the reader clears it with Cvars.take_modified.
+    pub modified: bool = false
+    pub modification_count: i32 = 0i32
+    pub value: f32 = 0.0
+    pub integer: i32 = 0i32
+    pub validate: bool = false
+    pub integral: bool = false
+    pub min: f32 = 0.0
+    pub max: f32 = 0.0
+    pub description: Vec<u8> = []
+    priv next: u32 = NO_VAR
+}
+
+pub struct Cvars {
+    pub vars: Vec<Cvar> = []
+    /// Handles, oldest first. C walks its list newest first.
+    priv order: Vec<u32> = []
+    priv buckets: Vec<u32> = []
+    /// cvar_modifiedFlags: the flags of everything changed since the caller last cleared it.
+    pub modified_flags: u32 = 0u32
+    /// Text for the console. The caller prints and clears it.
+    pub log: Vec<u8> = []
+}
+
+/// Cvar_Init
+pub fn Cvars.new() -> Cvars {
+    let c = Cvars { buckets: Vec.filled(256, NO_VAR) }
+    c.create("sv_cheats", "1", CVAR_ROM | CVAR_SYSTEMINFO)
+    c
+}
+
+@overflow(wrap)
+priv fn hash_name(name: [u8]) -> u64 {
+    let h: u64 = 0
+    for i in 0..name.len() { h += to_lower(name[i]).to_u64() * (i + 119) }
+    h & 255
+}
+
+/// Cvar_FindVar
+pub fn Cvars.find(c: Cvars, name: [u8]) -> Option<u32> {
+    let at = c.buckets[hash_name(name)]
+    while at != NO_VAR {
+        if same_name(name, c.vars[at.to_u64()].name) { return .Some(at) }
+        at = c.vars[at.to_u64()].next
+    }
+    .None
+}
+
+/// Cvar_VariableValue: 0 for an unknown name.
+pub fn Cvars.value(c: Cvars, name: [u8]) -> f32 { if c.find(name) is .Some(i) { c.vars[i.to_u64()].value } else { 0.0 } }
+
+/// Cvar_VariableIntegerValue: 0 for an unknown name.
+pub fn Cvars.integer(c: Cvars, name: [u8]) -> i32 { if c.find(name) is .Some(i) { c.vars[i.to_u64()].integer } else { 0 } }
+
+/// Cvar_VariableString: empty for an unknown name.
+pub fn Cvars.string(c: Cvars, name: [u8]) -> [u8] from { c } {
+    if c.find(name) is .Some(i) { c.vars[i.to_u64()].string.view_of() } else { c.log.view_of()[0..0] }
+}
+
+/// Cvar_Flags
+pub fn Cvars.flags(c: Cvars, name: [u8]) -> u32 {
+    let .Some(i) = c.find(name) else { return CVAR_NONEXISTENT }
+    let extra = if c.vars[i.to_u64()].modified { CVAR_MODIFIED } else { 0u32 }
+    c.vars[i.to_u64()].flags | extra
+}
+
+/// Whether a variable changed since the last call for it; what C does by reading and clearing
+/// cvar->modified.
+pub fn Cvars.take_modified(mut c: Cvars, handle: u32) -> bool {
+    let was = c.vars[handle.to_u64()].modified
+    c.vars[handle.to_u64()].modified = false
+    was
+}
+
+/// Every variable's handle, newest first, the order C lists and saves them in.
+pub fn Cvars.newest_first(c: Cvars) -> Vec<u32> {
+    let out = c.order.clone()
+    out.reverse()
+    out
+}
+
+/// Com_DPrintf: only while the "developer" variable is set.
+priv fn debug_line(mut c: Cvars, line: str) {
+    if c.integer("developer") != 0 { c.log.push_str(line) }
+}
+
+/// Cvar_ValidateString
+priv fn valid_name(name: [u8]) -> bool { !has_byte(name, '\\') && !has_byte(name, '"') && !has_byte(name, ';') }
+
+priv fn checked_name(mut c: Cvars, name: [u8]) -> Vec<u8> {
+    if valid_name(name) { return name.to_vec() }
+    c.log.push_str("invalid cvar name string: ")
+    c.log.push_bytes(name)
+    c.log.push('\n')
+    b"BADNAME"
+}
+
+/// Cvar_Validate: the value brought into the range check_range set.
+priv fn in_range(mut c: Cvars, i: u64, value: [u8], warn: bool) -> Vec<u8> {
+    if !c.vars[i].validate { return value.to_vec() }
+    let note: Vec<u8> = []
+    let v: f32 = 0.0
+    let changed = false
+    let name = text(c.vars[i].name)
+    if is_number(value) {
+        v = atof(value).to_f32()
+        if c.vars[i].integral && !is_integral(v) {
+            note.push_str("WARNING: cvar '$name' must be integral")
+            v = v.to_i32().to_f32()
+            changed = true
+        }
+    } else {
+        note.push_str("WARNING: cvar '$name' must be numeric")
+        v = atof(c.vars[i].reset).to_f32()
+        changed = true
+    }
+    let low = c.vars[i].min
+    let high = c.vars[i].max
+    if v < low || v > high {
+        let bound = if v < low { low } else { high }
+        note.push_str(if changed { " and is" } else { "WARNING: cvar '$name'" })
+        note.push_str(if v < low { " out of range (min " } else { " out of range (max " })
+        note.push_bytes(float_text(bound))
+        note.push(')')
+        v = bound
+        changed = true
+    }
+    if !changed { return value.to_vec() }
+    let out = float_text(v)
+    if warn {
+        c.log.push_bytes(note)
+        c.log.push_str(", setting to ")
+        c.log.push_bytes(out)
+        c.log.push('\n')
+    }
+    out
+}
+
+priv fn set_string(mut v: Cvar, value: [u8]) {
+    v.string = value.to_vec()
+    v.value = atof(value).to_f32()
+    v.integer = atoi(value)
+}
+
+/// Adds a variable that does not exist yet; the table must have room.
+priv fn Cvars.create(mut c: Cvars, name: [u8], value: [u8], flags: u32) -> u32 {
+    let at = c.vars.find_index { v => !v.used } ?? c.vars.len()
+    let bucket = hash_name(name)
+    let v = Cvar {
+        used: true, name: name.to_vec(), reset: value.to_vec(), flags,
+        modified: true, modification_count: 1, next: c.buckets[bucket],
+    }
+    set_string(mut v, value)
+    if at == c.vars.len() { c.vars.push(move v) } else { c.vars[at] = move v }
+    c.buckets[bucket] = at.to_u32()
+    c.order.push(at.to_u32())
+    c.modified_flags |= flags
+    at.to_u32()
+}
+
+/// Cvar_Get: finds or creates a variable. An existing one keeps its value, gains the flags and
+/// takes its latched value.
+pub fn Cvars.get(mut c: Cvars, name: [u8], value: [u8], flags: u32) -> u32 fails { ComError } {
+    let known = checked_name(mut c, name)
+    let .Some(handle) = c.find(known) else {
+        if c.order.len() >= MAX_CVARS { fail ComError { fatal: true, message: "Error: Too many cvars, cannot create a new one!" } }
+        return c.create(known, value, flags)
+    }
+    let i = handle.to_u64()
+    let start = in_range(mut c, i, value, false)
+    let added = flags
+    // The game cannot claim the engine's variables as its own, nor a server ones it did not make.
+    if (c.vars[i].flags & CVAR_VM_CREATED) != 0 {
+        if (added & CVAR_VM_CREATED) == 0 { c.vars[i].flags &= ~CVAR_VM_CREATED }
+    } else if (c.vars[i].flags & CVAR_USER_CREATED) == 0 {
+        added &= ~CVAR_VM_CREATED
+    }
+    // The user set it before the code declared it: this is the real default.
+    if (c.vars[i].flags & CVAR_USER_CREATED) != 0 {
+        c.vars[i].flags &= ~CVAR_USER_CREATED
+        c.vars[i].reset = start.clone()
+        if (added & CVAR_ROM) != 0 { c.vars[i].latched = .Some(start.clone()) }
+    }
+    if (c.vars[i].flags & CVAR_SERVER_CREATED) != 0 {
+        if (added & CVAR_SERVER_CREATED) == 0 { c.vars[i].flags &= ~CVAR_SERVER_CREATED }
+    } else {
+        added &= ~CVAR_SERVER_CREATED
+    }
+    c.vars[i].flags |= added
+    if c.vars[i].reset.len() == 0 {
+        c.vars[i].reset = start
+    } else if start.len() > 0 && !c.vars[i].reset.view_of().eq(start) {
+        let line = "Warning: cvar \"${text(known)}\" given initial values: \"${text(c.vars[i].reset)}\" and \"${text(start)}\"\n"
+        debug_line(mut c, line)
+    }
+    if std.mem.replace(mut c.vars[i].latched, .None) is .Some(waiting) { c.set2(known, .Some(waiting.view_of()), true)? }
+    c.modified_flags |= added
+    handle
+}
+
+/// Cvar_Set2: a value of .None means the default. Without force, protected kinds refuse with a
+/// console message and CVAR_LATCH ones wait. Gives the handle, or .None when resetting a
+/// variable that does not exist.
+pub fn Cvars.set2(mut c: Cvars, name: [u8], value: Option<[u8]>, force: bool) -> Option<u32> fails { ComError } {
+    let known = checked_name(mut c, name)
+    let .Some(handle) = c.find(known) else {
+        let .Some(v) = value else { return .None }
+        return .Some(c.get(known, v, if force { 0 } else { CVAR_USER_CREATED })?)
+    }
+    let i = handle.to_u64()
+    let wanted = if value is .Some(v) { v.to_vec() } else { c.vars[i].reset.clone() }
+    let next = in_range(mut c, i, wanted, true)
+    let current = c.vars[i].string.view_of().eq(next)
+    if (c.vars[i].flags & CVAR_LATCH) != 0 && c.vars[i].latched is .Some(waiting) {
+        let same = waiting.view_of().eq(next)
+        if current { c.vars[i].latched = .None }
+        if current || same { return .Some(handle) }
+    } else if current { return .Some(handle) }
+    let flags = c.vars[i].flags
+    c.modified_flags |= flags
+    if !force {
+        let refusal = if (flags & CVAR_ROM) != 0 { " is read only.\n" } else if (flags & CVAR_INIT) != 0 { " is write protected.\n" } else if (flags & CVAR_CHEAT) != 0 && c.integer("sv_cheats") == 0 { " is cheat protected.\n" } else if (flags & CVAR_LATCH) != 0 { " will be changed upon restarting.\n" } else { "" }
+        if refusal.len() > 0 {
+            c.log.push_bytes(known)
+            c.log.push_str(refusal)
+            if (flags & (CVAR_ROM | CVAR_INIT)) == 0 && refusal.starts_with(" will") {
+                c.vars[i].latched = .Some(move next)
+                c.vars[i].modified = true
+                c.vars[i].modification_count += 1
+            }
+            return .Some(handle)
+        }
+    } else {
+        c.vars[i].latched = .None
+    }
+    if current { return .Some(handle) }
+    c.vars[i].modified = true
+    c.vars[i].modification_count += 1
+    set_string(mut c.vars[i], next)
+    .Some(handle)
+}
+
+/// Cvar_Set: from engine code, so nothing refuses it.
+pub fn Cvars.set(mut c: Cvars, name: [u8], value: [u8]) fails { ComError } { let _ = c.set2(name, .Some(value), true)? }
+
+/// Cvar_SetSafe: from the game or a server, which may not touch CVAR_PROTECTED variables.
+pub fn Cvars.set_safe(mut c: Cvars, name: [u8], value: [u8]) fails { ComError } {
+    let flags = c.flags(name)
+    if flags != CVAR_NONEXISTENT && (flags & CVAR_PROTECTED) != 0 {
+        fail ComError { message: "Restricted source tried to set \"${text(name)}\" to \"${text(value)}\"" }
+    }
+    c.set(name, value)?
+}
+
+/// Cvar_SetLatched
+pub fn Cvars.set_latched(mut c: Cvars, name: [u8], value: [u8]) fails { ComError } { let _ = c.set2(name, .Some(value), false)? }
+
+/// Cvar_SetValue
+pub fn Cvars.set_value(mut c: Cvars, name: [u8], value: f32) fails { ComError } { c.set(name, float_text(value))? }
+
+/// Cvar_SetValueSafe
+pub fn Cvars.set_value_safe(mut c: Cvars, name: [u8], value: f32) fails { ComError } { c.set_safe(name, float_text(value))? }
+
+/// Cvar_Reset
+pub fn Cvars.reset(mut c: Cvars, name: [u8]) fails { ComError } { let _ = c.set2(name, .None, false)? }
+
+/// Cvar_ForceReset
+pub fn Cvars.force_reset(mut c: Cvars, name: [u8]) fails { ComError } { let _ = c.set2(name, .None, true)? }
+
+/// Cvar_SetCheatState: puts cheat variables back to their defaults.
+pub fn Cvars.set_cheat_state(mut c: Cvars) fails { ComError } {
+    for handle in c.newest_first() {
+        let i = handle.to_u64()
+        if (c.vars[i].flags & CVAR_CHEAT) == 0 { continue }
+        c.vars[i].latched = .None
+        let name = c.vars[i].name.clone()
+        let reset = c.vars[i].reset.clone()
+        c.set(name, reset)?
+    }
+}
+
+/// Cvar_Unset: removes a variable. Its slot stays, so other handles keep their meaning.
+pub fn Cvars.unset(mut c: Cvars, handle: u32) {
+    let i = handle.to_u64()
+    if !c.vars[i].used { return }
+    c.modified_flags |= c.vars[i].flags
+    let bucket = hash_name(c.vars[i].name)
+    let next = c.vars[i].next
+    if c.buckets[bucket] == handle {
+        c.buckets[bucket] = next
+    } else {
+        let at = c.buckets[bucket].to_u64()
+        while c.vars[at].next != handle { at = c.vars[at].next.to_u64() }
+        c.vars[at].next = next
+    }
+    c.order.retain { h => h != handle }
+    c.vars[i] = Cvar {}
+}
+
+/// Cvar_Restart: back to defaults, without variables the user made or, if asked, the game made.
+pub fn Cvars.restart(mut c: Cvars, unset_vm: bool) fails { ComError } {
+    for handle in c.newest_first() {
+        let i = handle.to_u64()
+        let flags = c.vars[i].flags
+        if (flags & CVAR_USER_CREATED) != 0 || (unset_vm && (flags & CVAR_VM_CREATED) != 0) {
+            c.unset(handle)
+        } else if (flags & (CVAR_ROM | CVAR_INIT | CVAR_NORESTART)) == 0 {
+            let name = c.vars[i].name.clone()
+            let _ = c.set2(name, .None, false)?
+        }
+    }
+}
+
+/// Cvar_InfoString: every variable with one of the flags, as an info string.
+pub fn Cvars.info_string(mut c: Cvars, flags: u32) -> Vec<u8> fails { ComError } {
+    let out: Vec<u8> = []
+    for handle in c.newest_first() {
+        let i = handle.to_u64()
+        if (c.vars[i].flags & flags) != 0 { info_set(mut out, c.vars[i].name, c.vars[i].string, mut c.log)? }
+    }
+    out
+}
+
+/// Cvar_InfoString_Big: up to 8192 bytes, for CS_SYSTEMINFO.
+pub fn Cvars.info_string_big(mut c: Cvars, flags: u32) -> Vec<u8> fails { ComError } {
+    let out: Vec<u8> = []
+    for handle in c.newest_first() {
+        let i = handle.to_u64()
+        if (c.vars[i].flags & flags) != 0 { info_set_big(mut out, c.vars[i].name, c.vars[i].string, mut c.log)? }
+    }
+    out
+}
+
+/// Cvar_CheckRange: from now on values are kept in a range.
+pub fn Cvars.check_range(mut c: Cvars, handle: u32, min: f32, max: f32, integral: bool) fails { ComError } {
+    let i = handle.to_u64()
+    c.vars[i].validate = true
+    c.vars[i].min = min
+    c.vars[i].max = max
+    c.vars[i].integral = integral
+    let name = c.vars[i].name.clone()
+    let value = c.vars[i].string.clone()
+    c.set(name, value)?
+}
+
+/// Cvar_SetDescription
+pub fn Cvars.describe(mut c: Cvars, handle: u32, description: [u8]) {
+    if description.len() > 0 { c.vars[handle.to_u64()].description = description.to_vec() }
+}
+
+/// Cvar_WriteVariables: the config file's "seta" lines for CVAR_ARCHIVE variables.
+pub fn Cvars.archive_text(mut c: Cvars) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for handle in c.newest_first() {
+        let i = handle.to_u64()
+        if (c.vars[i].flags & CVAR_ARCHIVE) == 0 || same_name(c.vars[i].name, "cl_cdkey") { continue }
+        let value = if c.vars[i].latched is .Some(waiting) { waiting.clone() } else { c.vars[i].string.clone() }
+        if c.vars[i].name.len() + value.len() + 10 > 1024 {
+            c.log.push_str("^3WARNING: value of variable \"")
+            c.log.push_bytes(c.vars[i].name)
+            c.log.push_str("\" too long to write to file\n")
+            continue
+        }
+        out.push_str("seta ")
+        out.push_bytes(c.vars[i].name)
+        out.push_str(" \"")
+        out.push_bytes(value)
+        out.push_str("\"\n")
+    }
+    out
+}
+
+// ---- the game's copies ----
+
+/// Cvar_Register's first half: declares a variable for a compiled game file and gives its
+/// handle. Follow with attach_vm if the game passed a vmCvar_t.
+pub fn Cvars.register_vm(mut c: Cvars, name: [u8], value: [u8], flags: u32) -> u32 fails { ComError } {
+    let allowed = flags
+    if (allowed & (CVAR_ARCHIVE | CVAR_ROM)) == (CVAR_ARCHIVE | CVAR_ROM) {
+        debug_line(mut c, "^3WARNING: Unsetting CVAR_ROM from cvar '${text(name)}', since it is also CVAR_ARCHIVE\n")
+        allowed &= ~CVAR_ROM
+    }
+    for (bit, label) in [(CVAR_USER_CREATED, "CVAR_USER_CREATED"), (CVAR_SERVER_CREATED, "CVAR_SERVER_CREATED"), (CVAR_PROTECTED, "CVAR_PROTECTED"), (CVAR_MODIFIED, "CVAR_MODIFIED"), (CVAR_NONEXISTENT, "CVAR_NONEXISTENT")] {
+        if (allowed & bit) != 0 {
+            debug_line(mut c, "^3WARNING: VM tried to set $label on cvar '${text(name)}'\n")
+            allowed &= ~bit
+        }
+    }
+    if c.find(name) is .Some(handle) && (c.vars[handle.to_u64()].flags & CVAR_PROTECTED) != 0 {
+        let more = if (allowed & ~c.vars[handle.to_u64()].flags) != 0 { " and new flags" } else { "" }
+        debug_line(mut c, "^3WARNING: VM tried to register protected cvar '${text(name)}' with value '${text(value)}'$more\n")
+        return handle
+    }
+    c.get(name, value, allowed | CVAR_VM_CREATED)?
+}
+
+/// Cvar_Register's second half: ties the vmCvar_t at a byte offset of the game's memory to a
+/// variable and fills it in.
+pub fn Cvars.attach_vm(c: Cvars, handle: u32, mut mem: [u8], at: u64) fails { ComError } {
+    check_vm_cvar(mem, at)?
+    write_u32(mut mem, at, handle)
+    write_i32(mut mem, at + 4, -1)
+    c.update_vm(mut mem, at)?
+}
+
+priv fn check_vm_cvar(mem: [u8], at: u64) fails { ComError } {
+    if at > mem.len() || mem.len() - at < VM_CVAR_SIZE { fail ComError { message: "Cvar_Update: vmCvar outside VM memory" } }
+}
+
+/// Cvar_Update: refreshes the vmCvar_t at a byte offset of the game's memory if its variable
+/// has changed.
+pub fn Cvars.update_vm(c: Cvars, mut mem: [u8], at: u64) fails { ComError } {
+    check_vm_cvar(mem, at)?
+    let i = read_u32(mem, at).to_u64()
+    if i >= c.vars.len() { fail ComError { message: "Cvar_Update: handle out of range" } }
+    if !c.vars[i].used || c.vars[i].modification_count == read_i32(mem, at + 4) { return }
+    write_i32(mut mem, at + 4, c.vars[i].modification_count)
+    let size = c.vars[i].string.len()
+    if size + 1 > MAX_CVAR_VALUE_STRING {
+        fail ComError { message: "Cvar_Update: src ${text(c.vars[i].string)} length $size exceeds MAX_CVAR_VALUE_STRING" }
+    }
+    write_f32(mut mem, at + 8, c.vars[i].value)
+    write_i32(mut mem, at + 12, c.vars[i].integer)
+    write_cstr(mut mem, at + 16, MAX_CVAR_VALUE_STRING, c.vars[i].string)
+}

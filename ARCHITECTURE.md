@@ -2,9 +2,11 @@
 
 A port of the Quake 3 engine (ioquake3) to Blood, running in the browser as WebAssembly. Derived from GPLv2 code, so it is GPLv2 (`COPYING.txt`).
 
-**Goal:** a drop-in engine for Eliminate Pro. It loads the existing pk3/bsp/md3/shader/aas data and runs the existing compiled game files (`qagame.qvm`, `cgame.qvm`, `ui.qvm`) unmodified. The game rules are therefore not ported; the engine underneath them is.
+**Goal:** a complete, general-purpose Quake 3 engine. It loads standard Quake III Arena, Team Arena and mod content (pk3, bsp, md3, mdr, iqm, shader, aas) and runs standard compiled game modules (`qagame.qvm`, `cgame.qvm`, `ui.qvm`) unmodified. It belongs to no particular game.
 
-**Reference:** the C source in `q.C_SOURCE` (with Eliminate's local edits; see `git diff` there) is the specification. Match behaviour exactly, including quirks the game relies on. Never modify anything under `eliminate-pro`; another session is working there.
+**Reference:** unmodified ioquake3 at `q.C_SOURCE` (upstream commit 2d3151f) is the specification. Match its behaviour exactly, including quirks that mods rely on. Built copies, including the native client and `ioq3ded`, are in `.reference/build/Release`.
+
+**No game-specific behaviour.** The project began beside a mod called Eliminate Pro, whose engine copy at `eliminate-pro/engine` has local changes. That copy is not a reference: do not read it as one. Its data files are only sample content. Where a mod could reasonably need different limits (for example 32 weapons instead of 16), put the number in one settings struct whose defaults are stock Quake 3, and never name a game in code.
 
 ## Packages
 
@@ -37,6 +39,6 @@ Server (`sv_*`) and client (`cl_*`) come in the second wave, on top of these.
 
 ## Testing
 
-Tests sit beside the code and use the real Eliminate files through `q.GAME_DATA`. Where numbers matter, compare against the C engine: compile the relevant C files with Apple clang into a small program under `<package>/oracle/`, have it print results for fixed inputs, commit its output as a fixture, and assert Blood gives the same. Check in the oracle source and how to rebuild it.
+Tests sit beside the code and use the sample content through `q.GAME_DATA`. Where numbers matter, compare against the C engine: compile the relevant C files with Apple clang into a small program under `<package>/oracle/`, have it print results for fixed inputs, commit its output as a fixture, and assert Blood gives the same. Check in the oracle source and how to rebuild it.
 
 Toolchain: `source tools/env.sh`. Native work uses Apple clang (don't set BLOOD_CC); `qb_wasm` builds the browser module.

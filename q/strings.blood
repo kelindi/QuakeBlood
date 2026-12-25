@@ -1,0 +1,480 @@
+/// The parts of q_shared.c the engine uses on text: comparisons, numbers, paths and colour codes.
+/// Text is bytes, not str, because Quake strings may hold any byte. A str or a Vec<u8> can be
+/// passed directly.
+namespace q
+
+/// Com_Error. A fatal error (ERR_FATAL) ends the engine; any other (ERR_DROP) ends the current game.
+pub struct ComError {
+    pub fatal: bool = false
+    pub message: str = ""
+}
+
+/// The text before the first NUL, as C sees a buffer.
+pub fn cstr(d: [u8]) -> [u8] from { d } { d[0..d.find_byte(0, d.len(), 0)] }
+
+/// strchr as a test.
+pub fn has_byte(d: [u8], c: u8) -> bool { d.find_byte(0, d.len(), c) < d.len() }
+
+/// The C string that starts at an offset in VM memory; empty when the offset is outside it.
+pub fn cstr_at(d: [u8], at: u64) -> [u8] from { d } {
+    if at >= d.len() { return d[0..0] }
+    d[at..d.find_byte(at, d.len(), 0)]
+}
+
+/// Q_strncpyz into a fixed C buffer of size bytes at an offset: truncates, then fills with NULs.
+pub fn write_cstr(mut d: [u8], at: u64, size: u64, s: [u8]) {
+    for i in 0..size {
+        d[at + i] = if i < s.len() && i + 1 < size { s[i] } else { 0 }
+    }
+}
+
+/// Bytes as printable text for messages.
+pub fn text(d: [u8]) -> str { std.text.from_utf8_lossy(d) }
+
+/// C chars are signed, and reading at the end gives the NUL.
+@inline
+priv fn char_at(s: [u8], i: u64) -> i32 { if i < s.len() { s[i].to_i8().to_i32() } else { 0 } }
+
+@inline
+priv fn upper(c: i32) -> i32 { if c >= 'a' && c <= 'z' { c - 32 } else { c } }
+
+@inline
+pub fn to_lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// Q_stricmpn: -1, 0 or 1, ignoring ASCII case, over at most n characters.
+pub fn stricmpn(a: [u8], b: [u8], n: u64) -> i32 {
+    for i in 0..n {
+        let x = char_at(a, i)
+        let y = char_at(b, i)
+        let ux = upper(x)
+        let uy = upper(y)
+        if ux != uy { return if ux < uy { -1 } else { 1 } }
+        if x == 0 { return 0 }
+    }
+    0
+}
+
+/// Q_stricmp
+pub fn stricmp(a: [u8], b: [u8]) -> i32 { stricmpn(a, b, 99999) }
+
+/// Whether two names are the same to Quake.
+pub fn same_name(a: [u8], b: [u8]) -> bool { stricmp(a, b) == 0 }
+
+/// Q_strncmp
+pub fn strncmp(a: [u8], b: [u8], n: u64) -> i32 {
+    for i in 0..n {
+        let x = char_at(a, i)
+        let y = char_at(b, i)
+        if x != y { return if x < y { -1 } else { 1 } }
+        if x == 0 { return 0 }
+    }
+    0
+}
+
+/// Q_strlwr, as a copy.
+pub fn lower_case(s: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(s.len())
+    for c in s { out.push(to_lower(c)) }
+    out
+}
+
+/// Q_IsColorString: a caret followed by a letter or digit.
+pub fn is_color_code(s: [u8], at: u64) -> bool {
+    if at + 1 >= s.len() || s[at] != '^' { return false }
+    let c = s[at + 1]
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+/// ColorIndex: the 0 to 7 colour a code character selects.
+pub fn color_index(c: u8) -> u64 { (c.to_u64() + 256 - 48) & 7 }
+
+/// Q_PrintStrlen: visible characters, without colour codes.
+pub fn print_len(s: [u8]) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if is_color_code(s, i) {
+            i += 2
+        } else {
+            i += 1
+            n += 1
+        }
+    }
+    n
+}
+
+/// Q_CleanStr, as a copy: drops colour codes and unprintable characters.
+pub fn clean_str(s: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s[i]
+        if is_color_code(s, i) {
+            i += 1
+        } else if c >= 0x20 && c <= 0x7e {
+            out.push(c)
+        }
+        i += 1
+    }
+    out
+}
+
+/// COM_SkipPath: the part after the last slash.
+pub fn skip_path(s: [u8]) -> [u8] from { s } {
+    if s.rfind_byte('/') is .Some(i) { s[i + 1..] } else { s[..] }
+}
+
+/// Where the extension's dot is, unless a slash follows it.
+priv fn extension_dot(s: [u8]) -> Option<u64> {
+    let .Some(dot) = s.rfind_byte('.') else { return .None }
+    if s.rfind_byte('/') is .Some(slash) && slash > dot { return .None }
+    .Some(dot)
+}
+
+/// COM_GetExtension: without the dot; empty when there is none.
+pub fn extension(s: [u8]) -> [u8] from { s } {
+    if extension_dot(s) is .Some(i) { s[i + 1..] } else { s[0..0] }
+}
+
+/// COM_StripExtension
+pub fn strip_extension(s: [u8]) -> [u8] from { s } {
+    if extension_dot(s) is .Some(i) { s[0..i] } else { s[..] }
+}
+
+/// COM_CompareExtension: whether the name ends with ext, ignoring case.
+pub fn has_extension(s: [u8], ext: [u8]) -> bool {
+    ext.len() <= s.len() && same_name(s[s.len() - ext.len()..], ext)
+}
+
+/// COM_DefaultExtension: appends ext (with its dot) if the path has none, within size bytes
+/// counting the terminating NUL.
+pub fn default_extension(mut path: Vec<u8>, size: u64, ext: [u8]) {
+    if extension_dot(path).is_some() { return }
+    path.push_bytes(ext)
+    if path.len() >= size { path.truncate(size - 1) }
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+@inline
+priv fn byte_at(s: [u8], i: u64) -> u8 { if i < s.len() { s[i] } else { 0 } }
+
+priv fn hex_digit(c: u8) -> Option<u32> {
+    if is_digit(c) { return .Some(c.to_u32() - 48) }
+    let l = to_lower(c)
+    if l >= 'a' && l <= 'f' { .Some(l.to_u32() - 87) } else { .None }
+}
+
+/// strtod's hexadecimal form, after the 0x. Exact up to 64 bits of digits.
+priv fn parse_hex(s: [u8], from: u64) -> Number {
+    let i = from
+    let digits: u64 = 0
+    let m: u64 = 0
+    let scale: f64 = 1.0
+    let seen_dot = false
+    loop {
+        if byte_at(s, i) == '.' && !seen_dot {
+            seen_dot = true
+        } else if hex_digit(byte_at(s, i)) is .Some(v) {
+            digits += 1
+            if m < 0x0fff_ffff_ffff_ffff {
+                m = (m << 4) | v.to_u64()
+                if seen_dot { scale /= 16.0 }
+            } else if !seen_dot { scale *= 16.0 }
+        } else { break }
+        i += 1
+    }
+    if digits == 0 { return Number { value: 0.0, end: from - 1 } }
+    if to_lower(byte_at(s, i)) == 'p' {
+        let j = i + 1
+        let down = byte_at(s, j) == '-'
+        if down || byte_at(s, j) == '+' { j += 1 }
+        if is_digit(byte_at(s, j)) {
+            let e: u32 = 0
+            while is_digit(byte_at(s, j)) {
+                if e < 5000 { e = e * 10 + s[j].to_u32() - 48 }
+                j += 1
+            }
+            for _ in 0..e { scale = if down { scale / 2.0 } else { scale * 2.0 } }
+            i = j
+        }
+    }
+    Number { value: m.to_f64() * scale, end: i }
+}
+
+@derive(Copy)
+priv struct Number {
+    priv value: f64
+    priv end: u64
+}
+
+/// strtod: the number at the start of the text and where it ends (0 when there is none).
+priv fn parse_number(s: [u8]) -> Number {
+    let i: u64 = 0
+    while is_space(byte_at(s, i)) { i += 1 }
+    let negative = byte_at(s, i) == '-'
+    if negative || byte_at(s, i) == '+' { i += 1 }
+    let sign: f64 = if negative { -1.0 } else { 1.0 }
+    if byte_at(s, i) == '0' && to_lower(byte_at(s, i + 1)) == 'x' {
+        let hex = parse_hex(s, i + 2)
+        return Number { value: sign * hex.value, end: hex.end }
+    }
+    if stricmpn(s[i..], "infinity", 8) == 0 { return Number { value: sign * std.f64.INFINITY, end: i + 8 } }
+    if stricmpn(s[i..], "inf", 3) == 0 { return Number { value: sign * std.f64.INFINITY, end: i + 3 } }
+    if stricmpn(s[i..], "nan", 3) == 0 { return Number { value: std.f64.NAN, end: i + 3 } }
+    let plain: Vec<u8> = b"0"
+    let digits: u64 = 0
+    while is_digit(byte_at(s, i)) {
+        plain.push(s[i])
+        digits += 1
+        i += 1
+    }
+    if byte_at(s, i) == '.' && (digits > 0 || is_digit(byte_at(s, i + 1))) {
+        i += 1
+        plain.push('.')
+        while is_digit(byte_at(s, i)) {
+            plain.push(s[i])
+            digits += 1
+            i += 1
+        }
+        plain.push('0')
+    }
+    if digits == 0 { return Number { value: 0.0, end: 0 } }
+    if to_lower(byte_at(s, i)) == 'e' {
+        let j = i + 1
+        let down = byte_at(s, j) == '-'
+        if down || byte_at(s, j) == '+' { j += 1 }
+        if is_digit(byte_at(s, j)) {
+            let e: u64 = 0
+            while is_digit(byte_at(s, j)) {
+                if e < 100000 { e = e * 10 + s[j].to_u64() - 48 }
+                j += 1
+            }
+            plain.push('e')
+            if down { plain.push('-') }
+            plain.push_u64(e)
+            i = j
+        }
+    }
+    let v = std.num.parse_f64_bytes(plain) catch { std.Malformed { .. } => 0.0 }
+    Number { value: sign * v, end: i }
+}
+
+/// atof
+pub fn atof(s: [u8]) -> f64 { parse_number(s).value }
+
+/// Q_isanumber: the whole text is one number.
+pub fn is_number(s: [u8]) -> bool { s.len() > 0 && parse_number(s).end == s.len() }
+
+/// Q_isintegral
+pub fn is_integral(f: f32) -> bool { f.to_i32().to_f32() == f }
+
+/// atoi
+@overflow(wrap)
+pub fn atoi(s: [u8]) -> i32 {
+    let i: u64 = 0
+    while is_space(byte_at(s, i)) { i += 1 }
+    let negative = byte_at(s, i) == '-'
+    if negative || byte_at(s, i) == '+' { i += 1 }
+    let n: i32 = 0
+    while is_digit(byte_at(s, i)) {
+        n = n * 10 + (s[i].to_i32() - 48)
+        i += 1
+    }
+    if negative { -n } else { n }
+}
+
+/// Com_HexStrToInt: -1 unless the text is 0x followed only by hex digits.
+@overflow(wrap)
+pub fn hex_to_int(s: [u8]) -> i32 {
+    if s.len() < 3 || s[0] != '0' || s[1] != 'x' { return -1 }
+    let n: u32 = 0
+    for c in s[2..] {
+        let .Some(v) = hex_digit(c) else { return -1 }
+        n = n * 16 + v
+    }
+    n.to_i32()
+}
+
+/// printf's %f for a float: six decimals, exact halves to even.
+pub fn push_f32(mut out: Vec<u8>, v: f32) {
+    let bits = v.to_bits()
+    let field = (bits >> 23) & 255
+    if field == 255 {
+        out.push_str(if (bits & 0x7fffff) != 0 { "nan" } else if (bits >> 31) != 0 { "-inf" } else { "inf" })
+        return
+    }
+    if (bits >> 31) != 0 { out.push('-') }
+    let m = (bits & 0x7fffff).to_u64()
+    if field > 0 { m |= 0x800000 }
+    let up = if field > 150 { field - 150 } else { 0u32 }
+    if up > 0 {
+        push_shifted(mut out, m, up)
+        out.push_str(".000000")
+        return
+    }
+    let down = (150 - (if field > 0 { field } else { 1u32 })).to_u64()
+    let whole = if down < 24 { m >> down } else { 0u64 }
+    let micro: u64 = 0
+    if down > 0 && down < 46 {
+        let mask = (1u64 << down) - 1
+        let scaled = (m & mask) * 1000000
+        let rest = scaled & mask
+        let half = 1u64 << (down - 1)
+        micro = scaled >> down
+        if rest > half || (rest == half && (micro & 1) == 1) { micro += 1 }
+        if micro == 1000000 {
+            whole += 1
+            micro = 0
+        }
+    }
+    out.push_u64(whole)
+    out.push('.')
+    let unit: u64 = 100000
+    while unit > 0 {
+        out.push((48 + micro / unit % 10).to_u8())
+        unit /= 10
+    }
+}
+
+/// Decimal digits of m << up, for floats too large for 64 bits.
+priv fn push_shifted(mut out: Vec<u8>, m: u64, up: u32) {
+    let limbs: [u64; 5] = [0u64; 5]
+    let at = (up / 32).to_u64()
+    let wide = m << (up % 32)
+    limbs[at] = wide & 0xffffffff
+    limbs[at + 1] = wide >> 32
+    let digits: Vec<u8> = []
+    loop {
+        let rest: u64 = 0
+        let any: u64 = 0
+        for k in 0u64..5 {
+            let i = 4 - k
+            let part = (rest << 32) | limbs[i]
+            limbs[i] = part / 10
+            rest = part % 10
+            any |= limbs[i]
+        }
+        digits.push((48 + rest).to_u8())
+        if any == 0 { break }
+    }
+    digits.reverse()
+    out.push_bytes(digits)
+}
+
+/// The text Cvar_SetValue stores: a whole number, or six decimals.
+pub fn float_text(v: f32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if is_integral(v) { out.push_i64(v.to_i32().to_i64()) } else { push_f32(mut out, v) }
+    out
+}
+
+/// Com_StringContains: where needle starts in s, at or after from.
+priv fn contains_at(s: [u8], from: u64, needle: [u8], match_case: bool) -> Option<u64> {
+    let i = from
+    while i + needle.len() <= s.len() {
+        let j: u64 = 0
+        while j < needle.len() && same_char(s[i + j].to_i32(), needle[j].to_i32(), match_case) { j += 1 }
+        if j == needle.len() { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn same_char(a: i32, b: i32, match_case: bool) -> bool {
+    if match_case { a == b } else { upper(a) == upper(b) }
+}
+
+/// Com_Filter: wildcard match with *, ? and [a-z] sets, as cvarlist and cmdlist use.
+pub fn filter(pattern: [u8], name: [u8], match_case: bool) -> bool {
+    let p: u64 = 0
+    let n: u64 = 0
+    while p < pattern.len() {
+        let c = pattern[p]
+        if c == '*' {
+            p += 1
+            let from = p
+            while p < pattern.len() && pattern[p] != '*' && pattern[p] != '?' && pattern[p] != '[' { p += 1 }
+            if p > from {
+                let .Some(at) = contains_at(name, n, pattern[from..p], match_case) else { return false }
+                n = at + p - from
+            }
+        } else if c == '?' {
+            p += 1
+            n += 1
+        } else if c == '[' && byte_at(pattern, p + 1) == '[' {
+            p += 1
+        } else if c == '[' {
+            p += 1
+            let found = false
+            let here = byte_at(name, n).to_i32()
+            while p < pattern.len() && !found {
+                if set_ends(pattern, p) { break }
+                let low = pattern[p].to_i32()
+                let high = byte_at(pattern, p + 2).to_i32()
+                if byte_at(pattern, p + 1) == '-' && high != 0 && (high != ']' || byte_at(pattern, p + 3) == ']') {
+                    found = if match_case { here >= low && here <= high } else {
+                        upper(here) >= upper(low) && upper(here) <= upper(high)
+                    }
+                    p += 3
+                } else {
+                    found = same_char(low, here, match_case)
+                    p += 1
+                }
+            }
+            if !found { return false }
+            while p < pattern.len() && !set_ends(pattern, p) { p += 1 }
+            p += 1
+            n += 1
+        } else {
+            if !same_char(c.to_i32(), byte_at(name, n).to_i32(), match_case) { return false }
+            p += 1
+            n += 1
+        }
+    }
+    true
+}
+
+priv fn set_ends(pattern: [u8], p: u64) -> bool { pattern[p] == ']' && byte_at(pattern, p + 1) != ']' }
+
+/// COM_Compress, as a copy: drops comments and repeated white space, keeping line breaks.
+pub fn compress_script(s: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    let line = false
+    let space = false
+    while i < s.len() && s[i] != 0 {
+        let c = s[i]
+        if c == '/' && byte_at(s, i + 1) == '/' {
+            while byte_at(s, i) != 0 && s[i] != '\n' { i += 1 }
+        } else if c == '/' && byte_at(s, i + 1) == '*' {
+            while byte_at(s, i) != 0 && !(s[i] == '*' && byte_at(s, i + 1) == '/') { i += 1 }
+            if byte_at(s, i) != 0 { i += 2 }
+        } else if c == '\n' || c == '\r' {
+            line = true
+            i += 1
+        } else if c == ' ' || c == '\t' {
+            space = true
+            i += 1
+        } else {
+            if line { out.push('\n') } else if space { out.push(' ') }
+            line = false
+            space = false
+            out.push(c)
+            i += 1
+            if c == '"' {
+                while byte_at(s, i) != 0 && s[i] != '"' {
+                    out.push(s[i])
+                    i += 1
+                }
+                if byte_at(s, i) == '"' {
+                    out.push('"')
+                    i += 1
+                }
+            }
+        }
+    }
+    out
+}

@@ -9,8 +9,12 @@ You own one package and one git worktree, `.worktrees/<package>`, on the branch 
 - Change only your package's folder (and any `web/js/` file your task names). If you need something shared from another package, write it privately in yours and mention it in your report.
 - Never edit, build in or write to `../eliminate-pro`. It is a live project; read it freely. Copy C files out before compiling them.
 - Shell: `cd` into your worktree and `source tools/env.sh` in every command. Inner loop: `blood test <package>`. Limit parallel builds: up to nine agents share this machine (24 GB).
-- Commit to your branch as pieces start working. Don't merge, rebase, push or touch `main`.
+- Commit to your branch as pieces start working. You may merge `main` into your branch to pick up shared changes. Don't rebase, push or change `main` itself.
 - Don't spawn more agents. Don't open browsers or apps.
+
+## Scope
+
+This is a complete, game-independent Quake 3 engine. Unmodified ioquake3 in `.reference/ioq3` (at the main checkout) is the only specification. `PORTING.md` lists every C file. Do not leave a feature out because the sample content never exercises it; test it with synthetic input or the C oracle. If something truly cannot exist in a browser, say why in your report.
 
 ## Quality
 

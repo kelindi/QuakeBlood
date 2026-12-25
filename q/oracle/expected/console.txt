@@ -1,0 +1,1152 @@
+0 0 0 1 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 0 [] [] [] [.cfg] []
+1 1 1 1 0 0 0 1 0 0 1 1 -1 -1 -1 0 -1 0 -1 0 -1 0 1 0 -1 -1 -1 0 -1 -1 -1 0 1 1 1 0 -1 -1 -1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 -1 0 1 [a] [] [a] [a.cfg] [a]
+1 1 1 1 0 0 -1 1 0 0 0 1 -1 -1 -1 0 -1 0 -1 0 -1 0 -1 0 -1 -1 -1 0 -1 -1 -1 0 1 1 1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 1 [A] [] [A] [A.cfg] [A]
+1 1 1 1 1 1 1 0 1 1 1 0 0 0 0 1 1 1 1 0 1 1 1 0 -1 -1 -1 0 -1 -1 -1 0 1 1 1 0 -1 -1 -1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 -1 0 1 [b] [] [b] [b.cfg] [b]
+1 1 1 1 1 0 1 0 1 0 1 0 -1 -1 -1 0 0 0 0 1 -1 0 1 0 -1 -1 -1 0 -1 -1 -1 0 1 1 1 0 -1 -1 -1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 -1 0 3 [abc] [] [abc] [abc.cfg] [abc]
+1 1 1 1 1 0 -1 0 1 0 1 0 -1 -1 -1 0 1 0 -1 0 0 0 0 1 -1 -1 -1 0 -1 -1 -1 0 1 1 1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 3 [ABD] [] [ABD] [ABD.cfg] [ABD]
+1 1 1 1 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 0 0 0 1 1 0 0 0 1 1 1 0 1 0 1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 -1 0 20 [x.md3] [md3] [models/players/x] [models/players/x.md3] [models/players/x.md3]
+1 1 1 1 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 -1 0 0 0 0 0 0 1 1 1 1 0 1 0 1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 -1 0 15 [readme] [] [models.x/readme] [models.x/readme.cfg] [models.x/readme]
+1 1 1 1 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 0 0 0 1 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 4 [.cfg] [cfg] [] [.cfg] [.cfg]
+1 1 1 1 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 -1 0 -1 0 -1 0 -1 0 1 1 1 0 0 0 0 1 -1 -1 1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 -1 0 14 [q3dm1.BSP] [BSP] [maps/q3dm1] [maps/q3dm1.BSP] [maps/q3dm1.BSP]
+1 1 1 1 1 1 -1 0 1 1 1 0 1 1 -1 0 1 1 -1 0 1 1 1 0 1 1 -1 0 1 1 -1 0 1 1 1 0 1 1 -1 0 0 0 0 1 -1 0 -1 0 -1 0 -1 0 1 1 -1 0 9 [^1red^7white^] [] [^1red^7white^] [^1red^7white^.cfg] [redwhite^]
+1 1 1 1 1 1 -1 0 1 1 1 0 1 1 -1 0 1 1 -1 0 1 1 1 0 1 1 -1 0 1 1 -1 0 1 1 1 0 1 1 -1 0 1 0 1 0 0 0 0 1 1 0 -1 0 1 1 -1 0 2 [^^1x] [] [^^1x] [^^1x.cfg] [^x]
+1 1 1 1 1 1 -1 0 1 1 1 0 1 1 -1 0 1 1 -1 0 1 1 1 0 1 1 -1 0 1 1 -1 0 1 1 1 0 1 1 -1 0 1 0 1 0 -1 0 1 0 0 0 0 1 1 1 -1 0 0 [^x] [] [^x] [^x.cfg] []
+1 1 1 1 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 1 1 1 0 -1 -1 1 0 -1 -1 1 0 -1 -1 1 0 0 0 0 1 3 [z€ÿ] [] [z€ÿ] [z€ÿ.cfg] [z]
+atof 3f800000
+1 1
+atof bfc00000
+-1 1
+atof 41400000
+12 0
+atof 447a0000
+1 1
+atof 3f000000
+0 1
+atof 40a00000
+5 1
+atof 41f80000
+0 1
+atof 40e00000
+7 1
+atof 00000000
+0 0
+atof 00000000
+0 0
+atof 3f800000
+1 0
+atof 00000000
+0 0
+atof 40490fdb
+3 1
+atof 4b800000
+16777217 1
+atof 3dcccccd
+0 1
+atof 3a83126f
+1 0
+atof 80000000
+0 1
+atof 47f12065
+123456 1
+atof 7f800000
+0 1
+atof 00000000
+0 1
+atof 3f800000
+1 0
+0.500000
+0.100000
+0.007812
+0.023438
+123456.789062
+-2.250000
+10000000000.000000
+300000000549775575777803994281145270272.000000
+0.000000
+0.000000
+1.000000
+-0.000000
+0.000000
+-814606.500000
+2720450864833886158848.000000
+-757495.500000
+0.648969
+-148629.781250
+0.000000
+11268.367188
+0.000000
+-58.953125
+0.000000
+-3722.333984
+543710188785092263936.000000
+2.783691
+1831504445440.000000
+-91.277618
+0.000000
+-13.172150
+7580026544200525271495633534976.000000
+0.730011
+0.000000
+-1.611031
+0.000000
+-0.117098
+0.000000
+4192095.000000
+0.000000
+784394.625000
+1121111420960768.000000
+35360.937500
+21928422553347968776768445218816.000000
+52013.921875
+0.000000
+5903.150391
+12334166015461282169161261252608.000000
+2978.179688
+0.266167
+-304.836060
+7183242625024.000000
+71.791809
+71041704648551374967804838614663168.000000
+-9.113640
+4833330.000000
+-5.018021
+29374984895988858602005691629568.000000
+-3.891936
+25904824402025218310144.000000
+0.190696
+0.000000
+1531257.500000
+0.000000
+-908322.125000
+112976784830059231817421883000750080.000000
+-176849.656250
+6974311235584.000000
+41353.093750
+0.000000
+11216.673828
+0.000000
+1576.673828
+0.000000
+-486.578247
+27759228941705875188169043869696.000000
+168.588989
+0.000000
+-2.792572
+0.000000
+15.081558
+4314514101882690521808206439712292864.000000
+3.447973
+4211955994822593556535836672.000000
+-0.652562
+10422240256.000000
+-2332326.000000
+430955104864214739582976.000000
+-786164.750000
+7102242744625962302616410945224704.000000
+224108.781250
+0.005391
+-50450.593750
+0.000000
+-5007.767578
+1308899793796505460644249600.000000
+-733.004883
+13177477207687168.000000
+666.653687
+34892.351562
+29.208313
+11772847881977856.000000
+-59.293198
+220915231935861382276731371520.000000
+11.866337
+678721532454629399632805888.000000
+-1.001288
+0.000005
+-0.727404
+0.000000
+-1358153.000000
+0.000000
+-470383.875000
+0.000000
+26152.625000
+785160674275794580524803031040.000000
+772.625000
+40397489307648.000000
+10012.433594
+53.729282
+-2064.205566
+0.013043
+-437.770874
+167099008.000000
+156.602692
+0.000000
+42.317230
+0.000000
+2.505285
+137849139625984.000000
+3.235445
+1637388321783440136460193234944.000000
+-0.357092
+0.000000
+1337330.500000
+0.000000
+475253.625000
+202100883456.000000
+-146141.843750
+376871485025513510010880.000000
+-22442.031250
+0.000000
+-13175.658203
+21843276.000000
+100.034180
+0.000000
+-310.020264
+15878287523840.000000
+-190.409149
+57760499206421741568.000000
+51.751541
+752.658875
+15.689865
+201384144561766400.000000
+-2.560997
+64054766115064531554753081897910272.000000
+-0.471022
+52034.660156
+3097690.000000
+332578222402354492211200.000000
+34790.375000
+4708937253183984660119552000.000000
+33355.218750
+1.841027
+57149.343750
+141919214476263313094450688940331499520.000000
+2733.640625
+435363239641830579869048635392.000000
+4089.610352
+1052355360767082496.000000
+-685.941650
+0.000000
+45.801971
+0.000000
+50.239304
+0.000000
+-5.178829
+0.000000
+-3.881594
+1310031725061172252283929703009484800.000000
+0.407102
+6633908736.000000
+-3860185.000000
+233220045235294828996935125738429874176.000000
+-938942.750000
+0.101615
+128536.000000
+0.000000
+34028.312500
+0.000000
+-115.476562
+0.000000
+-3328.032715
+820051160718262723936256.000000
+28.999878
+0.000000
+-51.271179
+0.000000
+-2.708374
+0.000000
+11.196087
+10723738769162240.000000
+0.932343
+534355673088.000000
+0.545892
+0.000000
+-2905426.000000
+0.000000
+-350676.625000
+0.130807
+148315.656250
+0.000000
+-56712.984375
+0.000000
+1002.802734
+0.000000
+460.205566
+0.000000
+-684.329468
+0.410883
+-137.297363
+2322412315192743428096.000000
+-58.566315
+0.000000
+-12.804647
+6228088052514816.000000
+-3.888448
+0.000000
+0.768062
+0.000000
+2622031.000000
+0.000000
+758623.500000
+122753022950400589824.000000
+-244935.656250
+-12357.039062
+15601515844281040896.000000
+3603.240234
+0.000000
+4072.805664
+26009518080.000000
+-134.520020
+0.000000
+-140.117157
+0.000000
+-1.026863
+56478.921875
+-14.527416
+262506184928395264.000000
+1.380171
+0.000000
+-0.412915
+8483.543945
+-3068011.500000
+0.000000
+-530532.750000
+0.000000
+192826.500000
+0.000000
+30329.648438
+323650.281250
+11416.585938
+4233131041226752.000000
+-3769.904785
+45004869337088.000000
+856.015015
+648101185033072448946319506467192832.000000
+95.316803
+3686204.500000
+-27.265602
+0.000000
+8.137886
+41426248060108800.000000
+-1.621657
+0.000000
+-0.281030
+3719896284095684785276096744639168512.000000
+2820242.500000
+45783529291776.000000
+-25653.375000
+1131123167616699465728.000000
+22352.031250
+101263530073935612763056902682538147840.000000
+-35516.875000
+0.000000
+6417.851562
+0.000000
+-2710.667969
+948035319091485466038536432798138368.000000
+-148.627197
+0.000000
+-22.149384
+149387785221547746436709351424.000000
+18.818993
+56986671128281708042819469312.000000
+9.950235
+85842993458163673599049728.000000
+2.583056
+0.000000
+-0.030958
+0.000001
+59642.000000
+38612696704073753267842774793715712.000000
+941745.500000
+0.000000
+-132669.343750
+0.000000
+41608.367188
+0.002353
+-7459.214844
+0.000000
+-1890.344238
+11 11 11 10 11 11 11 00 00 00 00 11 11 00 00 00 00 00 11 00 11 00 00 11 11 00 11 00 00 11 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 00 00 11 00 00 00 00 
+510 -1 -1
+18 [
+a b "q  // r"
+c d]
+[1] [two] [] [3] []
+[y]
+a=1
+B=two
+empty=
+c=3
+\b\2\a\1\empty\\c\3
+\new\n\b\2\a\1\empty\\c\3
+\new\n\b\2\empty\\c\3
+^3Can't use keys or values with a ';': a; = x
+\new\n\b\2\empty\\c\3
+^3Can't use keys or values with a '"': a = x"y
+\new\n\b\2\empty\\c\3
+^3Can't use keys or values with a '\': a = x\y
+\new\n\b\2\empty\\c\3
+\new\n\b\2\empty\\c\3\big\
+\new\n\b\2\empty\\big\\C\three
+\new\n\b\2\big\\C\three
+1 0 0
+Info string length exceeded
+\new\n\b\2\big\\C\three
+ERROR 1 Info_ValueForKey: oversize infostring
+ERROR 1 Info_SetValueForKey: oversize infostring
+Cmd_AddCommand: tok already defined
+WARNING: cvar 'ranged2' out of range (max 1.250000), setting to 1.250000
+vm 12 1 1 1 [1]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+ERROR 1 Restricted source tried to set "secret" to "y"
+ERROR 1 Restricted source tried to remove system command "tok"
+> tok a b c
+argc 4 [tok] [a] [b] [c] args [a b c] from2 [b c] cmd [tok a b c]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 377f
+> tok "a b"c d"e f" // comment
+argc 5 [tok] [a b] [c] [d] [e f] args [a b c d e f] from2 [c d e f] cmd [tok "a b"c d"e f" // comment]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok a/*x*/b /* y ; z */ c; tok second
+argc 2 [tok] [a] args [a] from2 [] cmd [tok a/*x*]
+FORWARD b /* y ; z *
+FORWARD  c
+argc 2 [tok] [second] args [second] from2 [] cmd [ tok second]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok "unterminated ; still
+argc 2 [tok] [unterminated ; still] args [unterminated ; still] from2 [] cmd [tok "unterminated ; still]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok a;;tok b ; ;
+argc 2 [tok] [a] args [a] from2 [] cmd [tok a]
+argc 2 [tok] [b] args [b] from2 [] cmd [tok b ]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok "" "" x
+argc 4 [tok] [] [] [x] args [  x] from2 [ x] cmd [tok "" "" x]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok 	tab	s;tok "semi;colon"
+argc 3 [tok] [tab] [s] args [tab s] from2 [s] cmd [tok 	tab	s]
+argc 2 [tok] [semi;colon] args [semi;colon] from2 [] cmd [tok "semi;colon"]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> sanitize "a;b" "c;d" e
+argc 4 [sanitize] [a b] [c d] [e] args [a b c d e] from2 [c d e] cmd [sanitize "a;b" "c;d" e]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok // nothing here ; tok hidden
+argc 1 [tok] args [] from2 [] cmd [tok // nothing here ; tok hidden]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> TOK upper
+argc 2 [TOK] [upper] args [upper] from2 [] cmd [TOK upper]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> nosuchcommand some args
+FORWARD nosuchcommand some args
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> vmcmd 1 2
+FORWARD vmcmd 1 2
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> wait
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok delayed
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> echo one   two "three  four"
+argc 2 [tok] [delayed] args [delayed] from2 [] cmd [tok delayed]
+one two three  four
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> echo
+
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> ; tok rest
+argc 3 [tok] [partial] [joined] args [partial joined] from2 [joined] cmd [tok partial joined]
+argc 2 [tok] [rest] args [rest] from2 [] cmd [ tok rest]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok back
+argc 2 [tok] [front] args [front] from2 [] cmd [tok front]
+argc 2 [tok] [back] args [back] from2 [] cmd [tok back]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> wait 2; tok later
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok x
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok y
+argc 2 [tok] [later] args [later] from2 [] cmd [ tok later]
+argc 2 [tok] [x] args [x] from2 [] cmd [tok x]
+argc 2 [tok] [y] args [y] from2 [] cmd [tok y]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> wait -5; tok later2
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok z
+argc 2 [tok] [later2] args [later2] from2 [] cmd [ tok later2]
+argc 2 [tok] [z] args [z] from2 [] cmd [tok z]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> exec
+exec <filename> : execute a script file
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> exec missing
+couldn't exec missing.cfg
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> exec auto
+execing auto.cfg
+nested $x
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 81
+> tok flush
+after wait
+argc 2 [tok] [flush] args [flush] from2 [] cmd [tok flush]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> execq auto.cfg
+nested $x
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> tok flush2
+after wait
+argc 2 [tok] [flush2] args [flush2] from2 [] cmd [tok flush2]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> set
+usage: set <variable> <value>
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> set foo
+Cvar foo does not exist.
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> set foo bar
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 80
+> foo
+"foo" is:"bar^7", the default
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> foo baz qux
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 80
+> set foo "quoted value"
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 80
+> print foo
+"foo" is:"quoted value^7" default:"bar^7"
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> print
+usage: print <variable>
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> print nothing
+Cvar nothing does not exist.
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> seta foo arch
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 81
+> setu foo user
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 83
+> sets foo serv
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 87
+> reset foo
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 87
+> reset
+usage: reset <variable>
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> unset foo
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 87
+> print foo
+Cvar foo does not exist.
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> unset
+Usage: unset <varname>
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> unset gravity
+Error: unset: Variable gravity is not user created.
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> unset nothing
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> r_mode
+"r_mode" is:"3^7", the default
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> r_mode 4
+r_mode will be changed upon restarting.
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 21
+> r_mode
+"r_mode" is:"3^7", the default
+latched: "4"
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> r_mode 4
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> r_mode 5
+r_mode will be changed upon restarting.
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 21
+> r_mode 3
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> r_mode
+"r_mode" is:"3^7", the default
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> seta r_mode 6
+r_mode will be changed upon restarting.
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 21
+> sv_cheats 0
+sv_cheats is read only.
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 48
+> sv_cheats
+"sv_cheats" is:"1^7"
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> g_cheat 9
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 200
+> g_cheat
+"g_cheat" is:"9^7" default:"7^7"
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> g_init z
+g_init is write protected.
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 10
+> toggle
+usage: toggle <variable> [value1, value2, ...]
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> toggle bool
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 80
+> toggle bool
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 80
+> toggle bool a
+toggle: nothing to toggle to
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> toggle bool a b c
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 80
+> toggle bool a b c
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 80
+> toggle bool a b c
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 80
+> toggle bool a b c
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 80
+> ranged 101
+WARNING: cvar 'ranged' out of range (max 100), setting to 100
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> ranged 5.5
+WARNING: cvar 'ranged' must be integral, setting to 5
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> ranged abc
+WARNING: cvar 'ranged' must be numeric, setting to 50
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> ranged -3.25
+WARNING: cvar 'ranged' must be integral and is out of range (min 0), setting to 0
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> ranged 7
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> ranged2 9
+WARNING: cvar 'ranged2' out of range (max 1.250000), setting to 1.250000
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> ranged2 0.75
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> ranged2 0.1
+WARNING: cvar 'ranged2' out of range (min 0.500000), setting to 0.500000
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> ranged2 junk
+WARNING: cvar 'ranged2' must be numeric and is out of range (max 1.250000), setting to 1.250000
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> described
+"described" is:"1.5^7", the default
+about it
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 0
+> described 2
+vm 12 2 0 0 [y]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 2
+> vm_a 5
+vm 12 3 5 5 [5]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 1001
+> vm_a hello
+vm 12 4 0 0 [hello]
+vm 6 1 800 800 [800]
+vm 7 1 0 0 [s]
+flags 1001
+> gravity 300
+vm 12 4 0 0 [hello]
+vm 6 2 300 300 [300]
+vm 7 1 0 0 [s]
+flags 4
+> secret z
+vm 12 4 0 0 [hello]
+vm 6 2 300 300 [300]
+vm 7 2 0 0 [z]
+flags 2000
+> developer 1
+vm 12 4 0 0 [hello]
+vm 6 2 300 300 [300]
+vm 7 2 0 0 [z]
+flags 100
+> set bad\name x
+invalid cvar name string: bad\name
+vm 12 4 0 0 [hello]
+vm 6 2 300 300 [300]
+vm 7 2 0 0 [z]
+flags 80
+> set hostname first second
+vm 12 4 0 0 [hello]
+vm 6 2 300 300 [300]
+vm 7 2 0 0 [z]
+flags 5
+> set gravity 0x10
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 4
+> hostname "a;b"
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 5
+> vstr
+vstr <variablename> : execute a variable command
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> set cmds "tok from vstr; tok two"
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 80
+> vstr cmds
+argc 3 [tok] [from] [vstr] args [from vstr] from2 [vstr] cmd [tok from vstr]
+argc 2 [tok] [two] args [two] from2 [] cmd [ tok two]
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> vstr nothing
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> cvarlist g*
+S         gravity "0x10"
+    I     g_init "i"
+       C  g_cheat "9"
+
+18 total cvars
+18 cvar indexes
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> cvarlist
+        ? cmds "tok from vstr; tok two"
+        ? BADNAME "x"
+        ? bool "a"
+        ? x "a b"
+     A  ? from_file "1"
+     A    vm_a "hello"
+          ranged2 "1.250000"
+          ranged "7"
+  U       described "2"
+          keep "k"
+          secret "z"
+S         gravity "0x10"
+S    A    hostname "a;b"
+    I     g_init "i"
+       C  g_cheat "9"
+     AL   r_mode "3"
+          developer "1"
+ s R      sv_cheats "1"
+
+18 total cvars
+18 cvar indexes
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> cvar_modified
+        ? bool "a", default "1"
+     A    vm_a "hello", default "1"
+          ranged2 "1.250000", default "5"
+          ranged "7", default "50"
+  U       described "2", default "1.5"
+          secret "z", default "s"
+S         gravity "0x10", default "800"
+S    A    hostname "a;b", default "noname"
+       C  g_cheat "9", default "7"
+     AL   r_mode "6", default "3"
+          developer "1", default "0"
+
+11 total modified cvars
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> cvar_modified *mode
+     AL   r_mode "6", default "3"
+
+11 total modified cvars
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> cmdlist
+cmdlist
+cvar_modified
+cvarlist
+vstr
+tok
+set
+toggle
+seta
+unset
+print
+reset
+sets
+setu
+echo
+wait
+execq
+exec
+vmcmd
+sanitize
+cvar_restart
+20 commands
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> cmdlist *e*
+cvar_modified
+set
+toggle
+seta
+unset
+reset
+sets
+setu
+echo
+execq
+exec
+sanitize
+cvar_restart
+13 commands
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> tok 1; set y 2; tok 3 // ; tok 4
+argc 2 [tok] [1] args [1] from2 [] cmd [tok 1]
+argc 2 [tok] [3] args [3] from2 [] cmd [ tok 3 // ; tok 4]
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 80
+> /* multi
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> line comment */ tok after
+FORWARD line comment */ tok after
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> tok "a // b" c
+argc 3 [tok] [a // b] [c] args [a // b c] from2 [c] cmd [tok "a // b" c]
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> tok a //b "c
+argc 2 [tok] [a] args [a] from2 [] cmd [tok a //b "c]
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> tok done
+argc 2 [tok] [done] args [done] from2 [] cmd [tok done]
+vm 12 4 0 0 [hello]
+vm 6 3 16 0 [0x10]
+vm 7 2 0 0 [z]
+flags 0
+> cvar_restart
+WARNING: cvar 'ranged2' out of range (max 1.250000), setting to 1.250000
+vm 12 5 1 1 [1]
+vm 6 4 800 800 [800]
+vm 7 3 0 0 [s]
+flags 3387
+> cvarlist
+     A    vm_a "1"
+          ranged2 "1.250000"
+          ranged "50"
+  U       described "1.5"
+          keep "k"
+          secret "s"
+S         gravity "800"
+S    A    hostname "noname"
+    I     g_init "i"
+       C  g_cheat "7"
+     AL   r_mode "3"
+          developer "0"
+ s R      sv_cheats "1"
+
+13 total cvars
+19 cvar indexes
+vm 12 5 1 1 [1]
+vm 6 4 800 800 [800]
+vm 7 3 0 0 [s]
+flags 0
+> seta archived "with space"
+vm 12 5 1 1 [1]
+vm 6 4 800 800 [800]
+vm 7 3 0 0 [s]
+flags 81
+> set r_mode 8
+r_mode will be changed upon restarting.
+vm 12 5 1 1 [1]
+vm 6 4 800 800 [800]
+vm 7 3 0 0 [s]
+flags 21
+seta archived "with space"
+seta vm_a "1"
+seta hostname "noname"
+seta r_mode "8"
+\hostname\noname\gravity\800
+\sv_cheats\1
+\described\1.5
+8 40000021 80000000
+WARNING: cvar 'ranged2' out of range (max 1.250000), setting to 1.250000
+r_mode will be changed upon restarting.
+          ranged2 "1.250000"
+          ranged "50"
+  U       described "1.5"
+          keep "k"
+          secret "s"
+S         gravity "800"
+S    A    hostname "noname"
+    I     g_init "i"
+       C  g_cheat "7"
+     AL   r_mode "8"
+          developer "0"
+ s R      sv_cheats "0"
+
+12 total cvars
+19 cvar indexes
+vm 12 5 1 1 [1]
+vm 6 7 800 800 [800]
+vm 7 3 0 0 [s]
+800

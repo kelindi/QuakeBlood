@@ -1,0 +1,96 @@
+/// Compares Blood's results with the C engine's, line by line. q/oracle/build.sh makes the files.
+namespace q
+
+/// The C program's printed results and how far they have been matched.
+priv struct Fixture {
+    text: Vec<u8>
+    at: u64 = 0u64
+    bad: u64 = 0u64
+    /// ora_seed: both programs draw the same inputs.
+    seed: i32 = 1i32
+}
+
+priv fn open_fixture(name: str) -> Fixture needs { std.sys.Fs } fails { std.sys.IoError } {
+    Fixture { text: std.sys.Fs.read("q/oracle/expected/$name.txt")? }
+}
+
+/// The next lines must be exactly got. Prints the first few differences.
+priv fn check_text(mut f: Fixture, got: [u8]) {
+    let end = f.at + got.len()
+    let same = end <= f.text.len() && f.text.view_of()[f.at..end].eq(got)
+    if same && end < f.text.len() && f.text[end] == '\n' {
+        f.at = end + 1
+        return
+    }
+    let line_end = f.text.view_of().find_byte(f.at, f.text.len(), '\n')
+    f.bad += 1
+    if f.bad <= 6 {
+        dbg("C     ${text(f.text.view_of()[f.at..line_end])}")
+        dbg("Blood ${text(got)}")
+    }
+    f.at = std.num.min(line_end + 1, f.text.len())
+}
+
+/// Checks text of whole lines.
+priv fn check_lines(mut f: Fixture, got: [u8]) {
+    let at: u64 = 0
+    while at < got.len() {
+        let end = got.find_byte(at, got.len(), '\n')
+        check_text(mut f, got[at..end])
+        at = end + 1
+    }
+}
+
+/// Everything matched and nothing is left over.
+priv fn all_matched(f: Fixture) -> bool { f.bad == 0 && f.at == f.text.len() }
+
+priv fn next_random(mut f: Fixture) -> u32 {
+    let a = rand(mut f.seed).to_u32()
+    let b = rand(mut f.seed).to_u32()
+    (a & 0xffff0000) | (b >> 16)
+}
+
+priv fn next_float(mut f: Fixture, scale: f32) -> f32 { (next_random(mut f).to_i32() >> 8).to_f32() * scale }
+
+priv fn push_hex32(mut out: Vec<u8>, v: u32) { out.push_hex(v.to_u64(), 8, .Lower) }
+
+/// C's %x
+priv fn push_x(mut out: Vec<u8>, v: u32) {
+    let width: u64 = 1
+    while width < 8 && (v >> (width * 4).to_u32()) != 0 { width += 1 }
+    out.push_hex(v.to_u64(), width, .Lower)
+}
+
+priv fn push_hex_bytes(mut out: Vec<u8>, d: [u8]) {
+    for c in d { out.push_hex(c.to_u64(), 2, .Lower) }
+}
+
+priv fn check_words(mut f: Fixture, label: str, words: [u32]) {
+    let out: Vec<u8> = []
+    out.push_str(label)
+    for w in words {
+        out.push(' ')
+        push_hex32(mut out, w)
+    }
+    check_text(mut f, out)
+}
+
+priv fn check_int(mut f: Fixture, label: str, v: i32) { check_words(mut f, label, [v.to_u32()]) }
+
+priv fn check_float(mut f: Fixture, label: str, v: f32) { check_words(mut f, label, [v.to_bits()]) }
+
+priv fn check_vec(mut f: Fixture, label: str, v: Vec3) {
+    check_words(mut f, label, [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()])
+}
+
+priv fn check_vecs(mut f: Fixture, label: str, a: Vec3, b: Vec3, c: Vec3) {
+    let words = [a.x.to_bits(), a.y.to_bits(), a.z.to_bits(), b.x.to_bits(), b.y.to_bits(), b.z.to_bits(), c.x.to_bits(), c.y.to_bits(), c.z.to_bits()]
+    check_words(mut f, label, words)
+}
+
+@overflow(wrap)
+priv fn fnv(d: [u8]) -> u32 {
+    let h: u32 = 2166136261
+    for c in d { h = (h ^ c.to_u32()) * 16777619 }
+    h
+}

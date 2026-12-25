@@ -1,0 +1,150 @@
+namespace q
+
+/// The struct was read from words holding 1000, 1001 and so on, so a value tells its offset.
+priv fn check_offset(mut f: Fixture, name: str, v: i32) { check_text(mut f, "$name ${(v - 1000) * 4}") }
+
+test "structs have the C layout" {
+    provide { std.sys.SystemFs } {
+        let f = open_fixture("layout")?
+        check_text(mut f, "sizes ${EntityState.SIZE} ${PlayerState.SIZE} ${UserCmd.SIZE} ${Trace.SIZE} 272")
+        let image: Vec<u8> = []
+        for i in 0u32..200 { image.push_u32_le(1000 + i) }
+        let e = EntityState.read(image, 0)
+        let p = PlayerState.read(image, 0)
+        check_offset(mut f, "e.number", e.number)
+        check_offset(mut f, "e.eType", e.kind)
+        check_offset(mut f, "e.eFlags", e.flags)
+        check_offset(mut f, "e.pos.trType", e.pos.kind)
+        check_offset(mut f, "e.pos.trTime", e.pos.time)
+        check_offset(mut f, "e.pos.trDuration", e.pos.duration)
+        check_offset(mut f, "e.pos.trBase", e.pos.base.x.to_bits().to_i32())
+        check_offset(mut f, "e.pos.trDelta", e.pos.delta.x.to_bits().to_i32())
+        check_offset(mut f, "e.apos.trType", e.apos.kind)
+        check_offset(mut f, "e.apos.trTime", e.apos.time)
+        check_offset(mut f, "e.apos.trDuration", e.apos.duration)
+        check_offset(mut f, "e.apos.trBase", e.apos.base.x.to_bits().to_i32())
+        check_offset(mut f, "e.apos.trDelta", e.apos.delta.x.to_bits().to_i32())
+        check_offset(mut f, "e.time", e.time)
+        check_offset(mut f, "e.time2", e.time2)
+        check_offset(mut f, "e.origin", e.origin.x.to_bits().to_i32())
+        check_offset(mut f, "e.origin2", e.origin2.x.to_bits().to_i32())
+        check_offset(mut f, "e.angles", e.angles.x.to_bits().to_i32())
+        check_offset(mut f, "e.angles2", e.angles2.x.to_bits().to_i32())
+        check_offset(mut f, "e.otherEntityNum", e.other_entity)
+        check_offset(mut f, "e.otherEntityNum2", e.other_entity2)
+        check_offset(mut f, "e.groundEntityNum", e.ground_entity)
+        check_offset(mut f, "e.constantLight", e.constant_light)
+        check_offset(mut f, "e.loopSound", e.loop_sound)
+        check_offset(mut f, "e.modelindex", e.model_index)
+        check_offset(mut f, "e.modelindex2", e.model_index2)
+        check_offset(mut f, "e.clientNum", e.client)
+        check_offset(mut f, "e.frame", e.frame)
+        check_offset(mut f, "e.solid", e.solid)
+        check_offset(mut f, "e.event", e.event)
+        check_offset(mut f, "e.eventParm", e.event_parm)
+        check_offset(mut f, "e.powerups", e.powerups)
+        check_offset(mut f, "e.weapon", e.weapon)
+        check_offset(mut f, "e.legsAnim", e.legs_anim)
+        check_offset(mut f, "e.torsoAnim", e.torso_anim)
+        check_offset(mut f, "e.generic1", e.generic1)
+        check_offset(mut f, "p.commandTime", p.command_time)
+        check_offset(mut f, "p.pm_type", p.pm_type)
+        check_offset(mut f, "p.bobCycle", p.bob_cycle)
+        check_offset(mut f, "p.pm_flags", p.pm_flags)
+        check_offset(mut f, "p.pm_time", p.pm_time)
+        check_offset(mut f, "p.origin", p.origin.x.to_bits().to_i32())
+        check_offset(mut f, "p.velocity", p.velocity.x.to_bits().to_i32())
+        check_offset(mut f, "p.weaponTime", p.weapon_time)
+        check_offset(mut f, "p.gravity", p.gravity)
+        check_offset(mut f, "p.speed", p.speed)
+        check_offset(mut f, "p.delta_angles", p.delta_angles[0])
+        check_offset(mut f, "p.groundEntityNum", p.ground_entity)
+        check_offset(mut f, "p.legsTimer", p.legs_timer)
+        check_offset(mut f, "p.legsAnim", p.legs_anim)
+        check_offset(mut f, "p.torsoTimer", p.torso_timer)
+        check_offset(mut f, "p.torsoAnim", p.torso_anim)
+        check_offset(mut f, "p.movementDir", p.movement_dir)
+        check_offset(mut f, "p.grapplePoint", p.grapple_point.x.to_bits().to_i32())
+        check_offset(mut f, "p.eFlags", p.flags)
+        check_offset(mut f, "p.eventSequence", p.event_sequence)
+        check_offset(mut f, "p.events", p.events[0])
+        check_offset(mut f, "p.eventParms", p.event_parms[0])
+        check_offset(mut f, "p.externalEvent", p.external_event)
+        check_offset(mut f, "p.externalEventParm", p.external_event_parm)
+        check_offset(mut f, "p.externalEventTime", p.external_event_time)
+        check_offset(mut f, "p.clientNum", p.client)
+        check_offset(mut f, "p.weapon", p.weapon)
+        check_offset(mut f, "p.weaponstate", p.weapon_state)
+        check_offset(mut f, "p.viewangles", p.view_angles.x.to_bits().to_i32())
+        check_offset(mut f, "p.viewheight", p.view_height)
+        check_offset(mut f, "p.damageEvent", p.damage_event)
+        check_offset(mut f, "p.damageYaw", p.damage_yaw)
+        check_offset(mut f, "p.damagePitch", p.damage_pitch)
+        check_offset(mut f, "p.damageCount", p.damage_count)
+        check_offset(mut f, "p.stats", p.stats[0])
+        check_offset(mut f, "p.persistant", p.persistent[0])
+        check_offset(mut f, "p.powerups", p.powerups[0])
+        check_offset(mut f, "p.ammo", p.ammo[0])
+        check_offset(mut f, "p.generic1", p.generic1)
+        check_offset(mut f, "p.loopSound", p.loop_sound)
+        check_offset(mut f, "p.jumppad_ent", p.jumppad_entity)
+        check_offset(mut f, "p.ping", p.ping)
+        check_offset(mut f, "p.pmove_framecount", p.pmove_frame_count)
+        check_offset(mut f, "p.jumppad_frame", p.jumppad_frame)
+        check_offset(mut f, "p.entityEventSequence", p.entity_event_sequence)
+        // A command from bytes 1, 2, 3 and so on.
+        let small: Vec<u8> = [(i + 1).to_u8() for i in 0u64..24]
+        let c = UserCmd.read(small, 0)
+        check_text(mut f, "u.serverTime ${(c.server_time & 255) - 1}")
+        check_text(mut f, "u.angles ${(c.angles[0] & 255) - 1}")
+        check_text(mut f, "u.buttons ${(c.buttons & 255) - 1}")
+        check_text(mut f, "u.weapon ${c.weapon - 1}")
+        check_text(mut f, "u.forwardmove ${c.forward - 1}")
+        check_text(mut f, "u.rightmove ${c.right - 1}")
+        check_text(mut f, "u.upmove ${c.up - 1}")
+        // A trace whose every field is findable in what write gives.
+        let t = Trace {
+            all_solid: true, start_solid: true, fraction: 0.5, end: Vec3.new(2.0, 3.0, 4.0),
+            plane: Plane { normal: Vec3.new(-6.0, -7.0, 0.0), dist: 8.0 },
+            surface_flags: 1001, contents: 1002, entity: 1003,
+        }
+        let out: Vec<u8> = Vec.zeroed_u8(56)
+        t.write(mut out, 0)
+        check_text(mut f, "t.allsolid ${word_at(out, 1, 0)}")
+        check_text(mut f, "t.startsolid ${word_at(out, 1, 4)}")
+        check_text(mut f, "t.fraction ${word_at(out, 0.5f32.to_bits().to_i32(), 0)}")
+        check_text(mut f, "t.endpos ${word_at(out, 2.0f32.to_bits().to_i32(), 0)}")
+        check_text(mut f, "t.plane.normal ${word_at(out, -6.0f32.to_bits().to_i32(), 0)}")
+        check_text(mut f, "t.plane.dist ${word_at(out, 8.0f32.to_bits().to_i32(), 0)}")
+        assert out[40] == 3 && out[41] == 3
+        check_text(mut f, "t.plane.type 40")
+        check_text(mut f, "t.plane.signbits 41")
+        check_text(mut f, "t.surfaceFlags ${word_at(out, 1001, 0)}")
+        check_text(mut f, "t.contents ${word_at(out, 1002, 0)}")
+        check_text(mut f, "t.entityNum ${word_at(out, 1003, 0)}")
+        // vmCvar_t, whose fields cvar_tests.blood checks through the game's view of them.
+        for line in ["v.handle 0", "v.modificationCount 4", "v.value 8", "v.integer 12", "v.string 16"] { check_text(mut f, line) }
+        assert all_matched(f)
+    }
+}
+
+/// The offset of a word at or after from, or 999.
+priv fn word_at(d: [u8], v: i32, from: u64) -> u64 {
+    let at = from
+    while at + 4 <= d.len() {
+        if read_i32(d, at) == v { return at }
+        at += 4
+    }
+    999
+}
+
+test "structs survive a round trip through VM memory" {
+    let image: Vec<u8> = [(i * 7 + 3).to_u8() for i in 0u64..600]
+    let out: Vec<u8> = Vec.zeroed_u8(600)
+    EntityState.read(image, 5).write(mut out, 5)
+    assert out.view_of()[5..213].eq(image.view_of()[5..213]) && out[4] == 0 && out[213] == 0
+    PlayerState.read(image, 9).write(mut out, 9)
+    assert out.view_of()[9..541].eq(image.view_of()[9..541]) && out[541] == 0
+    UserCmd.read(image, 560).write(mut out, 560)
+    assert out.view_of()[560..584].eq(image.view_of()[560..584]) && out[584] == 0
+}

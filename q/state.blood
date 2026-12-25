@@ -1,0 +1,428 @@
+/// Structs the engine exchanges with the game's compiled files, with their exact C layout from
+/// q_shared.h (Eliminate's MAX_WEAPONS is 32). read and write trap outside the slice, so check
+/// pointers from the VM first.
+namespace q
+
+/// trajectory_t
+@derive(Copy, Eq)
+pub struct Trajectory {
+    /// trType: one of the TR_ numbers.
+    pub kind: i32 = 0i32
+    pub time: i32 = 0i32
+    pub duration: i32 = 0i32
+    pub base: Vec3 = Vec3.ZERO
+    pub delta: Vec3 = Vec3.ZERO
+}
+
+@inline
+priv fn put_vec3(mut w: [u32], at: u64, v: Vec3) {
+    w[at] = v.x.to_bits()
+    w[at + 1] = v.y.to_bits()
+    w[at + 2] = v.z.to_bits()
+}
+
+@inline
+priv fn get_vec3(w: [u32], at: u64) -> Vec3 {
+    Vec3 { x: std.f32.from_bits(w[at]), y: std.f32.from_bits(w[at + 1]), z: std.f32.from_bits(w[at + 2]) }
+}
+
+priv fn put_trajectory(mut w: [u32], at: u64, t: Trajectory) {
+    w[at] = t.kind.to_u32()
+    w[at + 1] = t.time.to_u32()
+    w[at + 2] = t.duration.to_u32()
+    put_vec3(mut w, at + 3, t.base)
+    put_vec3(mut w, at + 6, t.delta)
+}
+
+priv fn get_trajectory(w: [u32], at: u64) -> Trajectory {
+    Trajectory {
+        kind: w[at].to_i32(),
+        time: w[at + 1].to_i32(),
+        duration: w[at + 2].to_i32(),
+        base: get_vec3(w, at + 3),
+        delta: get_vec3(w, at + 6),
+    }
+}
+
+priv fn get_ints_2(w: [u32], at: u64) -> [i32; 2] {
+    let out: [i32; 2] = [0i32; 2]
+    for i in 0u64..2 { out[i] = w[at + i].to_i32() }
+    out
+}
+
+priv fn get_ints_3(w: [u32], at: u64) -> [i32; 3] {
+    let out: [i32; 3] = [0i32; 3]
+    for i in 0u64..3 { out[i] = w[at + i].to_i32() }
+    out
+}
+
+priv fn get_ints_16(w: [u32], at: u64) -> [i32; 16] {
+    let out: [i32; 16] = [0i32; 16]
+    for i in 0u64..16 { out[i] = w[at + i].to_i32() }
+    out
+}
+
+priv fn get_ints_32(w: [u32], at: u64) -> [i32; 32] {
+    let out: [i32; 32] = [0i32; 32]
+    for i in 0u64..32 { out[i] = w[at + i].to_i32() }
+    out
+}
+
+/// entityState_t
+@derive(Eq)
+pub struct EntityState {
+    /// Entity index.
+    pub number: i32 = 0i32
+    /// eType: an entityType_t.
+    pub kind: i32 = 0i32
+    /// eFlags
+    pub flags: i32 = 0i32
+    /// For calculating the position.
+    pub pos: Trajectory = Trajectory {}
+    /// For calculating the angles.
+    pub apos: Trajectory = Trajectory {}
+    pub time: i32 = 0i32
+    pub time2: i32 = 0i32
+    pub origin: Vec3 = Vec3.ZERO
+    pub origin2: Vec3 = Vec3.ZERO
+    pub angles: Vec3 = Vec3.ZERO
+    pub angles2: Vec3 = Vec3.ZERO
+    pub other_entity: i32 = 0i32
+    pub other_entity2: i32 = 0i32
+    /// groundEntityNum: ENTITYNUM_NONE in the air.
+    pub ground_entity: i32 = 0i32
+    /// r + (g << 8) + (b << 16) + (intensity << 24)
+    pub constant_light: i32 = 0i32
+    pub loop_sound: i32 = 0i32
+    pub model_index: i32 = 0i32
+    pub model_index2: i32 = 0i32
+    pub client: i32 = 0i32
+    pub frame: i32 = 0i32
+    /// Box for client prediction, or SOLID_BMODEL.
+    pub solid: i32 = 0i32
+    pub event: i32 = 0i32
+    pub event_parm: i32 = 0i32
+    /// Bit flags.
+    pub powerups: i32 = 0i32
+    pub weapon: i32 = 0i32
+    pub legs_anim: i32 = 0i32
+    pub torso_anim: i32 = 0i32
+    pub generic1: i32 = 0i32
+}
+
+/// sizeof( entityState_t )
+pub const EntityState.SIZE: u64 = 208
+
+/// The struct as C's 32-bit words, floats as their bits.
+pub fn EntityState.to_words(s: EntityState) -> [u32; 52] {
+    let w: [u32; 52] = [0u32; 52]
+    w[0] = s.number.to_u32()
+    w[1] = s.kind.to_u32()
+    w[2] = s.flags.to_u32()
+    put_trajectory(mut w, 3, s.pos)
+    put_trajectory(mut w, 12, s.apos)
+    w[21] = s.time.to_u32()
+    w[22] = s.time2.to_u32()
+    put_vec3(mut w, 23, s.origin)
+    put_vec3(mut w, 26, s.origin2)
+    put_vec3(mut w, 29, s.angles)
+    put_vec3(mut w, 32, s.angles2)
+    w[35] = s.other_entity.to_u32()
+    w[36] = s.other_entity2.to_u32()
+    w[37] = s.ground_entity.to_u32()
+    w[38] = s.constant_light.to_u32()
+    w[39] = s.loop_sound.to_u32()
+    w[40] = s.model_index.to_u32()
+    w[41] = s.model_index2.to_u32()
+    w[42] = s.client.to_u32()
+    w[43] = s.frame.to_u32()
+    w[44] = s.solid.to_u32()
+    w[45] = s.event.to_u32()
+    w[46] = s.event_parm.to_u32()
+    w[47] = s.powerups.to_u32()
+    w[48] = s.weapon.to_u32()
+    w[49] = s.legs_anim.to_u32()
+    w[50] = s.torso_anim.to_u32()
+    w[51] = s.generic1.to_u32()
+    w
+}
+
+pub fn EntityState.from_words(w: [u32; 52]) -> EntityState {
+    EntityState {
+        number: w[0].to_i32(),
+        kind: w[1].to_i32(),
+        flags: w[2].to_i32(),
+        pos: get_trajectory(w, 3),
+        apos: get_trajectory(w, 12),
+        time: w[21].to_i32(),
+        time2: w[22].to_i32(),
+        origin: get_vec3(w, 23),
+        origin2: get_vec3(w, 26),
+        angles: get_vec3(w, 29),
+        angles2: get_vec3(w, 32),
+        other_entity: w[35].to_i32(),
+        other_entity2: w[36].to_i32(),
+        ground_entity: w[37].to_i32(),
+        constant_light: w[38].to_i32(),
+        loop_sound: w[39].to_i32(),
+        model_index: w[40].to_i32(),
+        model_index2: w[41].to_i32(),
+        client: w[42].to_i32(),
+        frame: w[43].to_i32(),
+        solid: w[44].to_i32(),
+        event: w[45].to_i32(),
+        event_parm: w[46].to_i32(),
+        powerups: w[47].to_i32(),
+        weapon: w[48].to_i32(),
+        legs_anim: w[49].to_i32(),
+        torso_anim: w[50].to_i32(),
+        generic1: w[51].to_i32(),
+    }
+}
+
+/// Reads the C struct at a byte offset.
+pub fn EntityState.read(d: [u8], at: u64) -> EntityState {
+    let w: [u32; 52] = [0u32; 52]
+    for i in 0u64..52 { w[i] = read_u32(d, at + i * 4) }
+    EntityState.from_words(w)
+}
+
+/// Writes the C struct at a byte offset.
+pub fn EntityState.write(s: EntityState, mut d: [u8], at: u64) {
+    let w = s.to_words()
+    for i in 0u64..52 { write_u32(mut d, at + i * 4, w[i]) }
+}
+
+/// playerState_t
+@derive(Eq)
+pub struct PlayerState {
+    /// serverTime of the last command run.
+    pub command_time: i32 = 0i32
+    pub pm_type: i32 = 0i32
+    pub bob_cycle: i32 = 0i32
+    pub pm_flags: i32 = 0i32
+    pub pm_time: i32 = 0i32
+    pub origin: Vec3 = Vec3.ZERO
+    pub velocity: Vec3 = Vec3.ZERO
+    pub weapon_time: i32 = 0i32
+    pub gravity: i32 = 0i32
+    pub speed: i32 = 0i32
+    /// Added to command angles to get the view direction.
+    pub delta_angles: [i32; 3] = [0i32; 3]
+    /// groundEntityNum: ENTITYNUM_NONE in the air.
+    pub ground_entity: i32 = 0i32
+    pub legs_timer: i32 = 0i32
+    pub legs_anim: i32 = 0i32
+    pub torso_timer: i32 = 0i32
+    pub torso_anim: i32 = 0i32
+    pub movement_dir: i32 = 0i32
+    pub grapple_point: Vec3 = Vec3.ZERO
+    /// eFlags
+    pub flags: i32 = 0i32
+    pub event_sequence: i32 = 0i32
+    pub events: [i32; 2] = [0i32; 2]
+    pub event_parms: [i32; 2] = [0i32; 2]
+    pub external_event: i32 = 0i32
+    pub external_event_parm: i32 = 0i32
+    pub external_event_time: i32 = 0i32
+    pub client: i32 = 0i32
+    pub weapon: i32 = 0i32
+    pub weapon_state: i32 = 0i32
+    pub view_angles: Vec3 = Vec3.ZERO
+    pub view_height: i32 = 0i32
+    pub damage_event: i32 = 0i32
+    pub damage_yaw: i32 = 0i32
+    pub damage_pitch: i32 = 0i32
+    pub damage_count: i32 = 0i32
+    pub stats: [i32; 16] = [0i32; 16]
+    /// persistant: kept across deaths.
+    pub persistent: [i32; 16] = [0i32; 16]
+    /// level.time each one runs out.
+    pub powerups: [i32; 16] = [0i32; 16]
+    pub ammo: [i32; 32] = [0i32; 32]
+    pub generic1: i32 = 0i32
+    pub loop_sound: i32 = 0i32
+    pub jumppad_entity: i32 = 0i32
+    /// From here on nothing is sent over the network.
+    pub ping: i32 = 0i32
+    pub pmove_frame_count: i32 = 0i32
+    pub jumppad_frame: i32 = 0i32
+    pub entity_event_sequence: i32 = 0i32
+}
+
+/// sizeof( playerState_t )
+pub const PlayerState.SIZE: u64 = 532
+
+/// The struct as C's 32-bit words, floats as their bits.
+pub fn PlayerState.to_words(s: PlayerState) -> [u32; 133] {
+    let w: [u32; 133] = [0u32; 133]
+    w[0] = s.command_time.to_u32()
+    w[1] = s.pm_type.to_u32()
+    w[2] = s.bob_cycle.to_u32()
+    w[3] = s.pm_flags.to_u32()
+    w[4] = s.pm_time.to_u32()
+    put_vec3(mut w, 5, s.origin)
+    put_vec3(mut w, 8, s.velocity)
+    w[11] = s.weapon_time.to_u32()
+    w[12] = s.gravity.to_u32()
+    w[13] = s.speed.to_u32()
+    for i in 0u64..3 { w[14 + i] = s.delta_angles[i].to_u32() }
+    w[17] = s.ground_entity.to_u32()
+    w[18] = s.legs_timer.to_u32()
+    w[19] = s.legs_anim.to_u32()
+    w[20] = s.torso_timer.to_u32()
+    w[21] = s.torso_anim.to_u32()
+    w[22] = s.movement_dir.to_u32()
+    put_vec3(mut w, 23, s.grapple_point)
+    w[26] = s.flags.to_u32()
+    w[27] = s.event_sequence.to_u32()
+    for i in 0u64..2 { w[28 + i] = s.events[i].to_u32() }
+    for i in 0u64..2 { w[30 + i] = s.event_parms[i].to_u32() }
+    w[32] = s.external_event.to_u32()
+    w[33] = s.external_event_parm.to_u32()
+    w[34] = s.external_event_time.to_u32()
+    w[35] = s.client.to_u32()
+    w[36] = s.weapon.to_u32()
+    w[37] = s.weapon_state.to_u32()
+    put_vec3(mut w, 38, s.view_angles)
+    w[41] = s.view_height.to_u32()
+    w[42] = s.damage_event.to_u32()
+    w[43] = s.damage_yaw.to_u32()
+    w[44] = s.damage_pitch.to_u32()
+    w[45] = s.damage_count.to_u32()
+    for i in 0u64..16 { w[46 + i] = s.stats[i].to_u32() }
+    for i in 0u64..16 { w[62 + i] = s.persistent[i].to_u32() }
+    for i in 0u64..16 { w[78 + i] = s.powerups[i].to_u32() }
+    for i in 0u64..32 { w[94 + i] = s.ammo[i].to_u32() }
+    w[126] = s.generic1.to_u32()
+    w[127] = s.loop_sound.to_u32()
+    w[128] = s.jumppad_entity.to_u32()
+    w[129] = s.ping.to_u32()
+    w[130] = s.pmove_frame_count.to_u32()
+    w[131] = s.jumppad_frame.to_u32()
+    w[132] = s.entity_event_sequence.to_u32()
+    w
+}
+
+pub fn PlayerState.from_words(w: [u32; 133]) -> PlayerState {
+    PlayerState {
+        command_time: w[0].to_i32(),
+        pm_type: w[1].to_i32(),
+        bob_cycle: w[2].to_i32(),
+        pm_flags: w[3].to_i32(),
+        pm_time: w[4].to_i32(),
+        origin: get_vec3(w, 5),
+        velocity: get_vec3(w, 8),
+        weapon_time: w[11].to_i32(),
+        gravity: w[12].to_i32(),
+        speed: w[13].to_i32(),
+        delta_angles: get_ints_3(w, 14),
+        ground_entity: w[17].to_i32(),
+        legs_timer: w[18].to_i32(),
+        legs_anim: w[19].to_i32(),
+        torso_timer: w[20].to_i32(),
+        torso_anim: w[21].to_i32(),
+        movement_dir: w[22].to_i32(),
+        grapple_point: get_vec3(w, 23),
+        flags: w[26].to_i32(),
+        event_sequence: w[27].to_i32(),
+        events: get_ints_2(w, 28),
+        event_parms: get_ints_2(w, 30),
+        external_event: w[32].to_i32(),
+        external_event_parm: w[33].to_i32(),
+        external_event_time: w[34].to_i32(),
+        client: w[35].to_i32(),
+        weapon: w[36].to_i32(),
+        weapon_state: w[37].to_i32(),
+        view_angles: get_vec3(w, 38),
+        view_height: w[41].to_i32(),
+        damage_event: w[42].to_i32(),
+        damage_yaw: w[43].to_i32(),
+        damage_pitch: w[44].to_i32(),
+        damage_count: w[45].to_i32(),
+        stats: get_ints_16(w, 46),
+        persistent: get_ints_16(w, 62),
+        powerups: get_ints_16(w, 78),
+        ammo: get_ints_32(w, 94),
+        generic1: w[126].to_i32(),
+        loop_sound: w[127].to_i32(),
+        jumppad_entity: w[128].to_i32(),
+        ping: w[129].to_i32(),
+        pmove_frame_count: w[130].to_i32(),
+        jumppad_frame: w[131].to_i32(),
+        entity_event_sequence: w[132].to_i32(),
+    }
+}
+
+/// Reads the C struct at a byte offset.
+pub fn PlayerState.read(d: [u8], at: u64) -> PlayerState {
+    let w: [u32; 133] = [0u32; 133]
+    for i in 0u64..133 { w[i] = read_u32(d, at + i * 4) }
+    PlayerState.from_words(w)
+}
+
+/// Writes the C struct at a byte offset.
+pub fn PlayerState.write(s: PlayerState, mut d: [u8], at: u64) {
+    let w = s.to_words()
+    for i in 0u64..133 { write_u32(mut d, at + i * 4, w[i]) }
+}
+
+/// usercmd_t
+@derive(Copy, Eq)
+pub struct UserCmd {
+    pub server_time: i32 = 0i32
+    pub angles: [i32; 3] = [0i32; 3]
+    pub buttons: i32 = 0i32
+    pub weapon: u8 = 0u8
+    pub forward: i8 = 0i8
+    pub right: i8 = 0i8
+    pub up: i8 = 0i8
+}
+
+/// sizeof( usercmd_t )
+pub const UserCmd.SIZE: u64 = 24
+
+/// Reads the C struct at a byte offset.
+pub fn UserCmd.read(d: [u8], at: u64) -> UserCmd {
+    UserCmd {
+        server_time: read_i32(d, at),
+        angles: [read_i32(d, at + 4), read_i32(d, at + 8), read_i32(d, at + 12)],
+        buttons: read_i32(d, at + 16),
+        weapon: d[at + 20],
+        forward: d[at + 21].to_i8(),
+        right: d[at + 22].to_i8(),
+        up: d[at + 23].to_i8(),
+    }
+}
+
+/// Writes the C struct at a byte offset.
+pub fn UserCmd.write(c: UserCmd, mut d: [u8], at: u64) {
+    write_i32(mut d, at, c.server_time)
+    for i in 0u64..3 { write_i32(mut d, at + 4 + i * 4, c.angles[i]) }
+    write_i32(mut d, at + 16, c.buttons)
+    d[at + 20] = c.weapon
+    d[at + 21] = c.forward.to_u8()
+    d[at + 22] = c.right.to_u8()
+    d[at + 23] = c.up.to_u8()
+}
+
+/// sizeof( trace_t )
+pub const Trace.SIZE: u64 = 56
+
+/// Writes a trace_t at a byte offset. The plane's type and sign bits, which Trace leaves out,
+/// are worked out from its normal; a zero normal gives zero for both, as C's cleared trace does.
+pub fn Trace.write(t: Trace, mut d: [u8], at: u64) {
+    write_i32(mut d, at, if t.all_solid { 1 } else { 0 })
+    write_i32(mut d, at + 4, if t.start_solid { 1 } else { 0 })
+    write_f32(mut d, at + 8, t.fraction)
+    write_vec3(mut d, at + 12, t.end)
+    write_vec3(mut d, at + 24, t.plane.normal)
+    write_f32(mut d, at + 36, t.plane.dist)
+    d[at + 40] = if t.plane.normal == Vec3.ZERO { 0 } else { plane_kind(t.plane.normal) }
+    d[at + 41] = sign_bits(t.plane.normal)
+    d[at + 42] = 0
+    d[at + 43] = 0
+    write_i32(mut d, at + 44, t.surface_flags)
+    write_i32(mut d, at + 48, t.contents)
+    write_i32(mut d, at + 52, t.entity)
+}

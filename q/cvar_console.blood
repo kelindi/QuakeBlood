@@ -1,0 +1,189 @@
+/// The console commands of cvar.c.
+namespace q
+
+@derive(Copy, Eq)
+pub enum CvarCommand { Print, Toggle, Set, Reset, Unset, List, ListModified, Restart }
+
+/// Cvar_Command: a line that starts with a variable's name shows it or sets it. False when no
+/// variable has that name.
+pub fn Cvars.console_line(mut c: Cvars, a: Args) -> bool fails { ComError } {
+    let .Some(handle) = c.find(a.argv(0)) else { return false }
+    if a.argc() == 1 {
+        c.show(handle)
+    } else {
+        let _ = c.set2(a.argv(0), .Some(a.args()), false)?
+    }
+    true
+}
+
+/// Runs one of the commands on a tokenized line.
+pub fn Cvars.run(mut c: Cvars, command: CvarCommand, a: Args) fails { ComError } {
+    match command {
+        .Print => c.print_command(a),
+        .Toggle => c.toggle_command(a)?,
+        .Set => c.set_command(a)?,
+        .Reset => {
+            if a.argc() != 2 { c.log.push_str("usage: reset <variable>\n") } else { c.reset(a.argv(1))? }
+        },
+        .Unset => c.unset_command(a),
+        .List => c.list_command(a),
+        .ListModified => c.list_modified_command(a),
+        .Restart => c.restart(false)?,
+    }
+}
+
+/// Cvar_Print
+priv fn Cvars.show(mut c: Cvars, handle: u32) {
+    let v = c.vars[handle.to_u64()].clone()
+    c.log.push('"')
+    c.log.push_bytes(v.name)
+    c.log.push_str("\" is:\"")
+    c.log.push_bytes(v.string)
+    c.log.push_str("^7\"")
+    if (v.flags & CVAR_ROM) == 0 {
+        if same_name(v.string, v.reset) {
+            c.log.push_str(", the default")
+        } else {
+            c.log.push_str(" default:\"")
+            c.log.push_bytes(v.reset)
+            c.log.push_str("^7\"")
+        }
+    }
+    c.log.push('\n')
+    if v.latched is .Some(waiting) {
+        c.log.push_str("latched: \"")
+        c.log.push_bytes(waiting)
+        c.log.push_str("\"\n")
+    }
+    if v.description.len() > 0 {
+        c.log.push_bytes(v.description)
+        c.log.push('\n')
+    }
+}
+
+/// Cvar_Print_f
+priv fn Cvars.print_command(mut c: Cvars, a: Args) {
+    if a.argc() != 2 {
+        c.log.push_str("usage: print <variable>\n")
+    } else if c.find(a.argv(1)) is .Some(handle) {
+        c.show(handle)
+    } else {
+        c.log.push_str("Cvar ")
+        c.log.push_bytes(a.argv(1))
+        c.log.push_str(" does not exist.\n")
+    }
+}
+
+/// Cvar_Toggle_f: between 0 and 1, or through a list of values.
+priv fn Cvars.toggle_command(mut c: Cvars, a: Args) fails { ComError } {
+    let n = a.argc()
+    if n < 2 {
+        c.log.push_str("usage: toggle <variable> [value1, value2, ...]\n")
+        return
+    }
+    if n == 2 {
+        let next: Vec<u8> = if c.value(a.argv(1)) == 0.0 { b"1" } else { b"0" }
+        let _ = c.set2(a.argv(1), .Some(next.view_of()), false)?
+        return
+    }
+    if n == 3 {
+        c.log.push_str("toggle: nothing to toggle to\n")
+        return
+    }
+    let pick: u64 = 2
+    for i in 2..n - 1 {
+        if c.string(a.argv(1)).eq(a.argv(i)) {
+            pick = i + 1
+            break
+        }
+    }
+    let _ = c.set2(a.argv(1), .Some(a.argv(pick)), false)?
+}
+
+/// Cvar_Set_f: set, and seta, setu and sets, which also add a flag.
+priv fn Cvars.set_command(mut c: Cvars, a: Args) fails { ComError } {
+    let command = a.argv(0)
+    if a.argc() < 2 {
+        c.log.push_str("usage: ")
+        c.log.push_bytes(command)
+        c.log.push_str(" <variable> <value>\n")
+        return
+    }
+    if a.argc() == 2 {
+        c.print_command(a)
+        return
+    }
+    let .Some(handle) = c.set2(a.argv(1), .Some(a.args_from(2)), false)? else { return }
+    if command.len() < 4 { return }
+    let kind = command[3]
+    let flag = if kind == 'a' { CVAR_ARCHIVE } else if kind == 'u' { CVAR_USERINFO } else if kind == 's' { CVAR_SERVERINFO } else { 0u32 }
+    if (c.vars[handle.to_u64()].flags & flag) != flag {
+        c.vars[handle.to_u64()].flags |= flag
+        c.modified_flags |= flag
+    }
+}
+
+/// Cvar_Unset_f
+priv fn Cvars.unset_command(mut c: Cvars, a: Args) {
+    if a.argc() != 2 {
+        c.log.push_str("Usage: ")
+        c.log.push_bytes(a.argv(0))
+        c.log.push_str(" <varname>\n")
+        return
+    }
+    let .Some(handle) = c.find(a.argv(1)) else { return }
+    if (c.vars[handle.to_u64()].flags & CVAR_USER_CREATED) != 0 {
+        c.unset(handle)
+        return
+    }
+    c.log.push_str("Error: ")
+    c.log.push_bytes(a.argv(0))
+    c.log.push_str(": Variable ")
+    c.log.push_bytes(c.vars[handle.to_u64()].name)
+    c.log.push_str(" is not user created.\n")
+}
+
+const FLAG_LETTERS: [(u32, u8); 9] = [
+    (CVAR_SERVERINFO, 'S'), (CVAR_SYSTEMINFO, 's'), (CVAR_USERINFO, 'U'), (CVAR_ROM, 'R'), (CVAR_INIT, 'I'),
+    (CVAR_ARCHIVE, 'A'), (CVAR_LATCH, 'L'), (CVAR_CHEAT, 'C'), (CVAR_USER_CREATED, '?'),
+]
+
+priv fn push_flags(mut out: Vec<u8>, flags: u32) {
+    for (flag, letter) in FLAG_LETTERS { out.push(if (flags & flag) != 0 { letter } else { ' ' }) }
+}
+
+/// Cvar_List_f
+priv fn Cvars.list_command(mut c: Cvars, a: Args) {
+    for handle in c.newest_first() {
+        let i = handle.to_u64()
+        if a.argc() > 1 && !filter(a.argv(1), c.vars[i].name, false) { continue }
+        push_flags(mut c.log, c.vars[i].flags)
+        c.log.push(' ')
+        c.log.push_bytes(c.vars[i].name)
+        c.log.push_str(" \"")
+        c.log.push_bytes(c.vars[i].string)
+        c.log.push_str("\"\n")
+    }
+    c.log.push_str("\n${c.newest_first().len()} total cvars\n${c.vars.len()} cvar indexes\n")
+}
+
+/// Cvar_ListModified_f
+priv fn Cvars.list_modified_command(mut c: Cvars, a: Args) {
+    let total: u64 = 0
+    for handle in c.newest_first() {
+        let i = handle.to_u64()
+        let value = if c.vars[i].latched is .Some(waiting) { waiting.clone() } else { c.vars[i].string.clone() }
+        if value.view_of().eq(c.vars[i].reset) { continue }
+        total += 1
+        if a.argc() > 1 && !filter(a.argv(1), c.vars[i].name, false) { continue }
+        push_flags(mut c.log, c.vars[i].flags)
+        c.log.push(' ')
+        c.log.push_bytes(c.vars[i].name)
+        c.log.push_str(" \"")
+        c.log.push_bytes(value)
+        c.log.push_str("\", default \"")
+        c.log.push_bytes(c.vars[i].reset)
+        c.log.push_str("\"\n")
+    }
+    c.log.push_str("\n$total total modified cvars\n")
+}

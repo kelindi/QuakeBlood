@@ -1,0 +1,431 @@
+/// q_math.c. Every expression keeps C's order and its float and double steps.
+namespace q
+
+pub const PITCH: u64 = 0
+pub const YAW: u64 = 1
+pub const ROLL: u64 = 2
+
+/// vec3_t axis[3]: rows forward, left and up.
+@repr(C)
+@derive(Eq, Copy)
+pub struct Axis {
+    pub forward: Vec3 = Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+    pub left: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub up: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+}
+
+/// What AngleVectors returns; right is the opposite of an Axis's left.
+@derive(Eq, Copy)
+pub struct Directions {
+    pub forward: Vec3
+    pub right: Vec3
+    pub up: Vec3
+}
+
+/// A length and the unit vector it was taken from.
+@derive(Eq, Copy)
+pub struct Unit {
+    pub dir: Vec3
+    pub length: f32
+}
+
+/// cplane_t. kind is 0 to 2 for planes along an axis, 3 for the rest.
+@repr(C)
+@derive(Eq, Copy)
+pub struct SidePlane {
+    pub normal: Vec3 = Vec3.ZERO
+    pub dist: f32 = 0.0
+    pub kind: u8 = 0u8
+    pub signbits: u8 = 0u8
+}
+
+@derive(Eq, Copy)
+pub struct Bounds {
+    pub mins: Vec3
+    pub maxs: Vec3
+}
+
+// ---- random numbers and small conversions ----
+
+/// Q_rand
+@overflow(wrap)
+pub fn rand(mut seed: i32) -> i32 {
+    seed = (69069u32 * seed.to_u32() + 1).to_i32()
+    seed
+}
+
+/// Q_random: 0 up to but not including 1.
+pub fn random(mut seed: i32) -> f32 { (rand(mut seed) & 0xffff).to_f32() / 65536.0 }
+
+/// Q_crandom: -1 to 1.
+pub fn crandom(mut seed: i32) -> f32 { (2.0 * (random(mut seed).to_f64() - 0.5)).to_f32() }
+
+/// ClampChar
+pub fn clamp_char(i: i32) -> i32 { if i < -128 { -128 } else if i > 127 { 127 } else { i } }
+
+/// ClampShort
+pub fn clamp_short(i: i32) -> i32 { if i < -32768 { -32768 } else if i > 0x7fff { 0x7fff } else { i } }
+
+/// Com_Clamp
+pub fn clamp(low: f32, high: f32, v: f32) -> f32 { if v < low { low } else if v > high { high } else { v } }
+
+/// Q_log2
+pub fn log2(v: i32) -> i32 {
+    let n: i32 = 0
+    let rest = v >> 1
+    while rest != 0 {
+        n += 1
+        rest >>= 1
+    }
+    n
+}
+
+/// Q_rsqrt
+@overflow(wrap)
+pub fn rsqrt(v: f32) -> f32 {
+    let half = v * 0.5
+    let y = std.f32.from_bits((0x5f3759dfi32 - (v.to_bits().to_i32() >> 1)).to_u32())
+    y * (1.5 - (half * y * y))
+}
+
+/// Q_fabs
+@inline
+pub fn fabs(v: f32) -> f32 { std.f32.from_bits(v.to_bits() & 0x7fffffff) }
+
+/// Q_isnan
+pub fn is_nan(v: f32) -> bool { (v.to_bits() & 0x7fffffff) > 0x7f800000 }
+
+/// Q_acos
+pub fn acos(c: f32) -> f32 {
+    let angle = std.f64.acos(c.to_f64()).to_f32()
+    if angle.to_f64() > std.f64.PI || angle.to_f64() < -std.f64.PI { return std.f64.PI.to_f32() }
+    angle
+}
+
+/// DEG2RAD, rounded to float.
+@inline
+pub fn deg_to_rad(a: f32) -> f32 { (a.to_f64() * std.f64.PI / 180.0).to_f32() }
+
+/// RAD2DEG, rounded to float.
+@inline
+pub fn rad_to_deg(a: f32) -> f32 { ((a * 180.0).to_f64() / std.f64.PI).to_f32() }
+
+// ---- colours ----
+
+/// ColorBytes4: red in the lowest byte.
+pub fn color_bytes(r: f32, g: f32, b: f32, a: f32) -> u32 {
+    color_byte(r) | (color_byte(g) << 8) | (color_byte(b) << 16) | (color_byte(a) << 24)
+}
+
+priv fn color_byte(v: f32) -> u32 { (v * 255.0).to_i32().to_u32() & 255 }
+
+/// NormalizeColor: scales so the largest part is 1; length is that part.
+pub fn normalize_color(c: Vec3) -> Unit {
+    let max = c.x
+    if c.y > max { max = c.y }
+    if c.z > max { max = c.z }
+    if max == 0.0 { return Unit { dir: Vec3.ZERO, length: max } }
+    Unit { dir: Vec3 { x: c.x / max, y: c.y / max, z: c.z / max }, length: max }
+}
+
+// ---- vectors ----
+
+/// VectorNormalize and VectorNormalize2. A zero vector stays zero.
+pub fn Vec3.normalize(v: Vec3) -> Unit {
+    let squared = v.dot(v)
+    if squared == 0.0 { return Unit { dir: v, length: squared } }
+    let inverse: f32 = 1.0 / squared.sqrt()
+    Unit { dir: v.scale(inverse), length: squared * inverse }
+}
+
+/// VectorNormalizeFast: uses rsqrt, and does not accept a zero vector.
+pub fn Vec3.normalize_fast(v: Vec3) -> Vec3 { v.scale(rsqrt(v.dot(v))) }
+
+/// VectorLengthSquared
+@inline
+pub fn Vec3.length_squared(v: Vec3) -> f32 { v.dot(v) }
+
+/// Distance
+@inline
+pub fn Vec3.distance(a: Vec3, b: Vec3) -> f32 { b.sub(a).length() }
+
+/// DistanceSquared
+@inline
+pub fn Vec3.distance_squared(a: Vec3, b: Vec3) -> f32 {
+    let d = b.sub(a)
+    d.dot(d)
+}
+
+/// VectorNegate
+@inline
+pub fn Vec3.negate(v: Vec3) -> Vec3 { Vec3 { x: -v.x, y: -v.y, z: -v.z } }
+
+/// Q_SnapVector: rounds to whole numbers, halves away from zero.
+pub fn Vec3.snap(v: Vec3) -> Vec3 { Vec3 { x: v.x.round(), y: v.y.round(), z: v.z.round() } }
+
+/// SnapVector: cuts to whole numbers.
+pub fn Vec3.truncate(v: Vec3) -> Vec3 {
+    Vec3 { x: v.x.to_i32().to_f32(), y: v.y.to_i32().to_f32(), z: v.z.to_i32().to_f32() }
+}
+
+/// ProjectPointOnPlane
+pub fn project_on_plane(p: Vec3, normal: Vec3) -> Vec3 {
+    let inverse: f32 = 1.0 / normal.dot(normal)
+    let d = normal.dot(p) * inverse
+    let n = normal.scale(inverse)
+    Vec3 { x: p.x - d * n.x, y: p.y - d * n.y, z: p.z - d * n.z }
+}
+
+/// PerpendicularVector: src must be a unit vector.
+pub fn perpendicular(src: Vec3) -> Vec3 {
+    let axis: u64 = 0
+    let least: f32 = 1.0
+    for i in 0u64..3 {
+        if src.at(i).abs() < least {
+            axis = i
+            least = src.at(i).abs()
+        }
+    }
+    let unit = Vec3.ZERO
+    unit.set(axis, 1.0)
+    project_on_plane(unit, src).normalize().dir
+}
+
+/// MakeNormalVectors: a right and an up for a unit forward.
+pub fn normal_vectors(forward: Vec3) -> Directions {
+    let start = Vec3 { x: forward.z, y: -forward.x, z: forward.y }
+    let right = start.ma(-start.dot(forward), forward).normalize().dir
+    Directions { forward, right, up: right.cross(forward) }
+}
+
+// ---- angles ----
+
+/// AngleVectors. Angles are pitch, yaw and roll in degrees.
+pub fn angle_vectors(angles: Vec3) -> Directions {
+    let to_rad: f64 = std.f64.PI * 2.0 / 360.0
+    let yaw = (angles.y.to_f64() * to_rad).to_f32().to_f64()
+    let pitch = (angles.x.to_f64() * to_rad).to_f32().to_f64()
+    let roll = (angles.z.to_f64() * to_rad).to_f32().to_f64()
+    let sy = std.f64.sin(yaw).to_f32()
+    let cy = std.f64.cos(yaw).to_f32()
+    let sp = std.f64.sin(pitch).to_f32()
+    let cp = std.f64.cos(pitch).to_f32()
+    let sr = std.f64.sin(roll).to_f32()
+    let cr = std.f64.cos(roll).to_f32()
+    Directions {
+        forward: Vec3 { x: cp * cy, y: cp * sy, z: -sp },
+        right: Vec3 {
+            x: -1.0 * sr * sp * cy + -1.0 * cr * -sy,
+            y: -1.0 * sr * sp * sy + -1.0 * cr * cy,
+            z: -1.0 * sr * cp,
+        },
+        up: Vec3 { x: cr * sp * cy + -sr * -sy, y: cr * sp * sy + -sr * cy, z: cr * cp },
+    }
+}
+
+/// AnglesToAxis
+pub fn angles_to_axis(angles: Vec3) -> Axis {
+    let d = angle_vectors(angles)
+    Axis { forward: d.forward, left: Vec3.ZERO.sub(d.right), up: d.up }
+}
+
+/// vectoangles
+pub fn vector_to_angles(v: Vec3) -> Vec3 {
+    if v.y == 0.0 && v.x == 0.0 { return Vec3 { x: if v.z > 0.0 { -90.0 } else { -270.0 }, y: 0.0, z: 0.0 } }
+    let yaw: f32 = if v.x != 0.0 {
+        (std.f64.atan2(v.y.to_f64(), v.x.to_f64()) * 180.0 / std.f64.PI).to_f32()
+    } else if v.y > 0.0 { 90.0 } else { 270.0 }
+    if yaw < 0.0 { yaw += 360.0 }
+    let flat = (v.x * v.x + v.y * v.y).sqrt()
+    let pitch: f32 = (std.f64.atan2(v.z.to_f64(), flat.to_f64()) * 180.0 / std.f64.PI).to_f32()
+    if pitch < 0.0 { pitch += 360.0 }
+    Vec3 { x: -pitch, y: yaw, z: 0.0 }
+}
+
+/// LerpAngle
+pub fn lerp_angle(from: f32, target: f32, frac: f32) -> f32 {
+    let to = target
+    if to - from > 180.0 { to -= 360.0 }
+    if to - from < -180.0 { to += 360.0 }
+    from + frac * (to - from)
+}
+
+/// AngleSubtract: -180 to 180. Stops where C would loop for ever, on differences so large that
+/// a turn no longer changes them.
+pub fn angle_subtract(a: f32, b: f32) -> f32 {
+    let d = a - b
+    while d > 180.0 && d - 360.0 != d { d -= 360.0 }
+    while d < -180.0 && d + 360.0 != d { d += 360.0 }
+    d
+}
+
+/// AnglesSubtract
+pub fn angles_subtract(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: angle_subtract(a.x, b.x), y: angle_subtract(a.y, b.y), z: angle_subtract(a.z, b.z) }
+}
+
+/// AngleNormalize360 and AngleMod: 0 up to 360, in steps of 360/65536.
+pub fn angle_normalize_360(a: f32) -> f32 {
+    let steps = (a.to_f64() * (65536.0 / 360.0)).to_i32() & 65535
+    ((360.0 / 65536.0) * steps.to_f64()).to_f32()
+}
+
+/// AngleNormalize180
+pub fn angle_normalize_180(a: f32) -> f32 {
+    let r = angle_normalize_360(a)
+    if r > 180.0 { r -= 360.0 }
+    r
+}
+
+/// AngleDelta
+pub fn angle_delta(a: f32, b: f32) -> f32 { angle_normalize_180(a - b) }
+
+/// ANGLE2SHORT
+pub fn angle_to_short(a: f32) -> i32 { (a * 65536.0 / 360.0).to_i32() & 65535 }
+
+/// SHORT2ANGLE
+pub fn short_to_angle(s: i32) -> f32 { (s.to_f64() * (360.0 / 65536.0)).to_f32() }
+
+// ---- matrices ----
+
+/// MatrixMultiply
+pub fn Axis.multiply(a: Axis, b: Axis) -> Axis {
+    Axis { forward: row_times(a.forward, b), left: row_times(a.left, b), up: row_times(a.up, b) }
+}
+
+priv fn row_times(r: Vec3, b: Axis) -> Vec3 {
+    Vec3 {
+        x: r.x * b.forward.x + r.y * b.left.x + r.z * b.up.x,
+        y: r.x * b.forward.y + r.y * b.left.y + r.z * b.up.y,
+        z: r.x * b.forward.z + r.y * b.left.z + r.z * b.up.z,
+    }
+}
+
+/// VectorRotate: the point's distance along each row.
+pub fn Axis.rotate(a: Axis, v: Vec3) -> Vec3 { Vec3 { x: v.dot(a.forward), y: v.dot(a.left), z: v.dot(a.up) } }
+
+/// RotatePointAroundVector: dir must be a unit vector.
+pub fn rotate_around(dir: Vec3, point: Vec3, degrees: f32) -> Vec3 {
+    let right = perpendicular(dir)
+    let up = right.cross(dir)
+    let inverse = Axis { forward: right, left: up, up: dir }
+    let m = Axis {
+        forward: Vec3 { x: right.x, y: up.x, z: dir.x },
+        left: Vec3 { x: right.y, y: up.y, z: dir.y },
+        up: Vec3 { x: right.z, y: up.z, z: dir.z },
+    }
+    let rad = deg_to_rad(degrees).to_f64()
+    let c = std.f64.cos(rad).to_f32()
+    let s = std.f64.sin(rad).to_f32()
+    let turn = Axis {
+        forward: Vec3 { x: c, y: s, z: 0.0 },
+        left: Vec3 { x: -s, y: c, z: 0.0 },
+        up: Vec3 { x: 0.0, y: 0.0, z: 1.0 },
+    }
+    let r = m.multiply(turn).multiply(inverse)
+    Vec3 { x: r.forward.dot(point), y: r.left.dot(point), z: r.up.dot(point) }
+}
+
+/// RotateAroundDirection: an axis around a unit forward, turned by yaw degrees.
+pub fn axis_around(forward: Vec3, yaw: f32) -> Axis {
+    let left = perpendicular(forward)
+    if yaw != 0.0 { left = rotate_around(forward, left, yaw) }
+    Axis { forward, left, up: forward.cross(left) }
+}
+
+// ---- planes and boxes ----
+
+/// PlaneTypeForNormal
+pub fn plane_kind(n: Vec3) -> u8 { if n.x == 1.0 { 0 } else if n.y == 1.0 { 1 } else if n.z == 1.0 { 2 } else { 3 } }
+
+/// SetPlaneSignbits, as a value.
+pub fn sign_bits(n: Vec3) -> u8 {
+    let bits: u8 = 0
+    if n.x < 0.0 { bits |= 1 }
+    if n.y < 0.0 { bits |= 2 }
+    if n.z < 0.0 { bits |= 4 }
+    bits
+}
+
+/// A plane with its kind and sign bits filled in.
+pub fn SidePlane.new(normal: Vec3, dist: f32) -> SidePlane {
+    SidePlane { normal, dist, kind: plane_kind(normal), signbits: sign_bits(normal) }
+}
+
+/// PlaneFromPoints: .None for a triangle without area. The normal points out of the clock for
+/// clockwise points.
+pub fn plane_from_points(a: Vec3, b: Vec3, c: Vec3) -> Option<Plane> {
+    let n = c.sub(a).cross(b.sub(a)).normalize()
+    if n.length == 0.0 { return .None }
+    .Some(Plane { normal: n.dir, dist: a.dot(n.dir) })
+}
+
+/// BoxOnPlaneSide: 1 in front, 2 behind, 3 on both sides.
+pub fn box_on_plane_side(mins: Vec3, maxs: Vec3, p: SidePlane) -> i32 {
+    if p.kind < 3 {
+        let axis = p.kind.to_u64()
+        if p.dist <= mins.at(axis) { return 1 }
+        if p.dist >= maxs.at(axis) { return 2 }
+        return 3
+    }
+    let near: f32 = 0.0
+    let far: f32 = 0.0
+    if p.signbits < 8 {
+        for i in 0u64..3 {
+            let n = p.normal.at(i)
+            if ((p.signbits.to_u64() >> i) & 1) == 0 {
+                far += n * maxs.at(i)
+                near += n * mins.at(i)
+            } else {
+                near += n * maxs.at(i)
+                far += n * mins.at(i)
+            }
+        }
+    }
+    let sides: i32 = 0
+    if far >= p.dist { sides = 1 }
+    if near < p.dist { sides |= 2 }
+    sides
+}
+
+/// ClearBounds
+pub const Bounds.EMPTY: Bounds = Bounds {
+    mins: Vec3 { x: 99999.0, y: 99999.0, z: 99999.0 },
+    maxs: Vec3 { x: -99999.0, y: -99999.0, z: -99999.0 },
+}
+
+/// AddPointToBounds
+pub fn Bounds.add(mut b: Bounds, v: Vec3) {
+    if v.x < b.mins.x { b.mins.x = v.x }
+    if v.x > b.maxs.x { b.maxs.x = v.x }
+    if v.y < b.mins.y { b.mins.y = v.y }
+    if v.y > b.maxs.y { b.maxs.y = v.y }
+    if v.z < b.mins.z { b.mins.z = v.z }
+    if v.z > b.maxs.z { b.maxs.z = v.z }
+}
+
+/// RadiusFromBounds
+pub fn Bounds.radius(b: Bounds) -> f32 {
+    Vec3 {
+        x: larger(b.mins.x.abs(), b.maxs.x.abs()),
+        y: larger(b.mins.y.abs(), b.maxs.y.abs()),
+        z: larger(b.mins.z.abs(), b.maxs.z.abs()),
+    }.length()
+}
+
+priv fn larger(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+/// BoundsIntersect
+pub fn Bounds.touches(a: Bounds, b: Bounds) -> bool {
+    !(a.maxs.x < b.mins.x || a.maxs.y < b.mins.y || a.maxs.z < b.mins.z || a.mins.x > b.maxs.x || a.mins.y > b.maxs.y || a.mins.z > b.maxs.z)
+}
+
+/// BoundsIntersectSphere
+pub fn Bounds.touches_sphere(b: Bounds, o: Vec3, radius: f32) -> bool {
+    !(o.x - radius > b.maxs.x || o.x + radius < b.mins.x || o.y - radius > b.maxs.y || o.y + radius < b.mins.y || o.z - radius > b.maxs.z || o.z + radius < b.mins.z)
+}
+
+/// BoundsIntersectPoint
+pub fn Bounds.contains(b: Bounds, p: Vec3) -> bool {
+    !(p.x > b.maxs.x || p.x < b.mins.x || p.y > b.maxs.y || p.y < b.mins.y || p.z > b.maxs.z || p.z < b.mins.z)
+}

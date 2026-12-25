@@ -1,0 +1,133 @@
+/// Info strings: \key\value\key\value, used for userinfo, serverinfo and config strings.
+namespace q
+
+pub const MAX_INFO_STRING: u64 = 1024
+pub const BIG_INFO_STRING: u64 = 8192
+
+/// Info_ValueForKey: empty when the key is missing. Keys ignore case.
+pub fn info_value(s: [u8], key: [u8]) -> [u8] from { s } fails { ComError } {
+    if s.len() >= BIG_INFO_STRING { fail ComError { message: "Info_ValueForKey: oversize infostring" } }
+    let at: u64 = 0
+    while at < s.len() {
+        let pair = info_next(s, at)
+        if !pair.has_value { break }
+        if same_name(key, s[pair.key..pair.key_end]) { return s[pair.value..pair.end] }
+        at = pair.end
+    }
+    s[0..0]
+}
+
+/// Offsets of one key and value. has_value is false for a trailing key without one.
+@derive(Copy, Eq)
+pub struct InfoPair {
+    pub key: u64
+    pub key_end: u64
+    pub value: u64
+    /// Where the value ends; pass it to info_next for the following pair.
+    pub end: u64
+    pub has_value: bool
+}
+
+/// Info_NextPair: the pair that starts at an offset. An empty key means the string is finished.
+pub fn info_next(s: [u8], at: u64) -> InfoPair {
+    let key = if at < s.len() && s[at] == '\\' { at + 1 } else { at }
+    let key_end = s.find_byte(key, s.len(), '\\')
+    if key_end == s.len() { return InfoPair { key, key_end, value: key_end, end: key_end, has_value: false } }
+    let value = key_end + 1
+    InfoPair { key, key_end, value, end: s.find_byte(value, s.len(), '\\'), has_value: true }
+}
+
+priv fn remove_key(mut s: Vec<u8>, key: [u8]) {
+    if has_byte(key, '\\') { return }
+    let at: u64 = 0
+    while at < s.len() {
+        let pair = info_next(s, at)
+        if !pair.has_value { return }
+        if same_name(key, s.view_of()[pair.key..pair.key_end]) {
+            let left = s.len() - pair.end
+            s.copy_within(at, pair.end, left)
+            s.truncate(at + left)
+            return
+        }
+        at = pair.end
+    }
+}
+
+/// Info_RemoveKey
+pub fn info_remove(mut s: Vec<u8>, key: [u8]) fails { ComError } {
+    if s.len() >= MAX_INFO_STRING { fail ComError { message: "Info_RemoveKey: oversize infostring" } }
+    remove_key(mut s, key)
+}
+
+/// Info_RemoveKey_Big
+pub fn info_remove_big(mut s: Vec<u8>, key: [u8]) fails { ComError } {
+    if s.len() >= BIG_INFO_STRING { fail ComError { message: "Info_RemoveKey_Big: oversize infostring" } }
+    remove_key(mut s, key)
+}
+
+/// Info_Validate: false for text that would confuse the server's parsing.
+pub fn info_valid(s: [u8]) -> bool {
+    for c in s {
+        if c < 0x20 || c > 0x7e || c == '"' || c == ';' { return false }
+    }
+    true
+}
+
+priv fn refused(key: [u8], value: [u8], mut log: Vec<u8>) -> bool {
+    for c in b"\\;\"" {
+        if has_byte(key, c) || has_byte(value, c) {
+            log.push_str("^3Can't use keys or values with a '")
+            log.push(c)
+            log.push_str("': ")
+            log.push_bytes(key)
+            log.push_str(" = ")
+            log.push_bytes(value)
+            log.push('\n')
+            return true
+        }
+    }
+    false
+}
+
+/// Info_SetValueForKey: puts the pair first; an empty value removes the key. Refusals are
+/// printed to log and leave the string as C does.
+pub fn info_set(mut s: Vec<u8>, key: [u8], value: [u8], mut log: Vec<u8>) fails { ComError } {
+    if s.len() >= MAX_INFO_STRING { fail ComError { message: "Info_SetValueForKey: oversize infostring" } }
+    if refused(key, value, mut log) { return }
+    remove_key(mut s, key)
+    if value.len() == 0 { return }
+    let pair = new_pair(key, value, MAX_INFO_STRING, mut log)
+    if pair.len() + s.len() >= MAX_INFO_STRING {
+        log.push_str("Info string length exceeded\n")
+        return
+    }
+    pair.push_bytes(s)
+    s = pair
+}
+
+/// Info_SetValueForKey_Big: puts the pair last and keeps empty values.
+pub fn info_set_big(mut s: Vec<u8>, key: [u8], value: [u8], mut log: Vec<u8>) fails { ComError } {
+    if s.len() >= BIG_INFO_STRING { fail ComError { message: "Info_SetValueForKey: oversize infostring" } }
+    if refused(key, value, mut log) { return }
+    remove_key(mut s, key)
+    let pair = new_pair(key, value, BIG_INFO_STRING, mut log)
+    if pair.len() + s.len() >= BIG_INFO_STRING {
+        log.push_str("BIG Info string length exceeded\n")
+        return
+    }
+    s.push_bytes(pair)
+}
+
+/// Com_sprintf of the pair into a buffer of size bytes, which cuts it short with a message.
+priv fn new_pair(key: [u8], value: [u8], size: u64, mut log: Vec<u8>) -> Vec<u8> {
+    let pair: Vec<u8> = Vec.with_capacity(key.len() + value.len() + 2)
+    pair.push('\\')
+    pair.push_bytes(key)
+    pair.push('\\')
+    pair.push_bytes(value)
+    if pair.len() >= size {
+        log.push_str("Com_sprintf: Output length $size too short, require ${pair.len() + 1} bytes.\n")
+        pair.truncate(size - 1)
+    }
+    pair
+}
