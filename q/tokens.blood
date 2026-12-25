@@ -1,57 +1,105 @@
-/// COM_ParseExt: the tokenizer behind shader scripts, arenas, skins and entity strings.
+/// COM_ParseExt and its companions: the tokenizer behind shader scripts, arenas, skins and entity
+/// strings. Characters are signed in C, so every byte above 127 counts as white space.
+///
+/// Tokens.next is the convenient reader. Tokens.parse repeats COM_ParseExt exactly, which matters
+/// where a script relies on what C does with a line that ends early.
 namespace q
+
+/// MAX_TOKEN_CHARS: longer tokens lose their end.
+pub const MAX_TOKEN_CHARS: u64 = 1024
 
 @derive(Copy)
 pub struct Tokens {
     pub at: u64 = 0u64
+    /// com_lines
     pub line: u32 = 1u32
+    /// com_tokenline: where the last token started, or 0.
+    pub token_line: u32 = 0u32
+    /// parse found the end of the text, where C sets the text pointer to NULL.
+    pub ended: bool = false
 }
 
-/// The next token, or .None at the end of the text. With `cross_lines` false, .None also
-/// means the line ended; the cursor then stays on that line break.
+@inline
+priv fn ends_at(d: [u8], at: u64) -> bool { at >= d.len() || d[at] == 0 }
+
+/// Skips a comment that starts here; false if there is none.
+priv fn skip_comment(mut t: Tokens, d: [u8]) -> bool {
+    if starts_at(d, t.at, '/', '/') {
+        while !ends_at(d, t.at) && d[t.at] != '\n' { t.at += 1 }
+        return true
+    }
+    if !starts_at(d, t.at, '/', '*') { return false }
+    t.at += 2
+    while !ends_at(d, t.at) && !starts_at(d, t.at, '*', '/') {
+        if d[t.at] == '\n' { t.line += 1 }
+        t.at += 1
+    }
+    if !ends_at(d, t.at) { t.at += 2 }
+    true
+}
+
+/// The token that starts here.
+priv fn read_token(mut t: Tokens, d: [u8]) -> Vec<u8> {
+    t.token_line = t.line
+    let from = t.at
+    if d[t.at] == '"' {
+        t.at += 1
+        while !ends_at(d, t.at) && d[t.at] != '"' {
+            if d[t.at] == '\n' { t.line += 1 }
+            t.at += 1
+        }
+        let out = d[from + 1..std.num.min(t.at, from + MAX_TOKEN_CHARS)].to_vec()
+        if !ends_at(d, t.at) { t.at += 1 }
+        return out
+    }
+    while t.at < d.len() && !is_blank(d[t.at]) { t.at += 1 }
+    d[from..std.num.min(t.at, from + MAX_TOKEN_CHARS - 1)].to_vec()
+}
+
+/// The next token, or .None at the end of the text. With cross_lines false, .None also means the
+/// line ended; the cursor then stays on that line break, so asking again gives .None again.
 pub fn Tokens.next(mut t: Tokens, d: [u8], cross_lines: bool) -> Option<Vec<u8>> {
-    while t.at < d.len() {
-        let c = d[t.at]
-        if c == 0 { return .None }
-        if c <= 32 {
-            if c == '\n' {
+    loop {
+        if ends_at(d, t.at) { return .None }
+        if is_blank(d[t.at]) {
+            if d[t.at] == '\n' {
                 if !cross_lines { return .None }
                 t.line += 1
             }
             t.at += 1
-        } else if c == '/' && t.at + 1 < d.len() && d[t.at + 1] == '/' {
-            while t.at < d.len() && d[t.at] != '\n' { t.at += 1 }
-        } else if c == '/' && t.at + 1 < d.len() && d[t.at + 1] == '*' {
-            t.at += 2
-            while t.at < d.len() && !(d[t.at] == '*' && t.at + 1 < d.len() && d[t.at + 1] == '/') {
-                if d[t.at] == '\n' { t.line += 1 }
-                t.at += 1
-            }
-            t.at = std.num.min(t.at + 2, d.len())
-        } else { break }
+        } else if !skip_comment(mut t, d) { break }
     }
-    if t.at >= d.len() { return .None }
-    let out: Vec<u8> = []
-    if d[t.at] == '"' {
-        t.at += 1
-        while t.at < d.len() && d[t.at] != '"' && d[t.at] != 0 {
-            if d[t.at] == '\n' { t.line += 1 }
-            out.push(d[t.at])
+    .Some(read_token(mut t, d))
+}
+
+/// COM_ParseExt: an empty token means the text ended (ended is then set), the line ended, or the
+/// token was "". Unlike next, a line that ends without a token leaves the cursor at the start of
+/// the next line's first token, so the following call or skip_line works on that line.
+pub fn Tokens.parse(mut t: Tokens, d: [u8], allow_line_breaks: bool) -> Vec<u8> {
+    t.token_line = 0
+    if t.ended { return [] }
+    let new_line = false
+    loop {
+        while !ends_at(d, t.at) && is_blank(d[t.at]) {
+            if d[t.at] == '\n' {
+                t.line += 1
+                new_line = true
+            }
             t.at += 1
         }
-        if t.at < d.len() && d[t.at] == '"' { t.at += 1 }
-        return .Some(move out)
+        if ends_at(d, t.at) {
+            t.ended = true
+            return []
+        }
+        if new_line && !allow_line_breaks { return [] }
+        if !skip_comment(mut t, d) { break }
     }
-    while t.at < d.len() && d[t.at] > 32 {
-        out.push(d[t.at])
-        t.at += 1
-    }
-    .Some(move out)
+    read_token(mut t, d)
 }
 
 /// SkipRestOfLine
 pub fn Tokens.skip_line(mut t: Tokens, d: [u8]) {
-    while t.at < d.len() && d[t.at] != 0 {
+    while !ends_at(d, t.at) {
         let c = d[t.at]
         t.at += 1
         if c == '\n' {
@@ -60,3 +108,55 @@ pub fn Tokens.skip_line(mut t: Tokens, d: [u8]) {
         }
     }
 }
+
+/// SkipBracedSection: skips to the brace that closes the section. Pass depth 1 if its opening
+/// brace has been read. False if the text ended first.
+pub fn Tokens.skip_braced(mut t: Tokens, d: [u8], depth: i32) -> bool {
+    let left = depth
+    loop {
+        let token = t.parse(d, true)
+        if token.len() == 1 && token[0] == '{' { left += 1 }
+        if token.len() == 1 && token[0] == '}' { left -= 1 }
+        if left == 0 || t.ended { return left == 0 }
+    }
+}
+
+/// COM_MatchToken
+pub fn Tokens.expect(mut t: Tokens, d: [u8], wanted: [u8]) fails { ComError } {
+    let token = t.parse(d, true)
+    if !token.view_of().eq(wanted) { fail ComError { message: "MatchToken: ${text(token)} != ${text(wanted)}" } }
+}
+
+/// Parse1DMatrix: fills out from "( 1 2 3 )".
+pub fn Tokens.matrix1(mut t: Tokens, d: [u8], mut out: [f32]) fails { ComError } { t.row(d, mut out, 0, out.len())? }
+
+priv fn Tokens.row(mut t: Tokens, d: [u8], mut out: [f32], from: u64, x: u64) fails { ComError } {
+    t.expect(d, "(")?
+    for i in 0..x { out[from + i] = atof(t.parse(d, true)).to_f32() }
+    t.expect(d, ")")?
+}
+
+/// Parse2DMatrix: y rows of x numbers.
+pub fn Tokens.matrix2(mut t: Tokens, d: [u8], y: u64, x: u64, mut out: [f32]) fails { ComError } { t.rows(d, y, x, mut out, 0)? }
+
+priv fn Tokens.rows(mut t: Tokens, d: [u8], y: u64, x: u64, mut out: [f32], from: u64) fails { ComError } {
+    t.expect(d, "(")?
+    for i in 0..y { t.row(d, mut out, from + i * x, x)? }
+    t.expect(d, ")")?
+}
+
+/// Parse3DMatrix: z groups of y rows of x numbers.
+pub fn Tokens.matrix3(mut t: Tokens, d: [u8], z: u64, y: u64, x: u64, mut out: [f32]) fails { ComError } {
+    t.expect(d, "(")?
+    for i in 0..z { t.rows(d, y, x, mut out, i * x * y)? }
+    t.expect(d, ")")?
+}
+
+/// COM_GetCurrentParseLine
+pub fn Tokens.current_line(t: Tokens) -> u32 { if t.token_line != 0 { t.token_line } else { t.line } }
+
+/// COM_ParseError's console line. name is the script's, as given to COM_BeginParseSession.
+pub fn Tokens.error_text(t: Tokens, name: str, message: str) -> str { "ERROR: $name, line ${t.current_line()}: $message\n" }
+
+/// COM_ParseWarning's console line.
+pub fn Tokens.warning_text(t: Tokens, name: str, message: str) -> str { "WARNING: $name, line ${t.current_line()}: $message\n" }

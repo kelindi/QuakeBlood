@@ -39,25 +39,25 @@ test "the channel matches net_chan.c packet for packet" {
         vars.get("showdrop", "1", 0)?
         let n = Net.new(mut vars, 0x1a2b3)?
         assert n.qport == 0xa2b3
-        let client = NetChan.new(.Client, .Loopback, n.qport, 0x12345678)
-        let server = NetChan.new(.Server, .Loopback, n.qport, 0x12345678)
+        let client = NetChan.new(.Client, .Loopback, n.qport, 0x12345678, false)
+        let server = NetChan.new(.Server, .Loopback, n.qport, 0x12345678, false)
         let m = Msg.new(MAX_MSGLEN)
         let data: Vec<u8> = Vec.zeroed_u8(MAX_MSGLEN)
-        let now: i32 = 1000
+        n.now = 1000
         for round in 0u64..3 {
             for i in 0u64..13 {
                 for j in 0..SIZES[i] { data[j] = next_random(mut f).to_u8() }
-                now += 50
+                n.now += 50
                 let from_client = ((i + round) & 1) == 0
-                if from_client { send_all(mut f, mut n, mut client, data.view_of()[0..SIZES[i]], now)? } else { send_all(mut f, mut n, mut server, data.view_of()[0..SIZES[i]], now)? }
+                if from_client { send_all(mut f, mut n, mut client, data.view_of()[0..SIZES[i]])? } else { send_all(mut f, mut n, mut server, data.view_of()[0..SIZES[i]])? }
                 if from_client { pump(mut f, mut n, mut server, mut m, round * 3) } else { pump(mut f, mut n, mut client, mut m, round * 3) }
             }
         }
-        for i in 0u64..20 { client.transmit(mut n, data.view_of()[0..i], now)? }
+        for i in 0u64..20 { client.transmit(mut n, data.view_of()[0..i])? }
         drain(mut f, mut n)
         pump(mut f, mut n, mut server, mut m, 0)
         server.challenge += 1
-        client.transmit(mut n, data.view_of()[0..10], now)?
+        client.transmit(mut n, data.view_of()[0..10])?
         drain(mut f, mut n)
         pump(mut f, mut n, mut server, mut m, 0)
         n.out_of_band_print(.Client, .Loopback, "getinfo xxx")
@@ -72,9 +72,9 @@ test "the channel matches net_chan.c packet for packet" {
     }
 }
 
-priv fn send_all(mut f: Fixture, mut n: Net, mut c: NetChan, data: [u8], now: i32) fails { ComError } {
-    c.transmit(mut n, data, now)?
-    while c.unsent_fragments { c.send_next_fragment(mut n, now) }
+priv fn send_all(mut f: Fixture, mut n: Net, mut c: NetChan, data: [u8]) fails { ComError } {
+    c.transmit(mut n, data)?
+    while c.unsent_fragments { c.send_next_fragment(mut n) }
     drain(mut f, mut n)
     check_text(mut f, "sent out=${c.outgoing_sequence} time=${c.last_sent_time} size=${c.last_sent_size}")
 }
@@ -85,7 +85,7 @@ test "hostile packets are refused without trapping" {
     let m = Msg.new(MAX_MSGLEN)
     let seed: i32 = 9
     for size in 0u64..80 {
-        let c = NetChan.new(.Server, .Loopback, 7, 0)
+        let c = NetChan.new(.Server, .Loopback, 7, 0, size % 2 == 1)
         let packet: Vec<u8> = [(rand(mut seed) >> 16).to_u8() for _ in 0..size]
         // A zero challenge makes the checksum zero, so the rest of the header is reached.
         for i in 6u64..std.num.max(std.num.min(size, 10), 6) { packet[i] = 0 }

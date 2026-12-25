@@ -8,6 +8,8 @@ priv struct Fixture {
     bad: u64 = 0u64
     /// ora_seed: both programs draw the same inputs.
     seed: i32 = 1i32
+    /// Those the C program was built with.
+    limits: Limits = Limits {}
 }
 
 priv fn open_fixture(name: str) -> Fixture needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -73,6 +75,15 @@ priv fn check_words(mut f: Fixture, label: str, words: [u32]) {
         push_hex32(mut out, w)
     }
     check_text(mut f, out)
+}
+
+/// A playerState_t as C printed it, without the ammo entries it does not have.
+priv fn check_player(mut f: Fixture, label: str, p: PlayerState) {
+    let size = f.limits.player_size()
+    let d: Vec<u8> = Vec.zeroed_u8(size)
+    p.write(mut d, 0, f.limits)
+    let words: Vec<u32> = [read_u32(d, i * 4) for i in 0..size / 4]
+    check_words(mut f, label, words)
 }
 
 priv fn check_int(mut f: Fixture, label: str, v: i32) { check_words(mut f, label, [v.to_u32()]) }

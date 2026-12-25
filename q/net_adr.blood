@@ -1,0 +1,395 @@
+/// The address half of net_ip.c: parsing, printing and comparing IPv4 and IPv6 addresses.
+namespace q
+
+/// netadr_t. Ports are ordinary numbers here, not in network byte order.
+@derive(Copy, Eq)
+pub enum NetAdr {
+    /// An address lookup failed; packets to it are dropped.
+    Bad
+    /// So are packets to a bot.
+    Bot
+    Loopback
+    /// Every IPv4 host on the local network, at a port.
+    Broadcast(u16)
+    Ip { ip: [u8; 4], port: u16 }
+    Ip6 { ip: [u8; 16], port: u16, scope: u32 }
+    /// The IPv6 group servers on the local network listen to, at a port.
+    Multicast6(u16)
+}
+
+/// Bits of the net_enabled variable.
+pub const NET_ENABLEV4: i32 = 1
+pub const NET_ENABLEV6: i32 = 2
+/// Names with both kinds of address give the IPv6 one.
+pub const NET_PRIOV6: i32 = 4
+pub const NET_DISABLEMCAST: i32 = 8
+
+/// Which kind of address a lookup may give.
+@derive(Copy, Eq)
+pub enum NetFamily { Any, Ip, Ip6 }
+
+/// What NetAdr.parse makes of a text.
+pub enum AdrLookup {
+    /// Not an address, or of a kind that was not asked for.
+    Bad
+    /// has_port is false when the port is only the default, PORT_SERVER.
+    Found { adr: NetAdr, has_port: bool }
+    /// A host name. Look it up, pick a result with choose_address, and set the port with
+    /// with_port(port ?? PORT_SERVER).
+    Resolve { host: Vec<u8>, port: Option<u16> }
+}
+
+/// NET_StringToAdr up to the point where C asks the system to look a name up. enabled is the
+/// net_enabled variable.
+pub fn NetAdr.parse(s: [u8], family: NetFamily, enabled: i32) -> AdrLookup {
+    let base = cstr(s)
+    if base.eq("localhost") { return .Found { adr: .Loopback, has_port: true } }
+    if base.len() > MAX_STRING_CHARS - 1 { base = base[0..MAX_STRING_CHARS - 1] }
+    let start: u64 = 0
+    let end = base.len()
+    let port: Option<u16> = .None
+    if byte_at(base, 0) == '[' || count_byte(base, ':') > 1 {
+        end = base.find_byte(0, base.len(), ']')
+        if byte_at(base, end + 1) == ':' { port = .Some(atoi(base[end + 2..]).to_u16()) }
+        if byte_at(base, 0) == '[' { start = 1 }
+    } else {
+        end = base.find_byte(0, base.len(), ':')
+        if end < base.len() { port = .Some(atoi(base[end + 1..]).to_u16()) }
+    }
+    let host = base[start..std.num.max(end, start)]
+    if host.len() == 0 { return .Bad }
+    let number = port ?? PORT_SERVER
+    let has_port = port.is_some()
+    if parse_ip(host) is .Some(ip) {
+        if family == .Ip6 || (family == .Any && (enabled & NET_ENABLEV4) == 0) { return .Bad }
+        return .Found { adr: .Ip { ip, port: number }, has_port }
+    }
+    let percent = host.find_byte(0, host.len(), '%')
+    if parse_ip6(host[0..percent]) is .Some(ip) {
+        if family == .Ip || (family == .Any && (enabled & NET_ENABLEV6) == 0) { return .Bad }
+        let scope: u32 = 0
+        if percent < host.len() {
+            // A named network interface has to be looked up.
+            for c in host[percent + 1..] {
+                if !is_digit(c) { return .Resolve { host: host.to_vec(), port } }
+            }
+            scope = atoi(host[percent + 1..]).to_u32()
+        }
+        return .Found { adr: .Ip6 { ip, port: number, scope }, has_port }
+    }
+    if has_byte(host, ':') { return .Bad }
+    .Resolve { host: host.to_vec(), port }
+}
+
+/// The choice Sys_StringToSockaddr makes between the addresses a name has; .None if none suits.
+pub fn choose_address(found: [NetAdr], family: NetFamily, enabled: i32) -> Option<NetAdr> {
+    match family {
+        .Ip => first_of(found, false),
+        .Ip6 => first_of(found, true),
+        .Any => {
+            let six_first = (enabled & NET_PRIOV6) != 0
+            for six in [six_first, !six_first] {
+                if (enabled & (if six { NET_ENABLEV6 } else { NET_ENABLEV4 })) == 0 { continue }
+                if first_of(found, six) is .Some(a) { return .Some(a) }
+            }
+            .None
+        },
+    }
+}
+
+priv fn first_of(found: [NetAdr], six: bool) -> Option<NetAdr> {
+    for a in found {
+        if (six && a is .Ip6 { .. }) || (!six && a is .Ip { .. }) { return .Some(a) }
+    }
+    .None
+}
+
+/// The same address at another port.
+pub fn NetAdr.with_port(a: NetAdr, port: u16) -> NetAdr {
+    match a {
+        .Ip { ip, .. } => .Ip { ip, port },
+        .Ip6 { ip, scope, .. } => .Ip6 { ip, port, scope },
+        .Broadcast(_) => .Broadcast(port),
+        .Multicast6(_) => .Multicast6(port),
+        _ => a,
+    }
+}
+
+/// inet_aton: one to four numbers, decimal, octal or hex; the last one fills what is left.
+priv fn parse_ip(s: [u8]) -> Option<[u8; 4]> {
+    let parts: [u64; 4] = [0u64; 4]
+    let count: u64 = 0
+    let at: u64 = 0
+    loop {
+        if count == 4 || at >= s.len() || !is_digit(s[at]) { return .None }
+        let radix: u64 = 10
+        if s[at] == '0' {
+            radix = 8
+            if at + 1 < s.len() && (s[at + 1] == 'x' || s[at + 1] == 'X') {
+                radix = 16
+                at += 2
+                if at >= s.len() || hex_digit(s[at]).is_none() { return .None }
+            }
+        }
+        let v: u64 = 0
+        while at < s.len() && s[at] != '.' {
+            let .Some(digit) = hex_digit(s[at]) else { return .None }
+            if digit.to_u64() >= radix { return .None }
+            v = v * radix + digit.to_u64()
+            if v > 0xffffffff { return .None }
+            at += 1
+        }
+        parts[count] = v
+        count += 1
+        if at >= s.len() { break }
+        at += 1
+    }
+    let last = count - 1
+    for i in 0..last {
+        if parts[i] > 255 { return .None }
+    }
+    if parts[last] >> ((4 - last) * 8) != 0 { return .None }
+    let out: [u8; 4] = [0u8; 4]
+    for i in 0..last { out[i] = parts[i].to_u8() }
+    for i in last..4 { out[i] = (parts[last] >> ((3 - i) * 8)).to_u8() }
+    .Some(out)
+}
+
+/// inet_pton for IPv6.
+priv fn parse_ip6(s: [u8]) -> Option<[u8; 16]> {
+    let out: [u8; 16] = [0u8; 16]
+    let n: u64 = 0
+    let gap: Option<u64> = .None
+    let at: u64 = 0
+    if starts_at(s, 0, ':', ':') {
+        gap = .Some(0)
+        at = 2
+    }
+    while at < s.len() {
+        let end = s.find_byte(at, s.len(), ':')
+        if has_byte(s[at..end], '.') {
+            // The last four bytes may be written as an IPv4 address, in plain decimal.
+            if end < s.len() || n > 12 { return .None }
+            let .Some(ip) = parse_dotted(s[at..]) else { return .None }
+            for b in ip {
+                out[n] = b
+                n += 1
+            }
+            break
+        }
+        if end == at || end - at > 4 || n > 14 { return .None }
+        let v: u32 = 0
+        for c in s[at..end] {
+            let .Some(digit) = hex_digit(c) else { return .None }
+            v = (v << 4) | digit
+        }
+        out[n] = (v >> 8).to_u8()
+        out[n + 1] = (v & 255).to_u8()
+        n += 2
+        if end == s.len() { break }
+        at = end + 1
+        if at == s.len() { return .None }
+        if s[at] == ':' {
+            if gap.is_some() { return .None }
+            gap = .Some(n)
+            at += 1
+        }
+    }
+    let .Some(g) = gap else { return if n == 16 { .Some(out) } else { .None } }
+    if n == 16 { return .None }
+    // Move what followed the gap to the end.
+    let tail = n - g
+    for i in 0..tail {
+        out[15 - i] = out[n - 1 - i]
+        out[n - 1 - i] = 0
+    }
+    .Some(out)
+}
+
+/// inet_pton for IPv4: four decimal numbers.
+priv fn parse_dotted(s: [u8]) -> Option<[u8; 4]> {
+    let out: [u8; 4] = [0u8; 4]
+    let at: u64 = 0
+    for i in 0u64..4 {
+        let end = s.find_byte(at, s.len(), '.')
+        if end == at || end - at > 3 || (end < s.len()) != (i < 3) { return .None }
+        if end - at > 1 && s[at] == '0' { return .None }
+        for c in s[at..end] {
+            if !is_digit(c) { return .None }
+        }
+        let v = atoi(s[at..end])
+        if v > 255 { return .None }
+        out[i] = v.to_u8()
+        at = end + 1
+    }
+    .Some(out)
+}
+
+/// NET_AdrToString: without the port. Empty for kinds C has no text for.
+pub fn NetAdr.to_text(a: NetAdr) -> str {
+    match a {
+        .Loopback => "loopback",
+        .Bot => "bot",
+        .Ip { ip, .. } => dotted(ip),
+        .Ip6 { ip, scope, .. } => if scope == 0 { colons(ip) } else { "${colons(ip)}%$scope" },
+        _ => "",
+    }
+}
+
+/// NET_AdrToStringwPort
+pub fn NetAdr.to_text_with_port(a: NetAdr) -> str {
+    match a {
+        .Ip { port, .. } => "${a.to_text()}:$port",
+        .Ip6 { port, .. } => "[${a.to_text()}]:$port",
+        _ => a.to_text(),
+    }
+}
+
+priv fn dotted(ip: [u8; 4]) -> str { "${ip[0]}.${ip[1]}.${ip[2]}.${ip[3]}" }
+
+/// inet_ntop: the longest run of zero groups becomes ::, and addresses that only wrap an IPv4 one
+/// end in its dotted form.
+priv fn colons(ip: [u8; 16]) -> str {
+    let words: [u32; 8] = [0u32; 8]
+    for i in 0u64..8 { words[i] = (ip[i * 2].to_u32() << 8) | ip[i * 2 + 1].to_u32() }
+    let best: u64 = 0
+    let best_len: u64 = 0
+    let run: u64 = 0
+    for i in 0u64..8 {
+        run = if words[i] == 0 { run + 1 } else { 0 }
+        if run > best_len {
+            best_len = run
+            best = i + 1 - run
+        }
+    }
+    if best_len < 2 { best_len = 0 }
+    let out: str = ""
+    let i: u64 = 0
+    while i < 8 {
+        if best_len > 0 && i == best {
+            out.push("::")
+            i += best_len
+            continue
+        }
+        if i > 0 && !(best_len > 0 && i == best + best_len) { out.push(":") }
+        if i == 6 && best == 0 && (best_len == 6 || (best_len == 5 && words[5] == 0xffff)) {
+            out.push(dotted([ip[12], ip[13], ip[14], ip[15]]))
+            break
+        }
+        let digits: Vec<u8> = []
+        push_hex_short(mut digits, words[i])
+        out.push(text(digits))
+        i += 1
+    }
+    out
+}
+
+/// %x
+priv fn push_hex_short(mut out: Vec<u8>, v: u32) {
+    let width: u64 = 1
+    while width < 8 && (v >> (width * 4).to_u32()) != 0 { width += 1 }
+    out.push_hex(v.to_u64(), width, .Lower)
+}
+
+/// NET_CompareBaseAdrMask: whether two addresses share their first bits, ports ignored. A count
+/// out of range compares everything. Other kinds than loopback and IP are never equal.
+pub fn NetAdr.same_network(a: NetAdr, b: NetAdr, bits: i32) -> bool {
+    match (a, b) {
+        (.Loopback, .Loopback) => true,
+        (.Ip { ip: x, .. }, .Ip { ip: y, .. }) => same_bits(x, y, if bits < 0 || bits > 32 { 32 } else { bits.to_u64() }),
+        (.Ip6 { ip: x, .. }, .Ip6 { ip: y, .. }) => same_bits(x, y, if bits < 0 || bits > 128 { 128 } else { bits.to_u64() }),
+        _ => false,
+    }
+}
+
+priv fn same_bits(a: [u8], b: [u8], bits: u64) -> bool {
+    let whole = bits >> 3
+    for i in 0..whole {
+        if a[i] != b[i] { return false }
+    }
+    let rest = bits & 7
+    rest == 0 || ((a[whole] ^ b[whole]) >> (8 - rest).to_u8()) == 0
+}
+
+/// NET_CompareBaseAdr: the same host, ports ignored.
+pub fn NetAdr.same_host(a: NetAdr, b: NetAdr) -> bool { a.same_network(b, -1) }
+
+/// NET_CompareAdr: the same host and port.
+pub fn NetAdr.same(a: NetAdr, b: NetAdr) -> bool { a.same_host(b) && a.port() == b.port() }
+
+/// The port, or 0 for kinds without one.
+pub fn NetAdr.port(a: NetAdr) -> u16 {
+    match a {
+        .Ip { port, .. } => port,
+        .Ip6 { port, .. } => port,
+        .Broadcast(port) => port,
+        .Multicast6(port) => port,
+        _ => 0,
+    }
+}
+
+/// NET_IsLocalAddress
+pub fn NetAdr.is_local(a: NetAdr) -> bool { a == .Loopback }
+
+/// An address with the number of leading bits that count, as bans use.
+@derive(Copy, Eq)
+pub struct NetMask {
+    pub adr: NetAdr
+    pub bits: i32
+}
+
+/// SV_ParseCIDRNotation: "address/bits". Host names give .None; look them up first.
+pub fn NetMask.parse(s: [u8], enabled: i32) -> Option<NetMask> {
+    let slash = s.find_byte(0, s.len(), '/')
+    let .Found { adr, .. } = NetAdr.parse(s[0..slash], .Any, enabled) else { return .None }
+    let most: i32 = if adr is .Ip { .. } { 32 } else { 128 }
+    if slash == s.len() { return .Some(NetMask { adr, bits: most }) }
+    let bits = atoi(s[slash + 1..])
+    .Some(NetMask { adr, bits: if bits < 1 || bits > most { most } else { bits } })
+}
+
+pub fn NetMask.covers(m: NetMask, a: NetAdr) -> bool { m.adr.same_network(a, m.bits) }
+
+/// nip_localaddr_t: an address this computer has, with its network's mask as an address.
+pub struct LocalAdr {
+    pub name: str
+    pub adr: NetAdr
+    pub mask: NetAdr
+}
+
+/// Sys_IsLANAddress: private addresses, and those on a network this computer is part of.
+pub fn NetAdr.is_lan(a: NetAdr, local: [LocalAdr]) -> bool {
+    match a {
+        .Loopback => { return true },
+        .Ip { ip, .. } => {
+            if ip[0] == 10 || ip[0] == 127 || (ip[0] == 172 && (ip[1] & 0xf0) == 16) || (ip[0] == 192 && ip[1] == 168) { return true }
+        },
+        .Ip6 { ip, .. } => {
+            if (ip[0] == 0xfe && (ip[1] & 0xc0) == 0x80) || (ip[0] & 0xfe) == 0xfc { return true }
+        },
+        _ => { return false },
+    }
+    for net in local {
+        let same = match (a, net.adr, net.mask) {
+            (.Ip { ip: x, .. }, .Ip { ip: y, .. }, .Ip { ip: m, .. }) => masked_equal(x, y, m),
+            (.Ip6 { ip: x, .. }, .Ip6 { ip: y, .. }, .Ip6 { ip: m, .. }) => masked_equal(x, y, m),
+            _ => false,
+        }
+        if same { return true }
+    }
+    false
+}
+
+priv fn masked_equal(a: [u8], b: [u8], mask: [u8]) -> bool {
+    for i in 0..mask.len() {
+        if ((a[i] ^ b[i]) & mask[i]) != 0 { return false }
+    }
+    true
+}
+
+/// Sys_ShowIP's console lines.
+pub fn show_local_addresses(local: [LocalAdr]) -> str {
+    let out: str = ""
+    for net in local { out.push("${if net.adr is .Ip6 { .. } { "IP6" } else { "IP" }}: ${net.adr.to_text()}\n") }
+    out
+}

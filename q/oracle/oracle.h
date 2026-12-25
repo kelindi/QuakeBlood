@@ -18,3 +18,8 @@ void ora_msg( void );
 void ora_huff( void );
 void ora_net( void );
 void ora_console( void );
+void ora_text( void );
+void ora_complete( void );
+void ora_adr( void );
+void ora_legacy( void );
+extern int ora_now, ora_quiet;

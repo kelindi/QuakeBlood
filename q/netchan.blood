@@ -1,0 +1,155 @@
+/// net_chan.c: numbered packets, with large messages cut into fragments.
+namespace q
+
+pub const FRAGMENT_SIZE: u64 = 1300
+
+/// netchan_t: one end of a connection.
+pub struct NetChan {
+    pub side: NetSide = .Client
+    /// Packets lost just before the last one received.
+    pub dropped: i32 = 0i32
+    pub remote: NetAdr = .Bad
+    pub qport: i32 = 0i32
+    pub challenge: i32 = 0i32
+    /// The other end speaks PROTOCOL_LEGACY_VERSION: no checksums, and scrambled messages.
+    pub compat: bool = false
+    pub incoming_sequence: i32 = 0i32
+    pub outgoing_sequence: i32 = 1i32
+    /// The rest of a large message still has to be sent, with send_next_fragment.
+    pub unsent_fragments: bool = false
+    pub unsent_start: u64 = 0u64
+    pub unsent: Vec<u8> = []
+    pub last_sent_time: i32 = 0i32
+    pub last_sent_size: u64 = 0u64
+    priv fragment_sequence: i32 = 0i32
+    priv fragments: Vec<u8> = []
+}
+
+/// Netchan_Setup
+pub fn NetChan.new(side: NetSide, remote: NetAdr, qport: i32, challenge: i32, compat: bool) -> NetChan {
+    NetChan { side, remote, qport, challenge, compat }
+}
+
+const FRAGMENT_BIT: u32 = 0x80000000
+
+/// NETCHAN_GENCHECKSUM
+@overflow(wrap)
+priv fn checksum(challenge: i32, sequence: i32) -> i32 { challenge ^ (sequence * challenge) }
+
+priv fn side_name(s: NetSide) -> str { if s == .Client { "client" } else { "server" } }
+
+priv fn start_packet(mut c: NetChan, mut n: Net, sequence: i32) {
+    n.out.clear()
+    n.out.write_long(sequence)
+    if c.side == .Client { n.out.write_short(n.qport) }
+    if !c.compat { n.out.write_long(checksum(c.challenge, c.outgoing_sequence)) }
+}
+
+priv fn finish_packet(mut c: NetChan, mut n: Net) {
+    let packet = std.mem.take(mut n.out.data)
+    n.send(c.side, c.remote, packet.view_of()[0..n.out.cur_size])
+    n.out.data = move packet
+    c.last_sent_time = n.now
+    c.last_sent_size = n.out.cur_size
+}
+
+/// Netchan_TransmitNextFragment: call it while unsent_fragments is set.
+pub fn NetChan.send_next_fragment(mut c: NetChan, mut n: Net) {
+    start_packet(mut c, mut n, (c.outgoing_sequence.to_u32() | FRAGMENT_BIT).to_i32())
+    let size = std.num.min(FRAGMENT_SIZE, c.unsent.len() - c.unsent_start)
+    n.out.write_short(c.unsent_start.to_i32())
+    n.out.write_short(size.to_i32())
+    n.out.write_data(c.unsent.view_of()[c.unsent_start..c.unsent_start + size])
+    finish_packet(mut c, mut n)
+    if n.show_packets {
+        n.log.push_str("${side_name(c.side)} send ${width4(c.last_sent_size)} : s=${c.outgoing_sequence} fragment=${c.unsent_start},$size\n")
+    }
+    c.unsent_start += size
+    // A message that fills its last fragment is followed by an empty one, so that the other
+    // side knows it is complete.
+    if c.unsent_start == c.unsent.len() && size != FRAGMENT_SIZE {
+        c.outgoing_sequence += 1
+        c.unsent_fragments = false
+    }
+}
+
+/// Netchan_Transmit: sends a message, or the first fragment of a large one. An empty message
+/// still sends a packet.
+pub fn NetChan.transmit(mut c: NetChan, mut n: Net, data: [u8]) fails { ComError } {
+    if data.len() > MAX_MSGLEN { fail ComError { message: "Netchan_Transmit: length = ${data.len()}" } }
+    c.unsent_start = 0
+    if data.len() >= FRAGMENT_SIZE {
+        c.unsent_fragments = true
+        c.unsent.clear()
+        c.unsent.push_bytes(data)
+        c.send_next_fragment(mut n)
+        return
+    }
+    start_packet(mut c, mut n, c.outgoing_sequence)
+    c.outgoing_sequence += 1
+    n.out.write_data(data)
+    finish_packet(mut c, mut n)
+    if n.show_packets {
+        n.log.push_str("${side_name(c.side)} send ${width4(c.last_sent_size)} : s=${c.outgoing_sequence - 1} ack=${c.incoming_sequence}\n")
+    }
+}
+
+/// Netchan_Process: reads a packet's header. True when msg now holds a whole message, ready to
+/// be read on from where it is; false for a fragment, a duplicate or a forgery.
+pub fn NetChan.process(mut c: NetChan, mut n: Net, mut msg: Msg) -> bool {
+    msg.begin_reading_oob()
+    let first = msg.read_long().to_u32()
+    let fragmented = (first & FRAGMENT_BIT) != 0
+    let sequence = (first & ~FRAGMENT_BIT).to_i32()
+    if c.side == .Server { msg.read_short() }
+    if !c.compat && msg.read_long() != checksum(c.challenge, sequence) { return false }
+    let start: i32 = 0
+    let size: i32 = 0
+    if fragmented {
+        start = msg.read_short()
+        size = msg.read_short()
+    }
+    if n.show_packets {
+        let part = if fragmented { " fragment=$start,$size" } else { "" }
+        n.log.push_str("${side_name(c.side)} recv ${width4(msg.cur_size)} : s=$sequence$part\n")
+    }
+    let show = n.show_drop || n.show_packets
+    let who: str = if show { c.remote.to_text() } else { "" }
+    if sequence <= c.incoming_sequence {
+        if show { n.log.push_str("$who:Out of order packet $sequence at ${c.incoming_sequence}\n") }
+        return false
+    }
+    c.dropped = sequence - c.incoming_sequence - 1
+    if c.dropped > 0 && show { n.log.push_str("$who:Dropped ${c.dropped} packets at $sequence\n") }
+    if !fragmented {
+        c.incoming_sequence = sequence
+        return true
+    }
+    if sequence != c.fragment_sequence {
+        c.fragment_sequence = sequence
+        c.fragments.clear()
+    }
+    if start < 0 || start.to_u64() != c.fragments.len() {
+        if show { n.log.push_str("$who:Dropped a message fragment\n") }
+        return false
+    }
+    if size < 0 || msg.read_count + size.to_u64() > msg.cur_size || c.fragments.len() + size.to_u64() > MAX_MSGLEN {
+        if show { n.log.push_str("$who:illegal fragment length\n") }
+        return false
+    }
+    c.fragments.push_bytes(msg.data.view_of()[msg.read_count..msg.read_count + size.to_u64()])
+    if size.to_u64() == FRAGMENT_SIZE { return false }
+    if c.fragments.len() > msg.max_size {
+        n.log.push_str("${c.remote.to_text()}:fragmentLength ${c.fragments.len()} > msg->maxsize\n")
+        return false
+    }
+    // The whole message takes the packet's place, after its sequence number.
+    write_i32(mut msg.data, 0, sequence)
+    msg.data.copy_from_slice(4, c.fragments, 0, c.fragments.len())
+    msg.cur_size = c.fragments.len() + 4
+    c.fragments.clear()
+    msg.read_count = 4
+    msg.bit = 32
+    c.incoming_sequence = sequence
+    true
+}

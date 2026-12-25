@@ -1,0 +1,88 @@
+/// More of q_shared.c's string helpers, and player names in the console from common.c.
+namespace q
+
+/// Q_strupr
+pub fn upper_case(s: [u8]) -> Vec<u8> { [upper(c.to_i32()).to_u8() for c in s] }
+
+/// Q_stristr: where find starts in s, ignoring case.
+pub fn find_text(s: [u8], find: [u8]) -> Option<u64> {
+    if find.len() > s.len() { return .None }
+    for i in 0..=s.len() - find.len() {
+        if stricmpn(s[i..], find, find.len()) == 0 { return .Some(i) }
+    }
+    .None
+}
+
+/// Q_CountChar
+pub fn count_byte(s: [u8], c: u8) -> u64 {
+    let n: u64 = 0
+    for x in s {
+        if x == c { n += 1 }
+    }
+    n
+}
+
+/// Com_TruncateLongString: the middle of a text over 64 characters is left out.
+pub fn truncate_long(s: [u8]) -> Vec<u8> {
+    if s.len() <= 64 { return s[0..std.num.min(s.len(), 63)].to_vec() }
+    let out = s[0..28].to_vec()
+    out.push_str(" ... ")
+    out.push_bytes(s[s.len() - 29..])
+    out
+}
+
+/// Com_SkipCharset: where the first character outside the set is.
+pub fn skip_charset(s: [u8], from: u64, set: [u8]) -> u64 {
+    let at = from
+    while at < s.len() && has_byte(set, s[at]) { at += 1 }
+    at
+}
+
+/// Com_SkipTokens: where the text after a number of tokens starts, or from if there are fewer.
+pub fn skip_tokens(s: [u8], from: u64, count: u64, separators: [u8]) -> u64 {
+    let at = from
+    let found: u64 = 0
+    while found < count {
+        if at >= s.len() { return from }
+        let c = s[at]
+        at += 1
+        if has_byte(separators, c) {
+            found += 1
+            at = skip_charset(s, at, separators)
+        } else if at >= s.len() { return from }
+    }
+    at
+}
+
+/// Com_PlayerNameToFieldString: a name as it can be typed, with spaces, control characters and
+/// bytes above 127 written as \0xXX. At most size - 1 characters.
+pub fn name_to_field(name: [u8], size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for c in cstr(name) {
+        if out.len() + 1 >= size { break }
+        if !is_blank(c) {
+            out.push(c)
+            continue
+        }
+        if out.len() + 6 >= size { break }
+        out.push_str("\\0x")
+        // The high digit of a signed character is negative, which C turns into punctuation.
+        out.push(((c.to_i8().to_i32() >> 4) + 48).to_u8())
+        let low = c & 15
+        out.push(if low > 9 { low - 10 + 'a' } else { low + '0' })
+    }
+    out
+}
+
+/// Com_FieldStringToPlayerName: the reverse, at most size characters.
+pub fn field_to_name(s: [u8], size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() && s[i] != 0 && out.len() < size {
+        let v: i32 = -1
+        if s[i] == '\\' { v = hex_to_int(s[i + 1..std.num.min(i + 5, s.len())]) }
+        out.push(if v > -1 { v.to_u8() } else { s[i] })
+        i += if v > -1 { 5 } else { 1 }
+    }
+    out
+}

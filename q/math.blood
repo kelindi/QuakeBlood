@@ -29,16 +29,6 @@ pub struct Unit {
     pub length: f32
 }
 
-/// cplane_t. kind is 0 to 2 for planes along an axis, 3 for the rest.
-@repr(C)
-@derive(Eq, Copy)
-pub struct SidePlane {
-    pub normal: Vec3 = Vec3.ZERO
-    pub dist: f32 = 0.0
-    pub kind: u8 = 0u8
-    pub signbits: u8 = 0u8
-}
-
 @derive(Eq, Copy)
 pub struct Bounds {
     pub mins: Vec3
@@ -348,8 +338,8 @@ pub fn sign_bits(n: Vec3) -> u8 {
 }
 
 /// A plane with its kind and sign bits filled in.
-pub fn SidePlane.new(normal: Vec3, dist: f32) -> SidePlane {
-    SidePlane { normal, dist, kind: plane_kind(normal), signbits: sign_bits(normal) }
+pub fn Plane.new(normal: Vec3, dist: f32) -> Plane {
+    Plane { normal, dist, kind: plane_kind(normal), signbits: sign_bits(normal) }
 }
 
 /// PlaneFromPoints: .None for a triangle without area. The normal points out of the clock for
@@ -357,11 +347,11 @@ pub fn SidePlane.new(normal: Vec3, dist: f32) -> SidePlane {
 pub fn plane_from_points(a: Vec3, b: Vec3, c: Vec3) -> Option<Plane> {
     let n = c.sub(a).cross(b.sub(a)).normalize()
     if n.length == 0.0 { return .None }
-    .Some(Plane { normal: n.dir, dist: a.dot(n.dir) })
+    .Some(Plane.new(n.dir, a.dot(n.dir)))
 }
 
-/// BoxOnPlaneSide: 1 in front, 2 behind, 3 on both sides.
-pub fn box_on_plane_side(mins: Vec3, maxs: Vec3, p: SidePlane) -> i32 {
+/// BoxOnPlaneSide: 1 in front, 2 behind, 3 on both sides. Needs a plane from Plane.new.
+pub fn box_on_plane_side(mins: Vec3, maxs: Vec3, p: Plane) -> i32 {
     if p.kind < 3 {
         let axis = p.kind.to_u64()
         if p.dist <= mins.at(axis) { return 1 }

@@ -1,0 +1,84 @@
+namespace q
+
+const ADR_TEXTS: [str; 51] = [
+    "localhost", "1.2.3.4", "1.2.3.4:27961", "1.2.3.4:", "1.2.3.4:70000", "1.2.3.4:-1", "10.0.0.1", "172.16.5.5", "172.32.0.1", "192.168.1.1",
+    "127.0.0.1", "0x7f.1", "1.2", "4294967295", "1.2.3.256", "1.2.3.4.5", "1.2.3.", "", ":", ":5",
+    "::", "::1", "[::1]", "[::1]:5", "[::1]x:5", "::1:5", "fe80::1", "fc00::5", "fd12:3456::1", "2001:db8:0:0:1:0:0:1", "2001:db8::1:0:0:1",
+    "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7", "1::2::3", "1:2:3:4:5:6:7:8:9", "::ffff:1.2.3.4", "::1.2.3.4", "1::1.2.3.4", "::1.2.3", "12345::1",
+    "[1.2.3.4]:8", "[1.2.3.4", "1:0:0:2:0:0:0:3", "0:0:1::", "1::", "::ffff:0:0", "FFFF::ABCD", "1.2.3.4]:9", "1.2.3.5", "1.2.3.4x", "[]:5",
+]
+const LAST_ADR_TEXT: str = "::1]:9"
+
+priv fn bit(b: bool) -> u8 { if b { '1' } else { '0' } }
+
+test "addresses match net_ip.c" {
+    provide { std.sys.SystemFs } {
+        let f = open_fixture("adr")?
+        let all: Vec<NetAdr> = []
+        for enabled in 0i32..8 {
+            for family in [NetFamily.Any, .Ip, .Ip6] {
+                for i in 0u64..52 {
+                    let s = if i < 51 { ADR_TEXTS[i] } else { LAST_ADR_TEXT }
+                    match NetAdr.parse(s, family, enabled) {
+                        .Found { adr, has_port } => {
+                            let lan = if adr.is_lan([]) { 1u64 } else { 0u64 }
+                            check_text(mut f, "${if has_port { 1u64 } else { 2u64 }} ${adr.port()} ${adr.to_text()} ${adr.to_text_with_port()} $lan")
+                            if enabled == 3 && family == .Any { all.push(adr) }
+                        },
+                        _ => check_text(mut f, "none"),
+                    }
+                }
+            }
+        }
+        all.push(.Bad)
+        all.push(.Bot)
+        for a in all {
+            let out: Vec<u8> = []
+            for b in all {
+                out.push(bit(a.same(b)))
+                out.push(bit(a.same_host(b)))
+                for n in [-1i32, 0, 1, 7, 8, 9, 24, 31, 32, 33, 47, 64, 127, 128, 129] { out.push(bit(a.same_network(b, n))) }
+                out.push(' ')
+            }
+            check_text(mut f, out)
+        }
+        for s in ["1.2.3.4/24", "1.2.3.4", "1.2.3.4/0", "1.2.3.4/33", "::1/64", "::1/128", "::1/0", "::1", "1.2.3.4/", "localhost/8", "9.9.9.9:5/3"] {
+            match NetMask.parse(s, 3) {
+                .Some(m) => check_text(mut f, "${m.adr.to_text()} ${m.bits}"),
+                .None => check_text(mut f, "refused"),
+            }
+        }
+        assert all_matched(f)
+    }
+}
+
+priv fn adr(s: str) -> NetAdr { if NetAdr.parse(s, .Any, 3) is .Found { adr, .. } { adr } else { .Bad } }
+
+test "host names are left to the caller" {
+    let asked = NetAdr.parse("play.example.com:27961", .Any, 3)
+    assert asked is .Resolve { host, port } && host.view_of().eq("play.example.com") && port == .Some(27961)
+    assert NetAdr.parse("example.com", .Any, 3) is .Resolve { port: .None, .. }
+    let found = [adr("1.2.3.4"), adr("2001:db8::1")]
+    assert choose_address(found, .Any, 3) == .Some(found[0])
+    assert choose_address(found, .Any, 7) == .Some(found[1])
+    assert choose_address(found, .Any, 6) == .Some(found[1])
+    assert choose_address(found, .Any, 1) == .Some(found[0])
+    assert choose_address(found[0..1], .Ip6, 3) == .None
+    assert adr("fe80::1%3").to_text_with_port() == "[fe80::1%3]:27960"
+    assert NetAdr.parse("fe80::1%en0", .Any, 3) is .Resolve { .. }
+}
+
+test "octal and oversized numbers are read as inet_aton does" {
+    assert adr("017.0.0.1").to_text() == "15.0.0.1"
+    for s in ["4294967296", "08.1.1.1", "0x.1.1.1"] { assert NetAdr.parse(s, .Any, 3) is .Resolve { .. } }
+}
+
+test "a network of this computer is local" {
+    let n = Net {}
+    n.add_local("en0", adr("8.8.4.0"), adr("255.255.255.0"))
+    n.add_local("en0", adr("2001:db8::"), adr("ffff:ffff::"))
+    assert n.is_lan(adr("8.8.4.200")) && !n.is_lan(adr("8.8.5.200"))
+    assert n.is_lan(adr("2001:db8:5::1")) && !n.is_lan(adr("2001:db9::1"))
+    assert !n.is_lan(.Bad)
+    assert show_local_addresses(n.local) == "IP: 8.8.4.0\nIP6: 2001:db8::\n"
+}

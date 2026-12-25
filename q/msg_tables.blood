@@ -271,7 +271,7 @@ pub const ENTITY_FIELDS: [NetField; 51] = [
     NetField { word: 43, bits: 16 },
 ]
 
-/// playerStateFields
+/// playerStateFields, with words counted in PlayerState.to_words.
 pub const PLAYER_FIELDS: [NetField; 48] = [
     NetField { word: 0, bits: 32 },
     NetField { word: 5, bits: 0 },
@@ -321,4 +321,28 @@ pub const PLAYER_FIELDS: [NetField; 48] = [
     NetField { word: 25, bits: 0 },
     NetField { word: 128, bits: 10 },
     NetField { word: 127, bits: 16 },
+]
+
+/// The fields' C names, which cl_shownet prints.
+pub const ENTITY_NAMES: [str; 51] = [
+    "pos.trTime", "pos.trBase[0]", "pos.trBase[1]", "pos.trDelta[0]", "pos.trDelta[1]", "pos.trBase[2]",
+    "apos.trBase[1]", "pos.trDelta[2]", "apos.trBase[0]", "event", "angles2[1]", "eType", "torsoAnim",
+    "eventParm", "legsAnim", "groundEntityNum", "pos.trType", "eFlags", "otherEntityNum", "weapon",
+    "clientNum", "angles[1]", "pos.trDuration", "apos.trType", "origin[0]", "origin[1]", "origin[2]",
+    "solid", "powerups", "modelindex", "otherEntityNum2", "loopSound", "generic1", "origin2[2]",
+    "origin2[0]", "origin2[1]", "modelindex2", "angles[0]", "time", "apos.trTime", "apos.trDuration",
+    "apos.trBase[2]", "apos.trDelta[0]", "apos.trDelta[1]", "apos.trDelta[2]", "time2", "angles[2]",
+    "angles2[0]", "angles2[2]", "constantLight", "frame",
+]
+
+/// The fields' C names, which cl_shownet prints.
+pub const PLAYER_NAMES: [str; 48] = [
+    "commandTime", "origin[0]", "origin[1]", "bobCycle", "velocity[0]", "velocity[1]", "viewangles[1]",
+    "viewangles[0]", "weaponTime", "origin[2]", "velocity[2]", "legsTimer", "pm_time", "eventSequence",
+    "torsoAnim", "movementDir", "events[0]", "legsAnim", "events[1]", "pm_flags", "groundEntityNum",
+    "weaponstate", "eFlags", "externalEvent", "gravity", "speed", "delta_angles[1]", "externalEventParm",
+    "viewheight", "damageEvent", "damageYaw", "damagePitch", "damageCount", "generic1", "pm_type",
+    "delta_angles[0]", "delta_angles[2]", "torsoTimer", "eventParms[0]", "eventParms[1]", "clientNum",
+    "weapon", "viewangles[2]", "grapplePoint[0]", "grapplePoint[1]", "grapplePoint[2]", "jumppad_ent",
+    "loopSound",
 ]

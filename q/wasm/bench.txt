@@ -1,0 +1,92 @@
+/// Timed parts of the message and variable code. q/wasm/check.mjs adds this to a copy of q.
+namespace q
+
+/// What the benchmarks work on, built once.
+pub struct Bench {
+    old: EntityState
+    new: EntityState
+    old_player: PlayerState
+    new_player: PlayerState
+    m: Msg
+    vars: Cvars
+    handle: u32
+    mem: Vec<u8>
+    net: Net
+    client: NetChan
+    server: NetChan
+    data: Vec<u8>
+}
+
+priv fn new_bench() -> Bench fails { ComError } {
+    let vars = Cvars.new()
+    for i in 0u64..600 { let _ = vars.get("some_variable_$i", "$i", 0)? }
+    let handle = vars.get("cg_fov", "90", CVAR_ARCHIVE)?
+    let mem: Vec<u8> = Vec.zeroed_u8(1024)
+    vars.attach_vm(handle, mut mem, 0)?
+    let net = Net.new(mut vars, 7)?
+    let old = EntityState { number: 5, kind: 1, weapon: 3, event: 4 }
+    let old_player = PlayerState { command_time: 5000, speed: 320, gravity: 800, weapon: 2 }
+    let new = EntityState { number: 5, kind: 1, weapon: 3, event: 260, frame: 5, ..old }
+    new.pos.time = 5050
+    new.pos.base = Vec3.new(100.5, -200.25, 24.125)
+    new.pos.delta = Vec3.new(320.0, 11.5, 0.0)
+    new.apos.base = Vec3.new(1.5, 90.0, 0.0)
+    let new_player = PlayerState { command_time: 5050, bob_cycle: 34, ..old_player }
+    new_player.origin = Vec3.new(100.5, -200.25, 24.125)
+    new_player.velocity = Vec3.new(320.0, 11.5, 0.0)
+    new_player.ammo[2] = 55
+    new_player.stats[0] = 88
+    Bench {
+        old, new, old_player, new_player, m: Msg.new(MAX_MSGLEN), vars, handle, mem, net,
+        client: NetChan.new(.Client, .Loopback, 7, 99, false),
+        server: NetChan.new(.Server, .Loopback, 7, 99, false),
+        data: [(i * 37).to_u8() for i in 0u64..1200],
+    }
+}
+
+priv fn run_bench(kind: u32, count: u32) -> u32 fails { ComError } {
+    let b = new_bench()?
+    let sum: u32 = 0
+    if kind == 1 { b.m.write_delta_entity(b.old, b.new, true)? }
+    if kind == 4 { b.m.write_delta_player(b.old_player, b.new_player, Limits {}) }
+    for i in 0..count {
+        if kind == 0 {
+            b.m.clear()
+            b.m.write_delta_entity(b.old, b.new, false)?
+        } else if kind == 1 {
+            b.m.begin_reading()
+            let number = b.m.read_bits(GENTITYNUM_BITS)
+            sum += b.m.read_delta_entity(b.old, number)?.frame.to_u32() & 1
+        } else if kind == 2 {
+            b.m.clear()
+            b.m.write_delta_entity(b.new, b.new, false)?
+        } else if kind == 3 {
+            b.m.clear()
+            b.m.write_delta_player(b.old_player, b.new_player, Limits {})
+        } else if kind == 4 {
+            b.m.begin_reading()
+            sum += b.m.read_delta_player(b.old_player, Limits {})?.weapon.to_u32() & 1
+        } else if kind == 5 {
+            b.m.clear()
+            b.m.write_delta_usercmd(77, UserCmd {}, UserCmd { server_time: 5000, angles: [100, 200, 0], forward: 127i8 })
+        } else if kind == 6 {
+            sum += b.vars.integer("cg_fov").to_u32() & 1
+        } else if kind == 7 {
+            b.vars.set("cg_fov", if (i & 1) == 0 { "90" } else { "100" })?
+        } else if kind == 8 {
+            b.vars.update_vm(mut b.mem, 0)?
+        } else if kind == 9 {
+            b.vars.set("cg_fov", if (i & 1) == 0 { "90" } else { "100" })?
+            b.vars.update_vm(mut b.mem, 0)?
+        } else {
+            b.client.transmit(mut b.net, b.data)?
+            b.net.receive(.Server, mut b.m)
+            if b.server.process(mut b.net, mut b.m) { sum += 1 }
+        }
+        sum += b.m.cur_size.to_u32() & 1
+    }
+    sum
+}
+
+@export("q_bench")
+pub fn bench(kind: u32, count: u32) -> u32 { try { run_bench(kind, count)? } catch { ComError { .. } => 0xffffffff } }

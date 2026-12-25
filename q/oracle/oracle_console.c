@@ -1,14 +1,15 @@
 // Commands, cvars, info strings and the engine services they need, replaced by printing ones.
 #include "oracle.h"
 
-int ora_now = 1000;
+int ora_now = 1000, ora_quiet;
 void Cbuf_InsertText( const char *text );
-static cvar_t *developer;
+cvar_t *developer;
 cvar_t *com_cl_running, *com_sv_running, *com_timescale, *cl_packetdelay, *sv_packetdelay, *cl_shownet;
 qboolean com_errorEntered;
 
 void QDECL Com_Printf( const char *fmt, ... ) {
 	va_list ap;
+	if ( ora_quiet ) return;
 	va_start( ap, fmt );
 	vprintf( fmt, ap );
 	va_end( ap );
@@ -39,15 +40,10 @@ void *S_Malloc( int n ) { return calloc( 1, n ); }
 void *S_MallocDebug( int n, char *label, char *file, int line ) { return calloc( 1, n ); }
 char *CopyString( const char *s ) { return strdup( s ); }
 int Sys_Milliseconds( void ) { return ora_now; }
-void Sys_SendPacket( int length, const void *data, netadr_t to ) {}
-qboolean Sys_StringToAdr( const char *s, netadr_t *a, netadrtype_t family ) { return qfalse; }
-const char *NET_AdrToString( netadr_t a ) { return a.type == NA_LOOPBACK ? "loopback" : "?"; }
 qboolean CL_GameCommand( void ) { return qfalse; }
 qboolean SV_GameCommand( void ) { return qfalse; }
 qboolean UI_GameCommand( void ) { return qfalse; }
 void CL_ForwardCommandToServer( const char *s ) { printf( "FORWARD %s\n", s ); }
-void Field_CompleteFilename( const char *a, const char *b, char *c, qboolean d, qboolean e ) {}
-void Field_CompleteCommand( char *a, qboolean b, qboolean c ) {}
 int FS_Write( const void *b, int len, fileHandle_t f ) { fwrite( b, 1, len, stdout ); return len; }
 void FS_FreeFile( void *p ) {}
 

@@ -1,6 +1,5 @@
 /// Structs the engine exchanges with the game's compiled files, with their exact C layout from
-/// q_shared.h (Eliminate's MAX_WEAPONS is 32). read and write trap outside the slice, so check
-/// pointers from the VM first.
+/// q_shared.h. read and write trap outside the slice, so check pointers from the VM first.
 namespace q
 
 /// trajectory_t
@@ -239,6 +238,7 @@ pub struct PlayerState {
     pub persistent: [i32; 16] = [0i32; 16]
     /// level.time each one runs out.
     pub powerups: [i32; 16] = [0i32; 16]
+    /// Only the first Limits.weapons entries exist for the game.
     pub ammo: [i32; 32] = [0i32; 32]
     pub generic1: i32 = 0i32
     pub loop_sound: i32 = 0i32
@@ -250,10 +250,18 @@ pub struct PlayerState {
     pub entity_event_sequence: i32 = 0i32
 }
 
-/// sizeof( playerState_t )
-pub const PlayerState.SIZE: u64 = 532
+/// Where ammo starts and ends in PlayerState.to_words.
+const AMMO_WORD: u64 = 94
+const AFTER_AMMO: u64 = 126
 
-/// The struct as C's 32-bit words, floats as their bits.
+/// sizeof( playerState_t ), stock.
+pub const PlayerState.SIZE: u64 = 468
+
+/// sizeof( playerState_t ) in a game file compiled with these limits.
+pub fn Limits.player_size(l: Limits) -> u64 { 404 + l.weapons * 4 }
+
+/// The struct as 32-bit words, floats as their bits, in C's order but always with room for
+/// MAX_WEAPONS_LIMIT ammo entries.
 pub fn PlayerState.to_words(s: PlayerState) -> [u32; 133] {
     let w: [u32; 133] = [0u32; 133]
     w[0] = s.command_time.to_u32()
@@ -355,16 +363,20 @@ pub fn PlayerState.from_words(w: [u32; 133]) -> PlayerState {
 }
 
 /// Reads the C struct at a byte offset.
-pub fn PlayerState.read(d: [u8], at: u64) -> PlayerState {
+pub fn PlayerState.read(d: [u8], at: u64, limits: Limits) -> PlayerState {
     let w: [u32; 133] = [0u32; 133]
-    for i in 0u64..133 { w[i] = read_u32(d, at + i * 4) }
+    let end = AMMO_WORD + limits.weapons
+    for i in 0..end { w[i] = read_u32(d, at + i * 4) }
+    for i in 0..133 - AFTER_AMMO { w[AFTER_AMMO + i] = read_u32(d, at + (end + i) * 4) }
     PlayerState.from_words(w)
 }
 
 /// Writes the C struct at a byte offset.
-pub fn PlayerState.write(s: PlayerState, mut d: [u8], at: u64) {
+pub fn PlayerState.write(s: PlayerState, mut d: [u8], at: u64, limits: Limits) {
     let w = s.to_words()
-    for i in 0u64..133 { write_u32(mut d, at + i * 4, w[i]) }
+    let end = AMMO_WORD + limits.weapons
+    for i in 0..end { write_u32(mut d, at + i * 4, w[i]) }
+    for i in 0..133 - AFTER_AMMO { write_u32(mut d, at + (end + i) * 4, w[AFTER_AMMO + i]) }
 }
 
 /// usercmd_t
@@ -409,8 +421,7 @@ pub fn UserCmd.write(c: UserCmd, mut d: [u8], at: u64) {
 /// sizeof( trace_t )
 pub const Trace.SIZE: u64 = 56
 
-/// Writes a trace_t at a byte offset. The plane's type and sign bits, which Trace leaves out,
-/// are worked out from its normal; a zero normal gives zero for both, as C's cleared trace does.
+/// Writes a trace_t at a byte offset.
 pub fn Trace.write(t: Trace, mut d: [u8], at: u64) {
     write_i32(mut d, at, if t.all_solid { 1 } else { 0 })
     write_i32(mut d, at + 4, if t.start_solid { 1 } else { 0 })
@@ -418,8 +429,8 @@ pub fn Trace.write(t: Trace, mut d: [u8], at: u64) {
     write_vec3(mut d, at + 12, t.end)
     write_vec3(mut d, at + 24, t.plane.normal)
     write_f32(mut d, at + 36, t.plane.dist)
-    d[at + 40] = if t.plane.normal == Vec3.ZERO { 0 } else { plane_kind(t.plane.normal) }
-    d[at + 41] = sign_bits(t.plane.normal)
+    d[at + 40] = t.plane.kind
+    d[at + 41] = t.plane.signbits
     d[at + 42] = 0
     d[at + 43] = 0
     write_i32(mut d, at + 44, t.surface_flags)

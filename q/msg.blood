@@ -17,6 +17,11 @@ pub struct Msg {
     pub bit: u64 = 0
     pub overflowed: bool = false
     pub oob: bool = false
+    /// cl_shownet: 2 and up print every field that read_delta_entity and read_delta_player read,
+    /// -1 only entities, -2 only players.
+    pub show_net: i32 = 0i32
+    /// What show_net printed. The caller prints and clears it.
+    pub log: Vec<u8> = []
 }
 
 /// MSG_Init. The buffer keeps a few spare bytes, because reassembling a fragmented packet adds

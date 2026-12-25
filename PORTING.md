@@ -6,12 +6,12 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 
 | C source | Owner | State | Missing / notes |
 |---|---|---|---|
-| q_math, q_shared, huffman, md5 | q | part | md5 (sv/cl guid, pure checks); COM_Parse token limit and bytes >= 128 in tokens.blood |
-| cvar, cmd | q | part | tab completion (Field_AutoComplete, per-command completion) |
-| msg | q | part | cl_shownet printing, MSG_ReportChangeVectors |
-| net_chan, sv_net_chan, cl_net_chan | q | part | cl/sv_packetdelay queues, legacy protocol mode, client/server scrambling layers |
-| net_ip | q | todo | address parsing, comparison, LAN classing, IPv4 and IPv6, bans support; packets go through a host transport interface |
-| json.h | q | todo | used by server browser and stats |
+| q_math, q_shared, huffman, md5 | q | done | ColorBytes3 and va() have no use in Blood |
+| cvar, cmd | q | done | owners of map, demo, bind, rcon... must register their completers |
+| msg | q | part | MSG_ReadDeltaKeyFloat / WriteDeltaKeyFloat (unused in C); change-vector report not compared with C |
+| net_chan, sv_net_chan, cl_net_chan | q | done | |
+| net_ip | q | part | logic done; sockets, DNS, multicast join and local address listing belong to the host, not written yet; SOCKS untested against C |
+| json.h | q | done | |
 | files, unzip, ioapi, md4 | assets | part | deferred pure-server reordering; listing root with "" and "/" |
 | tr_image_tga, _png, _jpg, _bmp, _pcx, puff | assets | part | JPEG chroma upsampling must match jpeg-9f; 16-bit BMP fails safely |
 | tr_image_dds, tr_image_pvr | assets | todo | all formats the C loaders accept, plus decode to RGBA where the GPU lacks them |
@@ -21,9 +21,9 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | part | s_info, s_list, com_soundMegs paging, capture |
 | snd_adpcm, snd_wavelet (and mu-law) | sound | todo | |
 | VoIP (client, server, Opus encode, mixing, targeting) | sound | todo | codec in assets, transport in server/client |
-| cm_* | cm | wip | |
-| vm, vm_interpreted | vm | wip | includes vmprofile, vminfo, symbol loading |
-| vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | todo | browser: their job (native-speed game code) is done by translating QVM to WebAssembly |
+| cm_* | cm | part | merged and bit-exact; must fill q.Plane kind/signbits; synthetic edge cases in progress |
+| vm, vm_interpreted | vm | done | |
+| vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | wip | browser: their job (native-speed game code) is done by translating QVM to WebAssembly |
 | be_aas_* including reach and debug | aas | wip | |
 | be_ai_*, be_ea, be_interface, l_* | bot | wip | |
 | tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | wip | |

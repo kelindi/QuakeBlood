@@ -50,7 +50,7 @@ priv fn check_math(mut f: Fixture, a: Vec3, b: Vec3, c: Vec3, s: f32) {
     let plane = plane_from_points(a, b, c)
     check_int(mut f, "plane_ok", flag(plane.is_some()))
     check_vec(mut f, "plane", if plane is .Some(p) { p.normal } else { Vec3.ZERO })
-    let side = SidePlane.new(normal, s)
+    let side = Plane.new(normal, s)
     check_int(mut f, "plane_type", side.kind.to_i32() | (side.signbits.to_i32() << 8))
     let box = Bounds.EMPTY
     box.add(a)

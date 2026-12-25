@@ -1,0 +1,72 @@
+/// NET_OpenSocks as a conversation: the host opens a TCP connection to the proxy, sends what it
+/// is given and passes back each answer. On Ready, put the address into Net.relay; the TCP
+/// connection has to stay open.
+namespace q
+
+@derive(Copy, Eq)
+priv enum SocksStep { Method, Password, Relay }
+
+pub struct Socks {
+    pub user: Vec<u8>
+    pub password: Vec<u8>
+    /// The local UDP port that game packets come from.
+    pub port: u16
+    priv step: SocksStep = .Method
+}
+
+pub enum SocksNext {
+    Send(Vec<u8>)
+    /// The proxy carries packets sent to this address.
+    Ready(NetAdr)
+    /// The reason is in the log.
+    Failed
+}
+
+/// The first message to the proxy: which ways of signing in are possible.
+pub fn Socks.greeting(s: Socks) -> Vec<u8> {
+    if s.user.len() == 0 && s.password.len() == 0 { return [5, 1, 0] }
+    // C overwrites the first method with the second and sends a stray byte; this offers both.
+    [5, 2, 2, 0]
+}
+
+/// What to do after an answer from the proxy.
+pub fn Socks.answer(mut s: Socks, got: [u8], mut log: Vec<u8>) -> SocksNext {
+    match s.step {
+        .Method => {
+            if got.len() != 2 || got[0] != 5 { return refuse(mut log, "bad response") }
+            if got[1] == 0 { return s.ask_relay() }
+            if got[1] != 2 { return refuse(mut log, "request denied") }
+            s.step = .Password
+            let user = s.user.view_of()[0..std.num.min(s.user.len(), 255)]
+            let password = s.password.view_of()[0..std.num.min(s.password.len(), 255)]
+            let out: Vec<u8> = [1, user.len().to_u8()]
+            out.push_bytes(user)
+            out.push(password.len().to_u8())
+            out.push_bytes(password)
+            .Send(move out)
+        },
+        .Password => {
+            if got.len() != 2 || got[0] != 1 { return refuse(mut log, "bad response") }
+            if got[1] != 0 { return refuse(mut log, "authentication failed") }
+            s.ask_relay()
+        },
+        .Relay => {
+            if got.len() < 2 || got[0] != 5 { return refuse(mut log, "bad response") }
+            if got[1] != 0 { return refuse(mut log, "request denied: ${got[1]}") }
+            if got.len() < 10 { return refuse(mut log, "bad response") }
+            if got[3] != 1 { return refuse(mut log, "relay address is not IPV4: ${got[3]}") }
+            .Ready(.Ip { ip: [got[4], got[5], got[6], got[7]], port: (got[8].to_u16() << 8) | got[9].to_u16() })
+        },
+    }
+}
+
+/// The UDP associate request.
+priv fn Socks.ask_relay(mut s: Socks) -> SocksNext {
+    s.step = .Relay
+    .Send([5, 3, 0, 1, 0, 0, 0, 0, (s.port >> 8).to_u8(), (s.port & 255).to_u8()])
+}
+
+priv fn refuse(mut log: Vec<u8>, why: str) -> SocksNext {
+    log.push_str("NET_OpenSocks: $why\n")
+    .Failed
+}

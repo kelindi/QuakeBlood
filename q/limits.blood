@@ -18,8 +18,24 @@ pub const MAX_GAMESTATE_CHARS: u64 = 16000
 pub const MAX_STATS: u64 = 16
 pub const MAX_PERSISTANT: u64 = 16
 pub const MAX_POWERUPS: u64 = 16
-/// Eliminate's change: Quake III has 16.
-pub const MAX_WEAPONS: u64 = 32
+/// The stock size of playerState_t's ammo array; see Limits.
+pub const MAX_WEAPONS: u64 = 16
+/// The most a message can carry: which entries changed is sent as one 32-bit mask.
+pub const MAX_WEAPONS_LIMIT: u64 = 32
+
+/// Sizes that a mod may have compiled differently into its game files. The defaults are stock.
+/// The server, the client and the game files must all use the same ones.
+@derive(Copy, Eq)
+pub struct Limits {
+    /// MAX_WEAPONS: entries in playerState_t's ammo array, 1 to MAX_WEAPONS_LIMIT.
+    pub weapons: u64 = MAX_WEAPONS
+}
+
+/// Fails when the ammo array could not be sent.
+pub fn Limits.new(weapons: u64) -> Limits fails { ComError } {
+    if weapons == 0 || weapons > MAX_WEAPONS_LIMIT { fail ComError { fatal: true, message: "Limits: weapons must be 1 to 32, not $weapons" } }
+    Limits { weapons }
+}
 
 pub const MAX_STRING_CHARS: u64 = 1024
 pub const MAX_STRING_TOKENS: u64 = 1024
@@ -33,6 +49,10 @@ pub const MAX_SNAPSHOT_ENTITIES: u64 = 256
 pub const MAX_RELIABLE_COMMANDS: u64 = 64
 pub const MAX_MSGLEN: u64 = 16384
 pub const PROTOCOL_VERSION: i32 = 71
+/// PROTOCOL_LEGACY_VERSION: spoken by the original game, without packet checksums.
+pub const PROTOCOL_LEGACY_VERSION: i32 = 68
+/// PORT_SERVER
+pub const PORT_SERVER: u16 = 27960
 
 pub const SNAPFLAG_RATE_DELAYED: i32 = 1
 pub const SNAPFLAG_NOT_ACTIVE: i32 = 2
@@ -46,8 +66,6 @@ pub const TR_LINEAR: i32 = 2
 pub const TR_LINEAR_STOP: i32 = 3
 pub const TR_SINE: i32 = 4
 pub const TR_GRAVITY: i32 = 5
-/// Eliminate's addition: Hellfire grenades fall at their own rate.
-pub const TR_GRAVITY_GUN: i32 = 6
 
 pub const BUTTON_ATTACK: i32 = 1
 pub const BUTTON_TALK: i32 = 2
@@ -57,8 +75,6 @@ pub const BUTTON_WALKING: i32 = 16
 pub const BUTTON_AFFIRMATIVE: i32 = 32
 pub const BUTTON_NEGATIVE: i32 = 64
 pub const BUTTON_ANY: i32 = 2048
-/// Eliminate's addition, sent by +button14.
-pub const BUTTON_RELOAD: i32 = 16384
 
 /// svc_ops_e: what a server message can hold.
 pub const SVC_NOP: i32 = 1
@@ -69,6 +85,8 @@ pub const SVC_SERVER_COMMAND: i32 = 5
 pub const SVC_DOWNLOAD: i32 = 6
 pub const SVC_SNAPSHOT: i32 = 7
 pub const SVC_EOF: i32 = 8
+pub const SVC_VOIP_SPEEX: i32 = 9
+pub const SVC_VOIP_OPUS: i32 = 10
 
 /// clc_ops_e: what a client message can hold.
 pub const CLC_NOP: i32 = 1
@@ -76,3 +94,5 @@ pub const CLC_MOVE: i32 = 2
 pub const CLC_MOVE_NO_DELTA: i32 = 3
 pub const CLC_CLIENT_COMMAND: i32 = 4
 pub const CLC_EOF: i32 = 5
+pub const CLC_VOIP_SPEEX: i32 = 6
+pub const CLC_VOIP_OPUS: i32 = 7

@@ -1,0 +1,100 @@
+namespace q
+
+const KEYS: [str; 6] = ["TAB", "ENTER", "SPACE", "MOUSE1", "MOUSE2", "MWHEELUP"]
+const TYPED: [str; 57] = [
+    "", " ", "\\", "a", "al", "ALI", "\\ali", "/ali", "alias1", "zzz", "sv_", "sv_f", "\\sv_floodprotect", "x;ali", "tok 1;ali", "tok 1; sv_f",
+    "tok ", "tok x", "set ", "set sv_", "set sv_f", "set sv_f 1", "vstr ali", "exec ", "exec a", "exec q3", "map q", "map pro/", "map z", "map Q3DM1", "map none",
+    "bind ", "bind M", "bind mw", "bind TAB al", "bind TAB sv_f", "bind TAB echo sv_", "unbind MOUSE", "unbind MOUSE1 x", "rcon map", "rcon sv_f", "rcon x y",
+    "sayto ", "sayto a", "sayto anna", "sayto Annabel", "sayto bob", "sayto q", "sayto x", "\"ali", "\"ali\"", " \"set sv_f", "reset long", "long",
+    "/set sv_", "unknown sv_", "map q;",
+]
+
+/// Tab as an engine handles it: answers what complete asks for.
+priv fn press_tab(mut f: Fixture, mut c: Commands, mut line: Field, vars: Cvars, players: [Vec<u8>]) {
+    match c.complete(mut line, vars) {
+        .Done => {},
+        .Files(query) => {
+            let listed = "list [${query.dir}] [${query.ext}] [${query.filter}] ${if query.any_disk { 1u64 } else { 0u64 }}"
+            check_text(mut f, listed)
+            let names: Vec<Vec<u8>> = if query.ext == "bsp" {
+                [b"q3dm17.bsp", b"Q3dm1.bsp", b"pro\\b.bsp", b"pro/a.bsp", b"q3ctf1.bsp", b"zed.bsp"]
+            } else { [b"autoexec.cfg", b"q3config.cfg"] }
+            c.complete_files(mut line, query, names)
+            // C prints the line, lists the files again and then prints the matches.
+            let first = if byte_at(c.log, 0) == ']' { c.log.view_of().find_byte(0, c.log.len(), '\n') + 1 } else { 0 }
+            check_lines(mut f, c.log.view_of()[0..first])
+            if first > 0 { check_text(mut f, listed) }
+            c.log.consume(first)
+        },
+        .Keys => {
+            let names: Vec<Vec<u8>> = [std.bytes.of_str(k) for k in KEYS]
+            c.complete_names(mut line, names)
+        },
+        .Players => c.complete_player(mut line, players),
+    }
+    check_lines(mut f, c.log)
+    c.log.clear()
+    check_field(mut f, line)
+}
+
+priv fn check_field(mut f: Fixture, line: Field) {
+    let out: Vec<u8> = []
+    out.push('[')
+    out.push_bytes(line.buffer)
+    out.push_str("] ${line.cursor}")
+    check_text(mut f, out)
+}
+
+test "completion matches C" {
+    provide { std.sys.SystemFs } {
+        let f = open_fixture("complete")?
+        let vars = Cvars.new()
+        let c = Commands.new()
+        vars.get("con_autochat", "1", 0)?
+        vars.get("sv_floodProtect", "1", 0)?
+        vars.get("sv_fps", "20", 0)?
+        vars.get("alive", "very", 0)?
+        vars.get("longvalue", "0123456789012345678901234567890123456789012345678901234567890123456789012345", 0)?
+        for name in ["alias0", "alias1", "alias2", "tok", "map", "bind", "unbind", "rcon", "sayto"] { c.add(name, 1) }
+        c.set_completer("map", .Files(FileQuery { dir: "maps", ext: "bsp", strip_ext: true }))
+        c.set_completer("bind", .Bind)
+        c.set_completer("unbind", .Key)
+        c.set_completer("rcon", .Line)
+        c.set_completer("sayto", .Player)
+        let names: Vec<Vec<u8>> = [b"Anna", b"annabel", b"Bob the 3rd", b"x\xe9"]
+        for (chat, players) in [("1", 0u64), ("1", 1), ("1", 4), ("0", 0)] {
+            vars.set("con_autochat", chat)?
+            for i in 0..TYPED.len() {
+                let typed = TYPED[i]
+                let line = Field { buffer: std.bytes.of_str(typed), cursor: typed.len() }
+                press_tab(mut f, mut c, mut line, vars, names[0..players])
+                if i % 4 == 0 { press_tab(mut f, mut c, mut line, vars, names[0..players]) }
+            }
+            // The oracle's last line, which does not fit the array above.
+            let line = Field { buffer: b"map q;;ali", cursor: 10 }
+            press_tab(mut f, mut c, mut line, vars, names[0..players])
+        }
+        vars.set("con_autochat", "1")?
+        for full in 240u64..256 {
+            let line = Field { cursor: full }
+            line.buffer.push_str("tok ;")
+            line.buffer.resize_u8(full - 7, 'x')
+            line.buffer.push_str(";sv_flo")
+            press_tab(mut f, mut c, mut line, vars, [])
+        }
+        for i in 0u64..40 {
+            let size = next_random(mut f) % 14
+            let raw: Vec<u8> = []
+            for _ in 0..size {
+                let low = next_random(mut f) % 3 != 0
+                raw.push(if low { 33 + (next_random(mut f) % 90).to_u8() } else { 1 + (next_random(mut f) % 255).to_u8() })
+            }
+            let typed = name_to_field(raw, 1 + i)
+            check_text(mut f, typed)
+            let out: Vec<u8> = []
+            push_hex_bytes(mut out, cstr(field_to_name(typed, 1 + i % 20)))
+            check_text(mut f, out)
+        }
+        assert all_matched(f)
+    }
+}

@@ -189,6 +189,10 @@ int main( int argc, char **argv ) {
 	else if ( !strcmp( s, "huff" ) ) ora_huff();
 	else if ( !strcmp( s, "net" ) ) ora_net();
 	else if ( !strcmp( s, "console" ) ) ora_console();
+	else if ( !strcmp( s, "text" ) ) ora_text();
+	else if ( !strcmp( s, "complete" ) ) ora_complete();
+	else if ( !strcmp( s, "adr" ) ) ora_adr();
+	else if ( !strcmp( s, "legacy" ) ) ora_legacy();
 	else return 1;
 	return 0;
 }

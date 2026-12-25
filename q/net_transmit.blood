@@ -1,0 +1,142 @@
+/// cl_net_chan.c and sv_net_chan.c: what the client and the server add around a channel. Both end
+/// each message with an end marker, scramble messages for the legacy protocol, and see to it that
+/// all fragments go out.
+///
+/// The scrambling key comes from reliable commands both ends know. Pass each ring of
+/// MAX_RELIABLE_COMMANDS commands as it is stored, indexed by sequence number modulo its size.
+namespace q
+
+/// The loop all four scramblers share; doing it twice restores the data.
+priv fn scramble(mut d: [u8], from: u64, seed: i32, command: [u8]) {
+    let key = (seed & 255).to_u8()
+    let words = cstr(command)
+    let i: u64 = 0
+    for at in from..d.len() {
+        if i >= words.len() { i = 0 }
+        let c: u8 = if words.len() == 0 { 0 } else { safe_char(words[i]) }
+        key ^= if (at & 1) == 1 { (c & 127) << 1 } else { c }
+        i += 1
+        d[at] ^= key
+    }
+}
+
+priv fn ring_entry(ring: [Vec<u8>], sequence: i32) -> [u8] from { ring } {
+    ring[(sequence & (MAX_RELIABLE_COMMANDS.to_i32() - 1)).to_u64()].view_of()
+}
+
+/// Reads count numbers from here without moving on.
+priv fn peek_longs(mut m: Msg, count: u64) -> [i32; 3] {
+    let read_count = m.read_count
+    let bit = m.bit
+    let oob = m.oob
+    m.oob = false
+    let out: [i32; 3] = [0i32; 3]
+    for i in 0..count { out[i] = m.read_long() }
+    m.read_count = read_count
+    m.bit = bit
+    m.oob = oob
+    out
+}
+
+/// CL_Netchan_Transmit: ends the message and sends all of it. server_commands is the ring of
+/// commands received from the server.
+pub fn NetChan.client_transmit(mut c: NetChan, mut n: Net, mut m: Msg, server_commands: [Vec<u8>]) fails { ComError } {
+    m.write_byte(CLC_EOF)
+    if c.compat && m.cur_size > 12 {
+        let bit = m.bit
+        let read_count = m.read_count
+        m.bit = 0
+        m.read_count = 0
+        let head = peek_longs(mut m, 3)
+        m.bit = bit
+        m.read_count = read_count
+        let size = m.cur_size
+        scramble(mut m.data.slice_mut(0, size), 12, c.challenge ^ head[0] ^ head[1], ring_entry(server_commands, head[2]))
+    }
+    c.transmit(mut n, m.bytes())?
+    while c.unsent_fragments {
+        c.send_next_fragment(mut n)
+        if n.developer { n.log.push_str("WARNING: #462 unsent fragments (not supposed to happen!)\n") }
+    }
+}
+
+/// CL_Netchan_Process: like NetChan.process. client_commands is the ring of commands sent to the
+/// server.
+pub fn NetChan.client_process(mut c: NetChan, mut n: Net, mut m: Msg, client_commands: [Vec<u8>]) -> bool {
+    if !c.process(mut n, mut m) { return false }
+    if c.compat {
+        let acknowledged = peek_longs(mut m, 1)[0]
+        let size = m.cur_size
+        let from = m.read_count + 4
+        let seed = c.challenge ^ read_i32(m.data, 0)
+        if from < size { scramble(mut m.data.slice_mut(0, size), from, seed, ring_entry(client_commands, acknowledged)) }
+    }
+    true
+}
+
+/// netchan_buffer_t
+priv struct QueuedMessage {
+    priv data: Vec<u8>
+    priv command: Vec<u8>
+}
+
+/// The server's end of a client's connection, with the messages that wait for the fragments of
+/// an earlier one.
+pub struct ServerChan {
+    pub chan: NetChan
+    /// lastClientCommandString: the last reliable command received from this client.
+    pub last_command: Vec<u8> = []
+    priv queue: Vec<QueuedMessage> = []
+}
+
+/// SV_Netchan_Transmit: ends the message, then sends it or its first fragment. If an earlier
+/// message is not out yet, this one waits. Keep calling send_next.
+pub fn ServerChan.transmit(mut s: ServerChan, mut n: Net, mut m: Msg) fails { ComError } {
+    m.write_byte(SVC_EOF)
+    if s.chan.unsent_fragments || s.queue.len() > 0 {
+        if n.developer { n.log.push_str("#462 SV_Netchan_Transmit: unsent fragments, stacked\n") }
+        // Scrambling waits too, as it depends on the sequence number.
+        s.queue.push(QueuedMessage { data: m.bytes().to_vec(), command: s.last_command.clone() })
+        return
+    }
+    let size = m.cur_size
+    if s.chan.compat { scramble(mut m.data.slice_mut(0, size), 4, s.chan.challenge ^ s.chan.outgoing_sequence, s.last_command) }
+    s.chan.transmit(mut n, m.bytes())?
+}
+
+/// SV_Netchan_TransmitNextFragment: sends the next fragment, or else the next waiting message.
+/// False if there was nothing to send; after true, C waits as long as the client's rate demands.
+pub fn ServerChan.send_next(mut s: ServerChan, mut n: Net) -> bool fails { ComError } {
+    if s.chan.unsent_fragments {
+        s.chan.send_next_fragment(mut n)
+        return true
+    }
+    if s.queue.len() == 0 { return false }
+    if n.developer { n.log.push_str("#462 Netchan_TransmitNextFragment: popping a queued message for transmit\n") }
+    let next = s.queue.remove(0) catch { NotFound { .. } => { return false } }
+    if s.chan.compat { scramble(mut next.data, 4, s.chan.challenge ^ s.chan.outgoing_sequence, next.command) }
+    s.chan.transmit(mut n, next.data)?
+    if n.developer {
+        n.log.push_str(if s.queue.len() == 0 { "#462 Netchan_TransmitNextFragment: emptied queue\n" } else { "#462 Netchan_TransmitNextFragment: remaining queued message\n" })
+    }
+    true
+}
+
+/// How many messages wait, netchan_start_queue as a count.
+pub fn ServerChan.waiting(s: ServerChan) -> u64 { s.queue.len() }
+
+/// SV_Netchan_FreeQueue
+pub fn ServerChan.free_queue(mut s: ServerChan) { s.queue.clear() }
+
+/// SV_Netchan_Process: like NetChan.process. server_commands is the ring of commands sent to
+/// this client.
+pub fn ServerChan.process(mut s: ServerChan, mut n: Net, mut m: Msg, server_commands: [Vec<u8>]) -> bool {
+    if !s.chan.process(mut n, mut m) { return false }
+    if s.chan.compat {
+        let head = peek_longs(mut m, 3)
+        let size = m.cur_size
+        let from = m.read_count + 12
+        if from < size { scramble(mut m.data.slice_mut(0, size), from, s.chan.challenge ^ head[0] ^ head[1], ring_entry(server_commands, head[2])) }
+    }
+    true
+}

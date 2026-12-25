@@ -1,0 +1,148 @@
+namespace q
+
+const SCRIPTS: [str; 10] = [
+    "one two\n\nthree // gone\nfour /* a\nb */ five \"quoted text\nmore\" \"\" six{ } {",
+    "a\n b // x\n\n c\n\"unclosed\n",
+    "/* never closed\n",
+    "x /",
+    "tail // comment",
+    "",
+    "\n\n\nfar",
+    "{ a { b } \"}\" c } after\nrest of it\nlast",
+    "( 1 2.5 -3 ) ( ( 1 2 ) ( 3 4 ) ) ( ( ( 1 2 ) ) ( ( 5 6e1 ) ) ) [ 1",
+    "",
+]
+
+/// The oracle's sixth script, which is not UTF-8.
+const HIGH_BYTES: [u8; 14] = ['z', 0x80, 'y', ' ', 0xff, ' ', 'q', '\r', '\n', '"', 0x81, 0x82, '"', 0]
+
+priv fn check_tokens(mut f: Fixture, d: [u8], mode: u64) {
+    let t = Tokens {}
+    for i in 0u64..24 {
+        let token = t.parse(d, mode == 0 || (mode == 2 && i % 3 == 0))
+        let out: Vec<u8> = []
+        out.push_str(if t.ended { "token -1" } else { "token ${t.at}" })
+        out.push_str(" ${t.current_line()} ${if t.ended { 1u64 } else { 0u64 }} ${token.len()} [")
+        out.push_bytes(token)
+        out.push_str("]\n")
+        check_lines(mut f, out)
+        if t.ended { break }
+    }
+}
+
+const JSON_DOCS: [str; 10] = [
+    "{\"a\": 1, \"b\" : [1, 2.5, -3e2, \"four\", true, false, null], \"c\": {\"d\": {\"e\": \"deep\"}, \"a\": 9}, \"s\": \"q\\\"uote\" , \"last\": 12}  ",
+    "[[1,[2,3]],{\"x\":[]},[],{}, 7 ] ",
+    "\"plain\"",
+    "{\"cut\": [1, 2",
+    "{\"cut\": \"str",
+    "{a:1 b:2,\"c\":3]",
+    "[tail, 0x10, 1.9, -1.9, \"77\", \"8.5\", nope] ",
+    "",
+    "   {\"x\":1}",
+    "[1,2,3]x",
+]
+
+priv fn json_kind(t: JsonType) -> u64 {
+    match t { .String => 0, .Object => 1, .Array => 2, .Value => 3, .Error => 4 }
+}
+
+priv fn push_offset(mut out: Vec<u8>, at: Option<u64>) {
+    match at {
+        .Some(i) => out.push_str("$i "),
+        .None => out.push_str("-1 "),
+    }
+}
+
+priv fn check_json(mut f: Fixture, d: [u8]) {
+    let count: u64 = 0
+    let next = json_first(d, 0)
+    while next is .Some(at) {
+        let s = json_string(d, at)
+        let out: Vec<u8> = []
+        out.push_str("value $at ${json_kind(json_type(d, at))} ${s.len()} [")
+        out.push_bytes(s[0..std.num.min(s.len(), 63)])
+        out.push_str("] ${json_i32(d, at)} f ")
+        push_hex32(mut out, json_f32(d, at).to_bits())
+        check_text(mut f, out)
+        count += 1
+        next = json_next(d, at)
+    }
+    check_text(mut f, "count $count ${json_values(d, 0).len()} ${json_kind(json_type(d, 0))}")
+    let out: Vec<u8> = []
+    for i in 0u64..4 { push_offset(mut out, json_index(d, 0, i)) }
+    for name in ["a", "b", "c", "s", "last", "cut", "x"] { push_offset(mut out, json_member(d, 0, name)) }
+    check_text(mut f, out)
+}
+
+priv fn check_floats(mut f: Fixture, label: str, v: [f32]) {
+    let words: Vec<u32> = [x.to_bits() for x in v]
+    check_words(mut f, label, words)
+}
+
+priv fn check_matrices(mut f: Fixture) fails { ComError } {
+    let d = std.bytes.of_str(SCRIPTS[8])
+    let t = Tokens {}
+    let m: [f32; 4] = [0.0f32; 4]
+    let row: [f32; 3] = [0.0f32; 3]
+    t.matrix1(d, mut row)?
+    check_floats(mut f, "m1", row)
+    t.matrix2(d, 2, 2, mut m)?
+    check_floats(mut f, "m2", m)
+    t.matrix3(d, 2, 1, 2, mut m)?
+    check_floats(mut f, "m3", m)
+    check_text(mut f, "at ${t.at}")
+    t.matrix1(d, mut row)?
+}
+
+test "text helpers match C" {
+    provide { std.sys.SystemFs } {
+        let f = open_fixture("text")?
+        for i in 0u64..10 {
+            for mode in 0u64..3 { if i == 5 { check_tokens(mut f, HIGH_BYTES[0..13], mode) } else { check_tokens(mut f, SCRIPTS[i], mode) } }
+        }
+        let big: Vec<u8> = [(if i % 1500 == 1499 { ' ' } else { 'a' + (i % 26).to_u8() }) for i in 0u64..2999]
+        check_tokens(mut f, big, 0)
+        big[0] = '"'
+        big[1499] = '"'
+        check_tokens(mut f, big, 0)
+        for i in 0u64..2 {
+            let t = Tokens { at: i }
+            let closed = t.skip_braced(SCRIPTS[7], i.to_i32())
+            check_text(mut f, "braces ${if closed { 1u64 } else { 0u64 }} ${t.at} ${t.current_line()}")
+            t.skip_line(SCRIPTS[7])
+            check_text(mut f, "line ${t.at} ${t.current_line()}")
+        }
+        check_matrices(mut f) catch { ComError { message, .. } => check_text(mut f, "ERROR 1 $message") }
+        check_lines(mut f, Tokens {}.error_text("name", "bad 5"))
+        check_lines(mut f, Tokens {}.warning_text("name", "odd"))
+        let words: Vec<Vec<u8>> = [b"", b"a", b"Hello There", b"one;two; three", b"  lead", b"x\xe9y"]
+        for word in words {
+            let out: Vec<u8> = []
+            out.push_str("words [")
+            out.push_bytes(upper_case(word))
+            out.push_str("] ")
+            push_offset(mut out, find_text(word, "TH"))
+            out.push_str("${count_byte(word, 'e')} ${skip_charset(word, 0, " H")} ${skip_tokens(word, 0, 1, " ;")} ${skip_tokens(word, 0, 2, " ;")}")
+            check_text(mut f, out)
+        }
+        for size in 60u64..70 {
+            let line: Vec<u8> = ['A' + (j % 50).to_u8() for j in 0..size]
+            check_text(mut f, truncate_long(line))
+        }
+        for i in 0u64..300 {
+            let size = if i < 200 { i } else { 200 + i * 6 }
+            let data: Vec<u8> = [next_random(mut f).to_u8() for _ in 0..size]
+            let first = md5_text(data, if i % 3 != 0 { 0 } else { size / 2 }, if i % 5 != 0 { "" } else { "salt" })
+            check_text(mut f, "md5 $first ${md5_text(data, size + 5, "")}")
+        }
+        for doc in JSON_DOCS { check_json(mut f, doc) }
+        assert all_matched(f)
+    }
+}
+
+test "deeply nested JSON does not use up the stack" {
+    let d: Vec<u8> = []
+    d.resize_u8(1000000, '[')
+    assert json_next(d, 0).is_none() && json_index(d, 0, 0) == .Some(1)
+}

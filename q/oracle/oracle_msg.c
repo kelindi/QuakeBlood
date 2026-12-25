@@ -53,6 +53,8 @@ void ora_layout( void ) {
 }
 
 static byte buf[MAX_MSGLEN + 64];
+static cvar_t shownet;
+static const int shownets[] = { 0, 2, -1, -2, 4, 1 };
 
 static void dump( const char *label, msg_t *m ) {
 	printf( "%s %d %d %d %d ", label, m->cursize, m->bit, m->readcount, m->overflowed );
@@ -132,6 +134,7 @@ static void garbage_case( int size ) {
 	Com_Memset( &ua, 0, sizeof( ua ) );
 	Com_Memset( &ub, 0, sizeof( ub ) );
 	for ( i = 0; i < 4; i++ ) {
+		eb.number = i * 341;
 		TRY {
 			MSG_ReadDeltaEntity( &m, &ea, &eb, i * 341 );
 			ora_words( "ge", &eb, sizeof( eb ) / 4 );
@@ -221,7 +224,7 @@ void ora_msg( void ) {
 			if ( ora_next() % 100 < odds ) pb.persistant[j] = ora_next();
 			if ( ora_next() % 100 < odds ) pb.powerups[j] = ora_next();
 		}
-		for ( j = 0; j < 32; j++ ) if ( ora_next() % 100 < odds ) pb.ammo[j] = (int)( ora_next() % 1000 ) - 1;
+		for ( j = 0; j < MAX_WEAPONS; j++ ) if ( ora_next() % 100 < odds ) pb.ammo[j] = (int)( ora_next() % 1000 ) - 1;
 		MSG_WriteDeltaEntity( &m, &ea, &eb, i & 1 );
 		dump( "entity", &m );
 		MSG_WriteDeltaEntity( &m, &ea, NULL, qtrue );
@@ -232,13 +235,17 @@ void ora_msg( void ) {
 		MSG_BeginReading( &m );
 		Com_Memset( &ec, 0, sizeof( ec ) );
 		Com_Memset( &uc, 0, sizeof( uc ) );
+		shownet.integer = shownets[i % 6];
+		cl_shownet = &shownet;
 		TRY {
 			if ( ( i & 1 ) || memcmp( &ea, &eb, sizeof( ea ) ) ) {
 				j = MSG_ReadBits( &m, GENTITYNUM_BITS );
+				ec.number = j;
 				MSG_ReadDeltaEntity( &m, &ea, &ec, j );
 				ora_words( "re", &ec, sizeof( ec ) / 4 );
 			}
 			j = MSG_ReadBits( &m, GENTITYNUM_BITS );
+			ec.number = j;
 			MSG_ReadDeltaEntity( &m, &ea, &ec, j );
 			ora_words( "removed", &ec, sizeof( ec ) / 4 );
 			MSG_ReadDeltaPlayerstate( &m, i % 5 ? &pa : NULL, &pc );
@@ -247,7 +254,10 @@ void ora_msg( void ) {
 			ora_words( "ru", &uc, sizeof( uc ) / 4 );
 		}
 	}
-	for ( i = 0; i < 60; i++ ) garbage_case( 5 + i * 9 );
+	for ( i = 0; i < 60; i++ ) {
+		shownet.integer = shownets[i % 6];
+		garbage_case( 5 + i * 9 );
+	}
 }
 
 void ora_huff( void ) {

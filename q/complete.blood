@@ -1,0 +1,262 @@
+/// Tab completion: the Field_ functions of common.c and Cmd_CompleteArgument.
+///
+/// Commands.complete finishes names of commands and variables by itself. For files, keys and
+/// players it says what it needs, and the caller answers with complete_files, complete_names or
+/// complete_player. Lists of several matches go to the log.
+namespace q
+
+/// MAX_EDIT_LINE, with C's closing zero.
+pub const MAX_EDIT_LINE: u64 = 256
+
+/// field_t: a line being edited.
+pub struct Field {
+    pub cursor: u64 = 0u64
+    pub scroll: u64 = 0u64
+    /// widthInChars
+    pub width: u64 = 0u64
+    pub buffer: Vec<u8> = []
+}
+
+/// Field_Clear
+pub fn Field.clear(mut f: Field) {
+    f.buffer.clear()
+    f.cursor = 0
+    f.scroll = 0
+}
+
+/// The arguments of FS_FilenameCompletion.
+@derive(Eq)
+pub struct FileQuery {
+    pub dir: str = ""
+    pub ext: str = ""
+    /// A pattern for filter; empty for none.
+    pub filter: str = ""
+    /// Offer names without their extension.
+    pub strip_ext: bool = false
+    /// allowNonPureFilesOnDisk
+    pub any_disk: bool = false
+}
+
+/// What Tab does in a command's arguments, in place of C's completion functions.
+pub enum Completer {
+    None
+    /// Cvar_CompleteCvarName
+    Cvar
+    /// For example maps, or demos.
+    Files(FileQuery)
+    /// Key_CompleteUnbind
+    Key
+    /// Key_CompleteBind: a key, then a command.
+    Bind
+    /// CL_CompleteRcon: a command.
+    Line
+    /// CL_CompletePlayerName and SV_CompletePlayerName
+    Player
+}
+
+/// What Commands.complete still needs.
+@derive(Eq)
+pub enum Completion {
+    Done
+    /// List the files and call complete_files.
+    Files(FileQuery)
+    /// Call complete_names with all key names.
+    Keys
+    /// Call complete_player with the players' names without colours.
+    Players
+}
+
+/// Cmd_SetCommandCompletionFunc
+pub fn Commands.set_completer(mut c: Commands, name: [u8], move completer: Completer) {
+    if find_command(c, name) is .Some(i) { c.list[i].completer = move completer }
+}
+
+/// Field_AutoComplete: what Tab does to a line.
+pub fn Commands.complete(mut c: Commands, mut f: Field, vars: Cvars) -> Completion { c.complete_from(mut f, vars, 0, true, true) }
+
+/// Field_CompleteCommand on the part of the line from an offset.
+priv fn Commands.complete_from(mut c: Commands, mut f: Field, vars: Cvars, from: u64, commands: bool, cvars: bool) -> Completion {
+    let start = skip_charset(f.buffer, from, " \"")
+    c.args.tokenize_ignore_quotes(f.buffer.view_of()[start..])
+    let argument = c.args.argc()
+    c.completing.clear()
+    // C looks at the character before the line's end, even when nothing is left of the line.
+    let size = f.buffer.len()
+    if size > 0 && f.buffer[size - 1] == ' ' {
+        argument += 1
+    } else if argument > 0 {
+        c.completing.push_bytes(c.args.argv(argument - 1))
+    }
+    if !c.dedicated && size > 0 && f.buffer[0] != '\\' && vars.integer("con_autochat") != 0 {
+        // Without a slash the line might be sent as chat.
+        if f.buffer[0] != '/' {
+            if size + 1 >= MAX_EDIT_LINE { return .Done }
+            let line: Vec<u8> = b"\\"
+            line.push_bytes(f.buffer)
+            f.buffer = move line
+            f.cursor += 1
+        }
+        f.buffer[0] = '\\'
+    }
+    if argument > 1 {
+        let split = f.buffer.view_of().find_byte(start, f.buffer.len(), ';')
+        if split < f.buffer.len() { return c.complete_from(mut f, vars, split + 1, true, true) }
+        return c.complete_argument(mut f, vars, start, argument)
+    }
+    if c.completing.len() > 0 && (c.completing[0] == '\\' || c.completing[0] == '/') { c.completing.consume(1) }
+    if c.completing.len() == 0 { return .Done }
+    let found = Matches {}
+    let names: Vec<Vec<u8>> = if commands { c.names() } else { [] }
+    let handles: Vec<u32> = if cvars { vars.newest_first() } else { [] }
+    for name in names { found.add(name, c.completing) }
+    for h in handles { found.add(vars.vars[h.to_u64()].name, c.completing) }
+    if c.finish(mut f, found) { return .Done }
+    for name in names { c.show_match(name, found) }
+    for h in handles {
+        let name = vars.vars[h.to_u64()].name.view_of()
+        if !starts_with_name(name, found.common) { continue }
+        c.log.push_str("    ${text(name)} = \"")
+        c.log.push_bytes(truncate_long(vars.vars[h.to_u64()].string))
+        c.log.push_str("\"\n")
+    }
+    .Done
+}
+
+/// Cmd_CompleteArgument and the completion functions. argument counts the command as 1.
+priv fn Commands.complete_argument(mut c: Commands, mut f: Field, vars: Cvars, start: u64, argument: u64) -> Completion {
+    let base = c.args.argv(0)
+    if !c.dedicated && (byte_at(base, 0) == '\\' || byte_at(base, 0) == '/') { base = base[1..] }
+    let .Some(i) = find_command(c, base) else { return .Done }
+    let second = skip_tokens(f.buffer, start, 1, " ")
+    let third = skip_tokens(f.buffer, start, 2, " ")
+    match c.list[i].completer.clone() {
+        .None => .Done,
+        .Cvar => if argument == 2 && second > start { c.complete_from(mut f, vars, second, false, true) } else { .Done },
+        .Files(query) => if argument == 2 { .Files(query) } else { .Done },
+        .Key => if argument == 2 && second > start { .Keys } else { .Done },
+        .Bind => {
+            if argument == 2 { return if second > start { .Keys } else { .Done } }
+            if third > start { c.complete_from(mut f, vars, third, true, true) } else { .Done }
+        },
+        .Line => if argument == 2 && second > start { c.complete_from(mut f, vars, second, true, true) } else { .Done },
+        .Player => if argument == 2 { .Players } else { .Done },
+    }
+}
+
+/// matchCount and shortestMatch
+priv struct Matches {
+    priv count: u64 = 0u64
+    /// The start that all matches share, in the first one's spelling.
+    priv common: Vec<u8> = []
+}
+
+priv fn starts_with_name(name: [u8], start: [u8]) -> bool { stricmpn(name, start, start.len()) == 0 }
+
+/// FindMatches
+priv fn Matches.add(mut m: Matches, name: [u8], wanted: [u8]) {
+    if !starts_with_name(name, wanted) { return }
+    m.count += 1
+    if m.count == 1 {
+        m.common = name[0..std.num.min(name.len(), MAX_TOKEN_CHARS - 1)].to_vec()
+        return
+    }
+    let same: u64 = 0
+    while same < m.common.len() && same < name.len() && to_lower(m.common[same]) == to_lower(name[same]) { same += 1 }
+    m.common.truncate(same)
+}
+
+/// PrintMatches
+priv fn Commands.show_match(mut c: Commands, name: [u8], found: Matches) {
+    if !starts_with_name(name, found.common) { return }
+    c.log.push_str("    ")
+    c.log.push_bytes(name)
+    c.log.push('\n')
+}
+
+/// Puts what the matches share in place of the word being completed.
+priv fn Commands.fill_in(c: Commands, mut f: Field, common: [u8]) {
+    f.buffer.truncate(f.buffer.len() - std.num.min(c.completing.len(), f.buffer.len()))
+    let room = MAX_EDIT_LINE - 1 - std.num.min(f.buffer.len(), MAX_EDIT_LINE - 1)
+    f.buffer.push_bytes(common[0..std.num.min(common.len(), room)])
+    f.cursor = f.buffer.len()
+}
+
+priv fn add_space(mut f: Field) {
+    if f.buffer.len() + 1 < MAX_EDIT_LINE { f.buffer.push(' ') }
+    f.cursor += 1
+}
+
+/// Field_Complete: false if there are several matches to show.
+priv fn Commands.finish(mut c: Commands, mut f: Field, found: Matches) -> bool {
+    if found.count == 0 { return true }
+    c.fill_in(mut f, found.common)
+    if found.count == 1 {
+        add_space(mut f)
+        return true
+    }
+    c.log.push(']')
+    c.log.push_bytes(f.buffer)
+    c.log.push('\n')
+    false
+}
+
+/// Field_CompleteKeyname, or any other list that is offered as it is.
+pub fn Commands.complete_names(mut c: Commands, mut f: Field, names: [Vec<u8>]) {
+    let found = Matches {}
+    for name in names { found.add(name, c.completing) }
+    if c.finish(mut f, found) { return }
+    for name in names { c.show_match(name, found) }
+}
+
+/// Field_CompleteFilename: names is what the file system lists for the query, in any order.
+pub fn Commands.complete_files(mut c: Commands, mut f: Field, query: FileQuery, names: [Vec<u8>]) {
+    let sorted: Vec<Vec<u8>> = []
+    for name in names {
+        let path: Vec<u8> = [path_char(x) for x in name]
+        // FS_SortFileList: each goes before the first one it is less than.
+        let at = sorted.find_index { other => path_less(path, other) } ?? sorted.len()
+        sorted.push(move path)
+        for i in 0..sorted.len() - 1 - at { sorted.swap(sorted.len() - 1 - i, sorted.len() - 2 - i) }
+    }
+    let shown = [(if query.strip_ext { strip_extension(x) } else { x.view_of() }).to_vec() for x in sorted]
+    c.complete_names(mut f, shown)
+}
+
+/// FS_ConvertPath
+priv fn path_char(c: u8) -> u8 { if c == '\\' || c == ':' { '/' } else { c } }
+
+/// FS_PathCmp, whether negative. The characters are signed.
+priv fn path_less(a: [u8], b: [u8]) -> bool {
+    for i in 0..std.num.max(a.len(), b.len()) {
+        let x = upper(path_char(byte_at(a, i)).to_i8().to_i32())
+        let y = upper(path_char(byte_at(b, i)).to_i8().to_i32())
+        if x != y { return x < y }
+    }
+    false
+}
+
+/// Field_CompletePlayerName: names sorted, without colours. Tab on a complete name goes on to the
+/// next one.
+pub fn Commands.complete_player(mut c: Commands, mut f: Field, names: [Vec<u8>]) {
+    if names.len() == 0 { return }
+    let found = Matches {}
+    for name in names { found.add(name, c.completing) }
+    if c.completing.len() == 0 {
+        found.common = name_to_field(names[0], MAX_TOKEN_CHARS)
+    } else if names.len() > 1 && same_name(found.common, c.completing) {
+        for i in 0..names.len() {
+            if !same_name(names[i], c.completing) { continue }
+            found.common = name_to_field(names[(i + 1) % names.len()], MAX_TOKEN_CHARS)
+            break
+        }
+    }
+    if found.count > 1 {
+        c.log.push(']')
+        c.log.push_bytes(f.buffer)
+        c.log.push('\n')
+        for name in names { c.show_match(name, found) }
+    }
+    if found.count == 0 { return }
+    c.fill_in(mut f, found.common)
+    if found.count == 1 && names.len() == 1 { add_space(mut f) }
+}

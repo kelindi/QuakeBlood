@@ -1,11 +1,17 @@
 /// trace_t and the plane it reports, shared by collision, the server, bots and the client.
 namespace q
 
+/// cplane_t. Plane.new fills in kind and signbits, which box_on_plane_side needs; a literal
+/// with only normal and dist leaves them zero.
 @repr(C)
 @derive(Eq, Copy)
 pub struct Plane {
     pub normal: Vec3 = Vec3.ZERO
     pub dist: f32 = 0.0
+    /// type: 0, 1 or 2 when the normal is that axis, else 3.
+    pub kind: u8 = 0u8
+    /// Bit 0, 1 or 2 is set when x, y or z of the normal is negative.
+    pub signbits: u8 = 0u8
 }
 
 @derive(Eq, Copy)

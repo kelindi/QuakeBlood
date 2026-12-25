@@ -124,6 +124,8 @@ priv enum Handler {
 priv struct Command {
     priv name: Vec<u8>
     priv handler: Handler
+    /// What Tab does in its arguments.
+    priv completer: Completer = .None
 }
 
 /// What Commands.execute leaves for the caller to do.
@@ -144,6 +146,10 @@ pub struct Commands {
     pub wait: i32 = 0i32
     /// Text for the console. The caller prints and clears it.
     pub log: Vec<u8> = []
+    /// This is a dedicated server's console: Tab does not add a slash.
+    pub dedicated: bool = false
+    /// completionString: the word that Tab is completing.
+    priv completing: Vec<u8> = []
     /// Most recently used last; C's list has it first.
     priv list: Vec<Command> = []
     priv buffer: Vec<u8> = []
@@ -168,6 +174,8 @@ pub fn Commands.new() -> Commands {
     c.link("cvarlist", .Cvar(.List))
     c.link("cvar_modified", .Cvar(.ListModified))
     c.link("cvar_restart", .Cvar(.Restart))
+    for name in ["exec", "execq"] { c.set_completer(name, .Files(FileQuery { ext: "cfg", any_disk: true })) }
+    for name in ["vstr", "toggle", "set", "sets", "setu", "seta", "reset", "unset"] { c.set_completer(name, .Cvar) }
     c
 }
 
@@ -175,10 +183,10 @@ priv fn Commands.link(mut c: Commands, name: [u8], move handler: Handler) {
     c.list.push(Command { name: name.to_vec(), handler: move handler })
 }
 
-priv fn Commands.position(c: Commands, name: [u8]) -> Option<u64> { c.list.find_index { x => same_name(name, x.name) } }
+priv fn find_command(c: Commands, name: [u8]) -> Option<u64> { c.list.find_index { x => same_name(name, x.name) } }
 
 /// Cmd_FindCommand, as a test.
-pub fn Commands.has(c: Commands, name: [u8]) -> bool { c.position(name).is_some() }
+pub fn Commands.has(c: Commands, name: [u8]) -> bool { find_command(c, name).is_some() }
 
 /// Cmd_AddCommand for an engine command. id comes back in Run.Host.
 pub fn Commands.add(mut c: Commands, name: [u8], id: u32) {
@@ -201,7 +209,7 @@ pub fn Commands.remove(mut c: Commands, name: [u8]) { c.list.retain { x => !x.na
 
 /// Cmd_RemoveCommandSafe: the game may only remove commands without a function.
 pub fn Commands.remove_game(mut c: Commands, name: [u8]) fails { ComError } {
-    let .Some(i) = c.position(name) else { return }
+    let .Some(i) = find_command(c, name) else { return }
     if !(c.list[i].handler is .Game) {
         fail ComError { message: "Restricted source tried to remove system command \"${text(name)}\"" }
     }
@@ -303,7 +311,7 @@ priv fn Commands.take_log(mut c: Commands, mut vars: Cvars) {
 priv fn Commands.dispatch(mut c: Commands, mut vars: Cvars, line: [u8]) -> Run fails { ComError } {
     c.args.tokenize(line)
     if c.args.argc() == 0 { return .Done }
-    if c.position(c.args.argv(0)) is .Some(i) {
+    if find_command(c, c.args.argv(0)) is .Some(i) {
         // To the front, so that it is found sooner next time and listed first.
         for k in i + 1..c.list.len() { c.list.swap(k - 1, k) }
         let handler = c.list[c.list.len() - 1].handler

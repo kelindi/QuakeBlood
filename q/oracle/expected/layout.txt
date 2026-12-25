@@ -1,4 +1,4 @@
-sizes 208 532 24 56 272
+sizes 208 468 24 56 272
 e.number 0
 e.eType 4
 e.eFlags 8
@@ -73,13 +73,13 @@ p.stats 184
 p.persistant 248
 p.powerups 312
 p.ammo 376
-p.generic1 504
-p.loopSound 508
-p.jumppad_ent 512
-p.ping 516
-p.pmove_framecount 520
-p.jumppad_frame 524
-p.entityEventSequence 528
+p.generic1 440
+p.loopSound 444
+p.jumppad_ent 448
+p.ping 452
+p.pmove_framecount 456
+p.jumppad_frame 460
+p.entityEventSequence 464
 u.serverTime 0
 u.angles 4
 u.buttons 16
