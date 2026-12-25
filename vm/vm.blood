@@ -1,4 +1,219 @@
+/// The virtual machine that runs the game's compiled .qvm modules (vm.c).
+///
+/// A program never calls back into the engine. The host begins a call with [[Vm.call]] and then loops on
+/// [[Vm.run]], which returns each system call the program makes and finally the function's result:
+///
+/// ```
+/// m.call([GAME_RUN_FRAME, time])
+/// loop {
+///     match m.run() {
+///         .Syscall(n) => { let answer = handle(mut engine, mut m, n)
+///                          m.set_result(answer) }
+///         .Done(value) => return value
+///         .Fault(kind) => fail ...
+///     }
+/// }
+/// ```
+///
+/// While handling a system call the host may `call` into the same Vm again and run that to `Done`
+/// before answering the outer one, to any depth (the C engine does so when the game drops a client).
+/// [[Vm.shared_syscall]] answers memset, sin and the other calls that need nothing from the engine.
 namespace vm
 
-/// Package marker until the port lands.
-pub const VERSION: u32 = 1u32
+/// The command number and 12 arguments of vmMain.
+pub const MAX_VMMAIN_ARGS: u64 = 13
+/// The system call number and its arguments.
+pub const MAX_VMSYSCALL_ARGS: u64 = 16
+
+/// A call begun by Vm.call that hasn't returned.
+priv struct Activation {
+    /// Registers to go back to, those of the system call being handled if there is one.
+    outer: Registers
+    /// The interrupted code's temporaries; empty for an outermost call.
+    temps: Vec<u8>
+}
+
+pub struct Vm {
+    /// Program memory, then the interpreter's own words; see [[Layout]].
+    priv mem: Vec<u8>
+    priv layout: Layout
+    priv code: Vec<Ins>
+    priv starts: Vec<u32>
+    priv frames: Vec<Frame>
+    priv saves: Vec<u32>
+    priv activations: Vec<Activation>
+    priv regs: Registers
+    /// A system call is waiting for its result.
+    priv in_syscall: bool = false
+    /// The file's code segment length in bytes (codeLength).
+    priv code_length: u64
+    /// Entries in the file's jump table, .None for a version 1 file.
+    priv jump_table: Option<u64>
+    priv words: Vec<u32>
+    priv blocks: Vec<Block>
+    /// How often each of `blocks` ran.
+    priv counts: Vec<u64>
+    priv symbols: Vec<Symbol> = []
+    /// Set when the program can't go on; the next run reports it, and those after it NotRunning.
+    priv fault: Option<FaultKind> = .None
+}
+
+@derive(Copy)
+pub struct Options {
+    /// Float to int conversion rounds to nearest. The game's source says to truncate, and both the
+    /// compiler and the interpreter of the C engine do on x86. Its interpreter on other processors
+    /// (and so its web build) uses lrintf, which rounds; set this to match one of those.
+    pub round_floats: bool = false
+    /// Count the instructions each function runs, for Vm.profile (DEBUG_VM in C). Slows the program.
+    pub profile: bool = false
+}
+
+/// VM_Create, from the bytes of a .qvm file.
+pub fn Vm.load(file: [u8]) -> Vm fails { LoadError } { Vm.load_with(file, Options {})? }
+
+pub fn Vm.load_with(file: [u8], options: Options) -> Vm fails { LoadError } {
+    let h = Header.parse(file)?
+    let layout = Layout.of((h.memory - 1).to_u32())
+    let t = translate(file, h, layout, options)?
+    let Translated { code, starts, pool, words, blocks } = move t
+    let mem: Vec<u8> = Vec.filled(layout.pool.to_u64() + pool.len() * 4, 0u8)
+    for i in 0..pool.len() {
+        std.bytes.store_u32_le(mut mem.items, layout.pool.to_u64() + i * 4, pool[i])
+    }
+    code.push(Ins { op: .Exit })
+    let m = Vm {
+        mem: move mem
+        layout
+        code: move code
+        starts: move starts
+        frames: Vec.filled(MAX_FRAMES, Frame {})
+        saves: Vec.filled(MAX_SAVES, 0u32)
+        activations: []
+        regs: Registers { ps: h.memory.to_u32() }
+        code_length: h.code_len
+        jump_table: if h.version2 { .Some(h.jump_table_len / 4) } else { .None }
+        counts: Vec.filled(blocks.len(), 0u64)
+        words: move words
+        blocks: move blocks
+    }
+    m.load_data(file, h)
+    m
+}
+
+priv fn Vm.load_data(mut m: Vm, file: [u8], h: Header) {
+    let n = h.data_len + h.lit_len
+    m.mem.copy_from_slice(0, file, h.data_at, n)
+}
+
+/// VM_Restart: puts program memory back as the file has it, keeping the code. For a map restart.
+/// Any call in progress is abandoned.
+pub fn Vm.restart(mut m: Vm, file: [u8]) fails { LoadError } {
+    let h = Header.parse(file)?
+    if h.memory != m.memory_size() { fail LoadError.SizeMismatch }
+    if h.version2 && m.jump_table != .Some(h.jump_table_len / 4) { fail LoadError.JumpTableMismatch }
+    for k in 0..h.memory + 4 { m.mem[k] = 0 }
+    m.load_data(file, h)
+    m.activations.clear()
+    m.regs = Registers { ps: h.memory.to_u32() }
+    m.in_syscall = false
+    m.fault = .None
+}
+
+/// Bytes of program memory, a power of two (dataMask + 1).
+@inline
+pub fn Vm.memory_size(m: Vm) -> u64 { m.layout.mask.to_u64() + 1 }
+
+/// How many calls are in progress (callLevel).
+pub fn Vm.call_level(m: Vm) -> u64 { m.activations.len() }
+
+/// Begins vmMain(args[0], args[1], ...): VM_Call up to its first instruction. Missing arguments are 0,
+/// and those past the 13th are ignored. Allowed when nothing is running, or while a system call is being handled.
+@overflow(wrap)
+pub fn Vm.call(mut m: Vm, args: [i32]) {
+    if m.fault is .Some(_) { return }
+    if m.activations.len() > 0 && !m.in_syscall {
+        fault_later(mut m, .NotRunning)
+        return
+    }
+    let nested = m.activations.len() > 0
+    let l = m.layout
+    let temps: Vec<u8> = []
+    if nested {
+        let from = l.temps.to_u64()
+        temps.push_bytes(m.mem.view_of()[from..l.ret.to_u64()])
+    }
+    m.activations.push(Activation { outer: m.regs, temps: move temps })
+    m.in_syscall = false
+    // The C engine keeps the stack pointer of an interrupted program 4 bytes below its real one.
+    let caller: u32 = if nested { m.regs.ps - 4 } else { m.regs.ps }
+    let ps = caller - (8 + 4 * MAX_VMMAIN_ARGS.to_u32())
+    if ps > l.mask || ps < l.bottom() {
+        fault_later(mut m, .StackOverflow)
+        return
+    }
+    for i in 0..MAX_VMMAIN_ARGS {
+        let v: i32 = if i < args.len() { args[i] } else { 0 }
+        m.store_i32(ps.to_i32() + 8 + i.to_i32() * 4, v)
+    }
+    m.store_i32(ps.to_i32() + 4, 0)
+    m.store_i32(ps.to_i32(), -1)
+    // Returning from vmMain runs the Exit instruction at the end of the code.
+    m.frames[m.regs.frames.to_u64()] = Frame { pc: (m.code.len() - 1).to_u32(), ps, word: 0xFFFF_FFFF }
+    m.regs = Registers { pc: 0, ps, frames: m.regs.frames + 1, saves: m.regs.saves }
+}
+
+/// Runs the innermost call until it makes a system call, returns, or faults.
+pub fn Vm.run(mut m: Vm) -> Exit {
+    if m.fault is .Some(kind) {
+        m.fault = .Some(.NotRunning)
+        return .Fault(kind)
+    }
+    if m.activations.len() == 0 { return .Fault(.NotRunning) }
+    m.in_syscall = false
+    let regs = m.regs
+    let exit = execute(m.code, mut m.mem, m.starts, mut m.frames, mut m.saves, mut m.counts, m.layout, mut regs)
+    m.regs = regs
+    match exit {
+        .Syscall(_) => { m.in_syscall = true }
+        .Fault(_) => fault_later(mut m, .NotRunning)
+        .Done(_) => m.finish()
+    }
+    exit
+}
+
+priv fn fault_later(mut m: Vm, kind: FaultKind) {
+    if m.fault is .None { m.fault = .Some(kind) }
+}
+
+/// Goes back to what the innermost call interrupted.
+priv fn Vm.finish(mut m: Vm) {
+    let Activation { outer, temps } = m.activations.pop() catch { NotFound => return }
+    m.regs = outer
+    if temps.len() > 0 {
+        m.mem.copy_from_slice(m.layout.temps.to_u64(), temps, 0, temps.len())
+        m.in_syscall = true
+    }
+}
+
+/// Argument `i` of the system call being handled, from 1 (args[i] in the C handlers); 0 is the call number.
+@inline
+pub fn Vm.arg(m: Vm, i: u64) -> i32 { m.load_i32((m.regs.ps + 4).to_i32() + i.to_i32() * 4) }
+
+/// Argument `i` as a float (VMF).
+@inline
+pub fn Vm.arg_f32(m: Vm, i: u64) -> f32 { std.f32.from_bits(m.arg(i).to_u32()) }
+
+/// The answer to the system call being handled. Needed before every Vm.run that follows a Syscall.
+@inline
+pub fn Vm.set_result(mut m: Vm, value: i32) {
+    let at = m.layout.ret.to_u64()
+    std.bytes.store_u32_le(mut m.mem.items, at, value.to_u32())
+}
+
+/// The answer last given, or the value of the last function to return.
+@inline
+pub fn Vm.result(m: Vm) -> i32 { std.bytes.load_i32_le(m.mem, m.layout.ret.to_u64()) }
+
+/// A float answer (FloatAsInt).
+@inline
+pub fn Vm.set_result_f32(mut m: Vm, value: f32) { m.set_result(value.to_bits().to_i32()) }

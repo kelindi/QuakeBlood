@@ -1,0 +1,121 @@
+/// Program memory as the host sees it: what VMA, VM_ArgPtr and VM_CheckBlock do in C.
+///
+/// Addresses are the program's pointers, as Vm.arg returns them. They are masked, so none can reach outside
+/// program memory; ranges stop at its end. A null pointer is address 0: check for it where C tests VMA(x)
+/// against NULL.
+namespace vm
+
+/// All of program memory, for reading game structures in place.
+@inline
+pub fn Vm.memory(m: Vm) -> [u8] { m.mem.view_of()[0..m.layout.mask.to_u64() + 1] }
+
+@inline
+pub fn Vm.memory_mut(mut m: Vm) -> [u8] {
+    let n = m.layout.mask.to_u64() + 1
+    m.mem.items.slice_mut(0, n)
+}
+
+/// A program pointer as an index into Vm.memory (VM_ArgPtr).
+@inline
+pub fn Vm.index(m: Vm, address: i32) -> u64 { (address.to_u32() & m.layout.mask).to_u64() }
+
+/// Whether `len` bytes at `address` are all inside program memory, without masking (VM_CheckBlock).
+/// C stops the program with ERR_DROP when they aren't.
+@inline
+pub fn Vm.in_range(m: Vm, address: i32, len: i32) -> bool {
+    let size = m.memory_size()
+    let at = address.to_u32().to_u64()
+    let n = len.to_u32().to_u64()
+    at < size && n <= size - at
+}
+
+/// How many of `len` bytes at `address` exist.
+@inline
+priv fn Vm.clamped(m: Vm, address: i32, len: u64) -> u64 { std.num.min(len, m.memory_size() - m.index(address)) }
+
+@inline
+pub fn Vm.load_u8(m: Vm, address: i32) -> u8 { m.mem[m.index(address)] }
+
+@inline
+pub fn Vm.load_i16(m: Vm, address: i32) -> i16 { std.bytes.load_i16_le(m.mem, m.index(address)) }
+
+@inline
+pub fn Vm.load_i32(m: Vm, address: i32) -> i32 { std.bytes.load_i32_le(m.mem, m.index(address)) }
+
+@inline
+pub fn Vm.load_f32(m: Vm, address: i32) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(m.mem, m.index(address))) }
+
+@inline
+pub fn Vm.load_vec3(m: Vm, address: i32) -> q.Vec3 { q.read_vec3(m.mem, m.index(address)) }
+
+@inline
+pub fn Vm.store_u8(mut m: Vm, address: i32, v: u8) {
+    let at = m.index(address)
+    m.mem[at] = v
+}
+
+@inline
+pub fn Vm.store_i16(mut m: Vm, address: i32, v: i16) {
+    let at = m.index(address)
+    std.bytes.store_u16_le(mut m.mem.items, at, v.to_u16())
+}
+
+@inline
+pub fn Vm.store_i32(mut m: Vm, address: i32, v: i32) {
+    let at = m.index(address)
+    std.bytes.store_u32_le(mut m.mem.items, at, v.to_u32())
+}
+
+@inline
+pub fn Vm.store_f32(mut m: Vm, address: i32, v: f32) { m.store_i32(address, v.to_bits().to_i32()) }
+
+@inline
+pub fn Vm.store_vec3(mut m: Vm, address: i32, v: q.Vec3) {
+    m.store_f32(address, v.x)
+    m.store_f32(address + 4, v.y)
+    m.store_f32(address + 8, v.z)
+}
+
+/// `len` bytes at `address`, or as many as there are before the end of memory.
+@inline
+pub fn Vm.bytes(m: Vm, address: i32, len: u64) -> [u8] {
+    let at = m.index(address)
+    m.mem.view_of()[at..at + m.clamped(address, len)]
+}
+
+/// Copies `data` to `address`, dropping what would run past the end of memory. Returns the count written.
+pub fn Vm.write(mut m: Vm, address: i32, data: [u8]) -> u64 {
+    let at = m.index(address)
+    let n = m.clamped(address, data.len())
+    m.mem.copy_from_slice(at, data, 0, n)
+    n
+}
+
+/// Fills `len` bytes at `address` with `value`, stopping at the end of memory.
+pub fn Vm.fill(mut m: Vm, address: i32, value: u8, len: u64) {
+    let at = m.index(address)
+    let n = m.clamped(address, len)
+    let part = m.mem.items.slice_mut(at, at + n)
+    for k in 0..n { part[k] = value }
+}
+
+/// The C string at `address`, without its terminator. Quake text is bytes, not always UTF-8.
+pub fn Vm.cstr(m: Vm, address: i32) -> [u8] {
+    let at = m.index(address)
+    let end = std.bytes.find_byte(m.mem, at, m.memory_size(), 0)
+    m.mem.view_of()[at..end]
+}
+
+/// The C string at `address` as text; bytes that aren't UTF-8 become U+FFFD.
+pub fn Vm.text(m: Vm, address: i32) -> str { std.text.from_utf8_lossy(m.cstr(address)) }
+
+/// Writes `s` as a C string into a buffer of `size` bytes, cutting it to fit (Q_strncpyz without its zero
+/// padding). Writes nothing when `size` is under 1.
+pub fn Vm.write_cstr(mut m: Vm, address: i32, s: [u8], size: i32) {
+    if size < 1 { return }
+    let room = m.clamped(address, size.to_u64())
+    let n = std.num.min(s.len(), room - 1)
+    m.write(address, s[0..n])
+    let at = m.index(address) + n
+    m.mem[at] = 0
+}

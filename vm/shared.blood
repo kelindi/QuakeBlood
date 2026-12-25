@@ -1,0 +1,197 @@
+/// The memory and maths system calls every module makes, which need nothing from the engine
+/// (TRAP_* in g_public.h, CG_MEMSET.. in cg_public.h, UI_MEMSET.. in ui_public.h).
+namespace vm
+
+/// Which module a Vm runs: the numbers after TRAP_SQRT differ.
+@derive(Copy, Eq, Show)
+pub enum Module {
+    Game
+    Cgame
+    Ui
+}
+
+priv const MEMSET: i32 = 100
+priv const MEMCPY: i32 = 101
+priv const STRNCPY: i32 = 102
+priv const SIN: i32 = 103
+priv const COS: i32 = 104
+priv const ATAN2: i32 = 105
+priv const SQRT: i32 = 106
+priv const GAME_MATRIX_MULTIPLY: i32 = 107
+priv const GAME_ANGLE_VECTORS: i32 = 108
+priv const GAME_PERPENDICULAR_VECTOR: i32 = 109
+priv const GAME_FLOOR: i32 = 110
+priv const GAME_CEIL: i32 = 111
+priv const CLIENT_FLOOR: i32 = 107
+priv const CLIENT_CEIL: i32 = 108
+priv const CGAME_ACOS: i32 = 111
+
+/// Like Vm.run, but answers the shared system calls itself and returns only for the others.
+pub fn Vm.run_module(mut m: Vm, module: Module) -> Exit {
+    loop {
+        let exit = m.run()
+        let handled = if exit is .Syscall(n) { m.shared_syscall(module, n) } else { false }
+        if !handled { return exit }
+    }
+}
+
+/// Answers system call `number` if it is one of the shared ones; false means it is the host's to handle.
+/// A bad address range makes the next Vm.run return Fault(BadAddress), where C would corrupt the engine's memory.
+pub fn Vm.shared_syscall(mut m: Vm, module: Module, number: i32) -> bool {
+    if number < MEMSET || number > GAME_CEIL { return false }
+    match number {
+        MEMSET => {
+            let (to, n) = (m.arg(1), m.arg(3))
+            if m.usable(to, n) { m.fill(to, m.arg(2).to_u8(), n.to_u64()) }
+            m.set_result(0)
+        }
+        MEMCPY => {
+            let (to, from, n) = (m.arg(1), m.arg(2), m.arg(3))
+            if m.usable(to, n) && m.usable(from, n) {
+                let (d, s) = (m.index(to), m.index(from))
+                m.mem.copy_within(d, s, n.to_u64())
+            }
+            m.set_result(0)
+        }
+        STRNCPY => {
+            let (to, from, n) = (m.arg(1), m.arg(2), m.arg(3))
+            if m.usable(to, n) && m.usable(from, 0) { m.strncpy(to, from, n.to_u64()) }
+            m.set_result(to)
+        }
+        SIN => m.set_result_f32(std.f64.sin(m.arg_f32(1).to_f64()).to_f32())
+        COS => m.set_result_f32(std.f64.cos(m.arg_f32(1).to_f64()).to_f32())
+        ATAN2 => m.set_result_f32(std.f64.atan2(m.arg_f32(1).to_f64(), m.arg_f32(2).to_f64()).to_f32())
+        SQRT => m.set_result_f32(std.f32.sqrt(m.arg_f32(1)))
+        _ => return if module == .Game { m.game_syscall(number) } else { m.client_syscall(module, number) }
+    }
+    true
+}
+
+priv fn Vm.client_syscall(mut m: Vm, module: Module, number: i32) -> bool {
+    match number {
+        CLIENT_FLOOR => m.set_result_f32(std.f32.floor(m.arg_f32(1)))
+        CLIENT_CEIL => m.set_result_f32(std.f32.ceil(m.arg_f32(1)))
+        CGAME_ACOS if module == .Cgame => m.set_result_f32(q_acos(m.arg_f32(1)))
+        _ => return false
+    }
+    true
+}
+
+priv fn Vm.game_syscall(mut m: Vm, number: i32) -> bool {
+    match number {
+        GAME_MATRIX_MULTIPLY => {
+            let (a, b, out) = (m.arg(1), m.arg(2), m.arg(3))
+            if m.usable(a, 36) && m.usable(b, 36) && m.usable(out, 36) { m.matrix_multiply(a, b, out) }
+            m.set_result(0)
+        }
+        GAME_ANGLE_VECTORS => {
+            let (angles, forward, right, up) = (m.arg(1), m.arg(2), m.arg(3), m.arg(4))
+            // The three results may be null.
+            let ok = m.usable(angles, 12) && (forward == 0 || m.usable(forward, 12))
+                && (right == 0 || m.usable(right, 12)) && (up == 0 || m.usable(up, 12))
+            if ok {
+                let (f, r, u) = angle_vectors(m.load_vec3(angles))
+                if forward != 0 { m.store_vec3(forward, f) }
+                if right != 0 { m.store_vec3(right, r) }
+                if up != 0 { m.store_vec3(up, u) }
+            }
+            m.set_result(0)
+        }
+        GAME_PERPENDICULAR_VECTOR => {
+            let (to, from) = (m.arg(1), m.arg(2))
+            if m.usable(to, 12) && m.usable(from, 12) { m.store_vec3(to, perpendicular_vector(m.load_vec3(from))) }
+            m.set_result(0)
+        }
+        GAME_FLOOR => m.set_result_f32(std.f32.floor(m.arg_f32(1)))
+        GAME_CEIL => m.set_result_f32(std.f32.ceil(m.arg_f32(1)))
+        _ => return false
+    }
+    true
+}
+
+/// Whether a range can be used; if not, the program faults when it next runs. Null is allowed only for 0 bytes.
+priv fn Vm.usable(mut m: Vm, address: i32, len: i32) -> bool {
+    if m.in_range(address, len) && (address != 0 || len == 0) { return true }
+    fault_later(mut m, .BadAddress)
+    false
+}
+
+/// C's strncpy: stops at the terminator, then fills the rest with zeros.
+priv fn Vm.strncpy(mut m: Vm, to: i32, from: i32, n: u64) {
+    let (d, s) = (m.index(to), m.index(from))
+    let size = m.memory_size()
+    let k: u64 = 0
+    while k < n && s + k < size {
+        let c = m.mem[s + k]
+        if c == 0 { break }
+        m.mem[d + k] = c
+        k += 1
+    }
+    while k < n {
+        m.mem[d + k] = 0
+        k += 1
+    }
+}
+
+/// MatrixMultiply. Writes as it goes, so aliased arguments behave as in C.
+priv fn Vm.matrix_multiply(mut m: Vm, a: i32, b: i32, out: i32) {
+    for row in 0..3i32 {
+        for col in 0..3i32 {
+            let r = a + row * 12
+            let c = b + col * 4
+            let sum = m.load_f32(r) * m.load_f32(c) + m.load_f32(r + 4) * m.load_f32(c + 12) + m.load_f32(r + 8) * m.load_f32(c + 24)
+            m.store_f32(out + row * 12 + col * 4, sum)
+        }
+    }
+}
+
+priv const PI: f64 = 3.14159265358979323846
+priv const TO_RADIANS: f64 = PI * 2.0 / 360.0
+
+priv fn sine_cosine(degrees: f32) -> (f32, f32) {
+    let angle = (degrees.to_f64() * TO_RADIANS).to_f32().to_f64()
+    (std.f64.sin(angle).to_f32(), std.f64.cos(angle).to_f32())
+}
+
+/// AngleVectors: forward, right and up for (pitch, yaw, roll).
+priv fn angle_vectors(angles: q.Vec3) -> (q.Vec3, q.Vec3, q.Vec3) {
+    let (sy, cy) = sine_cosine(angles.y)
+    let (sp, cp) = sine_cosine(angles.x)
+    let (sr, cr) = sine_cosine(angles.z)
+    let minus: f32 = -1.0
+    (
+        q.Vec3.new(cp * cy, cp * sy, -sp),
+        q.Vec3.new(minus * sr * sp * cy + minus * cr * -sy, minus * sr * sp * sy + minus * cr * cy, minus * sr * cp),
+        q.Vec3.new(cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp),
+    )
+}
+
+/// PerpendicularVector: a unit vector at right angles to the unit vector `v`.
+priv fn perpendicular_vector(v: q.Vec3) -> q.Vec3 {
+    let axis: u64 = 0
+    let least: f32 = 1.0
+    for i in 0..3u64 {
+        let size = std.f32.abs(v.at(i))
+        if size < least {
+            axis = i
+            least = size
+        }
+    }
+    let p = q.Vec3.ZERO
+    p.set(axis, 1.0)
+    // ProjectPointOnPlane
+    let inverse: f32 = 1.0 / v.dot(v)
+    let d = v.dot(p) * inverse
+    let n = v.scale(inverse)
+    let on_plane = q.Vec3.new(p.x - d * n.x, p.y - d * n.y, p.z - d * n.z)
+    // VectorNormalize
+    let square = on_plane.dot(on_plane)
+    if square == 0.0 { return on_plane }
+    on_plane.scale(1.0 / std.f32.sqrt(square))
+}
+
+/// Q_acos
+priv fn q_acos(c: f32) -> f32 {
+    let angle = std.f64.acos(c.to_f64()).to_f32()
+    if angle.to_f64() > PI || angle.to_f64() < -PI { PI.to_f32() } else { angle }
+}

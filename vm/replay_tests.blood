@@ -1,0 +1,224 @@
+/// Runs traces recorded by the C interpreter (vm/oracle/oracle.c) through this one: every system call must
+/// have the same number and arguments, and every function the same result and program memory after it.
+namespace vm
+
+@derive(Copy)
+priv struct Replay {
+    /// Byte position in the trace.
+    at: u64 = 20u64
+    hash: u64 = HASH_START
+    /// Compare argument hashes and memory sums, not only the system call numbers.
+    check: bool = true
+    calls: u64 = 0u64
+    deepest: u64 = 0u64
+}
+
+priv struct Mismatch {
+    what: str
+    at: u64
+}
+
+priv const HASH_START: u64 = 0xcbf2_9ce4_8422_2325
+priv const EV_CALL: u32 = 1
+priv const EV_SYS: u32 = 2
+priv const EV_WRITE: u32 = 3
+priv const EV_RESULT: u32 = 4
+priv const EV_RET: u32 = 5
+priv const EV_END: u32 = 6
+
+@inline
+priv fn mix(h: u64, w: u32) -> u64 { (h ^ w.to_u64()).wrapping_mul(0x100_0000_01b3) }
+
+priv fn memory_sum(m: Vm) -> u64 {
+    let h: u64 = HASH_START
+    let mem = m.memory()
+    let k: u64 = 0
+    while k < mem.len() {
+        h = mix(h, std.bytes.load_u32_le(mem, k))
+        k += 4
+    }
+    h
+}
+
+priv fn word(trace: [u8], mut r: Replay) -> u32 {
+    let w = std.bytes.load_u32_le(trace, r.at)
+    r.at += 4
+    w
+}
+
+priv fn replay_all(mut m: Vm, module: Option<Module>, trace: [u8], mut r: Replay) fails { Mismatch } {
+    while word(trace, mut r) == EV_CALL { replay_call(mut m, module, trace, mut r)? }
+    if std.bytes.load_u32_le(trace, r.at - 4) != EV_END { fail Mismatch { what: "end", at: r.at } }
+}
+
+/// One CALL event up to its RET; calls itself for calls made during a system call.
+priv fn replay_call(mut m: Vm, module: Option<Module>, trace: [u8], mut r: Replay) fails { Mismatch } {
+    let args: [i32; 13] = [0i32; 13]
+    for i in 0..13u64 { args[i] = word(trace, mut r).to_i32() }
+    m.call(args)
+    r.deepest = std.num.max(r.deepest, m.call_level())
+    loop {
+        match m.run() {
+            .Syscall(number) => {
+                r.calls += 1
+                if r.check {
+                    for i in 0..16u64 { r.hash = mix(r.hash, m.arg(i).to_u32()) }
+                }
+                let shared = if module is .Some(which) { m.shared_syscall(which, number) } else { false }
+                if shared {
+                    if r.check { r.hash = mix(r.hash, m.result().to_u32()) }
+                } else {
+                    replay_syscall(mut m, module, number, trace, mut r)?
+                }
+            }
+            .Done(value) => {
+                if word(trace, mut r) != EV_RET { fail Mismatch { what: "return", at: r.at } }
+                if word(trace, mut r) != value.to_u32() { fail Mismatch { what: "value", at: r.at } }
+                let sum = word(trace, mut r).to_u64()
+                sum |= word(trace, mut r).to_u64() << 32
+                if r.check && memory_sum(m) != sum { fail Mismatch { what: "memory", at: r.at } }
+                return
+            }
+            .Fault(kind) => fail Mismatch { what: "fault ${kind}", at: r.at }
+        }
+    }
+}
+
+priv fn replay_syscall(mut m: Vm, module: Option<Module>, number: i32, trace: [u8], mut r: Replay) fails { Mismatch } {
+    if word(trace, mut r) != EV_SYS || word(trace, mut r) != number.to_u32() { fail Mismatch { what: "system call $number", at: r.at } }
+    let sum = word(trace, mut r).to_u64()
+    sum |= word(trace, mut r).to_u64() << 32
+    if r.check && r.hash != sum { fail Mismatch { what: "arguments of system call $number", at: r.at } }
+    loop {
+        match word(trace, mut r) {
+            EV_WRITE => {
+                let address = word(trace, mut r).to_i32()
+                let n = word(trace, mut r).to_u64()
+                m.write(address, trace[r.at..r.at + n])
+                r.at += (n + 3) & ~3u64
+            }
+            EV_CALL => replay_call(mut m, module, trace, mut r)?
+            EV_RESULT => {
+                m.set_result(word(trace, mut r).to_i32())
+                return
+            }
+            _ => fail Mismatch { what: "event", at: r.at }
+        }
+    }
+}
+
+priv fn fixture(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error } {
+    std.compress.gzip.decompress(std.sys.Fs.read("vm/oracle/traces/$name.gz")?, 1 << 26)?
+}
+
+/// One file of a pk3, which is a zip.
+priv fn from_pk3(pak: str, name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.compress.deflate.Error, std.NotFound } {
+    let zip = std.sys.Fs.read("${q.OPENARENA}/$pak.pk3")?
+    let end = zip.len() - 22
+    while q.read_u32(zip, end) != 0x0605_4B50 { end -= 1 }
+    let at = q.read_u32(zip, end + 16).to_u64()
+    while q.read_u32(zip, at) == 0x0201_4B50 {
+        let n = std.bytes.load_u16_le(zip, at + 28).to_u64()
+        let extra = std.bytes.load_u16_le(zip, at + 30).to_u64() + std.bytes.load_u16_le(zip, at + 32).to_u64()
+        if zip.view_of()[at + 46..at + 46 + n].eq(std.bytes.of_str(name)) {
+            let size = q.read_u32(zip, at + 20).to_u64()
+            let entry = q.read_u32(zip, at + 42).to_u64()
+            let data = entry + 30 + std.bytes.load_u16_le(zip, entry + 26).to_u64() + std.bytes.load_u16_le(zip, entry + 28).to_u64()
+            let packed = zip.view_of()[data..data + size]
+            if std.bytes.load_u16_le(zip, at + 10) == 0 { return packed.to_vec() }
+            return std.compress.deflate.inflate(packed, std.compress.deflate.Options { max_out: 1 << 24 })?
+        }
+        at += 46 + n + extra
+    }
+    fail std.NotFound {}
+}
+
+/// Checks `trace` on `file`, twice: as loaded, and restarted with profiling code in place.
+priv fn check_trace(file: [u8], module: Option<Module>, trace: [u8]) needs { std.test.Asserts } fails { LoadError, Mismatch } {
+    let h: u64 = HASH_START
+    for b in file { h = mix(h, b.to_u32()) }
+    // A module rebuilt since: run vm/oracle/record.sh again.
+    if q.read_u32(trace, 8) != h.to_u32() || q.read_u32(trace, 12) != (h >> 32).to_u32() { fail Mismatch { what: "not the module the trace was recorded with", at: 8 } }
+    let round_floats = q.read_u32(trace, 16) == 1
+    for profile in [false, true] {
+        let m = Vm.load_with(file, Options { round_floats, profile })?
+        for again in 0..2u64 {
+            let r = Replay {}
+            replay_all(mut m, module, trace, mut r)?
+            assert r.calls > 2000
+            assert m.call_level() == 0
+            if profile { break }
+            m.restart(file)?
+        }
+    }
+}
+
+priv fn check_stock(dir: str, set: str, name: str, module: Module) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.compress.gzip.Error, LoadError, Mismatch } {
+    check_trace(std.sys.Fs.read("$dir/$name.qvm")?, .Some(module), fixture("${set}_$name.trace")?)?
+}
+
+priv fn check_openarena(pak: str, set: str) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.compress.gzip.Error, std.compress.deflate.Error, std.NotFound, LoadError, Mismatch } {
+    check_trace(from_pk3(pak, "vm/qagame.qvm")?, .Some(.Game), fixture("${set}_qagame.trace")?)?
+    check_trace(from_pk3(pak, "vm/cgame.qvm")?, .Some(.Cgame), fixture("${set}_cgame.trace")?)?
+    check_trace(from_pk3(pak, "vm/ui.qvm")?, .Some(.Ui), fixture("${set}_ui.trace")?)?
+}
+
+test "stock qagame matches C" { provide { std.sys.SystemFs } { check_stock(q.QVM_DIR, "q3", "qagame", .Game)? } }
+test "stock cgame matches C" { provide { std.sys.SystemFs } { check_stock(q.QVM_DIR, "q3", "cgame", .Cgame)? } }
+test "stock ui matches C" { provide { std.sys.SystemFs } { check_stock(q.QVM_DIR, "q3", "ui", .Ui)? } }
+test "team arena qagame matches C" { provide { std.sys.SystemFs } { check_stock(q.TEAM_ARENA_QVM_DIR, "ta", "qagame", .Game)? } }
+test "team arena cgame matches C" { provide { std.sys.SystemFs } { check_stock(q.TEAM_ARENA_QVM_DIR, "ta", "cgame", .Cgame)? } }
+test "team arena ui matches C" { provide { std.sys.SystemFs } { check_stock(q.TEAM_ARENA_QVM_DIR, "ta", "ui", .Ui)? } }
+test "openarena 0.8.1 modules match C" { provide { std.sys.SystemFs } { check_openarena("baseoa/pak0", "oa081")? } }
+test "openarena 0.8.5 modules match C" { provide { std.sys.SystemFs } { check_openarena("baseoa/pak6-patch085", "oa085")? } }
+test "openarena 0.8.8 modules match C" { provide { std.sys.SystemFs } { check_openarena("baseoa/pak6-patch088", "oa088")? } }
+test "openarena missionpack modules match C" { provide { std.sys.SystemFs } { check_openarena("missionpack/mp-pak0", "oata")? } }
+
+test "every opcode matches C in version 1 and 2 files" {
+    provide { std.sys.SystemFs } {
+        for v in ["1", "2"] { check_trace(fixture("synth$v.qvm")?, .None, fixture("synth$v.trace")?)? }
+        check_trace(fixture("synth2.qvm")?, .None, fixture("synth_round.trace")?)?
+    }
+}
+
+test "nested calls are part of the traces" {
+    provide { std.sys.SystemFs } {
+        let trace = fixture("q3_qagame.trace")?
+        let m = Vm.load(std.sys.Fs.read("${q.QVM_DIR}/qagame.qvm")?)?
+        let r = Replay {}
+        replay_all(mut m, .Some(.Game), trace, mut r)?
+        assert r.deepest == 2
+    }
+}
+
+test "a replay notices a program that computes differently" {
+    provide { std.sys.SystemFs } {
+        let m = Vm.load_with(fixture("synth2.qvm")?, Options { round_floats: true })?
+        let trace = fixture("synth2.trace")?
+        let r = Replay {}
+        let same = try { replay_all(mut m, .None, trace, mut r)?; true } catch { Mismatch { .. } => false }
+        assert !same
+    }
+}
+
+test "vmprofile and vminfo agree with C's debug build" {
+    provide { std.sys.SystemFs } {
+        let file = std.sys.Fs.read("${q.QVM_DIR}/qagame.qvm")?
+        let m = Vm.load_with(file, Options { profile: true })?
+        let map = fixture("q3_qagame.map")?
+        assert m.load_symbols(map) == SymbolCount { count: 1076, incomplete: false }
+        let r = Replay {}
+        replay_all(mut m, .Some(.Game), fixture("q3_qagame.trace")?, mut r)?
+        let got = m.profile()
+        got.push("Registered virtual machines:\n")
+        got.push(m.info("m"))
+        let want = std.text.from_utf8(fixture("q3_qagame.vmprofile")?)?
+        // Functions with equal counts come in no particular order in C.
+        let (a, b) = (got.lines(), want.lines())
+        assert a.len() == b.len()
+        a.sort()
+        b.sort()
+        for i in 0..a.len() { assert a[i] == b[i] }
+        assert m.profile().ends_with("            0 total\n")
+    }
+}

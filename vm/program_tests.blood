@@ -1,0 +1,478 @@
+/// Small programs made here, for what the traces of real ones never reach: refused files, faults, nested
+/// calls, symbols, and the host's view of memory.
+namespace vm
+
+/// Assembles a .qvm file.
+priv struct Program {
+    code: Vec<u8> = []
+    count: u32 = 0u32
+    version2: bool = true
+    jumps: Vec<u32> = []
+    data: Vec<u32> = []
+    bss: u32 = 0x1_0000u32
+}
+
+priv fn Program.op(mut p: Program, op: u8) {
+    p.code.push(op)
+    p.count += 1
+}
+
+priv fn Program.op4(mut p: Program, op: u8, arg: i32) {
+    p.op(op)
+    p.code.push_u32_le(arg.to_u32())
+}
+
+priv fn Program.arg(mut p: Program, at: u8) {
+    p.op(OP_ARG)
+    p.code.push(at)
+}
+
+priv fn Program.file(p: Program) -> Vec<u8> {
+    let head: u32 = if p.version2 { 36 } else { 32 }
+    let out: Vec<u8> = []
+    let code = p.code.len().to_u32()
+    for w in [if p.version2 { MAGIC_VER2 } else { MAGIC }, p.count, head, code, head + code, p.data.len().to_u32() * 4, 0, p.bss] { out.push_u32_le(w) }
+    if p.version2 { out.push_u32_le(p.jumps.len().to_u32() * 4) }
+    out.push_bytes(p.code)
+    for w in p.data { out.push_u32_le(w) }
+    if p.version2 { for w in p.jumps { out.push_u32_le(w) } }
+    out
+}
+
+/// vmMain that returns `a op b`, with both read from its arguments, or as constants.
+priv fn binary_program(op: u8, a: i32, b: i32, constants: bool) -> Vec<u8> {
+    let p = Program {}
+    p.op4(OP_ENTER, 16)
+    for (v, at) in [(a, 24i32), (b, 28i32)] {
+        if constants { p.op4(OP_CONST, v) } else {
+            p.op4(OP_LOCAL, at)
+            p.op(OP_LOAD4)
+        }
+    }
+    p.op(op)
+    p.op4(OP_LEAVE, 16)
+    p.file()
+}
+
+priv fn load_error(file: [u8]) -> Option<LoadError> {
+    let r = try Vm.load(file)
+    match r {
+        .Ok(_) => .None
+        .Err(e) => .Some(e)
+    }
+}
+
+/// One function: ENTER 16, `body`, then return 0.
+priv fn body_error(body: |mut Program| -> ()) -> Option<LoadError> {
+    let p = Program {}
+    p.op4(OP_ENTER, 16)
+    body(mut p)
+    p.op4(OP_CONST, 0)
+    p.op4(OP_LEAVE, 16)
+    load_error(p.file())
+}
+
+priv fn restart_error(mut m: Vm, file: [u8]) -> Option<LoadError> {
+    let r = try m.restart(file)
+    match r {
+        .Ok(_) => .None
+        .Err(e) => .Some(e)
+    }
+}
+
+priv fn first_exit(file: [u8], args: [i32]) -> Exit fails { LoadError } {
+    let m = Vm.load(file)?
+    m.call(args)
+    m.run()
+}
+
+test "bad files are refused" {
+    let p = Program {}
+    p.op4(OP_ENTER, 16)
+    p.op4(OP_CONST, 7)
+    p.op4(OP_LEAVE, 16)
+    let good = p.file()
+    assert load_error(good) == .None
+    assert first_exit(good, [])? == Exit.Done { value: 7 }
+    assert load_error([]) == .Some(.TooShort)
+    assert load_error(good.view_of()[0..31]) == .Some(.TooShort)
+    assert load_error(good.view_of()[0..35]) == .Some(.TooShort)
+    assert load_error(good.view_of()[0..good.len() - 1]) == .Some(.BadHeader)
+    // Each header word out of range, one at a time.
+    for word in 1..9u64 {
+        for value in [0xFFFF_FFFFu32, 0x7FFF_FFFFu32] {
+            let bad = good.clone()
+            std.bytes.store_u32_le(mut bad.items, word * 4, value)
+            assert load_error(bad) == .Some(.BadHeader)
+        }
+    }
+    let empty = good.clone()
+    std.bytes.store_u32_le(mut empty.items, 12, 0)
+    assert load_error(empty) == .Some(.BadHeader)
+    let magic = good.clone()
+    magic[0] = 0
+    assert load_error(magic) == .Some(.BadMagic)
+    let short = good.clone()
+    std.bytes.store_u32_le(mut short.items, 12, 14)
+    assert load_error(short) == .Some(.CodeOverrun { at: 2 })
+    p.jumps = [3]
+    assert load_error(p.file()) == .Some(.BadTarget { at: 3 })
+}
+
+test "bad code is refused" {
+    assert body_error() { mut p => p.op(60) } == .Some(.BadOpcode { at: 1 })
+    assert body_error() { mut p => p.op(OP_POP) } == .Some(.BadStack { at: 1 })
+    assert body_error() { mut p => p.op4(OP_CONST, 1) } == .Some(.BadStack { at: 3 })
+    // A branch past the end, and one with a different stack at its target.
+    assert body_error() { mut p =>
+        p.op4(OP_CONST, 1)
+        p.op4(OP_CONST, 1)
+        p.op4(OP_EQ, 99)
+    } == .Some(.BadTarget { at: 3 })
+    assert body_error() { mut p =>
+        p.op4(OP_CONST, 1)
+        p.op4(OP_CONST, 1)
+        p.op4(OP_EQ, 5)
+        p.op4(OP_CONST, 5)
+        p.op(OP_POP)
+    } is .Some(.BadStack { .. })
+    let deep = body_error() { mut p => for _ in 0..300u32 { p.op4(OP_CONST, 1) } }
+    assert deep is .Some(.BadStack { .. })
+}
+
+test "damaged files never trap" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let p = Program { jumps: [1, 7], data: [1, 2, 3] }
+    p.op4(OP_ENTER, 32)
+    for k in 0..10i32 {
+        p.op4(OP_LOCAL, 16)
+        p.op4(OP_LOCAL, 40)
+        p.op(OP_LOAD4)
+        p.op4(OP_CONST, k)
+        p.op(OP_ADD + k.to_u8())
+        p.op(OP_STORE4)
+    }
+    p.op4(OP_CONST, 0)
+    p.op4(OP_LEAVE, 32)
+    let good = p.file()
+    assert load_error(good) == .None
+    let refused: u32 = 0
+    for _ in 0..500u32 {
+        let bad = good.clone()
+        for _ in 0..1 + r.below(4) { bad[r.below(bad.len())] = r.below(256).to_u8() }
+        bad.truncate(bad.len() - r.below(3))
+        if load_error(bad) is .Some(_) { refused += 1 }
+    }
+    assert refused > 100 && refused < 490
+}
+
+test "division follows C and refuses zero" {
+    for constants in [false, true] {
+        assert first_exit(binary_program(OP_DIVI, -7, 2, constants), [-7, 2])? == Exit.Done { value: -3 }
+        assert first_exit(binary_program(OP_MODI, -7, 2, constants), [-7, 2])? == Exit.Done { value: -1 }
+        assert first_exit(binary_program(OP_DIVU, -7, 2, constants), [-7, 2])? == Exit.Done { value: 0x7FFF_FFFC }
+        assert first_exit(binary_program(OP_MODU, -7, 2, constants), [-7, 2])? == Exit.Done { value: 1 }
+        assert first_exit(binary_program(OP_DIVI, std.i32.MIN, -1, constants), [std.i32.MIN, -1])? == Exit.Done { value: std.i32.MIN }
+        assert first_exit(binary_program(OP_MODI, std.i32.MIN, -1, constants), [std.i32.MIN, -1])? == Exit.Done { value: 0 }
+        for op in [OP_DIVI, OP_DIVU, OP_MODI, OP_MODU] {
+            assert first_exit(binary_program(op, 5, 0, constants), [5, 0])? == Exit.Fault { kind: .DivideByZero }
+        }
+    }
+}
+
+test "float to int conversion truncates like x86 or rounds like lrintf" {
+    for (x, down, near) in [(2.5f32, 2i32, 2i32), (3.5, 3, 4), (-1.75, -1, -2), (-0.5, 0, 0), (8388609.0, 8388609, 8388609)] {
+        assert truncate_to_int(x) == down
+        assert round_to_int(x) == near
+    }
+    for x in [1.0e10f32, -1.0e10, std.f32.INFINITY, std.f32.NAN, 2147483648.0] { assert truncate_to_int(x) == std.i32.MIN }
+    assert truncate_to_int(-2147483648.0) == std.i32.MIN
+}
+
+/// A program whose statements after ENTER come from `body`; it returns 0 if it gets that far.
+priv fn body_file(body: |mut Program| -> ()) -> Vec<u8> {
+    let p = Program {}
+    p.op4(OP_ENTER, 32)
+    body(mut p)
+    p.op4(OP_CONST, 0)
+    p.op4(OP_LEAVE, 32)
+    p.file()
+}
+
+test "programs that go wrong fault" {
+    let jump = body_file() { mut p =>
+        p.op4(OP_LOCAL, 16)
+        p.op(OP_LOAD4)
+        p.op4(OP_CONST, 1000)
+        p.op(OP_ADD)
+        p.op(OP_JUMP)
+    }
+    assert first_exit(jump, [])? == Exit.Fault { kind: .BadJump }
+    let into_expression = body_file() { mut p =>
+        p.op4(OP_LOCAL, 16)
+        p.op(OP_LOAD4)
+        p.op4(OP_CONST, 2)
+        p.op(OP_ADD)
+        p.op(OP_CALL)
+        p.op(OP_POP)
+    }
+    assert first_exit(into_expression, [])? == Exit.Fault { kind: .BadJump }
+    let forever = body_file() { mut p =>
+        p.op4(OP_CONST, 0)
+        p.op(OP_CALL)
+        p.op(OP_POP)
+    }
+    assert first_exit(forever, [])? == Exit.Fault { kind: .StackOverflow }
+    // Overwrites its own return address.
+    let smash = body_file() { mut p =>
+        p.op4(OP_LOCAL, 32)
+        p.op4(OP_CONST, 4)
+        p.op(OP_STORE4)
+    }
+    assert first_exit(smash, [])? == Exit.Fault { kind: .StackCorrupt }
+    for (to, from, n, ok) in [(0i32, 100i32, 8i32, true), (0x1_FFF8, 0, 4, true), (0x1_FFFC, 0, 4, false), (0, 0x1_FFFC, 4, false), (-4, 0, 4, false), (0, 0x2_0000, 4, false), (0, 0, -1, false)] {
+        let p = Program { bss: 0x2_0000 }
+        p.op4(OP_ENTER, 16)
+        p.op4(OP_CONST, to)
+        p.op4(OP_CONST, from)
+        p.op4(OP_BLOCK_COPY, n)
+        p.op4(OP_CONST, 0)
+        p.op4(OP_LEAVE, 16)
+        assert first_exit(p.file(), [])? == (if ok { Exit.Done { value: 0 } } else { Exit.Fault { kind: .BadBlockCopy } })
+    }
+}
+
+test "stack overflow is caught before it reaches the program's data" {
+    let p = Program { bss: 0x2_0000 }
+    p.op4(OP_ENTER, 64)
+    p.op4(OP_CONST, 0)
+    p.op(OP_CALL)
+    p.op4(OP_LEAVE, 64)
+    let m = Vm.load(p.file())?
+    m.call([])
+    assert m.run() == Exit.Fault { kind: .StackOverflow }
+    for b in m.bytes(0, 0x1_0000) { assert b == 0 }
+}
+
+test "a faulted program stays stopped until it is restarted" {
+    let file = binary_program(OP_DIVI, 0, 0, false)
+    let m = Vm.load(file)?
+    assert m.run() == Exit.Fault { kind: .NotRunning }
+    m.call([6, 0])
+    assert m.run() == Exit.Fault { kind: .DivideByZero }
+    assert m.run() == Exit.Fault { kind: .NotRunning }
+    m.call([6, 3])
+    assert m.run() == Exit.Fault { kind: .NotRunning }
+    m.restart(file)?
+    m.call([6, 3])
+    assert m.call_level() == 1
+    assert m.run() == Exit.Done { value: 2 }
+    assert m.call_level() == 0
+}
+
+test "restart puts memory back and insists on the same shape" {
+    let p = Program { data: [11, 22], jumps: [0] }
+    p.op4(OP_ENTER, 16)
+    p.op4(OP_CONST, 0)
+    p.op4(OP_LEAVE, 16)
+    let m = Vm.load(p.file())?
+    m.store_i32(4, 99)
+    m.store_i32(4000, 99)
+    m.restart(p.file())?
+    assert m.load_i32(4) == 22 && m.load_i32(4000) == 0
+    p.jumps = [0, 0]
+    assert restart_error(mut m, p.file()) == .Some(.JumpTableMismatch)
+    p.jumps = [0]
+    p.bss = 0x2_0000
+    assert restart_error(mut m, p.file()) == .Some(.SizeMismatch)
+}
+
+test "memory smaller than the program stack works as in C" {
+    let p = Program { bss: 100 }
+    p.op4(OP_ENTER, 16)
+    p.op4(OP_LOCAL, 24)
+    p.op(OP_LOAD4)
+    p.op4(OP_LEAVE, 16)
+    let m = Vm.load(p.file())?
+    assert m.memory_size() == 128
+    m.call([5])
+    assert m.run() == Exit.Done { value: 5 }
+    // No room for vmMain's arguments.
+    p.bss = 8
+    assert first_exit(p.file(), [5])? == Exit.Fault { kind: .StackOverflow }
+}
+
+/// vmMain(n): n + syscall 4(n, 1.5) for n over 0, else -1. Calls the system from a second function.
+priv fn calling_program() -> Vec<u8> {
+    let p = Program {}
+    p.op4(OP_ENTER, 32) // 0
+    p.op4(OP_LOCAL, 40)
+    p.op(OP_LOAD4)
+    p.op4(OP_CONST, 0)
+    p.op4(OP_GTI, 7)
+    p.op4(OP_CONST, -1)
+    p.op4(OP_LEAVE, 32)
+    p.op4(OP_LOCAL, 40) // 7
+    p.op(OP_LOAD4)
+    p.op4(OP_LOCAL, 40)
+    p.op(OP_LOAD4)
+    p.arg(8)
+    p.op4(OP_CONST, 16)
+    p.op(OP_CALL)
+    p.op(OP_ADD)
+    p.op4(OP_LEAVE, 32)
+    p.op4(OP_ENTER, 16) // 16
+    p.op4(OP_LOCAL, 24)
+    p.op(OP_LOAD4)
+    p.arg(8)
+    p.op4(OP_CONST, 0x3FC0_0000)
+    p.arg(12)
+    p.op4(OP_CONST, -5)
+    p.op(OP_CALL)
+    p.op4(OP_LEAVE, 16)
+    p.file()
+}
+
+/// Answers a system call for n with the program's own answer for n - 1.
+priv fn run_nested(mut m: Vm, n: i32, mut deepest: Vec<str>) -> i32 needs { std.test.Asserts } {
+    m.call([n])
+    loop {
+        match m.run() {
+            .Syscall(number) => {
+                assert number == 4 && m.arg(0) == 4 && m.arg(1) == n && m.arg_f32(2) == 1.5
+                if n == 1 { deepest.push(std.text.join(m.stack_trace(), " ")) }
+                let answer = run_nested(mut m, n - 1, mut deepest)
+                m.set_result(answer)
+            }
+            .Done(value) => return value
+            .Fault(_) => return -1000
+        }
+    }
+}
+
+test "calls into a program that is making a system call" {
+    let m = Vm.load(calling_program())?
+    let _ = m.load_symbols(std.bytes.of_str("0 0 vmMain\n0 10 report\n1 0 data\n"))
+    let traces: Vec<str> = []
+    assert run_nested(mut m, 10, mut traces) == 54
+    assert m.call_level() == 0
+    assert traces == ["report+14 vmMain+24"]
+    assert m.stack_trace().is_empty()
+    // A call when no system call is waiting is refused.
+    m.call([1])
+    m.call([1])
+    assert m.run() == Exit.Fault { kind: .NotRunning }
+}
+
+test "a stack trace after a fault names the function" {
+    let m = Vm.load(binary_program(OP_DIVI, 0, 0, false))?
+    m.call([1, 0])
+    let _ = m.run()
+    assert m.stack_trace() == ["NO SYMBOLS"]
+    let _ = m.load_symbols(std.bytes.of_str("0 0 vmMain"))
+    assert m.stack_trace() == ["vmMain"]
+}
+
+test "symbol files are read as C reads them" {
+    let m = Vm.load(calling_program())?
+    assert m.symbol_value("x") == 0
+    let found = m.load_symbols(std.bytes.of_str("0 ffffffff trap_Error\n0        0 vmMain\n2 5 skipped\n0 10 report\n0 7"))
+    assert found == SymbolCount { count: 3, incomplete: true }
+    assert m.symbol_value("trap_Error") == -1
+    // Instruction 0x10 starts at word 27.
+    assert m.symbol_value("report") == 27
+    assert m.symbol_at(27) == "report"
+    assert m.symbol_at(31) == "report+4"
+    assert m.symbol_at(3) == "vmMain+3"
+    assert m.profile().ends_with("            0 total\n")
+}
+
+test "vm cvars and commands are registered" {
+    let vars = q.Cvars.new()
+    let commands = q.Commands.new()
+    register(mut vars, mut commands, 1, 2)?
+    for name in CVARS { assert vars.integer(std.bytes.of_str(name)) == 2 }
+    assert commands.has(std.bytes.of_str("vmprofile")) && commands.has(std.bytes.of_str("vminfo"))
+}
+
+test "memory access is masked and ranges are cut" {
+    let m = Vm.load(calling_program())?
+    let size: i32 = 0x1_0000
+    m.store_i32(size + 8, 0x0102_0304)
+    assert m.load_i32(8) == 0x0102_0304 && m.load_u8(8) == 4 && m.load_i16(-size + 10) == 0x0102
+    m.store_i16(20, -2)
+    assert m.load_i16(20) == -2
+    m.store_vec3(100, q.Vec3.new(1.0, -2.0, 3.5))
+    assert m.load_vec3(100) == q.Vec3.new(1.0, -2.0, 3.5) && m.load_f32(108) == 3.5
+    // At the end of memory.
+    assert m.write(size - 3, [1, 2, 3, 4, 5]) == 3
+    assert m.bytes(size - 3, 100).eq([1, 2, 3])
+    assert m.load_u8(0) == 0
+    m.fill(size - 2, 9, 50)
+    assert m.bytes(size - 3, 100).eq([1, 9, 9])
+    assert m.cstr(size - 3).len() == 3
+    assert m.in_range(size - 3, 3) && !m.in_range(size - 3, 4) && !m.in_range(-1, 1) && !m.in_range(0, -1)
+    m.write_cstr(200, std.bytes.of_str("railgun"), 5)
+    assert m.text(200) == "rail"
+    m.write_cstr(200, std.bytes.of_str("x"), 0)
+    assert m.text(200) == "rail"
+    m.write_cstr(size - 2, std.bytes.of_str("abc"), 10)
+    assert m.text(size - 2) == "a"
+}
+
+/// Makes system call `number` with up to three arguments, answered by Vm.run_module.
+priv fn shared_call(mut m: Vm, module: Module, number: i32, args: [i32]) -> Exit {
+    let call: [i32; 4] = [number, 0, 0, 0]
+    for i in 0..args.len() { call[i + 1] = args[i] }
+    m.call(call)
+    m.run_module(module)
+}
+
+priv fn bits(x: f32) -> i32 { x.to_bits().to_i32() }
+
+/// vmMain(number, a, b, c, d) makes system call `number` with the rest.
+priv fn forwarding_program() -> Vec<u8> {
+    let p = Program {}
+    p.op4(OP_ENTER, 32)
+    for i in 0..4i32 {
+        p.op4(OP_LOCAL, 44 + i * 4)
+        p.op(OP_LOAD4)
+        p.arg((8 + i * 4).to_u8())
+    }
+    p.op4(OP_CONST, -1)
+    p.op4(OP_LOCAL, 40)
+    p.op(OP_LOAD4)
+    p.op(OP_SUB)
+    p.op(OP_CALL)
+    p.op4(OP_LEAVE, 32)
+    p.file()
+}
+
+test "shared system calls" {
+    let file = forwarding_program()
+    let m = Vm.load(file)?
+    assert shared_call(mut m, .Game, 100, [1000, 0x141, 6]) == Exit.Done { value: 0 }
+    assert m.bytes(999, 8).eq([0, 65, 65, 65, 65, 65, 65, 0])
+    assert shared_call(mut m, .Game, 101, [1002, 1000, 6]) == Exit.Done { value: 0 }
+    assert m.bytes(1000, 9).eq([65, 65, 65, 65, 65, 65, 65, 65, 0])
+    m.write_cstr(2000, std.bytes.of_str("ab"), 3)
+    assert shared_call(mut m, .Ui, 102, [1000, 2000, 5]) == Exit.Done { value: 1000 }
+    assert m.bytes(1000, 6).eq([97, 98, 0, 0, 0, 65])
+    assert shared_call(mut m, .Cgame, 107, [bits(-1.5)]) == Exit.Done { value: bits(-2.0) }
+    assert shared_call(mut m, .Cgame, 108, [bits(-1.5)]) == Exit.Done { value: bits(-1.0) }
+    assert shared_call(mut m, .Game, 110, [bits(-1.5)]) == Exit.Done { value: bits(-2.0) }
+    // The same number is something else, or nothing, in another module.
+    assert shared_call(mut m, .Ui, 111, [bits(1.0)]) == Exit.Syscall { number: 111 }
+    m.restart(file)?
+    assert shared_call(mut m, .Cgame, 111, [bits(1.0)]) == Exit.Done { value: 0 }
+    assert shared_call(mut m, .Game, 99, []) == Exit.Syscall { number: 99 }
+}
+
+test "shared system calls refuse memory that isn't the program's" {
+    let file = forwarding_program()
+    let m = Vm.load(file)?
+    for (number, a, b, c) in [(100i32, 0xFFFFi32, 0i32, 2i32), (100, 0, 0, 1), (100, 10, 0, -1), (101, 0, 8, 4), (101, 8, 0x1_0000, 4), (102, -8, 8, 4), (107, 8, 0xFFF0, 100), (108, 8, 0xFFFF, 0), (109, 0xFFFF, 8, 0)] {
+        m.restart(file)?
+        assert shared_call(mut m, .Game, number, [a, b, c]) == Exit.Fault { kind: .BadAddress }
+    }
+}

@@ -1,0 +1,335 @@
+/// The interpreter loop (VM_CallInterpreted in vm_interpreted.c).
+namespace vm
+
+/// Why a program was stopped. The C engine drops the game with ERR_DROP in these places.
+@derive(Copy, Eq, Show)
+pub enum FaultKind {
+    /// The program stack ran past its 64 KiB.
+    StackOverflow
+    /// A function returned with a stack pointer or return address other than its caller's.
+    StackCorrupt
+    /// A computed jump or call to somewhere that isn't the start of a statement.
+    BadJump
+    DivideByZero
+    /// OP_BLOCK_COPY out of range!
+    BadBlockCopy
+    /// A shared system call with an address range outside program memory; see [[Vm.shared_syscall]].
+    BadAddress
+    /// Vm.run without a call in progress, or Vm.call on a program that has faulted.
+    NotRunning
+}
+
+/// What Vm.run stopped for.
+@derive(Copy, Eq, Show)
+pub enum Exit {
+    /// The program made system call `number` (an enum value from g_public.h, cg_public.h or ui_public.h).
+    /// Read arguments with Vm.arg, answer with Vm.set_result, then run again.
+    Syscall { number: i32 }
+    /// The function begun by the matching Vm.call returned `value`.
+    Done { value: i32 }
+    /// The program can't continue. Every later call reports NotRunning until Vm.restart.
+    Fault { kind: FaultKind }
+}
+
+/// A program function call in progress.
+@derive(Copy)
+priv struct Frame {
+    /// Where to continue in the predecoded code.
+    pc: u32 = 0u32
+    /// The caller's stack pointer.
+    ps: u32 = 0u32
+    /// What the call stored at `ps`.
+    word: u32 = 0u32
+}
+
+/// More nested program calls than the program stack has room for.
+priv const MAX_FRAMES: u64 = 8200
+priv const MAX_SAVES: u64 = 4096
+
+@derive(Copy)
+priv struct Registers {
+    pc: u32 = 0u32
+    ps: u32 = 0u32
+    frames: u32 = 0u32
+    saves: u32 = 0u32
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn place(ps: u32, x: u32) -> u64 { (x + ((ps ^ OPERAND_RELATIVE) & (x.to_i32() >> 31).to_u32())).to_u64() }
+
+@inline(always)
+priv fn get(mem: [u8], ps: u32, x: u32) -> u32 { std.bytes.load_u32_le(mem, place(ps, x)) }
+
+@inline(always)
+priv fn get_f(mem: [u8], ps: u32, x: u32) -> f32 { std.f32.from_bits(get(mem, ps, x)) }
+
+@inline(always)
+priv fn put(mut mem: [u8], ps: u32, x: u32, v: u32) { std.bytes.store_u32_le_slice(mut mem, place(ps, x), v) }
+
+@inline(always)
+priv fn put_f(mut mem: [u8], ps: u32, x: u32, v: f32) { put(mut mem, ps, x, v.to_bits()) }
+
+@inline(always)
+@overflow(wrap)
+priv fn masked(mem: [u8], ps: u32, i: Ins, mask: u32) -> u64 { ((get(mem, ps, i.a) + i.b) & mask).to_u64() }
+
+/// The word at the address in operand `x` plus `offset`.
+@inline(always)
+@overflow(wrap)
+priv fn far(mem: [u8], ps: u32, x: u32, offset: u16, mask: u32) -> u32 {
+    std.bytes.load_u32_le(mem, ((get(mem, ps, x) + offset.to_u32()) & mask).to_u64())
+}
+
+/// lrintf with a 32-bit long: to the nearest integer, ties to even, then saturating.
+@inline(always)
+pub fn round_to_int(x: f32) -> i32 {
+    let magic: f32 = 8388608.0
+    if x >= magic || x <= -magic || x != x { return x.to_i32() }
+    if x >= 0.0 { ((x + magic) - magic).to_i32() } else { ((x - magic) + magic).to_i32() }
+}
+
+/// cvttss2si: towards zero, and -2147483648 for what doesn't fit.
+@inline(always)
+pub fn truncate_to_int(x: f32) -> i32 {
+    if x >= -2147483648.0 && x < 2147483648.0 { x.to_i32() } else { std.i32.MIN }
+}
+
+/// Records where the program was, for Vm.stack_trace.
+priv fn stop(mut regs: Registers, pc: u32, ps: u32, kind: FaultKind) -> Exit {
+    regs.pc = pc
+    regs.ps = ps
+    .Fault(kind)
+}
+
+@inline(always)
+priv fn next(pc: u32, target: u32, taken: bool) -> u32 { if taken { target } else { pc } }
+
+@overflow(wrap)
+priv fn execute(code: [Ins], mut mem: [u8], starts: [u32], mut frames: [Frame], mut saves: [u32], mut counts: [u64], layout: Layout, mut regs: Registers) -> Exit {
+    // Known here, so that the word loads and stores below don't each check it.
+    if mem.len() < 64 { return .Fault(.NotRunning) }
+    let mask = layout.mask
+    let ret = layout.ret
+    let bottom = layout.bottom()
+    let pc = regs.pc
+    let ps = regs.ps
+    loop {
+        let i = code[pc.to_u64()]
+        pc += 1
+        match i.op {
+            .Move => put(mut mem, ps, i.d, get(mem, ps, i.a))
+            .MoveI => put(mut mem, ps, i.d, i.b)
+            .Lea => put(mut mem, ps, i.d, ps + i.b)
+            .LeaIndex => put(mut mem, ps, i.d, ps + i.b + get(mem, ps, i.a))
+            .Load1 => put(mut mem, ps, i.d, mem[masked(mem, ps, i, mask)].to_u32())
+            .Load2 => put(mut mem, ps, i.d, std.bytes.load_u16_le(mem, masked(mem, ps, i, mask)).to_u32())
+            .Load1S => put(mut mem, ps, i.d, mem[masked(mem, ps, i, mask)].to_i8().to_i32().to_u32())
+            .Load2S => put(mut mem, ps, i.d, std.bytes.load_i16_le(mem, masked(mem, ps, i, mask)).to_i32().to_u32())
+            .Load4 => put(mut mem, ps, i.d, std.bytes.load_u32_le(mem, masked(mem, ps, i, mask)))
+            .Load1At => put(mut mem, ps, i.d, mem[place(ps, i.a)].to_u32())
+            .Load2At => put(mut mem, ps, i.d, std.bytes.load_u16_le(mem, place(ps, i.a)).to_u32())
+            .Load1SAt => put(mut mem, ps, i.d, mem[place(ps, i.a)].to_i8().to_i32().to_u32())
+            .Load2SAt => put(mut mem, ps, i.d, std.bytes.load_i16_le(mem, place(ps, i.a)).to_i32().to_u32())
+            .Store1 => { mem[masked(mem, ps, i, mask)] = get(mem, ps, i.d).to_u8() }
+            .Store2 => std.bytes.store_u16_le_slice(mut mem, masked(mem, ps, i, mask), get(mem, ps, i.d).to_u16())
+            .Store4 => std.bytes.store_u32_le_slice(mut mem, masked(mem, ps, i, mask), get(mem, ps, i.d))
+            .Store1At => { mem[place(ps, i.a)] = get(mem, ps, i.d).to_u8() }
+            .Store2At => std.bytes.store_u16_le_slice(mut mem, place(ps, i.a), get(mem, ps, i.d).to_u16())
+
+            .Eq => { pc = next(pc, i.d, get(mem, ps, i.a) == get(mem, ps, i.b)) }
+            .Ne => { pc = next(pc, i.d, get(mem, ps, i.a) != get(mem, ps, i.b)) }
+            .LtI => { pc = next(pc, i.d, get(mem, ps, i.a).to_i32() < get(mem, ps, i.b).to_i32()) }
+            .LeI => { pc = next(pc, i.d, get(mem, ps, i.a).to_i32() <= get(mem, ps, i.b).to_i32()) }
+            .GtI => { pc = next(pc, i.d, get(mem, ps, i.a).to_i32() > get(mem, ps, i.b).to_i32()) }
+            .GeI => { pc = next(pc, i.d, get(mem, ps, i.a).to_i32() >= get(mem, ps, i.b).to_i32()) }
+            .LtU => { pc = next(pc, i.d, get(mem, ps, i.a) < get(mem, ps, i.b)) }
+            .LeU => { pc = next(pc, i.d, get(mem, ps, i.a) <= get(mem, ps, i.b)) }
+            .GtU => { pc = next(pc, i.d, get(mem, ps, i.a) > get(mem, ps, i.b)) }
+            .GeU => { pc = next(pc, i.d, get(mem, ps, i.a) >= get(mem, ps, i.b)) }
+            .EqF => { pc = next(pc, i.d, get_f(mem, ps, i.a) == get_f(mem, ps, i.b)) }
+            .NeF => { pc = next(pc, i.d, get_f(mem, ps, i.a) != get_f(mem, ps, i.b)) }
+            .LtF => { pc = next(pc, i.d, get_f(mem, ps, i.a) < get_f(mem, ps, i.b)) }
+            .LeF => { pc = next(pc, i.d, get_f(mem, ps, i.a) <= get_f(mem, ps, i.b)) }
+            .GtF => { pc = next(pc, i.d, get_f(mem, ps, i.a) > get_f(mem, ps, i.b)) }
+            .GeF => { pc = next(pc, i.d, get_f(mem, ps, i.a) >= get_f(mem, ps, i.b)) }
+            .EqImm => { pc = next(pc, i.d, get(mem, ps, i.a) == i.b) }
+            .NeImm => { pc = next(pc, i.d, get(mem, ps, i.a) != i.b) }
+            .LtIImm => { pc = next(pc, i.d, get(mem, ps, i.a).to_i32() < i.b.to_i32()) }
+            .LeIImm => { pc = next(pc, i.d, get(mem, ps, i.a).to_i32() <= i.b.to_i32()) }
+            .GtIImm => { pc = next(pc, i.d, get(mem, ps, i.a).to_i32() > i.b.to_i32()) }
+            .GeIImm => { pc = next(pc, i.d, get(mem, ps, i.a).to_i32() >= i.b.to_i32()) }
+            .LtUImm => { pc = next(pc, i.d, get(mem, ps, i.a) < i.b) }
+            .LeUImm => { pc = next(pc, i.d, get(mem, ps, i.a) <= i.b) }
+            .GtUImm => { pc = next(pc, i.d, get(mem, ps, i.a) > i.b) }
+            .GeUImm => { pc = next(pc, i.d, get(mem, ps, i.a) >= i.b) }
+
+            .Move2 => {
+                put(mut mem, ps, i.d, get(mem, ps, i.a))
+                put(mut mem, ps, i.c.to_u32() | OPERAND_RELATIVE, get(mem, ps, i.b))
+            }
+            .LoadSum => put(mut mem, ps, i.d, std.bytes.load_u32_le(mem, ((get(mem, ps, i.a) + get(mem, ps, i.b) + i.c.to_u32()) & mask).to_u64()))
+            .LoadIndex => put(mut mem, ps, i.d, std.bytes.load_u32_le(mem, ((get(mem, ps, i.a) + i.b + ps) & mask).to_u64()))
+            .LoadShl => put(mut mem, ps, i.d, std.bytes.load_u32_le(mem, (((get(mem, ps, i.a) << i.c.to_u32()) + i.b) & mask).to_u64()))
+            .AddShl => put(mut mem, ps, i.d, get(mem, ps, i.a) + (get(mem, ps, i.b) << i.c.to_u32()))
+            .LoadAdd => put(mut mem, ps, i.d, get(mem, ps, i.a) + far(mem, ps, i.b, i.c, mask))
+            .LoadAddF => put_f(mut mem, ps, i.d, get_f(mem, ps, i.a) + std.f32.from_bits(far(mem, ps, i.b, i.c, mask)))
+            .LoadSubF => put_f(mut mem, ps, i.d, get_f(mem, ps, i.a) - std.f32.from_bits(far(mem, ps, i.b, i.c, mask)))
+            .LoadMulF => put_f(mut mem, ps, i.d, get_f(mem, ps, i.a) * std.f32.from_bits(far(mem, ps, i.b, i.c, mask)))
+            .MulAddF => {
+                let product = get_f(mem, ps, i.a) * get_f(mem, ps, i.b)
+                put_f(mut mem, ps, i.d, get_f(mem, 0, layout.temp(i.c.to_u64())) + product)
+            }
+            .LoadMulAddF => {
+                let product = get_f(mem, ps, i.a) * std.f32.from_bits(far(mem, ps, i.b, i.c, mask))
+                put_f(mut mem, ps, i.d, get_f(mem, ps, i.d) + product)
+            }
+            .LoadEqImm => { pc = next(pc, i.d, far(mem, ps, i.a, i.c, mask) == i.b) }
+            .LoadNeImm => { pc = next(pc, i.d, far(mem, ps, i.a, i.c, mask) != i.b) }
+            .LoadLtIImm => { pc = next(pc, i.d, far(mem, ps, i.a, i.c, mask).to_i32() < i.b.to_i32()) }
+            .LoadGtIImm => { pc = next(pc, i.d, far(mem, ps, i.a, i.c, mask).to_i32() > i.b.to_i32()) }
+
+            .Add => put(mut mem, ps, i.d, get(mem, ps, i.a) + get(mem, ps, i.b))
+            .AddI => put(mut mem, ps, i.d, get(mem, ps, i.a) + i.b)
+            .Sub => put(mut mem, ps, i.d, get(mem, ps, i.a) - get(mem, ps, i.b))
+            .Mul => put(mut mem, ps, i.d, get(mem, ps, i.a) * get(mem, ps, i.b))
+            .MulI => put(mut mem, ps, i.d, get(mem, ps, i.a) * i.b)
+            .And => put(mut mem, ps, i.d, get(mem, ps, i.a) & get(mem, ps, i.b))
+            .AndI => put(mut mem, ps, i.d, get(mem, ps, i.a) & i.b)
+            .Or => put(mut mem, ps, i.d, get(mem, ps, i.a) | get(mem, ps, i.b))
+            .OrI => put(mut mem, ps, i.d, get(mem, ps, i.a) | i.b)
+            .Xor => put(mut mem, ps, i.d, get(mem, ps, i.a) ^ get(mem, ps, i.b))
+            .XorI => put(mut mem, ps, i.d, get(mem, ps, i.a) ^ i.b)
+            .Shl => put(mut mem, ps, i.d, get(mem, ps, i.a) << get(mem, ps, i.b))
+            .ShlI => put(mut mem, ps, i.d, get(mem, ps, i.a) << i.b)
+            .ShrS => put(mut mem, ps, i.d, (get(mem, ps, i.a).to_i32() >> get(mem, ps, i.b).to_i32()).to_u32())
+            .ShrSI => put(mut mem, ps, i.d, (get(mem, ps, i.a).to_i32() >> i.b.to_i32()).to_u32())
+            .ShrU => put(mut mem, ps, i.d, get(mem, ps, i.a) >> get(mem, ps, i.b))
+            .ShrUI => put(mut mem, ps, i.d, get(mem, ps, i.a) >> i.b)
+            .NegI => put(mut mem, ps, i.d, 0 - get(mem, ps, i.a))
+            .Not => put(mut mem, ps, i.d, ~get(mem, ps, i.a))
+            .Sex8 => put(mut mem, ps, i.d, get(mem, ps, i.a).to_i8().to_i32().to_u32())
+            .Sex16 => put(mut mem, ps, i.d, get(mem, ps, i.a).to_i16().to_i32().to_u32())
+            .NegF => put(mut mem, ps, i.d, get(mem, ps, i.a) ^ 0x8000_0000)
+            .AddF => put_f(mut mem, ps, i.d, get_f(mem, ps, i.a) + get_f(mem, ps, i.b))
+            .SubF => put_f(mut mem, ps, i.d, get_f(mem, ps, i.a) - get_f(mem, ps, i.b))
+            .MulF => put_f(mut mem, ps, i.d, get_f(mem, ps, i.a) * get_f(mem, ps, i.b))
+            .DivF => put_f(mut mem, ps, i.d, get_f(mem, ps, i.a) / get_f(mem, ps, i.b))
+            .IntToFloat => put_f(mut mem, ps, i.d, get(mem, ps, i.a).to_i32().to_f32())
+            .FloatToInt => put(mut mem, ps, i.d, truncate_to_int(get_f(mem, ps, i.a)).to_u32())
+            .FloatToIntRound => put(mut mem, ps, i.d, round_to_int(get_f(mem, ps, i.a)).to_u32())
+
+            .DivI | .ModI => {
+                let x = get(mem, ps, i.a).to_i32()
+                let y = get(mem, ps, i.b).to_i32()
+                if y == 0 { return stop(mut regs, pc, ps, .DivideByZero) }
+                // MIN / -1 traps in Blood; the machine wraps.
+                let r: i32 = if y == -1 { if i.op == Op.DivI { 0 - x } else { 0 } } else if i.op == Op.DivI { x / y } else { x % y }
+                put(mut mem, ps, i.d, r.to_u32())
+            }
+            .DivU | .ModU => {
+                let x = get(mem, ps, i.a)
+                let y = get(mem, ps, i.b)
+                if y == 0 { return stop(mut regs, pc, ps, .DivideByZero) }
+                put(mut mem, ps, i.d, if i.op == Op.DivU { x / y } else { x % y })
+            }
+
+            .Copy => {
+                let to = get(mem, ps, i.d)
+                let from = get(mem, ps, i.a)
+                let n = i.b
+                if to > mask || from > mask || n > mask || to + n > mask || from + n > mask { return stop(mut regs, pc, ps, .BadBlockCopy) }
+                copy_block(mut mem, to.to_u64(), from.to_u64(), n.to_u64())
+            }
+            .Jump => { pc = i.d }
+            .JumpR => {
+                let to = get(mem, ps, i.a).to_u64()
+                if to >= starts.len() || starts[to] == NOWHERE { return stop(mut regs, pc, ps, .BadJump) }
+                pc = starts[to]
+            }
+            .Enter => {
+                ps -= i.b
+                // Wraps to a huge number when the frame is bigger than what is left.
+                if ps < bottom || ps > mask { return stop(mut regs, pc, ps, .StackOverflow) }
+            }
+            .Leave => {
+                put(mut mem, 0, ret, get(mem, ps, i.a))
+                ps += i.b
+                regs.frames -= 1
+                let f = frames[regs.frames.to_u64()]
+                if f.ps != ps || std.bytes.load_u32_le(mem, ps.to_u64()) != f.word { return stop(mut regs, pc, ps, .StackCorrupt) }
+                pc = f.pc
+            }
+            .Call => {
+                std.bytes.store_u32_le_slice(mut mem, ps.to_u64(), i.b)
+                if regs.frames.to_u64() >= frames.len() { return stop(mut regs, pc, ps, .StackOverflow) }
+                frames[regs.frames.to_u64()] = Frame { pc, ps, word: i.b }
+                regs.frames += 1
+                pc = i.d
+                // The callee's Enter.
+                ps -= i.a
+                if ps < bottom || ps > mask { return stop(mut regs, pc, ps, .StackOverflow) }
+            }
+            .CallR => {
+                std.bytes.store_u32_le_slice(mut mem, ps.to_u64(), i.b)
+                let target = get(mem, ps, i.a)
+                if target.to_i32() < 0 {
+                    std.bytes.store_u32_le_slice(mut mem, (ps + 4).to_u64(), ~target)
+                    regs.pc = pc
+                    regs.ps = ps
+                    return .Syscall((~target).to_i32())
+                }
+                if target.to_u64() >= starts.len() || starts[target.to_u64()] == NOWHERE { return stop(mut regs, pc, ps, .BadJump) }
+                if regs.frames.to_u64() >= frames.len() { return stop(mut regs, pc, ps, .StackOverflow) }
+                frames[regs.frames.to_u64()] = Frame { pc, ps, word: i.b }
+                regs.frames += 1
+                pc = starts[target.to_u64()]
+            }
+            .Syscall => {
+                std.bytes.store_u32_le_slice(mut mem, ps.to_u64(), i.b)
+                std.bytes.store_u32_le_slice(mut mem, (ps + 4).to_u64(), i.a)
+                regs.pc = pc
+                regs.ps = ps
+                return .Syscall(i.a.to_i32())
+            }
+            .Save => {
+                if regs.saves.to_u64() >= saves.len() { return stop(mut regs, pc, ps, .StackOverflow) }
+                saves[regs.saves.to_u64()] = get(mem, ps, i.a)
+                regs.saves += 1
+            }
+            .Restore => {
+                regs.saves -= 1
+                put(mut mem, ps, i.d, saves[regs.saves.to_u64()])
+            }
+            .Exit => {
+                regs.pc = pc
+                regs.ps = ps
+                return .Done(get(mem, 0, ret).to_i32())
+            }
+            .Count => { counts[i.d.to_u64()] += 1 }
+            .Fault => return stop(mut regs, pc, ps, .BadJump)
+        }
+    }
+}
+
+/// memmove inside program memory; the caller has checked the ranges.
+priv fn copy_block(mut mem: [u8], to: u64, from: u64, n: u64) {
+    if to == from { return }
+    let k: u64 = 0
+    if to < from || to >= from + n {
+        while k + 4 <= n {
+            std.bytes.store_u32_le_slice(mut mem, to + k, std.bytes.load_u32_le(mem, from + k))
+            k += 4
+        }
+        while k < n {
+            mem[to + k] = mem[from + k]
+            k += 1
+        }
+    } else {
+        k = n
+        while k > 0 {
+            k -= 1
+            mem[to + k] = mem[from + k]
+        }
+    }
+}

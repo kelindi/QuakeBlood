@@ -1,0 +1,76 @@
+/// Reading .qvm files (VM_LoadQVM in vm.c).
+namespace vm
+
+pub const MAGIC: u32 = 0x1272_1444
+pub const MAGIC_VER2: u32 = 0x1272_1445
+
+/// Reserved for the program stack at the end of program memory.
+pub const PROGRAM_STACK_SIZE: u32 = 0x1_0000
+
+/// The most program memory a file may ask for.
+priv const MAX_DATA: u64 = 0x1000_0000
+
+/// Why a .qvm file was refused. `at` is an instruction number.
+@derive(Copy, Eq, Show)
+pub enum LoadError {
+    TooShort
+    BadMagic
+    BadHeader
+    /// The code segment ends before the last instruction.
+    CodeOverrun { at: u64 }
+    BadOpcode { at: u64 }
+    /// A branch or call to an instruction that does not exist or is inside an expression.
+    BadTarget { at: u64 }
+    /// The operand stack underflows, overflows, or differs between two ways to reach one place.
+    BadStack { at: u64 }
+    /// Vm.restart with a file whose memory size differs from the loaded one.
+    SizeMismatch
+    /// Vm.restart with a file whose jump table length differs from the loaded one.
+    JumpTableMismatch
+}
+
+/// vmHeader_t with its segments checked against the file's length.
+pub struct Header {
+    pub version2: bool
+    pub instructions: u64
+    pub code_at: u64
+    pub code_len: u64
+    pub data_at: u64
+    pub data_len: u64
+    pub lit_len: u64
+    pub bss_len: u64
+    pub jump_table_len: u64
+    /// Program memory size, a power of two.
+    pub memory: u64
+}
+
+pub fn Header.parse(file: [u8]) -> Header fails { LoadError } {
+    if file.len() < 32 { fail LoadError.TooShort }
+    let magic = q.read_u32(file, 0)
+    if magic != MAGIC && magic != MAGIC_VER2 { fail LoadError.BadMagic }
+    let version2 = magic == MAGIC_VER2
+    if version2 && file.len() < 36 { fail LoadError.TooShort }
+    for i in 1..8u64 {
+        if q.read_i32(file, i * 4) < 0 { fail LoadError.BadHeader }
+    }
+    if version2 && q.read_i32(file, 32) < 0 { fail LoadError.BadHeader }
+    let h = Header {
+        version2
+        instructions: q.read_u32(file, 4).to_u64()
+        code_at: q.read_u32(file, 8).to_u64()
+        code_len: q.read_u32(file, 12).to_u64()
+        data_at: q.read_u32(file, 16).to_u64()
+        data_len: q.read_u32(file, 20).to_u64()
+        lit_len: q.read_u32(file, 24).to_u64()
+        bss_len: q.read_u32(file, 28).to_u64()
+        jump_table_len: if version2 { q.read_u32(file, 32).to_u64() & ~3u64 } else { 0 }
+        memory: 0
+    }
+    let used = h.data_len + h.lit_len + h.bss_len
+    if h.code_len == 0 || h.instructions == 0 || h.instructions > h.code_len || used > MAX_DATA { fail LoadError.BadHeader }
+    if h.code_at + h.code_len > file.len() { fail LoadError.BadHeader }
+    if h.data_at + h.data_len + h.lit_len + h.jump_table_len > file.len() { fail LoadError.BadHeader }
+    let memory: u64 = 1
+    while memory < used { memory *= 2 }
+    Header { memory, ..h }
+}

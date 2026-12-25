@@ -1,0 +1,178 @@
+/// The predecoded instruction set the interpreter runs, and how its operands are encoded.
+///
+/// QVM code is stack code: `x = a + b` is eight instructions. [[Translator]] turns it into
+/// three-address code, so that the same statement is one [[Ins]]. Every operand is a word in one byte
+/// array: program memory first, then a guard area, the temporaries that stand for operand stack slots,
+/// the return value slot, and a pool of constants (see [[Layout]]).
+namespace vm
+
+/// An operand with this bit is an offset from the program stack pointer; without it, an address.
+pub const OPERAND_RELATIVE: u32 = 0x8000_0000
+
+/// Bytes between the end of program memory and the temporaries. A stack-relative operand is at most
+/// LOCAL_LIMIT past the stack pointer, so even a malformed program can't reach the temporaries.
+pub const GUARD_BYTES: u32 = 0x1_0010
+
+/// The largest offset folded into an operand; larger ones go through a masked address.
+pub const LOCAL_LIMIT: u32 = 0x1_0000
+
+/// Operand stack slots a statement may use (the C interpreter's stack also holds 256 words).
+pub const TEMP_WORDS: u32 = 256
+
+/// Fields by role: `d` is the destination (or the value a store writes, or a jump target), `a` the
+/// first operand and `b` the second operand or an immediate. `I` ops take an immediate in `b`.
+@repr(u8)
+@derive(Copy, Eq, Ord)
+pub enum Op {
+    Fault
+    Exit
+    Move
+    MoveI
+    Lea
+    LeaIndex
+    Load1
+    Load2
+    Load1S
+    Load2S
+    Load4
+    Load1At
+    Load2At
+    Load1SAt
+    Load2SAt
+    Store1
+    Store2
+    Store4
+    Store1At
+    Store2At
+    Copy
+    Call
+    CallR
+    Syscall
+    Enter
+    Leave
+    Jump
+    JumpR
+    Save
+    Restore
+    Eq
+    Ne
+    LtI
+    LeI
+    GtI
+    GeI
+    LtU
+    LeU
+    GtU
+    GeU
+    EqF
+    NeF
+    LtF
+    LeF
+    GtF
+    GeF
+    EqImm
+    NeImm
+    LtIImm
+    LeIImm
+    GtIImm
+    GeIImm
+    LtUImm
+    LeUImm
+    GtUImm
+    GeUImm
+    Add
+    AddI
+    Sub
+    Mul
+    MulI
+    DivI
+    DivU
+    ModI
+    ModU
+    And
+    AndI
+    Or
+    OrI
+    Xor
+    XorI
+    Shl
+    ShlI
+    ShrS
+    ShrSI
+    ShrU
+    ShrUI
+    NegI
+    Not
+    Sex8
+    Sex16
+    NegF
+    AddF
+    SubF
+    MulF
+    DivF
+    IntToFloat
+    FloatToInt
+    /// Rounds to nearest instead of truncating.
+    FloatToIntRound
+    /// Combined forms, for sequences that profiles of the game show to be common. `c` is a load's offset
+    /// unless said otherwise.
+    ///
+    /// d = word at (a + b + c)
+    LoadSum
+    /// d = word at (stack address b + a)
+    LoadIndex
+    /// d = word at ((a << c) + immediate b)
+    LoadShl
+    /// d = a + (b << c)
+    AddShl
+    /// d = a op word at (b + c)
+    LoadAdd
+    LoadAddF
+    LoadSubF
+    LoadMulF
+    /// d = temporary c + a * b
+    MulAddF
+    /// d = d + a * word at (b + c)
+    LoadMulAddF
+    /// Jump to d if the word at (a + c) compares so with immediate b
+    LoadEqImm
+    LoadNeImm
+    LoadLtIImm
+    LoadGtIImm
+    /// Two moves: d = a, then the stack word at offset c = b
+    Move2
+    /// Adds one to profile counter d; see Options.profile.
+    Count
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Ins {
+    pub op: Op
+    pub c: u16 = 0u16
+    pub d: u32 = 0u32
+    pub a: u32 = 0u32
+    pub b: u32 = 0u32
+}
+
+/// Where things are in the interpreter's byte array.
+@derive(Copy)
+pub struct Layout {
+    /// Program memory is `0..=mask`.
+    pub mask: u32
+    pub temps: u32
+    pub ret: u32
+    pub pool: u32
+}
+
+pub fn Layout.of(mask: u32) -> Layout {
+    let temps = mask + 1 + GUARD_BYTES
+    Layout { mask, temps, ret: temps + TEMP_WORDS * 4, pool: temps + TEMP_WORDS * 4 + 4 }
+}
+
+@inline
+pub fn Layout.temp(l: Layout, slot: u64) -> u32 { l.temps + slot.to_u32() * 4 }
+
+/// The lowest the program stack may go (stackBottom).
+@inline
+pub fn Layout.bottom(l: Layout) -> u32 { (l.mask + 1).saturating_sub(PROGRAM_STACK_SIZE) }

@@ -1,0 +1,592 @@
+/// Turns QVM stack code into the three-address code of [[Op]] (VM_PrepareInterpreter's place in vm_interpreted.c).
+///
+/// The operand stack is simulated while translating. An entry stays symbolic (a constant, a stack address,
+/// a word still in memory) until something needs it, so most pushes emit nothing. Words still in memory
+/// are read into a temporary before any store or call that could change them.
+///
+/// Neighbouring instructions are merged where [[Op]] has a combined form, but never across a place that
+/// control can jump to.
+namespace vm
+
+priv const NOWHERE: u32 = 0xFFFF_FFFF
+priv const ANY_DEPTH: u16 = 0xFFFF
+
+/// A simulated operand stack entry.
+@derive(Copy, Eq)
+priv enum Kind {
+    /// `imm` itself.
+    Const
+    /// The program stack pointer plus `imm`.
+    Address
+    /// The word at `operand`, plus `imm`.
+    Word
+}
+
+@derive(Copy)
+priv struct Item {
+    kind: Kind
+    imm: u32 = 0u32
+    operand: u32 = 0u32
+    /// `operand` is program memory, which stores can change.
+    lazy: bool = false
+}
+
+pub struct Translated {
+    pub code: Vec<Ins>
+    /// Position in `code` of each QVM instruction, or 0xFFFFFFFF where control can't arrive.
+    pub starts: Vec<u32>
+    pub pool: Vec<u32>
+    /// Where each QVM instruction is in the C interpreter's expanded code, which is how the C engine
+    /// and symbols name places in a program.
+    pub words: Vec<u32>
+    /// What each profile counter stands for; empty without Options.profile.
+    pub blocks: Vec<Block>
+}
+
+/// Consecutive QVM instructions that always run together, counted by one Op.Count.
+@derive(Copy)
+priv struct Block {
+    /// The first instruction's entry in Translated.words.
+    word: u32
+    instructions: u64 = 0u64
+}
+
+priv struct Translator {
+    layout: Layout
+    options: Options
+    code: Vec<Ins> = []
+    starts: Vec<u32> = []
+    pool: Vec<u32> = []
+    pool_index: Map<u32, u32> = Map.new()
+    stack: Vec<Item> = []
+    /// One past the last instruction that wrote a temporary; equal to code.len() when that was the latest.
+    defined: u64 = 0u64
+    /// Instructions before this position can be jumped past, so nothing after may merge into them.
+    barrier: u64 = 0u64
+}
+
+priv fn emit(mut t: Translator, op: Op, d: u32, a: u32, b: u32) { t.code.push(Ins { op, d, a, b }) }
+
+/// Emits an instruction whose result becomes the new top of the stack.
+priv fn define(mut t: Translator, op: Op, a: u32, b: u32) {
+    let d = t.layout.temp(t.stack.len())
+    let i = combine(t, Ins { op, d, a, b })
+    if i.op != op { t.code.truncate(t.code.len() - 1) }
+    t.code.push(i)
+    t.defined = t.code.len()
+    t.stack.push(Item { kind: .Word, operand: d })
+}
+
+/// Merges `i` with the instruction before it when that only computed one of its operands. The result has
+/// another op exactly when it replaces both. Temporaries are read once, so nothing else misses the value.
+@overflow(wrap)
+priv fn combine(t: Translator, i: Ins) -> Ins {
+    let n = t.code.len()
+    if n == 0 || t.defined != n { return i }
+    let p = t.code[n - 1]
+    let small = p.b <= 0xFFFF
+    match i.op {
+        .Load4 if p.d == i.a => {
+            if p.op == Op.Add && i.b <= 0xFFFF { return Ins { op: .LoadSum, d: i.d, a: p.a, b: p.b, c: i.b.to_u16() } }
+            if p.op == Op.LeaIndex { return Ins { op: .LoadIndex, d: i.d, a: p.a, b: p.b + i.b } }
+            if p.op == Op.ShlI { return Ins { op: .LoadShl, d: i.d, a: p.a, b: i.b, c: (p.b & 31).to_u16() } }
+        }
+        .Add if p.op == Op.ShlI && p.d == i.b => return Ins { op: .AddShl, d: i.d, a: i.a, b: p.a, c: (p.b & 31).to_u16() }
+        .Add if p.op == Op.ShlI && p.d == i.a => return Ins { op: .AddShl, d: i.d, a: i.b, b: p.a, c: (p.b & 31).to_u16() }
+        .Add if p.op == Op.Load4 && p.d == i.b && small => return Ins { op: .LoadAdd, d: i.d, a: i.a, b: p.a, c: p.b.to_u16() }
+        .Add if p.op == Op.Load4 && p.d == i.a && small => return Ins { op: .LoadAdd, d: i.d, a: i.b, b: p.a, c: p.b.to_u16() }
+        .MulF if p.op == Op.Load4 && p.d == i.b && small => return Ins { op: .LoadMulF, d: i.d, a: i.a, b: p.a, c: p.b.to_u16() }
+        .MulF if p.op == Op.Load4 && p.d == i.a && small => return Ins { op: .LoadMulF, d: i.d, a: i.b, b: p.a, c: p.b.to_u16() }
+        .SubF if p.op == Op.Load4 && p.d == i.b && small => return Ins { op: .LoadSubF, d: i.d, a: i.a, b: p.a, c: p.b.to_u16() }
+        .AddF if p.d == i.b => {
+            if p.op == Op.Load4 && small { return Ins { op: .LoadAddF, d: i.d, a: i.a, b: p.a, c: p.b.to_u16() } }
+            if i.a == i.d && p.op == Op.MulF { return Ins { op: .MulAddF, d: i.d, a: p.a, b: p.b, c: t.stack.len().to_u16() } }
+            if i.a == i.d && p.op == Op.LoadMulF { return Ins { op: .LoadMulAddF, d: i.d, a: p.a, b: p.b, c: p.c } }
+        }
+        _ => {}
+    }
+    i
+}
+
+/// Emits a branch, merged with the load of the word it tests where there is a form for that.
+priv fn emit_branch(mut t: Translator, op: Op, target: u32, a: u32, b: u32) {
+    let n = t.code.len()
+    if n > 0 && t.defined == n {
+        let p = t.code[n - 1]
+        let merged: Op = match op {
+            .EqImm => .LoadEqImm
+            .NeImm => .LoadNeImm
+            .LtIImm => .LoadLtIImm
+            .GtIImm => .LoadGtIImm
+            _ => .Fault
+        }
+        if merged != Op.Fault && p.op == Op.Load4 && p.d == a && p.b <= 0xFFFF {
+            t.code[n - 1] = Ins { op: merged, d: target, a: p.a, b, c: p.b.to_u16() }
+            return
+        }
+    }
+    emit(mut t, op, target, a, b)
+}
+
+priv fn pooled(mut t: Translator, value: u32) -> u32 {
+    if t.pool_index.get_cloned(value) is .Some(at) { return at }
+    let at = t.layout.pool + t.pool.len().to_u32() * 4
+    t.pool.push(value)
+    t.pool_index.insert(value, at)
+    at
+}
+
+/// A move, as the second half of the move before it if there is one in the same statement or argument list.
+priv fn emit_move(mut t: Translator, d: u32, a: u32) {
+    let n = t.code.len()
+    if n > t.barrier && t.code[n - 1].op == Op.Move && d >= OPERAND_RELATIVE && d - OPERAND_RELATIVE <= 0xFFFF {
+        let first = t.code[n - 1]
+        t.code[n - 1] = Ins { op: .Move2, d: first.d, a: first.a, b: a, c: (d - OPERAND_RELATIVE).to_u16() }
+        return
+    }
+    emit(mut t, .Move, d, a, 0)
+}
+
+/// Writes `it` to the operand `d`, reusing the instruction that has just computed it if there is one.
+priv fn move_to(mut t: Translator, d: u32, it: Item) {
+    match it.kind {
+        .Const => emit(mut t, .MoveI, d, 0, it.imm)
+        .Address => emit(mut t, .Lea, d, 0, it.imm)
+        .Word => {
+            if it.imm != 0 {
+                emit(mut t, .AddI, d, it.operand, it.imm)
+                return
+            }
+            let n = t.code.len()
+            if n > 0 && t.defined == n && t.code[n - 1].d == it.operand && t.code[n - 1].op != Op.LoadMulAddF {
+                t.code[n - 1].d = d
+                t.defined = 0
+            } else if d != it.operand {
+                emit_move(mut t, d, it.operand)
+            }
+        }
+    }
+}
+
+/// An operand holding the value of `it`, which was popped from `slot`.
+priv fn operand_of(mut t: Translator, it: Item, slot: u64) -> u32 {
+    if it.kind == .Const { return pooled(mut t, it.imm) }
+    if it.kind == .Word && it.imm == 0 { return it.operand }
+    let d = t.layout.temp(slot)
+    move_to(mut t, d, it)
+    d
+}
+
+/// Puts entry `slot` in its own temporary.
+priv fn settle(mut t: Translator, slot: u64) {
+    let d = t.layout.temp(slot)
+    let it = t.stack[slot]
+    if it.kind == .Word && it.imm == 0 && it.operand == d { return }
+    move_to(mut t, d, it)
+    t.stack[slot] = Item { kind: .Word, operand: d }
+}
+
+priv fn settle_all(mut t: Translator) {
+    for i in 0..t.stack.len() { settle(mut t, i) }
+}
+
+/// Reads entries still in program memory, before a store.
+priv fn settle_lazy(mut t: Translator) {
+    for i in 0..t.stack.len() {
+        if t.stack[i].lazy { settle(mut t, i) }
+    }
+}
+
+priv fn pop(mut t: Translator, at: u64) -> Item fails { LoadError } {
+    let n = t.stack.len()
+    if n == 0 { fail LoadError.BadStack { at } }
+    let it = t.stack[n - 1]
+    t.stack.truncate(n - 1)
+    it
+}
+
+/// The operand for an address known now: on the program stack, or a constant.
+priv fn static_place(t: Translator, it: Item) -> Option<u32> {
+    match it.kind {
+        .Const => .Some(it.imm & t.layout.mask)
+        .Address => if it.imm < LOCAL_LIMIT { .Some(it.imm | OPERAND_RELATIVE) } else { .None }
+        .Word => .None
+    }
+}
+
+priv fn load(mut t: Translator, op: u8, at: u64) fails { LoadError } {
+    let address = pop(mut t, at)?
+    if static_place(t, address) is .Some(place) {
+        if op == OP_LOAD4 {
+            t.stack.push(Item { kind: .Word, operand: place, lazy: true })
+        } else {
+            define(mut t, if op == OP_LOAD1 { Op.Load1At } else { Op.Load2At }, place, 0)
+        }
+        return
+    }
+    let base = operand_of(mut t, Item { imm: if address.kind == .Word { 0 } else { address.imm }, ..address }, t.stack.len())
+    let offset: u32 = if address.kind == .Word { address.imm } else { 0 }
+    define(mut t, if op == OP_LOAD1 { Op.Load1 } else if op == OP_LOAD2 { Op.Load2 } else { Op.Load4 }, base, offset)
+}
+
+priv fn store(mut t: Translator, op: u8, at: u64) fails { LoadError } {
+    let value = pop(mut t, at)?
+    let address = pop(mut t, at)?
+    settle_lazy(mut t)
+    let slot = t.stack.len()
+    if static_place(t, address) is .Some(place) {
+        if op == OP_STORE4 {
+            move_to(mut t, place, value)
+        } else {
+            let v = operand_of(mut t, value, slot + 1)
+            emit(mut t, if op == OP_STORE1 { .Store1At } else { .Store2At }, v, place, 0)
+        }
+        return
+    }
+    let v = operand_of(mut t, value, slot + 1)
+    let base = operand_of(mut t, Item { imm: if address.kind == .Word { 0 } else { address.imm }, ..address }, slot)
+    let offset: u32 = if address.kind == .Word { address.imm } else { 0 }
+    emit(mut t, if op == OP_STORE1 { .Store1 } else if op == OP_STORE2 { .Store2 } else { .Store4 }, v, base, offset)
+}
+
+priv fn call(mut t: Translator, return_word: u32, at: u64) fails { LoadError } {
+    let target = pop(mut t, at)?
+    let live = t.stack.len()
+    let system = target.kind == .Const && target.imm.to_i32() < 0
+    // What the callee can overwrite: program memory, the return slot, and (a program function) the temporaries.
+    for i in 0..live {
+        let it = t.stack[i]
+        if it.lazy || (it.kind == .Word && it.operand == t.layout.ret) { settle(mut t, i) }
+    }
+    let through = if target.kind == .Const { 0 } else { operand_of(mut t, target, live) }
+    if !system {
+        for i in 0..live {
+            if t.stack[i].kind == .Word { emit(mut t, .Save, 0, t.stack[i].operand, 0) }
+        }
+    }
+    if system {
+        emit(mut t, .Syscall, 0, ~target.imm, return_word)
+    } else if target.kind == .Const {
+        emit(mut t, .Call, target.imm, 0, return_word)
+    } else {
+        emit(mut t, .CallR, 0, through, return_word)
+    }
+    if !system {
+        for k in 0..live {
+            let i = live - 1 - k
+            if t.stack[i].kind == .Word { emit(mut t, .Restore, t.stack[i].operand, 0, 0) }
+        }
+    }
+    t.stack.push(Item { kind: .Word, operand: t.layout.ret })
+}
+
+@derive(Copy)
+priv struct Forms {
+    plain: Op
+    immediate: Op
+    /// There is an immediate form.
+    has_immediate: bool = true
+    commutes: bool = false
+}
+
+priv fn forms(op: u8) -> Forms {
+    match op {
+        OP_ADD => Forms { plain: .Add, immediate: .AddI, commutes: true }
+        OP_SUB => Forms { plain: .Sub, immediate: .Sub, has_immediate: false }
+        OP_DIVI => Forms { plain: .DivI, immediate: .DivI, has_immediate: false }
+        OP_DIVU => Forms { plain: .DivU, immediate: .DivU, has_immediate: false }
+        OP_MODI => Forms { plain: .ModI, immediate: .ModI, has_immediate: false }
+        OP_MODU => Forms { plain: .ModU, immediate: .ModU, has_immediate: false }
+        OP_MULI | OP_MULU => Forms { plain: .Mul, immediate: .MulI, commutes: true }
+        OP_BAND => Forms { plain: .And, immediate: .AndI, commutes: true }
+        OP_BOR => Forms { plain: .Or, immediate: .OrI, commutes: true }
+        OP_BXOR => Forms { plain: .Xor, immediate: .XorI, commutes: true }
+        OP_LSH => Forms { plain: .Shl, immediate: .ShlI }
+        OP_RSHI => Forms { plain: .ShrS, immediate: .ShrSI }
+        OP_RSHU => Forms { plain: .ShrU, immediate: .ShrUI }
+        OP_ADDF => Forms { plain: .AddF, immediate: .AddF, has_immediate: false }
+        OP_SUBF => Forms { plain: .SubF, immediate: .SubF, has_immediate: false }
+        OP_MULF => Forms { plain: .MulF, immediate: .MulF, has_immediate: false }
+        _ => Forms { plain: .DivF, immediate: .DivF, has_immediate: false }
+    }
+}
+
+@overflow(wrap)
+priv fn binary(mut t: Translator, op: u8, at: u64) fails { LoadError } {
+    let b = pop(mut t, at)?
+    let a = pop(mut t, at)?
+    let slot = t.stack.len()
+    if op == OP_ADD || (op == OP_SUB && b.kind == .Const) {
+        // Constants gather in the entry's imm; loads and stores then take them as an offset.
+        if b.kind == .Const {
+            t.stack.push(Item { imm: if op == OP_ADD { a.imm + b.imm } else { a.imm - b.imm }, ..a })
+            return
+        }
+        if a.kind == .Const {
+            // The entry moves down a slot, and so must its temporary.
+            let operand = b.operand
+            if b.kind == .Word && operand == t.layout.temp(slot + 1) {
+                operand = t.layout.temp(slot)
+                move_to(mut t, operand, Item { imm: 0, ..b })
+            }
+            t.stack.push(Item { imm: a.imm + b.imm, operand, ..b })
+            return
+        }
+        if a.kind == .Address && b.kind == .Word {
+            define(mut t, .LeaIndex, b.operand, a.imm + b.imm)
+            return
+        }
+        if b.kind == .Address && a.kind == .Word {
+            define(mut t, .LeaIndex, a.operand, a.imm + b.imm)
+            return
+        }
+        if a.kind == .Word && b.kind == .Word {
+            define(mut t, .Add, a.operand, b.operand)
+            t.stack[slot].imm = a.imm + b.imm
+            return
+        }
+    }
+    let f = forms(op)
+    if f.has_immediate && b.kind == .Const {
+        let x = operand_of(mut t, a, slot)
+        define(mut t, f.immediate, x, b.imm)
+        return
+    }
+    if f.has_immediate && f.commutes && a.kind == .Const {
+        let x = operand_of(mut t, b, slot + 1)
+        define(mut t, f.immediate, x, a.imm)
+        return
+    }
+    let x = operand_of(mut t, a, slot)
+    let y = operand_of(mut t, b, slot + 1)
+    define(mut t, f.plain, x, y)
+}
+
+priv fn unary(mut t: Translator, op: u8, at: u64) fails { LoadError } {
+    let a = pop(mut t, at)?
+    let slot = t.stack.len()
+    let n = t.code.len()
+    if (op == OP_SEX8 || op == OP_SEX16) && a.kind == .Word && a.imm == 0 && n > 0 && t.defined == n && t.code[n - 1].d == a.operand {
+        // Sign extension right after the load it belongs to.
+        let last = t.code[n - 1].op
+        let signed: Op = if op == OP_SEX8 && last == Op.Load1 { .Load1S }
+            else if op == OP_SEX8 && last == Op.Load1At { .Load1SAt }
+            else if op == OP_SEX16 && last == Op.Load2 { .Load2S }
+            else if op == OP_SEX16 && last == Op.Load2At { .Load2SAt }
+            else { .Fault }
+        if signed != Op.Fault {
+            t.code[n - 1].op = signed
+            t.stack.push(a)
+            return
+        }
+    }
+    let x = operand_of(mut t, a, slot)
+    let plain: Op = match op {
+        OP_SEX8 => .Sex8
+        OP_SEX16 => .Sex16
+        OP_NEGI => .NegI
+        OP_BCOM => .Not
+        OP_NEGF => .NegF
+        OP_CVIF => .IntToFloat
+        _ => if t.options.round_floats { .FloatToIntRound } else { .FloatToInt }
+    }
+    define(mut t, plain, x, 0)
+}
+
+priv const COMPARE: [Op; 16] = [.Eq, .Ne, .LtI, .LeI, .GtI, .GeI, .LtU, .LeU, .GtU, .GeU, .EqF, .NeF, .LtF, .LeF, .GtF, .GeF]
+priv const COMPARE_IMM: [Op; 10] = [.EqImm, .NeImm, .LtIImm, .LeIImm, .GtIImm, .GeIImm, .LtUImm, .LeUImm, .GtUImm, .GeUImm]
+/// The same test with its operands exchanged.
+priv const COMPARE_SWAPPED: [Op; 10] = [.EqImm, .NeImm, .GtIImm, .GeIImm, .LtIImm, .LeIImm, .GtUImm, .GeUImm, .LtUImm, .LeUImm]
+
+priv fn branch(mut t: Translator, op: u8, target: u32, at: u64) fails { LoadError } {
+    let b = pop(mut t, at)?
+    let a = pop(mut t, at)?
+    let slot = t.stack.len()
+    settle_all(mut t)
+    let k = (op - OP_EQ).to_u64()
+    if k < 10 && b.kind == .Const {
+        let x = operand_of(mut t, a, slot)
+        emit_branch(mut t, COMPARE_IMM[k], target, x, b.imm)
+    } else if k < 10 && a.kind == .Const {
+        let x = operand_of(mut t, b, slot + 1)
+        emit_branch(mut t, COMPARE_SWAPPED[k], target, x, a.imm)
+    } else {
+        let x = operand_of(mut t, a, slot)
+        let y = operand_of(mut t, b, slot + 1)
+        emit_branch(mut t, COMPARE[k], target, x, y)
+    }
+}
+
+/// Records that instruction `target` is reached with `depth` entries on the stack.
+priv fn expect(mut depths: Vec<u16>, target: u32, depth: u64, at: u64) fails { LoadError } {
+    let i = target.to_u64()
+    if i >= depths.len() { fail LoadError.BadTarget { at } }
+    if depths[i] == ANY_DEPTH {
+        depths[i] = depth.to_u16()
+    } else if depths[i].to_u64() != depth {
+        fail LoadError.BadStack { at }
+    }
+}
+
+priv fn translate(file: [u8], h: Header, layout: Layout, options: Options) -> Translated fails { LoadError } {
+    let bytes = file[h.code_at..h.code_at + h.code_len]
+    let count = h.instructions
+    // Find the instructions control can jump to from a known place.
+    let targeted: Vec<bool> = Vec.filled(count, false)
+    let at: u64 = 0
+    let before: u32 = NOWHERE
+    for i in 0..count {
+        if at >= bytes.len() { fail LoadError.CodeOverrun { at: i } }
+        let op = bytes[at]
+        if op > OP_CVFI { fail LoadError.BadOpcode { at: i } }
+        let size = operand_bytes(op)
+        if at + 1 + size > bytes.len() { fail LoadError.CodeOverrun { at: i } }
+        if op == OP_ENTER { targeted[i] = true }
+        if is_branch(op) {
+            let target = q.read_u32(bytes, at + 1).to_u64()
+            if target >= count { fail LoadError.BadTarget { at: i } }
+            targeted[target] = true
+        }
+        if (op == OP_JUMP || op == OP_CALL) && before.to_u64() < count { targeted[before.to_u64()] = true }
+        before = if op == OP_CONST { q.read_u32(bytes, at + 1) } else { NOWHERE }
+        at += 1 + size
+    }
+
+    // A switch jumps through a table. Version 2 files list every address in one; without the list,
+    // any instruction the stack is empty at has to be reachable.
+    if h.version2 {
+        let table = h.data_at + h.data_len + h.lit_len
+        for k in 0..h.jump_table_len / 4 {
+            let target = q.read_u32(file, table + k * 4).to_u64()
+            if target >= count { fail LoadError.BadTarget { at: target } }
+            targeted[target] = true
+        }
+    }
+
+    let t = Translator { layout, options }
+    let words: Vec<u32> = Vec.with_capacity(count)
+    let blocks: Vec<Block> = []
+    // The last instruction may not continue here, or others may arrive.
+    let block_start = true
+    t.code.reserve(count / 2)
+    t.starts.reserve(count)
+    let depths: Vec<u16> = Vec.filled(count, ANY_DEPTH)
+    // The C interpreter expands code to words and saves positions in that form on the program stack,
+    // where a program could see them, so they are kept.
+    let word_at: u32 = 0
+    let reachable = true
+    at = 0
+    for i in 0..count {
+        let op = bytes[at]
+        let size = operand_bytes(op)
+        let arg: u32 = if size == 4 { q.read_u32(bytes, at + 1) } else if size == 1 { bytes[at + 1].to_u32() } else { 0 }
+        at += 1 + size
+        words.push(word_at)
+        word_at += if size == 0 { 1 } else { 2 }
+        if !reachable {
+            // After a jump: the stack is what earlier branches here left, or empty.
+            t.stack.clear()
+            let depth: u64 = if depths[i] == ANY_DEPTH { 0 } else { depths[i].to_u64() }
+            for s in 0..depth { t.stack.push(Item { kind: .Word, operand: layout.temp(s) }) }
+            reachable = true
+        }
+        let depth = t.stack.len()
+        if targeted[i] || (depth == 0 && !h.version2) {
+            settle_all(mut t)
+            t.defined = 0
+            t.barrier = t.code.len()
+            expect(mut depths, i.to_u32(), depth, i)?
+            t.starts.push(t.code.len().to_u32())
+            block_start = true
+        } else {
+            t.starts.push(NOWHERE)
+        }
+        if depth >= TEMP_WORDS.to_u64() - 2 { fail LoadError.BadStack { at: i } }
+        if options.profile {
+            if block_start {
+                emit(mut t, .Count, blocks.len().to_u32(), 0, 0)
+                blocks.push(Block { word: words[i] })
+            }
+            blocks[blocks.len() - 1].instructions += 1
+            block_start = is_branch(op) || op == OP_JUMP || op == OP_LEAVE
+        }
+
+        if is_branch(op) {
+            branch(mut t, op, arg, i)?
+            expect(mut depths, arg, t.stack.len(), i)?
+            continue
+        }
+        match op {
+            OP_UNDEF | OP_IGNORE | OP_BREAK => {}
+            OP_ENTER => emit(mut t, .Enter, 0, 0, arg)
+            OP_LEAVE => {
+                // The C interpreter's caller finds exactly one more entry than before the call.
+                if t.stack.len() != 1 { fail LoadError.BadStack { at: i } }
+                let value = pop(mut t, i)?
+                let v = operand_of(mut t, value, 0)
+                emit(mut t, .Leave, 0, v, arg)
+                reachable = false
+            }
+            OP_CALL => call(mut t, word_at, i)?
+            OP_PUSH => t.stack.push(Item { kind: .Const })
+            OP_POP => { let _ = pop(mut t, i)? }
+            OP_CONST => t.stack.push(Item { kind: .Const, imm: arg })
+            OP_LOCAL => t.stack.push(Item { kind: .Address, imm: arg })
+            OP_JUMP => {
+                let target = pop(mut t, i)?
+                settle_all(mut t)
+                if target.kind == .Const {
+                    expect(mut depths, target.imm, t.stack.len(), i)?
+                    emit(mut t, .Jump, target.imm, 0, 0)
+                } else {
+                    if t.stack.len() != 0 { fail LoadError.BadStack { at: i } }
+                    let v = operand_of(mut t, target, 0)
+                    emit(mut t, .JumpR, 0, v, 0)
+                }
+                reachable = false
+            }
+            OP_LOAD1 | OP_LOAD2 | OP_LOAD4 => load(mut t, op, i)?
+            OP_STORE1 | OP_STORE2 | OP_STORE4 => store(mut t, op, i)?
+            OP_ARG => {
+                let value = pop(mut t, i)?
+                settle_lazy(mut t)
+                move_to(mut t, arg | OPERAND_RELATIVE, value)
+            }
+            OP_BLOCK_COPY => {
+                let from = pop(mut t, i)?
+                let to = pop(mut t, i)?
+                settle_lazy(mut t)
+                let slot = t.stack.len()
+                let d = operand_of(mut t, to, slot)
+                let s = operand_of(mut t, from, slot + 1)
+                emit(mut t, .Copy, d, s, arg)
+            }
+            OP_SEX8 | OP_SEX16 | OP_NEGI | OP_BCOM | OP_NEGF | OP_CVIF | OP_CVFI => unary(mut t, op, i)?
+            _ => binary(mut t, op, i)?
+        }
+    }
+    // Running off the end.
+    emit(mut t, .Fault, 0, 0, 0)
+
+    // Jumps were emitted with instruction numbers; point them at the new code.
+    for i in 0..t.code.len() {
+        let op = t.code[i].op
+        if op == Op.Jump || op == Op.Call || (op >= Op.Eq && op <= Op.GeUImm) || (op >= Op.LoadEqImm && op <= Op.LoadGtIImm) {
+            let to = t.code[i].d.to_u64()
+            // A constant JUMP into an expression, or a CALL to one.
+            if to >= count || t.starts[to] == NOWHERE { fail LoadError.BadTarget { at: to } }
+            let start = t.starts[to]
+            t.code[i].d = start
+            let first = t.code[start.to_u64()]
+            if op == Op.Call && first.op == Op.Enter {
+                // The call makes the callee's frame itself.
+                t.code[i].a = first.b
+                t.code[i].d = start + 1
+            } else if op == Op.Jump && first.op == Op.Leave {
+                t.code[i] = first
+            }
+        }
+    }
+    let Translator { code, starts, pool, .. } = move t
+    Translated { code, starts, pool, words, blocks }
+}

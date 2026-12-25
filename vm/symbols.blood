@@ -1,0 +1,161 @@
+/// Names for places in a program, and the reports that use them: the stack trace, vmprofile and vminfo (vm.c).
+///
+/// Places are positions in the C interpreter's expanded code, so numbers and offsets read the same as there.
+namespace vm
+
+/// Cvars that choose how each module runs: 1 interprets, 2 compiles. (VM_Init's 0, a native library,
+/// can't exist here.)
+pub const CVARS: [str; 3] = ["vm_cgame", "vm_game", "vm_ui"]
+
+/// The most calls a stack trace shows.
+priv const MAX_TRACE: u64 = 32
+
+/// vmSymbol_t
+priv struct Symbol {
+    name: str
+    value: i32
+}
+
+/// VM_Init: registers [[CVARS]] and the commands "vmprofile" and "vminfo" under the caller's ids. The host
+/// answers them with [[Vm.profile]] on the program last called, and [[Vm.info]] on each one loaded.
+pub fn register(mut vars: q.Cvars, mut commands: q.Commands, vmprofile: u32, vminfo: u32) fails { q.ComError } {
+    for name in CVARS { let _ = vars.get(std.bytes.of_str(name), std.bytes.of_str("2"), q.CVAR_ARCHIVE)? }
+    commands.add(std.bytes.of_str("vmprofile"), vmprofile)
+    commands.add(std.bytes.of_str("vminfo"), vminfo)
+}
+
+/// What [[Vm.load_symbols]] found.
+@derive(Copy, Eq, Show)
+pub struct SymbolCount {
+    pub count: u64
+    /// "WARNING: incomplete line at end of file"
+    pub incomplete: bool
+}
+
+/// VM_LoadSymbols: reads the text of the vm/NAME.map file that q3asm -m writes. The C engine looks for
+/// one only when the developer cvar is set. Replaces the symbols of an earlier load.
+pub fn Vm.load_symbols(mut m: Vm, map: [u8]) -> SymbolCount {
+    m.symbols.clear()
+    let t = q.Tokens {}
+    let incomplete = false
+    while t.next(map, true) is .Some(segment) {
+        if segment.is_empty() { break }
+        let value = t.next(map, true) ?? []
+        let name = t.next(map, true) ?? []
+        // Only segment 0 is code.
+        if parse_hex(segment) != 0 { continue }
+        if value.is_empty() || name.is_empty() {
+            incomplete = true
+            break
+        }
+        let v = parse_hex(value)
+        if v >= 0 && v.to_u64() < m.words.len() { v = m.words[v.to_u64()].to_i32() }
+        m.symbols.push(Symbol { name: std.text.from_utf8_lossy(name), value: v })
+    }
+    SymbolCount { count: m.symbols.len(), incomplete }
+}
+
+/// ParseHex: characters that aren't digits are skipped.
+@overflow(wrap)
+priv fn parse_hex(s: [u8]) -> i32 {
+    let value: i32 = 0
+    for c in s {
+        if c >= '0' && c <= '9' { value = value * 16 + (c - '0').to_i32() }
+        if c >= 'a' && c <= 'f' { value = value * 16 + 10 + (c - 'a').to_i32() }
+        if c >= 'A' && c <= 'F' { value = value * 16 + 10 + (c - 'A').to_i32() }
+    }
+    value
+}
+
+/// The symbol at or before `place`; the first one if there is none (VM_ValueToFunctionSymbol).
+priv fn symbol_index(symbols: [Symbol], place: i32) -> u64 {
+    let i: u64 = 0
+    while i + 1 < symbols.len() && symbols[i + 1].value <= place { i += 1 }
+    i
+}
+
+/// VM_ValueToSymbol: "name", or "name+offset" inside a function.
+@overflow(wrap)
+pub fn Vm.symbol_at(m: Vm, place: i32) -> str {
+    if m.symbols.is_empty() { return "NO SYMBOLS" }
+    let s = m.symbols[symbol_index(m.symbols, place)]
+    if s.value == place { s.name.clone() } else { "${s.name}+${place - s.value}" }
+}
+
+/// VM_SymbolToValue: 0 when there is no such symbol.
+pub fn Vm.symbol_value(m: Vm, name: str) -> i32 {
+    for s in m.symbols { if s.name == name { return s.value } }
+    0
+}
+
+/// VM_StackTrace: where the innermost call is, then its callers up to vmMain. For use while a system call
+/// is being handled or after a fault. After a fault the first line may name an earlier statement of the
+/// right function. Empty when nothing is running.
+pub fn Vm.stack_trace(m: Vm) -> Vec<str> {
+    let out: Vec<str> = []
+    if m.activations.is_empty() { return out }
+    out.push(m.symbol_at(m.place()))
+    let n = m.regs.frames.to_u64()
+    while n > 0 && out.len() < MAX_TRACE {
+        n -= 1
+        let word = m.frames[n].word
+        if word == 0xFFFF_FFFF { break }
+        out.push(m.symbol_at(word.to_i32()))
+    }
+    out
+}
+
+/// Where the innermost call is.
+priv fn Vm.place(m: Vm) -> i32 {
+    // A system call has just stored where it returns to.
+    if m.in_syscall { return m.load_i32(m.regs.ps.to_i32()) }
+    let best: u64 = 0
+    for i in 0..m.starts.len() {
+        if m.starts[i] != NOWHERE && m.starts[i] < std.num.max(m.regs.pc, 1u32) { best = i }
+    }
+    m.words[best].to_i32()
+}
+
+/// VM_VmProfile_f: instructions run in each function since the last report, fewest first, and starts
+/// counting again. Needs symbols, else the result is empty as in C, and counts only with Options.profile.
+/// C charges a function's first instruction to its caller; here it belongs to the function.
+pub fn Vm.profile(mut m: Vm) -> str {
+    let out = ""
+    if m.symbols.is_empty() { return out }
+    let counts: Vec<u64> = Vec.filled(m.symbols.len(), 0u64)
+    let total: u64 = 0
+    for i in 0..m.blocks.len() {
+        let b = m.blocks[i]
+        let n = m.counts[i] * b.instructions
+        counts[symbol_index(m.symbols, b.word.to_i32())] += n
+        total += n
+        m.counts[i] = 0
+    }
+    let order: Vec<u64> = []
+    for i in 0..counts.len() { order.push(i) }
+    order.sort_by() { a, b => counts[a].cmp(counts[b]) }
+    for i in order {
+        // As C rounds it: a float product, then a double quotient.
+        let percent: u64 = if total == 0 { 0 } else { ((counts[i].to_f32() * 100.0).to_f64() / total.to_f64()).to_u64() }
+        out.push("${pad(percent, 2)}% ${pad(counts[i], 9)} ${m.symbols[i].name}\n")
+    }
+    out.push("    ${pad(total, 9)} total\n")
+    out
+}
+
+/// One program's part of VM_VmInfo_f, which prints "Registered virtual machines:" and then this for each.
+pub fn Vm.info(m: Vm, name: str) -> str {
+    let lines = "$name : interpreted\n    code length : ${pad(m.code_length, 7)}\n"
+    lines.push("    table length: ${pad(m.words.len() * 4, 7)}\n")
+    lines.push("    data length : ${pad(m.memory_size(), 7)}\n")
+    lines
+}
+
+/// printf's %*i
+priv fn pad(n: u64, width: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    while out.len() + digits.len() < width { out.push(" ") }
+    out.push(digits)
+    out
+}
