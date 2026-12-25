@@ -1,0 +1,6 @@
+/// Where tests find the real Eliminate data and the original C sources.
+namespace q
+
+pub const GAME_DATA: str = "../eliminate-pro/gamedata/baseq3"
+pub const C_SOURCE: str = "../eliminate-pro/engine/code"
+pub const QVM_DIR: str = "../eliminate-pro/build/web/Release/baseq3/vm"

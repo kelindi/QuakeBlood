@@ -1,0 +1,6 @@
+Package {
+    name: "aas"
+    caps: []
+    test_caps: [.Fs, .Env, .Stdio, .Clock]
+    deps: [Dep { name: "q" }]
+}

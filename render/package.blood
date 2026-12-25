@@ -1,0 +1,6 @@
+Package {
+    name: "render"
+    caps: []
+    test_caps: [.Fs, .Env, .Stdio, .Clock]
+    deps: [Dep { name: "q" }]
+}

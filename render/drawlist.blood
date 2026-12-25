@@ -1,0 +1,81 @@
+/// What the renderer hands the browser each frame. JavaScript reads these planes straight out of
+/// WebAssembly memory and issues WebGL2 calls; it makes no rendering decisions of its own.
+/// Every record is tightly packed 32-bit words.
+namespace render
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct Vertex {
+    pub xyz: q.Vec3 = q.Vec3.ZERO
+    pub normal: q.Vec3 = q.Vec3.ZERO
+    pub s: f32 = 0.0
+    pub t: f32 = 0.0
+    pub lm_s: f32 = 0.0
+    pub lm_t: f32 = 0.0
+    pub rgba: u32 = 0xffffffffu32
+}
+
+/// One texture pass. `state` uses Quake's GLS_* bits (blend, depth write, depth func, alpha test).
+@repr(C)
+@derive(Copy, Eq)
+pub struct Pass {
+    pub image: u32 = 0u32
+    pub state: u32 = 0u32
+    /// PASS_* bits: lightmap coordinates, vertex colour, clamp, environment map.
+    pub flags: u32 = 0u32
+    /// Texture matrix: s' = a*s + c*t + e, t' = b*s + d*t + f.
+    pub a: f32 = 1.0
+    pub b: f32 = 0.0
+    pub c: f32 = 0.0
+    pub d: f32 = 1.0
+    pub e: f32 = 0.0
+    pub f: f32 = 0.0
+    pub red: f32 = 1.0
+    pub green: f32 = 1.0
+    pub blue: f32 = 1.0
+    pub alpha: f32 = 1.0
+}
+
+pub const PASS_LIGHTMAP_ST: u32 = 1u32
+pub const PASS_VERTEX_COLOR: u32 = 2u32
+pub const PASS_CLAMP: u32 = 4u32
+pub const PASS_ENV: u32 = 8u32
+
+/// Draw `index_count` indices of a mesh with `pass_count` consecutive passes.
+@repr(C)
+@derive(Copy, Eq)
+pub struct Draw {
+    /// 0 is this frame's dynamic buffer; anything else is a static mesh uploaded earlier.
+    pub mesh: u32 = 0u32
+    pub first_index: u32 = 0u32
+    pub index_count: u32 = 0u32
+    pub first_pass: u32 = 0u32
+    pub pass_count: u32 = 0u32
+    /// Index into the frame's model-view-projection matrices (16 floats each, column-major).
+    pub matrix: u32 = 0u32
+    /// 0 front-sided, 1 back-sided, 2 two-sided.
+    pub cull: u32 = 0u32
+    /// DRAW_* bits: weapon depth hack, polygon offset, sky depth range.
+    pub flags: u32 = 0u32
+}
+
+pub const DRAW_DEPTH_HACK: u32 = 1u32
+pub const DRAW_POLYGON_OFFSET: u32 = 2u32
+pub const DRAW_SKY: u32 = 4u32
+
+pub struct Frame {
+    pub vertices: Vec<Vertex> = []
+    pub indices: Vec<u32> = []
+    pub passes: Vec<Pass> = []
+    pub draws: Vec<Draw> = []
+    pub matrices: Vec<f32> = []
+}
+
+/// Empties the frame but keeps its buffers.
+pub fn Frame.clear(mut f: Frame) {
+    f.vertices.clear()
+    f.indices.clear()
+    f.passes.clear()
+    f.draws.clear()
+    f.matrices.clear()
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "q"
+    caps: []
+    test_caps: [.Fs, .Env, .Stdio, .Clock]
+}

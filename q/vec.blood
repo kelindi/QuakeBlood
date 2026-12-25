@@ -1,0 +1,48 @@
+/// Quake's vec3_t. Single precision everywhere, like the C engine.
+namespace q
+
+@repr(C)
+@derive(Eq, Copy)
+pub struct Vec3 {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+}
+
+pub const Vec3.ZERO: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+
+@inline
+pub fn Vec3.new(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+
+/// Component by axis number; any axis above 1 reads z.
+@inline
+pub fn Vec3.at(v: Vec3, axis: u64) -> f32 { if axis == 0 { v.x } else if axis == 1 { v.y } else { v.z } }
+
+@inline
+pub fn Vec3.set(mut v: Vec3, axis: u64, value: f32) {
+    if axis == 0 { v.x = value } else if axis == 1 { v.y = value } else { v.z = value }
+}
+
+@inline
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+
+@inline
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+
+@inline
+pub fn Vec3.scale(a: Vec3, s: f32) -> Vec3 { Vec3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+
+/// VectorMA: a + b * s
+@inline
+pub fn Vec3.ma(a: Vec3, s: f32, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x * s, y: a.y + b.y * s, z: a.z + b.z * s } }
+
+@inline
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+@inline
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+
+@inline
+pub fn Vec3.length(a: Vec3) -> f32 { std.f32.sqrt(a.dot(a)) }

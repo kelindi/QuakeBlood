@@ -1,0 +1,61 @@
+/// COM_ParseExt: the tokenizer behind shader scripts, arenas, skins and entity strings.
+namespace q
+
+pub struct Tokens {
+    pub at: u64 = 0u64
+    pub line: u32 = 1u32
+}
+
+/// The next token, or .None at the end of the text. With `cross_lines` false, .None also
+/// means the line ended; the cursor then stays on that line break.
+pub fn Tokens.next(mut t: Tokens, d: [u8], cross_lines: bool) -> Option<Vec<u8>> {
+    while t.at < d.len() {
+        let c = d[t.at]
+        if c == 0 { return .None }
+        if c <= 32 {
+            if c == '\n' {
+                if !cross_lines { return .None }
+                t.line += 1
+            }
+            t.at += 1
+        } else if c == '/' && t.at + 1 < d.len() && d[t.at + 1] == '/' {
+            while t.at < d.len() && d[t.at] != '\n' { t.at += 1 }
+        } else if c == '/' && t.at + 1 < d.len() && d[t.at + 1] == '*' {
+            t.at += 2
+            while t.at < d.len() && !(d[t.at] == '*' && t.at + 1 < d.len() && d[t.at + 1] == '/') {
+                if d[t.at] == '\n' { t.line += 1 }
+                t.at += 1
+            }
+            t.at = std.num.min(t.at + 2, d.len())
+        } else { break }
+    }
+    if t.at >= d.len() { return .None }
+    let out: Vec<u8> = []
+    if d[t.at] == '"' {
+        t.at += 1
+        while t.at < d.len() && d[t.at] != '"' && d[t.at] != 0 {
+            if d[t.at] == '\n' { t.line += 1 }
+            out.push(d[t.at])
+            t.at += 1
+        }
+        if t.at < d.len() && d[t.at] == '"' { t.at += 1 }
+        return .Some(move out)
+    }
+    while t.at < d.len() && d[t.at] > 32 {
+        out.push(d[t.at])
+        t.at += 1
+    }
+    .Some(move out)
+}
+
+/// SkipRestOfLine
+pub fn Tokens.skip_line(mut t: Tokens, d: [u8]) {
+    while t.at < d.len() && d[t.at] != 0 {
+        let c = d[t.at]
+        t.at += 1
+        if c == '\n' {
+            t.line += 1
+            return
+        }
+    }
+}

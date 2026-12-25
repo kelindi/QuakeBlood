@@ -1,0 +1,24 @@
+namespace q
+
+test "vectors" {
+    assert Vec3.new(1.0, 0.0, 0.0).cross(Vec3.new(0.0, 1.0, 0.0)) == Vec3.new(0.0, 0.0, 1.0)
+    assert Vec3.new(3.0, 4.0, 0.0).length() == 5.0
+}
+
+test "tokens" {
+    let d: Vec<u8> = b"a /* x */ \"b c\" // no\n{ 1.5"
+    let t = Tokens {}
+    assert (t.next(d, true) ?? []) == b"a"
+    assert (t.next(d, true) ?? []) == b"b c"
+    assert t.next(d, false).is_none()
+    assert (t.next(d, true) ?? []) == b"{"
+    assert (t.next(d, true) ?? []) == b"1.5"
+    assert t.next(d, true).is_none()
+}
+
+test "reads a real map header" {
+    provide { std.sys.SystemFs } {
+        let data = std.sys.Fs.read("${GAME_DATA}/maps/onrail.bsp")?
+        assert read_i32(data, 4) == 46
+    }
+}

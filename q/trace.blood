@@ -1,0 +1,21 @@
+/// trace_t and the plane it reports, shared by collision, the server, bots and the client.
+namespace q
+
+@repr(C)
+@derive(Eq, Copy)
+pub struct Plane {
+    pub normal: Vec3 = Vec3.ZERO
+    pub dist: f32 = 0.0
+}
+
+@derive(Eq, Copy)
+pub struct Trace {
+    pub all_solid: bool = false
+    pub start_solid: bool = false
+    pub fraction: f32 = 1.0
+    pub end: Vec3 = Vec3.ZERO
+    pub plane: Plane = Plane {}
+    pub surface_flags: i32 = 0i32
+    pub contents: i32 = 0i32
+    pub entity: i32 = 1023i32
+}

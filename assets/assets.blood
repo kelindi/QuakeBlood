@@ -1,0 +1,4 @@
+namespace assets
+
+/// Package marker until the port lands.
+pub const VERSION: u32 = 1u32

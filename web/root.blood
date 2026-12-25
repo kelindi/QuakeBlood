@@ -1,0 +1,18 @@
+/// WebAssembly entry points. Engine state lives in a std.hot box, addressed by a u64 handle.
+namespace web
+
+pub struct Engine {
+    pub frames: u32 = 0u32
+}
+
+@export("qb_new")
+pub fn qb_new() -> u64 { std.hot.box_new<Engine>(Engine {}) }
+
+@export("qb_frame")
+pub fn qb_frame(h: u64) -> u32 {
+    let e = std.hot.box_take<Engine>(h)
+    e.frames += 1
+    let n = e.frames
+    std.hot.box_put<Engine>(h, move e)
+    n
+}
