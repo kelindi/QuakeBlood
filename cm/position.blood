@@ -1,0 +1,89 @@
+/// Is a box or capsule stuck in something? The position tests of cm_trace.c.
+namespace cm
+
+/// MAX_POSITION_LEAFS
+priv const MAX_POSITION_LEAFS: u64 = 1024
+
+/// CM_TestBoxInBrush
+priv fn test_box_in_brush(m: Map, mut w: Work, b: Brush) {
+    if b.sides == 0 { return }
+    // special test for axial
+    if w.mins.x > b.maxs.x || w.mins.y > b.maxs.y || w.mins.z > b.maxs.z
+        || w.maxs.x < b.mins.x || w.maxs.y < b.mins.y || w.maxs.z < b.mins.z { return }
+    // the first six planes are the axial planes, so we only need to test the remainder
+    let first = b.first_side.to_u64()
+    for i in first + 6..first + b.sides.to_u64() {
+        let side = m.sides[i]
+        let d1: f32 = 0.0
+        if w.sphere.use {
+            let dist = side.dist + w.sphere.radius
+            let toward = side.normal.dot(w.sphere.offset) > 0.0
+            let startp = if toward { w.start.sub(w.sphere.offset) } else { w.start.add(w.sphere.offset) }
+            d1 = startp.dot(side.normal) - dist
+        } else {
+            let dist = side.dist - corner_dot(w, side.signbits, side.normal)
+            d1 = w.start.dot(side.normal) - dist
+        }
+        // if completely in front of face, no intersection
+        if d1 > 0.0 { return }
+    }
+    // inside this brush
+    set_stuck(mut w, b.contents)
+}
+
+priv fn set_stuck(mut w: Work, contents: i32) {
+    w.start_solid = true
+    w.all_solid = true
+    w.fraction = 0.0
+    w.contents = contents
+}
+
+/// CM_TestInLeaf
+priv fn test_in_leaf(mut m: Map, mut w: Work, leaf: Leaf) {
+    let first = leaf.first_brush.to_u64()
+    for k in first..first + leaf.brushes.to_u64() {
+        let n = m.leaf_brushes[k].brush.to_u64()
+        // already checked this brush in another leaf?
+        if m.brush_check[n] == m.check { continue }
+        m.brush_check[n] = m.check
+        let b = m.brushes[n]
+        if b.contents & w.mask == 0 { continue }
+        test_box_in_brush(m, mut w, b)
+        if w.all_solid { return }
+    }
+    if m.no_curves { return }
+    let from = leaf.first_surface.to_u64()
+    for k in from..from + leaf.surfaces.to_u64() {
+        let at = m.surface_patches[m.leaf_surfaces[k]]
+        if at < 0 { continue }
+        let n = at.to_u64()
+        if m.patch_check[n] == m.check { continue }
+        m.patch_check[n] = m.check
+        let p = m.patches[n]
+        if p.contents & w.mask == 0 { continue }
+        if position_test_in_patch(m, w, p) {
+            set_stuck(mut w, p.contents)
+            return
+        }
+    }
+}
+
+/// CM_PositionTest
+priv fn position_test(mut m: Map, mut w: Work) {
+    // identify the leafs we are touching
+    let one = q.Vec3.new(1.0, 1.0, 1.0)
+    let mins = w.start.add(w.lo).sub(one)
+    let maxs = w.start.add(w.hi).add(one)
+    m.check = m.check.wrapping_add(1)
+    let leafs = std.mem.take(mut m.position_leafs)
+    let found = LeafList { mins, maxs }
+    list_leafs(m, mut found, mut leafs, 0)
+    m.check = m.check.wrapping_add(1)
+    // test the contents of the leafs
+    for i in 0..found.count {
+        let leaf = m.leafs[leafs[i].to_u64()]
+        test_in_leaf(mut m, mut w, leaf)
+        if w.all_solid { break }
+    }
+    m.position_leafs = leafs
+}

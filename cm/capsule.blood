@@ -1,0 +1,200 @@
+/// Capsules against capsules and boxes against capsules: the rest of cm_trace.c.
+namespace cm
+
+priv const RADIUS_EPSILON: f32 = 1.0
+
+@inline
+priv fn length_squared(v: q.Vec3) -> f32 { v.dot(v) }
+
+@inline
+priv fn square(x: f32) -> f32 { x * x }
+
+/// Square(radius + SURFACE_CLIP_EPSILON), in double like C.
+@inline
+priv fn padded_square(radius: f32) -> f64 {
+    let r = radius.to_f64() + SURFACE_CLIP_EPSILON
+    r * r
+}
+
+/// CM_DistanceFromLineSquared, with CM_ProjectPointOntoVector
+priv fn distance_from_line_squared(p: q.Vec3, lp1: q.Vec3, lp2: q.Vec3, dir: q.Vec3) -> f32 {
+    let proj = lp1.ma(p.sub(lp1).dot(dir), dir)
+    for j in 0..3 {
+        let a = proj.at(j)
+        let b = lp1.at(j)
+        let c = lp2.at(j)
+        if (a > b && a > c) || (a < b && a < c) {
+            return length_squared(p.sub(if (a - b).abs() < (a - c).abs() { lp1 } else { lp2 }))
+        }
+    }
+    length_squared(p.sub(proj))
+}
+
+/// SquareRootFloat: id's approximation, kept because its error shows in the result.
+@overflow(wrap)
+priv fn square_root_float(number: f32) -> f32 {
+    let x: f32 = number * 0.5
+    let i = 0x5f3759dfi32 - (number.to_bits().to_i32() >> 1)
+    let y = std.f32.from_bits(i.to_u32())
+    y = y * (1.5 - (x * y * y))
+    y = y * (1.5 - (x * y * y))
+    number * y
+}
+
+/// A capsule model as a center, a radius and the height of its sphere centers.
+@derive(Copy)
+priv struct Pill {
+    center: q.Vec3
+    radius: f32
+    half_height: f32
+    offs: f32
+}
+
+priv fn pill(c: Model) -> Pill {
+    let center = c.mins.add(c.maxs).scale(0.5)
+    let hi = c.maxs.sub(center)
+    let radius = if hi.x > hi.z { hi.z } else { hi.x }
+    Pill { center, radius, half_height: hi.z, offs: hi.z - radius }
+}
+
+/// CM_TestCapsuleInCapsule
+priv fn test_capsule_in_capsule(mut w: Work, c: Model) {
+    let top = w.start.add(w.sphere.offset)
+    let bottom = w.start.sub(w.sphere.offset)
+    let p = pill(c)
+    let r = square(w.sphere.radius + p.radius)
+    // check if any of the spheres overlap
+    let p1 = p.center
+    p1.z += p.offs
+    let p2 = p.center
+    p2.z -= p.offs
+    let solid = length_squared(p1.sub(top)) < r
+        || length_squared(p1.sub(bottom)) < r
+        || length_squared(p2.sub(top)) < r
+        || length_squared(p2.sub(bottom)) < r
+    // if between cylinder up and lower bounds
+    if (top.z >= p1.z && top.z <= p2.z) || (bottom.z >= p1.z && bottom.z <= p2.z) {
+        // 2d coordinates
+        top.z = 0.0
+        p1.z = 0.0
+        if length_squared(top.sub(p1)) < r { solid = true }
+    }
+    if solid {
+        w.start_solid = true
+        w.all_solid = true
+        w.fraction = 0.0
+    }
+}
+
+/// The common start of CM_TestBoundingBoxInCapsule and CM_TraceBoundingBoxThroughCapsule: the
+/// moving box becomes the temporary box model, and the capsule moves instead.
+priv fn replace_box_with_capsule(mut m: Map, mut w: Work, c: Model) {
+    let p = pill(c)
+    w.start = w.start.sub(p.center)
+    w.end = w.end.sub(p.center)
+    w.sphere = Sphere { use: true, radius: p.radius, half_height: p.half_height, offset: q.Vec3.new(0.0, 0.0, p.offs) }
+    let _ = m.temp_box_model(w.lo, w.hi, false)
+}
+
+/// Where a move first touches a sphere or cylinder, from the terms of its quadratic; `.None` when
+/// it misses or something nearer was hit.
+priv fn round_fraction(b: f32, c: f32, length: f32, best: f32) -> Option<f32> {
+    let d: f32 = b * b - 4.0 * c
+    if !(d > 0.0) { return .None }
+    let fraction: f32 = (-b - square_root_float(d)) * 0.5
+    if fraction < 0.0 { fraction = 0.0 } else { fraction /= length }
+    if fraction < best { .Some(fraction) } else { .None }
+}
+
+priv fn hit_round(mut w: Work, fraction: f32, out: q.Vec3, radius: f32, intersection: q.Vec3) {
+    w.fraction = fraction
+    w.normal = out.scale(1.0 / (radius + RADIUS_EPSILON))
+    w.dist = w.normal.dot(w.origin.add(intersection))
+    w.contents = CONTENTS_BODY
+}
+
+/// CM_TraceThroughSphere
+priv fn trace_through_sphere(mut w: Work, origin: q.Vec3, radius: f32, start: q.Vec3, end: q.Vec3) {
+    // if inside the sphere
+    if length_squared(start.sub(origin)) < square(radius) {
+        w.fraction = 0.0
+        w.start_solid = true
+        if length_squared(end.sub(origin)) < square(radius) { w.all_solid = true }
+        return
+    }
+    let dir = end.sub(start)
+    let length = normalize(mut dir)
+    let l1 = distance_from_line_squared(origin, start, end, dir)
+    let l2 = length_squared(end.sub(origin))
+    // if no intersection with the sphere and the end point is at least an epsilon away
+    if l1 >= square(radius) && l2.to_f64() > padded_square(radius) { return }
+    let v1 = start.sub(origin)
+    // dir is normalized so a = 1
+    let b: f32 = 2.0 * (dir.x * v1.x + dir.y * v1.y + dir.z * v1.z)
+    let c: f32 = v1.x * v1.x + v1.y * v1.y + v1.z * v1.z - (radius + RADIUS_EPSILON) * (radius + RADIUS_EPSILON)
+    let .Some(fraction) = round_fraction(b, c, length, w.fraction) else { return }
+    let intersection = start.ma(fraction, end.sub(start))
+    hit_round(mut w, fraction, intersection.sub(origin), radius, intersection)
+}
+
+/// CM_TraceThroughVerticalCylinder: the cylinder extends `half_height` above and below `origin`.
+priv fn trace_through_vertical_cylinder(mut w: Work, origin: q.Vec3, radius: f32, half_height: f32, start: q.Vec3, end: q.Vec3) {
+    let start2d = q.Vec3.new(start.x, start.y, 0.0)
+    let end2d = q.Vec3.new(end.x, end.y, 0.0)
+    let org2d = q.Vec3.new(origin.x, origin.y, 0.0)
+    // if between lower and upper cylinder bounds, and inside the cylinder
+    if start.z <= origin.z + half_height && start.z >= origin.z - half_height && length_squared(start2d.sub(org2d)) < square(radius) {
+        w.fraction = 0.0
+        w.start_solid = true
+        if length_squared(end2d.sub(org2d)) < square(radius) { w.all_solid = true }
+        return
+    }
+    let dir = end2d.sub(start2d)
+    let length = normalize(mut dir)
+    let l1 = distance_from_line_squared(org2d, start2d, end2d, dir)
+    let l2 = length_squared(end2d.sub(org2d))
+    // if no intersection with the cylinder and the end point is at least an epsilon away
+    if l1 >= square(radius) && l2.to_f64() > padded_square(radius) { return }
+    let v1 = start.sub(origin)
+    // dir is normalized so we can use a = 1
+    let b: f32 = 2.0 * (v1.x * dir.x + v1.y * dir.y)
+    let c: f32 = v1.x * v1.x + v1.y * v1.y - (radius + RADIUS_EPSILON) * (radius + RADIUS_EPSILON)
+    let .Some(fraction) = round_fraction(b, c, length, w.fraction) else { return }
+    let intersection = start.ma(fraction, end.sub(start))
+    // if the intersection is between the cylinder lower and upper bound
+    if intersection.z <= origin.z + half_height && intersection.z >= origin.z - half_height {
+        let out = intersection.sub(origin)
+        out.z = 0.0
+        hit_round(mut w, fraction, out, radius, intersection)
+    }
+}
+
+/// CM_TraceCapsuleThroughCapsule: capsule vs. capsule collision (not rotated)
+priv fn trace_capsule_through_capsule(mut w: Work, c: Model) {
+    // test trace bounds vs. capsule bounds
+    if w.mins.x > c.maxs.x + RADIUS_EPSILON
+        || w.mins.y > c.maxs.y + RADIUS_EPSILON
+        || w.mins.z > c.maxs.z + RADIUS_EPSILON
+        || w.maxs.x < c.mins.x - RADIUS_EPSILON
+        || w.maxs.y < c.mins.y - RADIUS_EPSILON
+        || w.maxs.z < c.mins.z - RADIUS_EPSILON { return }
+    let p = pill(c)
+    let top = p.center
+    top.z += p.offs
+    let bottom = p.center
+    bottom.z -= p.offs
+    // expand radius of spheres
+    let radius = p.radius + w.sphere.radius
+    let start = w.start
+    let end = w.end
+    let offset = w.sphere.offset
+    // if there is horizontal movement
+    if start.x != end.x || start.y != end.y {
+        // height of the expanded cylinder is the height of both cylinders minus the radius of both spheres
+        let h = p.half_height + w.sphere.half_height - radius
+        if h > 0.0 { trace_through_vertical_cylinder(mut w, p.center, radius, h, start, end) }
+    }
+    // test for collision between the spheres
+    trace_through_sphere(mut w, top, radius, start.sub(offset), end.sub(offset))
+    trace_through_sphere(mut w, bottom, radius, start.add(offset), end.add(offset))
+}

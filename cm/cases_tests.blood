@@ -1,0 +1,361 @@
+/// The case generator of oracle/harness.c, draw for draw, so both sides can be hashed and compared.
+namespace cm
+
+@derive(Copy)
+priv struct Hash {
+    h: u64 = 0xcbf29ce484222325u64
+}
+
+@inline @overflow(wrap)
+priv fn mix(mut h: Hash, v: u32) { h.h = (h.h ^ v.to_u64()) * 0x100000001b3 }
+
+priv fn mix_i32(mut h: Hash, v: i32) { mix(mut h, v.to_u32()) }
+
+priv fn mix_bool(mut h: Hash, v: bool) { mix(mut h, if v { 1 } else { 0 }) }
+
+priv fn mix_f32(mut h: Hash, v: f32) { mix(mut h, v.to_bits()) }
+
+priv fn mix_vec3(mut h: Hash, v: q.Vec3) {
+    mix_f32(mut h, v.x)
+    mix_f32(mut h, v.y)
+    mix_f32(mut h, v.z)
+}
+
+/// Random draws plus the raw surfaces the generator aims at.
+priv struct Gen {
+    state: u32
+    data: Vec<u8>
+    surfaces: u64
+    verts: u64
+    patches: Vec<u64>
+}
+
+priv fn gen_for(data: Vec<u8>) -> Gen fails { BadMap } {
+    let (surfaces, count) = records(data, LUMP_SURFACES, SURFACE_BYTES)?
+    let (verts, _) = records(data, LUMP_DRAWVERTS, VERT_BYTES)?
+    let patches: Vec<u64> = []
+    for i in 0..count {
+        if q.read_i32(data, surfaces + i * SURFACE_BYTES + 8) == 2 { patches.push(i) }
+    }
+    Gen { state: 0x9e3779b9u32 ^ data.len().to_u32(), data: data.clone(), surfaces, verts, patches }
+}
+
+@overflow(wrap)
+priv fn below(mut g: Gen, n: u32) -> u32 {
+    let x = g.state
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    g.state = x
+    x % n
+}
+
+priv fn span_draw(mut g: Gen, lo: f32, hi: f32) -> f32 {
+    let _ = below(mut g, 1)
+    let u: f32 = (g.state >> 8).to_f32() * (1.0 / 16_777_216.0)
+    lo + u * (hi - lo)
+}
+
+priv fn eighth(mut g: Gen, r: i32) -> f32 { (below(mut g, (2 * r + 1).to_u32()).to_i32() - r).to_f32() * 0.125 }
+
+priv fn eighths(mut g: Gen, mut p: q.Vec3, r: i32) {
+    for i in 0..3 { p.set(i, p.at(i) + eighth(mut g, r)) }
+}
+
+priv fn anchor(mut g: Gen, m: Map) -> q.Vec3 {
+    let o = q.Vec3.ZERO
+    let k = below(mut g, 8)
+    if k < 2 {
+        for i in 0..3 { o.set(i, span_draw(mut g, m.models[0].mins.at(i), m.models[0].maxs.at(i))) }
+    } else if k < 5 && !g.patches.is_empty() {
+        let n = below(mut g, g.patches.len().to_u32())
+        let s = g.surfaces + g.patches[n] * SURFACE_BYTES
+        let c = q.read_i32(g.data, s + 96) * q.read_i32(g.data, s + 100)
+        let v = q.read_i32(g.data, s + 12).to_u64() + below(mut g, c.to_u32()).to_u64()
+        o = q.read_vec3(g.data, g.verts + v * VERT_BYTES)
+        eighths(mut g, mut o, 512)
+    } else {
+        let b = m.brushes[below(mut g, m.brushes.len().to_u32() - 1)]
+        for i in 0..3 {
+            let c = below(mut g, 3)
+            o.set(i, if c == 0 { b.mins.at(i) } else if c == 1 { b.maxs.at(i) } else { span_draw(mut g, b.mins.at(i), b.maxs.at(i)) })
+        }
+        let c = below(mut g, 4)
+        if c == 1 { o.z += 24.125 } else if c > 1 { eighths(mut g, mut o, if c == 2 { 8 } else { 256 }) }
+    }
+    o
+}
+
+priv struct Case {
+    start: q.Vec3 = q.Vec3.ZERO
+    end: q.Vec3 = q.Vec3.ZERO
+    mins: q.Vec3 = q.Vec3.ZERO
+    maxs: q.Vec3 = q.Vec3.ZERO
+    origin: q.Vec3 = q.Vec3.ZERO
+    angles: q.Vec3 = q.Vec3.ZERO
+    model_mins: q.Vec3 = q.Vec3.ZERO
+    model_maxs: q.Vec3 = q.Vec3.ZERO
+    /// -1 is a temporary box, -2 a temporary capsule.
+    model: i32 = 0i32
+    capsule: bool = false
+    mask: i32 = 0i32
+    transformed: bool = false
+}
+
+priv const MASKS: [i32; 6] = [-1i32, 0x2010001i32, 0x6000001i32, 1i32, 0x10000i32, 0x2000039i32]
+
+priv fn draw_f32(mut g: Gen, n: u32) -> f32 { below(mut g, n).to_f32() }
+
+priv fn make_case(mut g: Gen, m: Map) -> Case {
+    let c = Case {}
+    let k = below(mut g, 8)
+    if k >= 2 && k <= 4 {
+        c.mins = q.Vec3.new(-15.0, -15.0, -24.0)
+        c.maxs = q.Vec3.new(15.0, 15.0, if k == 4 { 16.0 } else { 32.0 })
+    } else if k == 5 {
+        c.mins = q.Vec3.new(-4.0, -4.0, -4.0)
+        c.maxs = q.Vec3.new(4.0, 4.0, 4.0)
+    } else if k == 6 {
+        for i in 0..3 {
+            c.mins.set(i, -draw_f32(mut g, 64))
+            c.maxs.set(i, draw_f32(mut g, 64) * 0.5)
+        }
+    } else if k == 7 {
+        c.mins.x = -draw_f32(mut g, 100)
+        c.mins.y = -draw_f32(mut g, 4)
+        c.maxs.x = draw_f32(mut g, 100)
+        c.maxs.y = draw_f32(mut g, 4)
+        c.maxs.z = draw_f32(mut g, 3)
+    }
+    c.capsule = below(mut g, 4) == 0
+    c.mask = MASKS[below(mut g, 6)]
+    k = below(mut g, 16)
+    if k >= 9 && k <= 11 && m.models.len() > 1 {
+        c.model = 1 + below(mut g, m.models.len().to_u32() - 1).to_i32()
+    } else if k == 12 || k == 13 {
+        c.model = -1
+    } else if k == 14 {
+        c.model = -2
+    }
+    c.transformed = if c.model != 0 { below(mut g, 4) != 0 } else { k == 15 }
+    if c.model < 0 {
+        c.model_mins = q.Vec3.new(-16.0, -16.0, -24.0)
+        c.model_maxs = q.Vec3.new(16.0, 16.0, draw_f32(mut g, 40))
+    } else if c.model > 0 {
+        c.model_mins = m.models[c.model.to_u64()].mins
+        c.model_maxs = m.models[c.model.to_u64()].maxs
+    }
+    if c.transformed {
+        if below(mut g, 2) != 0 { eighths(mut g, mut c.origin, 4096) }
+        k = below(mut g, 4)
+        if k == 1 {
+            c.angles.y = (below(mut g, 4) * 90).to_f32()
+        } else if k == 2 {
+            for i in 0..3 { c.angles.set(i, span_draw(mut g, -360.0, 360.0)) }
+        } else if k == 3 {
+            let axis = below(mut g, 3).to_u64()
+            c.angles.set(axis, eighth(mut g, 64))
+        }
+    }
+    if c.model != 0 {
+        for i in 0..3 {
+            let s = span_draw(mut g, c.model_mins.at(i), c.model_maxs.at(i))
+            s += eighth(mut g, 256)
+            c.start.set(i, s + c.origin.at(i))
+        }
+    } else {
+        c.start = anchor(mut g, m)
+    }
+    c.end = c.start
+    k = below(mut g, 8)
+    if k == 1 {
+        c.end = anchor(mut g, m)
+    } else if k == 2 {
+        c.end.z -= span_draw(mut g, 0.0, 1024.0)
+    } else if k == 3 {
+        let axis = below(mut g, 3).to_u64()
+        c.end.set(axis, c.end.at(axis) + eighth(mut g, 4096))
+    } else if k == 4 {
+        eighths(mut g, mut c.end, 64)
+    } else if k == 5 {
+        for i in 0..3 { c.end.set(i, c.end.at(i) + eighth(mut g, 16) * 0.01) }
+    } else if k > 5 {
+        for i in 0..3 { c.end.set(i, c.end.at(i) + span_draw(mut g, -1024.0, 1024.0)) }
+    }
+    c
+}
+
+priv fn case_model(mut m: Map, c: Case) -> i32 {
+    if c.model < 0 { m.temp_box_model(c.model_mins, c.model_maxs, c.model == -2) } else { c.model }
+}
+
+priv fn run_trace(mut m: Map, c: Case) -> Hit fails { BadModel } {
+    let model = case_model(mut m, c)
+    if c.transformed {
+        m.transformed_box_trace(c.start, c.end, c.mins, c.maxs, model, c.mask, c.origin, c.angles, c.capsule)?
+    } else {
+        m.box_trace(c.start, c.end, c.mins, c.maxs, model, c.mask, c.capsule)?
+    }
+}
+
+/// Runs case `n`, mixes what it answered into `h` and returns the same words the oracle prints.
+priv fn run_case(mut g: Gen, mut m: Map, mut h: Hash, mut list: [i32], n: u64) -> [u32; 17] fails { BadModel } {
+    let c = make_case(mut g, m)
+    let hit = run_trace(mut m, c)?
+    let t = hit.trace
+    let end_contents = m.point_contents(c.end, 0)?
+    let model = case_model(mut m, c)
+    let start_contents = m.transformed_point_contents(c.start, model, c.origin, c.angles)?
+    let leaf = m.point_leaf(c.start)
+    let words: [u32; 17] = [
+        if t.all_solid { 1 } else { 0 }, if t.start_solid { 1 } else { 0 }, t.fraction.to_bits()
+        t.end.x.to_bits(), t.end.y.to_bits(), t.end.z.to_bits()
+        t.plane.normal.x.to_bits(), t.plane.normal.y.to_bits(), t.plane.normal.z.to_bits()
+        t.plane.dist.to_bits(), hit.plane_type | (hit.plane_signbits << 8)
+        t.surface_flags.to_u32(), t.contents.to_u32(), t.entity.to_u32()
+        end_contents.to_u32(), start_contents.to_u32(), leaf.to_u32()
+    ]
+    for word in words { mix(mut h, word) }
+    if n % 16 == 0 {
+        let size: u64 = if below(mut g, 3) == 0 { 4 } else { 256 }
+        let lo = c.start.add(c.mins)
+        let hi = c.start.add(c.maxs)
+        let found = m.box_leafs(lo, hi, mut list[0..size])
+        mix(mut h, found.count.to_u32())
+        mix_i32(mut h, found.last_leaf)
+        for i in 0..found.count { mix_i32(mut h, list[i]) }
+        let brushes = m.box_brushes(lo, hi, mut list[0..size])
+        mix(mut h, brushes.to_u32())
+        for i in 0..brushes { mix_i32(mut h, list[i]) }
+    }
+    words
+}
+
+/// Everything loading built, in the oracle's order.
+priv fn hash_structures(m: Map) -> u64 {
+    let h = Hash {}
+    for at in m.surface_patches {
+        if at < 0 {
+            mix(mut h, 0)
+            continue
+        }
+        let p = m.patches[at.to_u64()]
+        mix_i32(mut h, p.contents)
+        mix_i32(mut h, p.surface_flags)
+        mix(mut h, p.planes)
+        mix(mut h, p.facets)
+        for j in 0..3 {
+            mix_f32(mut h, p.mins.at(j))
+            mix_f32(mut h, p.maxs.at(j))
+        }
+        for j in p.first_plane..p.first_plane + p.planes {
+            mix_vec3(mut h, m.patch_planes[j].normal)
+            mix_f32(mut h, m.patch_planes[j].dist)
+            mix(mut h, m.patch_planes[j].signbits)
+        }
+        for j in p.first_facet..p.first_facet + p.facets {
+            let f = m.facets[j]
+            mix(mut h, f.surface - p.first_plane)
+            mix(mut h, f.borders)
+            for k in f.first_border..f.first_border + f.borders {
+                let b = m.borders[k]
+                mix_i32(mut h, b.plane - p.first_plane.to_i32())
+                mix_bool(mut h, b.inward)
+                mix_bool(mut h, b.no_adjust)
+            }
+        }
+    }
+    for c in m.models {
+        for j in 0..3 {
+            mix_f32(mut h, c.mins.at(j))
+            mix_f32(mut h, c.maxs.at(j))
+        }
+    }
+    mix(mut h, m.entity_string.len().to_u32())
+    for b in m.entity_string { mix(mut h, b.to_u32()) }
+    mix_i32(mut h, m.num_clusters)
+    mix(mut h, m.cluster_bytes.to_u32())
+    mix(mut h, m.num_areas.to_u32())
+    mix(mut h, m.num_models().to_u32())
+    for i in -1..m.num_clusters + 1 {
+        for b in m.cluster_pvs(i) { mix(mut h, b.to_u32()) }
+    }
+    for l in m.leafs {
+        mix_i32(mut h, l.cluster)
+        mix_i32(mut h, l.area)
+    }
+    h.h
+}
+
+priv fn mix_areas(m: Map, mut h: Hash) fails { BadArea } {
+    let n = m.num_areas.to_i32()
+    for i in 0..n {
+        for j in 0..n { mix_bool(mut h, m.areas_connected(i, j)?) }
+        let buf: [u8; 32] = [0u8; 32]
+        let bytes = m.write_area_bits(mut buf, i)?
+        mix(mut h, bytes.to_u32())
+        for j in 0..bytes { mix(mut h, buf[j].to_u32()) }
+    }
+    let buf: [u8; 32] = [0u8; 32]
+    let bytes = m.write_area_bits(mut buf, -1)?
+    for j in 0..bytes { mix(mut h, buf[j].to_u32()) }
+    mix_bool(mut h, m.areas_connected(-1, 0)?)
+}
+
+/// Opens portals between random areas, then closes them in the same order.
+priv fn hash_areas(mut g: Gen, mut m: Map) -> u64 fails { BadArea } {
+    let h = Hash {}
+    mix_areas(m, mut h)?
+    let pairs: Vec<(i32, i32)> = []
+    for i in 0..40 {
+        let a = below(mut g, m.num_areas.to_u32()).to_i32()
+        let b = below(mut g, m.num_areas.to_u32()).to_i32()
+        pairs.push((a, b))
+        m.adjust_area_portal(a, b, true)?
+        mix_areas(m, mut h)?
+    }
+    for p in pairs {
+        m.adjust_area_portal(p.0, p.1, false)?
+        mix_areas(m, mut h)?
+    }
+    h.h
+}
+
+/// make_patches: swaps every patch in the map for a made-up one near the same place.
+priv fn make_patches(mut g: Gen, mut m: Map) fails { BadMap } {
+    for n in 0..g.patches.len() {
+        let s = g.surfaces + g.patches[n] * SURFACE_BYTES
+        let base = q.read_vec3(g.data, g.verts + q.read_i32(g.data, s + 12).to_u64() * VERT_BYTES)
+        let kind = below(mut g, 4)
+        let width = 3 + 2 * below(mut g, 4).to_u64()
+        let height = 3 + 2 * below(mut g, 3).to_u64()
+        let a = below(mut g, 3).to_u64()
+        let p: Vec<q.Vec3> = []
+        for j in 0..height {
+            for i in 0..width {
+                let o = base
+                o.set(a, o.at(a) + (i * 24).to_f32())
+                let a1 = (a + 1) % 3
+                o.set(a1, o.at(a1) + (j * 24).to_f32())
+                let a2 = (a + 2) % 3
+                if kind != 3 { eighths(mut g, mut o, 256) } else if i == 1 { o.set(a2, o.at(a2) + 40.0) }
+                p.push(o)
+            }
+        }
+        if kind == 1 {
+            for j in 0..height { p[j * width + width - 1] = p[j * width] }
+        }
+        if kind == 2 {
+            for i in 1..width { p[i] = p[0] }
+            for j in 0..height { p[j * width + 2] = p[j * width + 1] }
+        }
+        let old = m.patches[n]
+        add_patch(mut m, generate_patch_collide(width, height, p)?, old.contents, old.surface_flags)
+        let last = m.patches.len() - 1
+        m.patches[n] = m.patches[last]
+        m.patches.truncate(last)
+        m.patch_reach[n] = m.patch_reach[last]
+        m.patch_reach.truncate(last)
+        m.patch_check.truncate(last)
+    }
+}

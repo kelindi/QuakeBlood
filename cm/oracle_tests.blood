@@ -1,0 +1,261 @@
+/// Compares against what the C engine answered (oracle/fixture.txt, written by oracle/build.sh).
+namespace cm
+
+priv const FIXTURE: str = "cm/oracle/fixture.txt"
+
+priv fn word(v: u64) -> str {
+    let digits: [u8; 16] = b"0123456789abcdef"
+    let out: Vec<u8> = []
+    let started = false
+    for i in 0..16 {
+        let d = (v >> (60 - i * 4)) & 15
+        if d != 0 || started || i == 15 {
+            started = true
+            out.push(digits[d])
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Hex digits of a fixture word without leading zeros, as `word` writes them.
+priv fn same_hex(text: str, v: u64) -> bool {
+    let at: u64 = 0
+    while at + 1 < text.len() && text.byte(at) == '0' { at += 1 }
+    text[at..text.len()] == word(v)
+}
+
+priv fn load_map(name: str) -> (Vec<u8>, Map) needs { std.sys.Fs } fails { BadMap, std.sys.IoError } {
+    let data = std.sys.Fs.read("${q.GAME_DATA}/maps/$name.bsp")?
+    let m = Map.load(data)?;
+    (data, m)
+}
+
+/// Checks one map's part of the fixture: loading, samples, every block of 4096 cases, areas.
+priv fn check_map(name: str) needs { std.sys.Fs, std.test.Asserts } fails { BadMap, BadModel, BadArea, std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(FIXTURE)?
+    let (data, m) = load_map(name)?
+    let g = gen_for(data)?
+    let h = Hash {}
+    let list: Vec<i32> = Vec.filled<i32>(256, 0)
+    let n: u64 = 0
+    let here = false
+    let blocks: u64 = 0
+    let bad: Vec<str> = []
+    let samples: Vec<str> = []
+    for line in text.lines() {
+        let f = line.split(" ")
+        if f[0] == "map" {
+            here = f[1] == name
+            if here {
+                std.test.assert_eq("$name checksum", true, same_hex(f[2], m.checksum.to_u64()))
+                std.test.assert_eq("$name structures", true, same_hex(f[3], hash_structures(m)))
+            }
+        } else if here && f[0] == "case" {
+            samples.push(line.clone())
+        } else if here && f[0] == "block" {
+            h = Hash {}
+            for i in 0..4096 {
+                let words = run_case(mut g, mut m, mut h, mut list, n)?
+                if n < samples.len() {
+                    let got = "case"
+                    for v in words { got.push(" ${word(v.to_u64())}") }
+                    if got != samples[n] { bad.push("case $n:\n  C     ${samples[n]}\n  Blood $got") }
+                }
+                n += 1
+            }
+            mix(mut h, m.counters.traces.to_u32())
+            mix(mut h, m.counters.brush_traces.to_u32())
+            mix(mut h, m.counters.patch_traces.to_u32())
+            mix(mut h, m.counters.point_contents.to_u32())
+            mix(mut h, m.check)
+            if !same_hex(f[1], h.h) { bad.push("block $blocks") }
+            blocks += 1
+        } else if here && f[0] == "areas" {
+            std.test.assert_eq("$name areas", true, same_hex(f[1], hash_areas(mut g, mut m)?))
+        }
+    }
+    std.test.assert_eq("$name mismatches", std.text.join(bad, "\n"), "")
+    std.test.assert_eq("$name blocks", blocks, 30)
+}
+
+test "C oracle: annex" {
+    provide { std.sys.SystemFs } { check_map("annex")? }
+}
+
+test "C oracle: bedlam" {
+    provide { std.sys.SystemFs } { check_map("bedlam")? }
+}
+
+test "C oracle: courtyard" {
+    provide { std.sys.SystemFs } { check_map("courtyard")? }
+}
+
+test "C oracle: factory" {
+    provide { std.sys.SystemFs } { check_map("factory")? }
+}
+
+test "C oracle: flood" {
+    provide { std.sys.SystemFs } { check_map("flood")? }
+}
+
+test "C oracle: frostbite" {
+    provide { std.sys.SystemFs } { check_map("frostbite")? }
+}
+
+test "C oracle: junction" {
+    provide { std.sys.SystemFs } { check_map("junction")? }
+}
+
+test "C oracle: knox" {
+    provide { std.sys.SystemFs } { check_map("knox")? }
+}
+
+test "C oracle: lift" {
+    provide { std.sys.SystemFs } { check_map("lift")? }
+}
+
+test "C oracle: onrail" {
+    provide { std.sys.SystemFs } { check_map("onrail")? }
+}
+
+test "C oracle: rig" {
+    provide { std.sys.SystemFs } { check_map("rig")? }
+}
+
+test "C oracle: rooftop" {
+    provide { std.sys.SystemFs } { check_map("rooftop")? }
+}
+
+test "C oracle: runoff" {
+    provide { std.sys.SystemFs } { check_map("runoff")? }
+}
+
+test "C oracle: tank" {
+    provide { std.sys.SystemFs } { check_map("tank")? }
+}
+
+test "C oracle: warehouse" {
+    provide { std.sys.SystemFs } { check_map("warehouse")? }
+}
+
+test "C oracle: made-up patches" {
+    provide { std.sys.SystemFs } {
+        let (data, m) = load_map("courtyard")?
+        let g = gen_for(data)?
+        let list: Vec<i32> = Vec.filled<i32>(256, 0)
+        let rounds: u64 = 0
+        for line in std.sys.Fs.read_text(FIXTURE)?.lines() {
+            if !line.starts_with("synth ") { continue }
+            make_patches(mut g, mut m)?
+            let h = Hash {}
+            mix(mut h, hash_structures(m).to_u32())
+            for n in 0..4096 { let _ = run_case(mut g, mut m, mut h, mut list, n)? }
+            mix(mut h, m.counters.traces.to_u32())
+            mix(mut h, m.counters.brush_traces.to_u32())
+            mix(mut h, m.counters.patch_traces.to_u32())
+            for poly in m.debug_surface(2.0)? {
+                mix_i32(mut h, poly.color)
+                mix_winding(mut h, poly.points)
+            }
+            std.test.assert_eq("round $rounds", true, same_hex(line[6..line.len()], h.h))
+            rounds += 1
+        }
+        assert rounds == 30
+    }
+}
+
+test "C oracle: AngleVectors" {
+    provide { std.sys.SystemFs } {
+        let first = std.sys.Fs.read_text(FIXTURE)?.lines()[0].split(" ")
+        assert first[0] == "angles"
+        let g = Gen { state: 12345, data: [], surfaces: 0, verts: 0, patches: [] }
+        let h = Hash {}
+        for i in 0..std.num.parse_u64(first[1])? {
+            let a = q.Vec3.ZERO
+            for j in 0..3 {
+                let k = i % 4
+                a.set(j, if k == 0 { (below(mut g, 1441).to_i32() - 720).to_f32() } else if k == 1 { span_draw(mut g, -100000.0, 100000.0) } else { span_draw(mut g, -360.0, 360.0) })
+            }
+            let axes = angle_vectors(a)
+            for j in 0..3 {
+                mix_f32(mut h, axes.forward.at(j))
+                mix_f32(mut h, axes.right.at(j))
+                mix_f32(mut h, axes.up.at(j))
+            }
+        }
+        assert same_hex(first[2], h.h)
+    }
+}
+
+priv fn mix_winding(mut h: Hash, w: [q.Vec3]) {
+    mix(mut h, w.len().to_u32())
+    for p in w { mix_vec3(mut h, p) }
+}
+
+priv fn random_plane(mut g: Gen) -> (q.Vec3, f32) {
+    let n = q.Vec3.ZERO
+    eighths(mut g, mut n, 8)
+    if normalize(mut n) == 0.0 { n.z = 1.0 };
+    (n, eighth(mut g, 4096))
+}
+
+priv fn random_winding(mut g: Gen, mut h: Hash, n: q.Vec3, d: f32) -> Winding fails { BadWinding } {
+    let w = Winding.for_plane(n, d)?
+    for i in 0..below(mut g, 8) {
+        let (c, cd) = random_plane(mut g)
+        let (front, back) = w.clip(c, cd, 0.1)?
+        let f = front ?? Winding { points: [] }
+        let b = back ?? Winding { points: [] }
+        mix_winding(mut h, f.points)
+        mix_winding(mut h, b.points)
+        w = if f.points.is_empty() { b } else { f }
+    }
+    w
+}
+
+test "C oracle: windings" {
+    provide { std.sys.SystemFs } {
+        let line = std.sys.Fs.read_text(FIXTURE)?.lines()[1].split(" ")
+        assert line[0] == "windings"
+        let g = Gen { state: 777, data: [], surfaces: 0, verts: 0, patches: [] }
+        let h = Hash {}
+        let valid: u64 = 0
+        for i in 0..std.num.parse_u64(line[1])? {
+            let (normal, d) = random_plane(mut g)
+            let w = random_winding(mut g, mut h, normal, d)?
+            let hull = random_winding(mut g, mut h, normal, d)?
+            mix_f32(mut h, w.area())
+            mix_vec3(mut h, w.center())
+            let (lo, hi) = w.bounds()
+            for j in 0..3 {
+                mix_f32(mut h, lo.at(j))
+                mix_f32(mut h, hi.at(j))
+            }
+            if w.points.len() > 2 {
+                let (n, dist) = w.plane()
+                mix_vec3(mut h, n)
+                mix_f32(mut h, dist)
+            }
+            let (a, ad) = random_plane(mut g)
+            mix(mut h, match w.side_of(a, ad) {
+                .Front => 0
+                .Back => 1
+                .On => 2
+                .Cross => 3
+            })
+            let ok = (try w.validate()).is_ok()
+            if ok { valid += 1 }
+            mix_bool(mut h, !ok)
+            mix_winding(mut h, w.reversed().points)
+            w.add_to_hull(mut hull, normal)
+            mix_winding(mut h, hull.points)
+            hull.remove_colinear()
+            mix_winding(mut h, hull.points)
+            let (b, bd) = random_plane(mut g)
+            let _ = w.chop(b, bd, 0.1)?
+            mix_winding(mut h, w.points)
+        }
+        assert valid > 0
+        assert same_hex(line[2], h.h)
+    }
+}

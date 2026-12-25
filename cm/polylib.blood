@@ -1,0 +1,310 @@
+/// Convex polygons clipped by planes: cm_polylib.c. Patch loading uses them to check facets and
+/// find their edges; nothing here runs during a trace.
+namespace cm
+
+/// MAX_MAP_BOUNDS
+pub const MAX_MAP_BOUNDS: f32 = 65535.0
+
+/// ON_EPSILON and CLIP_EPSILON
+pub const ON_EPSILON: f32 = 0.1
+
+priv const MAX_POINTS_ON_WINDING: u64 = 64
+
+@derive(Copy, Eq)
+pub enum PlaneSide {
+    Front
+    Back
+    On
+    Cross
+}
+
+/// winding_t: the corners of a convex polygon, in order.
+pub struct Winding {
+    pub points: Vec<q.Vec3>
+}
+
+pub struct BadWinding {
+    pub why: str
+}
+
+/// 0 - v, which unlike -v never gives a negative zero.
+@inline
+priv fn zero_minus(v: q.Vec3) -> q.Vec3 { q.Vec3.ZERO.sub(v) }
+
+@inline
+priv fn negate(v: q.Vec3) -> q.Vec3 { q.Vec3.new(-v.x, -v.y, -v.z) }
+
+/// VectorNormalize: scales `v` to unit length and returns the length it had.
+@inline
+priv fn normalize(mut v: q.Vec3) -> f32 {
+    let length: f32 = v.x * v.x + v.y * v.y + v.z * v.z
+    if length != 0.0 {
+        let inverse: f32 = 1.0 / std.f32.sqrt(length)
+        length *= inverse
+        v.x *= inverse
+        v.y *= inverse
+        v.z *= inverse
+    }
+    length
+}
+
+/// WindingPlane
+pub fn Winding.plane(w: Winding) -> (q.Vec3, f32) {
+    let v1 = w.points[1].sub(w.points[0])
+    let v2 = w.points[2].sub(w.points[0])
+    let normal = v2.cross(v1)
+    normalize(mut normal);
+    (normal, w.points[0].dot(normal))
+}
+
+/// WindingArea
+pub fn Winding.area(w: Winding) -> f32 {
+    let total: f32 = 0.0
+    for i in 2..w.points.len() {
+        let d1 = w.points[i - 1].sub(w.points[0])
+        let d2 = w.points[i].sub(w.points[0])
+        total = (total.to_f64() + 0.5 * d1.cross(d2).length().to_f64()).to_f32()
+    }
+    total
+}
+
+/// WindingBounds
+pub fn Winding.bounds(w: Winding) -> (q.Vec3, q.Vec3) {
+    let lo = q.Vec3.new(MAX_MAP_BOUNDS, MAX_MAP_BOUNDS, MAX_MAP_BOUNDS)
+    let hi = q.Vec3.new(-MAX_MAP_BOUNDS, -MAX_MAP_BOUNDS, -MAX_MAP_BOUNDS)
+    for p in w.points { add_point_to_bounds(p, mut lo, mut hi) };
+    (lo, hi)
+}
+
+/// AddPointToBounds
+priv fn add_point_to_bounds(p: q.Vec3, mut lo: q.Vec3, mut hi: q.Vec3) {
+    if p.x < lo.x { lo.x = p.x }
+    if p.x > hi.x { hi.x = p.x }
+    if p.y < lo.y { lo.y = p.y }
+    if p.y > hi.y { hi.y = p.y }
+    if p.z < lo.z { lo.z = p.z }
+    if p.z > hi.z { hi.z = p.z }
+}
+
+/// WindingCenter
+pub fn Winding.center(w: Winding) -> q.Vec3 {
+    let c = q.Vec3.ZERO
+    for p in w.points { c = p.add(c) }
+    c.scale(1.0 / w.points.len().to_f32())
+}
+
+/// BaseWindingForPlane: a square on the plane big enough to cover any map.
+pub fn Winding.for_plane(normal: q.Vec3, dist: f32) -> Winding fails { BadWinding } {
+    // find the major axis
+    let max: f32 = -MAX_MAP_BOUNDS
+    let axis: u64 = 3
+    for i in 0..3 {
+        let v = normal.at(i).abs()
+        if v > max {
+            axis = i
+            max = v
+        }
+    }
+    if axis == 3 { fail BadWinding { why: "BaseWindingForPlane: no axis found" } }
+    let up = if axis == 2 { q.Vec3.new(1.0, 0.0, 0.0) } else { q.Vec3.new(0.0, 0.0, 1.0) }
+    let v = up.dot(normal)
+    up = up.ma(-v, normal)
+    normalize(mut up)
+    let org = normal.scale(dist)
+    let right = up.cross(normal).scale(MAX_MAP_BOUNDS)
+    up = up.scale(MAX_MAP_BOUNDS)
+    let points: Vec<q.Vec3> = Vec.with_capacity<q.Vec3>(16)
+    points.push(org.sub(right).add(up))
+    points.push(org.add(right).add(up))
+    points.push(org.add(right).sub(up))
+    points.push(org.sub(right).sub(up))
+    Winding { points }
+}
+
+/// ReverseWinding
+pub fn Winding.reversed(w: Winding) -> Winding {
+    let points: Vec<q.Vec3> = []
+    for i in 0..w.points.len() { points.push(w.points[w.points.len() - 1 - i]) }
+    Winding { points }
+}
+
+/// RemoveColinearPoints
+pub fn Winding.remove_colinear(mut w: Winding) {
+    let n = w.points.len()
+    let kept: Vec<q.Vec3> = []
+    for i in 0..n {
+        let v1 = w.points[(i + 1) % n].sub(w.points[i])
+        let v2 = w.points[i].sub(w.points[(i + n - 1) % n])
+        normalize(mut v1)
+        normalize(mut v2)
+        if v1.dot(v2).to_f64() < 0.999 { kept.push(w.points[i]) }
+    }
+    w.points = kept
+}
+
+@derive(Copy)
+priv struct Classified {
+    dist: f32
+    side: PlaneSide
+}
+
+/// Which side of the plane each point is on, with the first repeated at the end.
+priv fn classify(w: Winding, normal: q.Vec3, dist: f32, epsilon: f32) -> (Vec<Classified>, u64, u64) {
+    let out: Vec<Classified> = Vec.with_capacity<Classified>(w.points.len() + 1)
+    let front: u64 = 0
+    let back: u64 = 0
+    for p in w.points {
+        let d = p.dot(normal) - dist
+        let side: PlaneSide = if d > epsilon {
+            front += 1
+            .Front
+        } else if d < -epsilon {
+            back += 1
+            .Back
+        } else {
+            .On
+        }
+        out.push(Classified { dist: d, side })
+    }
+    if !out.is_empty() { out.push(out[0]) };
+    (out, front, back)
+}
+
+/// Where the edge from point `i` crosses the plane.
+priv fn split_point(w: Winding, marks: Vec<Classified>, i: u64, normal: q.Vec3, dist: f32) -> q.Vec3 {
+    let p1 = w.points[i]
+    let p2 = w.points[(i + 1) % w.points.len()]
+    let t: f32 = marks[i].dist / (marks[i].dist - marks[i + 1].dist)
+    let mid = q.Vec3.ZERO
+    for j in 0..3 {
+        // avoid round off error when possible
+        let n = normal.at(j)
+        mid.set(j, if n == 1.0 { dist } else if n == -1.0 { -dist } else { p1.at(j) + t * (p2.at(j) - p1.at(j)) })
+    }
+    mid
+}
+
+/// ClipWindingEpsilon: the parts in front of and behind the plane.
+pub fn Winding.clip(w: Winding, normal: q.Vec3, dist: f32, epsilon: f32) -> (Option<Winding>, Option<Winding>) fails { BadWinding } {
+    let (marks, fronts, backs) = classify(w, normal, dist, epsilon)
+    if fronts == 0 { return (.None, .Some(w.clone())) }
+    if backs == 0 { return (.Some(w.clone()), .None) }
+    let front: Vec<q.Vec3> = []
+    let back: Vec<q.Vec3> = []
+    for i in 0..w.points.len() {
+        let side = marks[i].side
+        if side != .Back { front.push(w.points[i]) }
+        if side != .Front { back.push(w.points[i]) }
+        if side == .On || marks[i + 1].side == .On || marks[i + 1].side == side { continue }
+        let mid = split_point(w, marks, i, normal, dist)
+        front.push(mid)
+        back.push(mid)
+    }
+    check_size(w.points.len(), front.len())?
+    check_size(w.points.len(), back.len())?;
+    (.Some(Winding { points: front }), .Some(Winding { points: back }))
+}
+
+priv fn check_size(before: u64, after: u64) fails { BadWinding } {
+    if after > before + 4 { fail BadWinding { why: "ClipWinding: points exceeded estimate" } }
+    if after > MAX_POINTS_ON_WINDING { fail BadWinding { why: "ClipWinding: MAX_POINTS_ON_WINDING" } }
+}
+
+/// ChopWindingInPlace: keeps the part in front of the plane. Returns false, leaving `w` empty,
+/// when nothing is.
+pub fn Winding.chop(mut w: Winding, normal: q.Vec3, dist: f32, epsilon: f32) -> bool fails { BadWinding } {
+    let (marks, fronts, backs) = classify(w, normal, dist, epsilon)
+    if fronts == 0 {
+        w.points.clear()
+        return false
+    }
+    if backs == 0 { return true }
+    let front: Vec<q.Vec3> = Vec.with_capacity<q.Vec3>(w.points.len() + 4)
+    for i in 0..w.points.len() {
+        let side = marks[i].side
+        if side != .Back { front.push(w.points[i]) }
+        if side == .On || marks[i + 1].side == .On || marks[i + 1].side == side { continue }
+        front.push(split_point(w, marks, i, normal, dist))
+    }
+    check_size(w.points.len(), front.len())?
+    w.points = front
+    true
+}
+
+/// CheckWinding: fails when the polygon is degenerate, bent or not convex.
+pub fn Winding.validate(w: Winding) fails { BadWinding } {
+    let n = w.points.len()
+    if n < 3 { fail BadWinding { why: "CheckWinding: $n points" } }
+    if w.area() < 1.0 { fail BadWinding { why: "CheckWinding: too small" } }
+    let (face, face_dist) = w.plane()
+    for i in 0..n {
+        let p1 = w.points[i]
+        for j in 0..3 {
+            if p1.at(j) > MAX_MAP_BOUNDS || p1.at(j) < -MAX_MAP_BOUNDS { fail BadWinding { why: "CheckFace: BUGUS_RANGE" } }
+        }
+        // check the point is on the face plane
+        let d: f32 = p1.dot(face) - face_dist
+        if d < -ON_EPSILON || d > ON_EPSILON { fail BadWinding { why: "CheckWinding: point off plane" } }
+        // check the edge isn't degenerate
+        let dir = w.points[(i + 1) % n].sub(p1)
+        if dir.length() < ON_EPSILON { fail BadWinding { why: "CheckWinding: degenerate edge" } }
+        let edge = face.cross(dir)
+        normalize(mut edge)
+        let edge_dist: f32 = p1.dot(edge) + ON_EPSILON
+        // all other points must be on front side
+        for j in 0..n {
+            if j != i && w.points[j].dot(edge) > edge_dist { fail BadWinding { why: "CheckWinding: non-convex" } }
+        }
+    }
+}
+
+/// WindingOnPlaneSide
+pub fn Winding.side_of(w: Winding, normal: q.Vec3, dist: f32) -> PlaneSide {
+    let front = false
+    let back = false
+    for p in w.points {
+        let d: f32 = p.dot(normal) - dist
+        if d < -ON_EPSILON {
+            if front { return .Cross }
+            back = true
+        } else if d > ON_EPSILON {
+            if back { return .Cross }
+            front = true
+        }
+    }
+    if back { .Back } else if front { .Front } else { .On }
+}
+
+/// AddWindingToConvexHull: grows `hull` to cover `w`; both lie on the plane with `normal`.
+pub fn Winding.add_to_hull(w: Winding, mut hull: Winding, normal: q.Vec3) {
+    if hull.points.is_empty() {
+        hull.points = w.points.clone()
+        return
+    }
+    for p in w.points {
+        let n = hull.points.len()
+        let outside = false
+        let sides: Vec<bool> = Vec.with_capacity<bool>(n)
+        for j in 0..n {
+            let along = hull.points[(j + 1) % n].sub(hull.points[j])
+            normalize(mut along)
+            let d = p.sub(hull.points[j]).dot(normal.cross(along))
+            if d >= ON_EPSILON { outside = true }
+            sides.push(d >= -ON_EPSILON)
+        }
+        // if the point is effectively inside, do nothing
+        if !outside { continue }
+        // find the back side to front side transition
+        let turn: u64 = 0
+        while turn < n && (sides[turn] || !sides[(turn + 1) % n]) { turn += 1 }
+        if turn == n { continue }
+        // insert the point, then copy over all points that aren't double fronts
+        let grown: Vec<q.Vec3> = [p]
+        let from = (turn + 1) % n
+        for k in 0..n {
+            if sides[(from + k) % n] && sides[(from + k + 1) % n] { continue }
+            grown.push(hull.points[(from + k + 1) % n])
+        }
+        hull.points = grown
+    }
+}

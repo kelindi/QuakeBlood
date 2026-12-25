@@ -1,0 +1,89 @@
+/// Com_BlockChecksum: MD4 folded to 32 bits (md4.c), and the map checksums built on it.
+namespace cm
+
+@derive(Copy)
+priv struct Md4 {
+    a: u32 = 0x67452301u32
+    b: u32 = 0xefcdab89u32
+    c: u32 = 0x98badcfeu32
+    d: u32 = 0x10325476u32
+    total: u32 = 0u32
+}
+
+@overflow(wrap)
+priv fn md4_block(mut m: Md4, d: [u8], at: u64) {
+    let x: [u32; 16] = [0u32; 16]
+    for i in 0..16 { x[i] = q.read_u32(d, at + i * 4) }
+    let a = m.a
+    let b = m.b
+    let c = m.c
+    let e = m.d
+    for i in 0..4 {
+        let k = i * 4
+        a = (a + ((b & c) | (~b & e)) + x[k]).rotate_left(3)
+        e = (e + ((a & b) | (~a & c)) + x[k + 1]).rotate_left(7)
+        c = (c + ((e & a) | (~e & b)) + x[k + 2]).rotate_left(11)
+        b = (b + ((c & e) | (~c & a)) + x[k + 3]).rotate_left(19)
+    }
+    let r2: u32 = 0x5a827999
+    for i in 0..4 {
+        a = (a + ((b & c) | (b & e) | (c & e)) + x[i] + r2).rotate_left(3)
+        e = (e + ((a & b) | (a & c) | (b & c)) + x[i + 4] + r2).rotate_left(5)
+        c = (c + ((e & a) | (e & b) | (a & b)) + x[i + 8] + r2).rotate_left(9)
+        b = (b + ((c & e) | (c & a) | (e & a)) + x[i + 12] + r2).rotate_left(13)
+    }
+    let r3: u32 = 0x6ed9eba1
+    let order: [u64; 4] = [0, 2, 1, 3]
+    for i in order {
+        a = (a + (b ^ c ^ e) + x[i] + r3).rotate_left(3)
+        e = (e + (a ^ b ^ c) + x[i + 8] + r3).rotate_left(9)
+        c = (c + (e ^ a ^ b) + x[i + 4] + r3).rotate_left(11)
+        b = (b + (c ^ e ^ a) + x[i + 12] + r3).rotate_left(15)
+    }
+    m.a += a
+    m.b += b
+    m.c += c
+    m.d += e
+}
+
+@overflow(wrap)
+priv fn md4_tail(mut m: Md4, d: [u8]) {
+    let n = d.len()
+    m.total += n.to_u32()
+    let pad: [u8; 128] = [0u8; 128]
+    for i in 0..n { pad[i] = d[i] }
+    pad[n] = 0x80
+    let bits = m.total * 8
+    let at: u64 = if n <= 55 { 56 } else { 120 }
+    for i in 0..4 { pad[at + i] = (bits >> (i * 8).to_u32()).to_u8() }
+    md4_block(mut m, pad, 0)
+    if n > 55 { md4_block(mut m, pad, 64) }
+}
+
+/// Com_BlockChecksum, including id's habit of hashing the padding of an empty block twice.
+@overflow(wrap)
+pub fn block_checksum(d: [u8]) -> u32 {
+    let m = Md4 {}
+    if d.is_empty() { md4_tail(mut m, d) }
+    let at: u64 = 0
+    while d.len() - at >= 64 {
+        md4_block(mut m, d, at)
+        at += 64
+        m.total += 64
+    }
+    md4_tail(mut m, d[at..])
+    m.a ^ m.b ^ m.c ^ m.d
+}
+
+/// CM_Checksum: over the collision lumps only. The engine carries this but sends
+/// `Map.checksum`, the checksum of the whole file.
+pub fn collision_checksum(d: [u8]) -> u32 fails { BadMap } {
+    let order: [u64; 11] = [1, 4, 6, 5, 2, 9, 8, 7, 3, 13, 10]
+    let all: [u8; 44] = [0u8; 44]
+    for i in 0..11 {
+        let l = lump(d, order[i])?
+        let sum = block_checksum(d[l.at..l.at + l.len])
+        for k in 0..4 { all[i * 4 + k] = (sum >> (k * 8).to_u32()).to_u8() }
+    }
+    block_checksum(all)
+}

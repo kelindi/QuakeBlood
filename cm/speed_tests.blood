@@ -1,0 +1,25 @@
+/// Traces per second over the oracle's cases, to set beside `oracle bench`:
+///   blood test cm --release -k speed --show-output
+namespace cm
+
+test "speed" {
+    provide { std.sys.Host } {
+        for name in ["courtyard", "onrail", "warehouse"] {
+            let (data, m) = load_map(name)?
+            let g = gen_for(data)?
+            let cases: Vec<Case> = Vec.from_fn<Case>(50000) { _ => make_case(mut g, m) }
+            let best: u64 = std.u64.MAX
+            let h = Hash {}
+            for round in 0..10 {
+                h = Hash {}
+                let allocs = std.perf.heap_allocs()
+                let from = std.perf.now_ns()
+                for c in cases { mix_f32(mut h, run_trace(mut m, c)?.trace.fraction) }
+                best = std.num.min(best, std.perf.now_ns() - from)
+                assert std.perf.heap_allocs() == allocs
+            }
+            let rate = cases.len() * 1_000_000_000 / best
+            std.sys.Stdio.eprintln("$name $rate ${word(h.h)}")
+        }
+    }
+}

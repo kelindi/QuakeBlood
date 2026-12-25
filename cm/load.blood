@@ -1,0 +1,295 @@
+/// BSP loading: cm_load.c and the collision half of qfiles.h.
+namespace cm
+
+priv const LUMP_ENTITIES: u64 = 0
+
+priv const LUMP_SHADERS: u64 = 1
+
+priv const LUMP_PLANES: u64 = 2
+
+priv const LUMP_NODES: u64 = 3
+
+priv const LUMP_LEAFS: u64 = 4
+
+priv const LUMP_LEAFSURFACES: u64 = 5
+
+priv const LUMP_LEAFBRUSHES: u64 = 6
+
+priv const LUMP_MODELS: u64 = 7
+
+priv const LUMP_BRUSHES: u64 = 8
+
+priv const LUMP_BRUSHSIDES: u64 = 9
+
+priv const LUMP_DRAWVERTS: u64 = 10
+
+priv const LUMP_SURFACES: u64 = 13
+
+priv const LUMP_VISIBILITY: u64 = 16
+
+priv const HEADER_BYTES: u64 = 144
+
+priv const SURFACE_BYTES: u64 = 104
+
+priv const VERT_BYTES: u64 = 44
+
+priv const MAX_PATCH_VERTS: u64 = 1024
+
+/// MAX_MAP_AREAS; area bit vectors in snapshots are this long.
+priv const MAX_AREAS: i32 = 256i32
+
+priv const MAX_CLUSTERS: i32 = 0x20000i32
+
+/// Deeper trees than this would risk the stack while tracing. Real maps are near 30.
+priv const MAX_TREE_DEPTH: u32 = 1000u32
+
+@derive(Copy)
+priv struct Lump {
+    at: u64
+    len: u64
+}
+
+priv fn lump(d: [u8], n: u64) -> Lump fails { BadMap } {
+    if d.len() < HEADER_BYTES { fail BadMap { why: "file shorter than a BSP header" } }
+    let at = q.read_i32(d, 8 + n * 8)
+    let len = q.read_i32(d, 12 + n * 8)
+    if at < 0 || len < 0 || at.to_u64() + len.to_u64() > d.len() { fail BadMap { why: "lump $n lies outside the file" } }
+    Lump { at: at.to_u64(), len: len.to_u64() }
+}
+
+/// A lump made of records of `size` bytes; returns where it starts and how many it holds.
+priv fn records(d: [u8], n: u64, size: u64) -> (u64, u64) fails { BadMap } {
+    let l = lump(d, n)?
+    if l.len % size != 0 { fail BadMap { why: "lump $n has a funny size" } };
+    (l.at, l.len / size)
+}
+
+/// Checks that `first .. first + count` lies inside `total`.
+priv fn check_run(first: i32, count: i32, total: u64, what: str) fails { BadMap } {
+    if first < 0 || count < 0 || first.to_u64() + count.to_u64() > total { fail BadMap { why: "$what out of range" } }
+}
+
+/// CM_LoadMap: loads collision and visibility from the bytes of a .bsp file.
+pub fn Map.load(d: [u8]) -> Map fails { BadMap } {
+    if d.len() < HEADER_BYTES { fail BadMap { why: "file shorter than a BSP header" } }
+    let version = q.read_i32(d, 4)
+    if version != 46 { fail BadMap { why: "wrong BSP version $version, should be 46" } }
+    let m = Map { checksum: block_checksum(d) }
+    load_leafs(mut m, d)?
+    load_brushes(mut m, d)?
+    load_leaf_lists(mut m, d)?
+    load_models(mut m, d)?
+    load_nodes(mut m, d)?
+    let ents = lump(d, LUMP_ENTITIES)?
+    m.entity_string = d[ents.at..ents.at + ents.len].to_vec()
+    load_visibility(mut m, d)?
+    load_patches(mut m, d)?
+    init_box_hull(mut m)
+    m.brush_check = Vec.filled<u32>(m.brushes.len(), 0)
+    m.position_leafs = Vec.filled<i32>(MAX_POSITION_LEAFS, 0)
+    flood_area_connections(mut m)
+    m
+}
+
+@derive(Copy)
+priv struct Shader {
+    surface_flags: i32
+    contents: i32
+}
+
+priv fn read_shader(d: [u8], n: i32) -> Shader fails { BadMap } {
+    let (at, count) = records(d, LUMP_SHADERS, 72)?
+    if n < 0 || n.to_u64() >= count { fail BadMap { why: "bad shader number $n" } }
+    let s = at + n.to_u64() * 72
+    Shader { surface_flags: q.read_i32(d, s + 64), contents: q.read_i32(d, s + 68) }
+}
+
+/// CMod_LoadLeafs
+priv fn load_leafs(mut m: Map, d: [u8]) fails { BadMap } {
+    let (at, count) = records(d, LUMP_LEAFS, 48)?
+    if count < 1 { fail BadMap { why: "map with no leafs" } }
+    let areas: i32 = 0
+    for i in 0..count {
+        let p = at + i * 48
+        let cluster = q.read_i32(d, p)
+        let area = q.read_i32(d, p + 4)
+        if cluster >= MAX_CLUSTERS || area >= MAX_AREAS { fail BadMap { why: "leaf $i has a bad cluster or area" } }
+        let first_surface = q.read_i32(d, p + 32)
+        let surfaces = q.read_i32(d, p + 36)
+        let first_brush = q.read_i32(d, p + 40)
+        let brushes = q.read_i32(d, p + 44)
+        check_run(first_surface, surfaces, lump(d, LUMP_LEAFSURFACES)?.len / 4, "leaf surfaces")?
+        check_run(first_brush, brushes, lump(d, LUMP_LEAFBRUSHES)?.len / 4, "leaf brushes")?
+        m.leafs.push(Leaf {
+            cluster, area
+            first_brush: first_brush.to_u32(), brushes: brushes.to_u32()
+            first_surface: first_surface.to_u32(), surfaces: surfaces.to_u32()
+        })
+        if cluster >= m.num_clusters { m.num_clusters = cluster + 1 }
+        if area >= areas { areas = area + 1 }
+    }
+    m.num_areas = areas.to_u64()
+    m.area_flood = Vec.filled<i32>(m.num_areas, 0)
+    m.area_valid = Vec.filled<u32>(m.num_areas, 0)
+    m.area_portals = Vec.filled<i32>(m.num_areas * m.num_areas, 0)
+}
+
+/// CMod_LoadPlanes, CMod_LoadBrushSides and CMod_LoadBrushes. Planes are copied into their users.
+priv fn load_brushes(mut m: Map, d: [u8]) fails { BadMap } {
+    let (sides_at, sides) = records(d, LUMP_BRUSHSIDES, 8)?
+    for i in 0..sides {
+        let p = sides_at + i * 8
+        let (normal, dist) = read_plane(d, q.read_i32(d, p))?
+        let shader = q.read_i32(d, p + 4)
+        m.sides.push(Side {
+            normal, dist, shader
+            kind: plane_kind(normal), signbits: signbits(normal)
+            surface_flags: read_shader(d, shader)?.surface_flags
+        })
+    }
+    let (at, count) = records(d, LUMP_BRUSHES, 12)?
+    for i in 0..count {
+        let p = at + i * 12
+        let first = q.read_i32(d, p)
+        let n = q.read_i32(d, p + 4)
+        check_run(first, n, sides, "brush sides")?
+        // the first six sides are always the axial ones (CM_BoundBrush)
+        check_run(first, 6, sides, "brush bounds")?
+        let s = first.to_u64()
+        let mins = q.Vec3.new(-m.sides[s].dist, -m.sides[s + 2].dist, -m.sides[s + 4].dist)
+        let maxs = q.Vec3.new(m.sides[s + 1].dist, m.sides[s + 3].dist, m.sides[s + 5].dist)
+        m.brushes.push(Brush {
+            mins, maxs
+            contents: read_shader(d, q.read_i32(d, p + 8))?.contents
+            first_side: first.to_u32(), sides: n.to_u32()
+        })
+    }
+}
+
+priv fn read_plane(d: [u8], n: i32) -> (q.Vec3, f32) fails { BadMap } {
+    let (at, count) = records(d, LUMP_PLANES, 16)?
+    if n < 0 || n.to_u64() >= count { fail BadMap { why: "bad plane number $n" } }
+    let p = at + n.to_u64() * 16;
+    (q.read_vec3(d, p), q.read_f32(d, p + 12))
+}
+
+/// CMod_LoadLeafBrushes and CMod_LoadLeafSurfaces
+priv fn load_leaf_lists(mut m: Map, d: [u8]) fails { BadMap } {
+    let (at, count) = records(d, LUMP_LEAFBRUSHES, 4)?
+    for i in 0..count {
+        let n = q.read_i32(d, at + i * 4)
+        check_run(n, 1, m.brushes.len(), "leaf brush")?
+        add_leaf_brush(mut m, n.to_u32())
+    }
+    let (_, surfaces) = records(d, LUMP_SURFACES, SURFACE_BYTES)?
+    let (sat, scount) = records(d, LUMP_LEAFSURFACES, 4)?
+    for i in 0..scount {
+        let n = q.read_i32(d, sat + i * 4)
+        check_run(n, 1, surfaces, "leaf surface")?
+        m.leaf_surfaces.push(n.to_u32())
+    }
+}
+
+/// CMod_LoadSubmodels
+priv fn load_models(mut m: Map, d: [u8]) fails { BadMap } {
+    let (at, count) = records(d, LUMP_MODELS, 40)?
+    if count < 1 { fail BadMap { why: "map with no models" } }
+    if count > MAX_SUBMODELS { fail BadMap { why: "more than $MAX_SUBMODELS submodels" } }
+    let (_, surfaces) = records(d, LUMP_SURFACES, SURFACE_BYTES)?
+    let one = q.Vec3.new(1.0, 1.0, 1.0)
+    for i in 0..count {
+        let p = at + i * 40
+        // spread the mins / maxs by a pixel
+        let c = Model { mins: q.read_vec3(d, p).sub(one), maxs: q.read_vec3(d, p + 12).add(one) }
+        if i > 0 {
+            // make a "leaf" just to hold the model's brushes and surfaces
+            let first_surface = q.read_i32(d, p + 24)
+            let model_surfaces = q.read_i32(d, p + 28)
+            let first_brush = q.read_i32(d, p + 32)
+            let model_brushes = q.read_i32(d, p + 36)
+            check_run(first_surface, model_surfaces, surfaces, "model surfaces")?
+            check_run(first_brush, model_brushes, m.brushes.len(), "model brushes")?
+            c.leaf = Leaf {
+                first_brush: m.leaf_brushes.len().to_u32(), brushes: model_brushes.to_u32()
+                first_surface: m.leaf_surfaces.len().to_u32(), surfaces: model_surfaces.to_u32()
+            }
+            for k in 0..model_brushes { add_leaf_brush(mut m, (first_brush + k).to_u32()) }
+            for k in 0..model_surfaces { m.leaf_surfaces.push((first_surface + k).to_u32()) }
+        }
+        m.models.push(c)
+    }
+}
+
+/// CMod_LoadNodes, plus a check that they form a tree so no trace can loop forever.
+priv fn load_nodes(mut m: Map, d: [u8]) fails { BadMap } {
+    let (at, count) = records(d, LUMP_NODES, 36)?
+    if count < 1 { fail BadMap { why: "map has no nodes" } }
+    for i in 0..count {
+        let p = at + i * 36
+        let (normal, dist) = read_plane(d, q.read_i32(d, p))?
+        let front = q.read_i32(d, p + 4)
+        let back = q.read_i32(d, p + 8)
+        for child in [front, back] {
+            let ok = if child >= 0 { child.to_u64() < count } else { (-1 - child).to_u64() < m.leafs.len() }
+            if !ok { fail BadMap { why: "node $i has a bad child" } }
+        }
+        m.nodes.push(Node { normal, dist, front, back, kind: plane_kind(normal), signbits: signbits(normal) })
+    }
+    let seen = Vec.filled<bool>(count, false)
+    let todo: Vec<(u64, u32)> = []
+    todo.push((0, 1))
+    while (try todo.pop()).ok() is .Some(next) {
+        let (n, depth) = next
+        if seen[n] || depth > MAX_TREE_DEPTH { fail BadMap { why: "nodes do not form a tree" } }
+        seen[n] = true
+        for child in [m.nodes[n].front, m.nodes[n].back] {
+            if child >= 0 { todo.push((child.to_u64(), depth + 1)) }
+        }
+    }
+}
+
+/// CMod_LoadVisibility
+priv fn load_visibility(mut m: Map, d: [u8]) fails { BadMap } {
+    let l = lump(d, LUMP_VISIBILITY)?
+    if l.len == 0 {
+        m.cluster_bytes = (m.num_clusters.to_u64() + 31) / 32 * 32
+        m.visibility = Vec.filled<u8>(m.cluster_bytes, 255)
+        return
+    }
+    if l.len < 8 { fail BadMap { why: "visibility lump too short" } }
+    let clusters = q.read_i32(d, l.at)
+    let bytes = q.read_i32(d, l.at + 4)
+    // cluster_pvs hands out the first row even when there are no clusters
+    if clusters < 0 || bytes < 0 || std.num.max(clusters, 1).to_u64() * bytes.to_u64() > l.len - 8 { fail BadMap { why: "visibility lump too short" } }
+    m.vised = true
+    m.num_clusters = clusters
+    m.cluster_bytes = bytes.to_u64()
+    m.visibility = d[l.at + 8..l.at + l.len].to_vec()
+}
+
+/// CMod_LoadPatches: only curved surfaces collide; flat ones are covered by brushes.
+priv fn load_patches(mut m: Map, d: [u8]) fails { BadMap } {
+    let (at, count) = records(d, LUMP_SURFACES, SURFACE_BYTES)?
+    let (verts_at, verts) = records(d, LUMP_DRAWVERTS, VERT_BYTES)?
+    let points: Vec<q.Vec3> = []
+    for i in 0..count {
+        let p = at + i * SURFACE_BYTES
+        if q.read_i32(d, p + 8) != 2 {
+            m.surface_patches.push(-1)
+            continue
+        }
+        let shader = read_shader(d, q.read_i32(d, p))?
+        let first = q.read_i32(d, p + 12)
+        let width = q.read_i32(d, p + 96)
+        let height = q.read_i32(d, p + 100)
+        if width < 1 || height < 1 || width > 1024 || height > 1024 { fail BadMap { why: "bad patch size" } }
+        let n = width * height
+        if n.to_u64() > MAX_PATCH_VERTS { fail BadMap { why: "patch has too many points" } }
+        check_run(first, n, verts, "patch points")?
+        points.clear()
+        for k in 0..n.to_u64() { points.push(q.read_vec3(d, verts_at + (first.to_u64() + k) * VERT_BYTES)) }
+        let made = generate_patch_collide(width.to_u64(), height.to_u64(), points)?
+        m.surface_patches.push(m.patches.len().to_i32())
+        add_patch(mut m, made, shader.contents, shader.surface_flags)
+    }
+}

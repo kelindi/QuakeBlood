@@ -1,0 +1,56 @@
+/// Outlines of the curved surface last hit, for r_debugSurface 1: the end of cm_patch.c.
+namespace cm
+
+/// A polygon to draw. Colors are C's: 1 red, 2 green, 4 blue.
+pub struct DebugPoly {
+    pub color: i32
+    pub points: Vec<q.Vec3>
+}
+
+/// A facet plane pushed out by the player's size and `grow`, facing out or (flipped) in.
+priv fn debug_plane(p: PatchPlane, flip: bool, grow: f32, outward: bool) -> (q.Vec3, f32) {
+    let normal = if flip { zero_minus(p.normal) } else { p.normal }
+    let dist = if flip { -p.dist } else { p.dist }
+    dist = if outward { dist + grow } else { dist - grow }
+    let corner = q.Vec3.new(
+        if normal.x > 0.0 { 15.0 } else { -15.0 }
+        if normal.y > 0.0 { 15.0 } else { -15.0 }
+        if normal.z > 0.0 { 28.0 } else { -28.0 }
+    )
+    let reach = corner.dot(negate(normal)).abs();
+    (normal, if outward { dist + reach } else { dist - reach })
+}
+
+/// CM_DrawDebugSurface: every face of the last patch a trace hit, with the facet it hit in blue.
+/// `size` is cm_debugSize (2 by default). Empty until a trace hits a patch.
+pub fn Map.debug_surface(m: Map, size: f32) -> Vec<DebugPoly> fails { BadWinding } {
+    let out: Vec<DebugPoly> = []
+    if m.debug_patch < 0 { return out }
+    let p = m.patches[m.debug_patch.to_u64()]
+    for i in 0..p.facets.to_u64() {
+        let facet = m.facets[p.first_facet.to_u64() + i]
+        // the facet's borders, then its surface
+        let faces: Vec<Border> = []
+        let from = facet.first_border.to_u64()
+        for b in from..from + facet.borders.to_u64() { faces.push(m.borders[b]) }
+        faces.push(Border { plane: facet.surface.to_i32() })
+        for face in faces {
+            let (normal, dist) = debug_plane(m.patch_planes[face.plane.to_u64()], face.inward, size, true)
+            let w = Winding.for_plane(normal, dist)?
+            let left = true
+            for other in faces {
+                if other.plane == face.plane { continue }
+                let (n, d) = debug_plane(m.patch_planes[other.plane.to_u64()], !other.inward, size, false)
+                left = w.chop(n, d, 0.1)?
+                if !left { break }
+            }
+            if left { out.push(DebugPoly { color: if i.to_u32() == m.debug_facet { 4 } else { 1 }, points: w.points.clone() }) }
+        }
+    }
+    // the first square whose borders were bisected while loading
+    if m.debug_block is .Some(b) {
+        out.push(DebugPoly { color: 2, points: [b[0], b[1], b[2]] })
+        out.push(DebugPoly { color: 2, points: [b[2], b[3], b[0]] })
+    }
+    out
+}

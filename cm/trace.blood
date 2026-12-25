@@ -1,0 +1,310 @@
+/// Sweeping boxes, points and capsules through the world and its models: cm_trace.c.
+namespace cm
+
+/// CM_TraceThroughBrush
+priv fn trace_through_brush(mut m: Map, mut w: Work, b: Brush) {
+    if b.sides == 0 { return }
+    m.counters.brush_traces += 1
+    let get_out = false
+    let start_out = false
+    let span = Span {}
+    let first = b.first_side.to_u64()
+    let sides = m.sides.view_of()[first..first + b.sides.to_u64()]
+    let lead: u64 = 0
+    // find the latest time the trace crosses a plane towards the interior
+    // and the earliest time the trace crosses a plane towards the exterior
+    for i in 0..sides.len() {
+        let side = sides[i]
+        let d1: f32 = 0.0
+        let d2: f32 = 0.0
+        if w.sphere.use {
+            // adjust the plane distance appropriately for radius
+            let dist = side.dist + w.sphere.radius
+            // find the closest point on the capsule to the plane
+            let toward = side.normal.dot(w.sphere.offset) > 0.0
+            let startp = if toward { w.start.sub(w.sphere.offset) } else { w.start.add(w.sphere.offset) }
+            let endp = if toward { w.end.sub(w.sphere.offset) } else { w.end.add(w.sphere.offset) }
+            d1 = startp.dot(side.normal) - dist
+            d2 = endp.dot(side.normal) - dist
+        } else {
+            // adjust the plane distance appropriately for mins/maxs
+            let dist = side.dist - corner_dot(w, side.signbits, side.normal)
+            d1 = w.start.dot(side.normal) - dist
+            d2 = w.end.dot(side.normal) - dist
+        }
+        if d2 > 0.0 { get_out = true }
+        if d1 > 0.0 { start_out = true }
+        let crossed = cross_plane(d1, d2, mut span)
+        if crossed == .Outside { return }
+        if crossed == .Entered {
+            // entering only gets later and leaving only gets earlier, so this brush can no longer
+            // be hit, and having started outside a plane it can't hold the start either
+            if span.enter >= span.leave || span.enter >= w.fraction { return }
+            lead = i
+        }
+    }
+    // all planes have been checked, and the trace was not completely outside the brush
+    if !start_out {
+        // original point was inside brush
+        w.start_solid = true
+        if !get_out {
+            w.all_solid = true
+            w.fraction = 0.0
+            w.contents = b.contents
+        }
+        return
+    }
+    if span.enter < span.leave && span.enter > -1.0 && span.enter < w.fraction {
+        let side = sides[lead]
+        w.fraction = if span.enter < 0.0 { 0.0 } else { span.enter }
+        w.normal = side.normal
+        w.dist = side.dist
+        w.kind = side.kind
+        w.signbits = side.signbits
+        w.surface_flags = side.surface_flags
+        w.contents = b.contents
+    }
+}
+
+/// CM_TraceThroughLeaf
+priv fn trace_through_leaf(mut m: Map, mut w: Work, leaf: Leaf) {
+    let first = leaf.first_brush.to_u64()
+    for k in first..first + leaf.brushes.to_u64() {
+        // C marks the brush as checked before these two tests, but neither can come out
+        // differently when the brush turns up again in another leaf
+        let ref = m.leaf_brushes[k]
+        if ref.contents & w.mask == 0 { continue }
+        if !bounds_intersect(w.mins, w.maxs, ref.reach) { continue }
+        let n = ref.brush.to_u64()
+        // already checked this brush in another leaf?
+        if m.brush_check[n] == m.check { continue }
+        m.brush_check[n] = m.check
+        let b = m.brushes[n]
+        trace_through_brush(mut m, mut w, b)
+        if w.fraction == 0.0 { return }
+    }
+    if m.no_curves { return }
+    let from = leaf.first_surface.to_u64()
+    for k in from..from + leaf.surfaces.to_u64() {
+        let at = m.surface_patches[m.leaf_surfaces[k]]
+        if at < 0 { continue }
+        let n = at.to_u64()
+        if m.patch_check[n] == m.check { continue }
+        m.patch_check[n] = m.check
+        let p = m.patches[n]
+        if p.contents & w.mask == 0 { continue }
+        // CM_TraceThroughPatch
+        m.counters.patch_traces += 1
+        let before = w.fraction
+        trace_through_patch(mut m, mut w, p, at)
+        if w.fraction < before {
+            w.surface_flags = p.surface_flags
+            w.contents = p.contents
+        }
+        if w.fraction == 0.0 { return }
+    }
+}
+
+@inline
+priv fn along(a: q.Vec3, b: q.Vec3, f: f32) -> q.Vec3 {
+    q.Vec3.new(a.x + f * (b.x - a.x), a.y + f * (b.y - a.y), a.z + f * (b.z - a.z))
+}
+
+@inline
+priv fn unit_clamp(f: f32) -> f32 { if f < 0.0 { 0.0 } else if f > 1.0 { 1.0 } else { f } }
+
+/// CM_TraceThroughTree: visits every leaf the move touches, nearest first for a point. For larger
+/// boxes a later leaf can still hold an earlier hit. The far side of each node is a loop here,
+/// not a call.
+priv fn trace_through_tree(mut m: Map, mut w: Work, node: i32, from: f32, p2f: f32, begin: q.Vec3, p2: q.Vec3) {
+    let num = node
+    let p1f = from
+    let p1 = begin
+    while true {
+        // already hit something nearer
+        if w.fraction <= p1f { return }
+        if num < 0 {
+            let leaf = m.leafs[(-1 - num).to_u64()]
+            trace_through_leaf(mut m, mut w, leaf)
+            return
+        }
+        let n = m.nodes[num.to_u64()]
+        // find the point distances to the separating plane and the offset for the size of the box
+        let t1: f32 = 0.0
+        let t2: f32 = 0.0
+        let offset: f32 = 0.0
+        if n.kind < 3 {
+            let axis = n.kind.to_u64()
+            t1 = p1.at(axis) - n.dist
+            t2 = p2.at(axis) - n.dist
+            offset = w.extents.at(axis)
+        } else {
+            t1 = n.normal.dot(p1) - n.dist
+            t2 = n.normal.dot(p2) - n.dist
+            // this is silly, says id
+            offset = if w.is_point { 0.0 } else { 2048.0 }
+        }
+        // see which sides we need to consider
+        if t1 >= offset + 1.0 && t2 >= offset + 1.0 {
+            num = n.front
+            continue
+        }
+        if t1 < -offset - 1.0 && t2 < -offset - 1.0 {
+            num = n.back
+            continue
+        }
+        // put the crosspoint SURFACE_CLIP_EPSILON pixels on the near side
+        let front_first = true
+        let frac: f32 = 1.0
+        let frac2: f32 = 0.0
+        if t1 < t2 {
+            let idist = (1.0 / (t1 - t2)).to_f64()
+            front_first = false
+            frac2 = (((t1 + offset).to_f64() + SURFACE_CLIP_EPSILON) * idist).to_f32()
+            frac = (((t1 - offset).to_f64() + SURFACE_CLIP_EPSILON) * idist).to_f32()
+        } else if t1 > t2 {
+            let idist = (1.0 / (t1 - t2)).to_f64()
+            frac2 = (((t1 - offset).to_f64() - SURFACE_CLIP_EPSILON) * idist).to_f32()
+            frac = (((t1 + offset).to_f64() + SURFACE_CLIP_EPSILON) * idist).to_f32()
+        }
+        // move up to the node
+        frac = unit_clamp(frac)
+        let near = if front_first { n.front } else { n.back }
+        trace_through_tree(mut m, mut w, near, p1f, p1f + (p2f - p1f) * frac, p1, along(p1, p2, frac))
+        // go past the node
+        frac2 = unit_clamp(frac2)
+        num = if front_first { n.back } else { n.front }
+        p1 = along(p1, p2, frac2)
+        p1f = p1f + (p2f - p1f) * frac2
+    }
+}
+
+/// CM_Trace. `given` is a capsule already turned to match a rotated model.
+priv fn trace(
+    mut m: Map, start: q.Vec3, end: q.Vec3, mins: q.Vec3, maxs: q.Vec3, model: i32, origin: q.Vec3, mask: i32, capsule: bool, given: Option<Sphere>
+) -> Hit fails { BadModel } {
+    let cmod = m.model(model)?
+    m.check = m.check.wrapping_add(1)
+    m.counters.traces += 1
+    if m.nodes.is_empty() { return Hit { trace: q.Trace { entity: 0 }, plane_type: 0, plane_signbits: 0 } }
+    // adjust so that mins and maxs are always symmetric, which avoids some complications with
+    // plane expanding of rotated bmodels
+    let offset = mins.add(maxs).scale(0.5)
+    let lo = mins.sub(offset)
+    let hi = maxs.sub(offset)
+    let sphere = given ?? upright_sphere(hi, capsule)
+    let w = Work { start: start.add(offset), end: end.add(offset), lo, hi, origin, mask, sphere }
+    set_move_bounds(mut w)
+    if start.x == end.x && start.y == end.y && start.z == end.z {
+        if model == 0 {
+            position_test(mut m, mut w)
+        } else if model != CAPSULE_MODEL {
+            test_in_leaf(mut m, mut w, cmod.leaf)
+        } else if w.sphere.use {
+            test_capsule_in_capsule(mut w, cmod)
+        } else {
+            replace_box_with_capsule(mut m, mut w, cmod)
+            let leaf = m.box_model.leaf
+            test_in_leaf(mut m, mut w, leaf)
+        }
+    } else {
+        w.is_point = lo.x == 0.0 && lo.y == 0.0 && lo.z == 0.0
+        if !w.is_point { w.extents = hi }
+        if model == 0 {
+            let p1 = w.start
+            let p2 = w.end
+            trace_through_tree(mut m, mut w, 0, 0.0, 1.0, p1, p2)
+        } else if model != CAPSULE_MODEL {
+            trace_through_leaf(mut m, mut w, cmod.leaf)
+        } else if w.sphere.use {
+            trace_capsule_through_capsule(mut w, cmod)
+        } else {
+            replace_box_with_capsule(mut m, mut w, cmod)
+            let leaf = m.box_model.leaf
+            trace_through_leaf(mut m, mut w, leaf)
+        }
+    }
+    Hit {
+        trace: q.Trace {
+            all_solid: w.all_solid, start_solid: w.start_solid, fraction: w.fraction
+            // generate the end from the original, unmodified start/end
+            end: if w.fraction == 1.0 { end } else { along(start, end, w.fraction) }
+            plane: q.Plane { normal: w.normal, dist: w.dist }
+            surface_flags: w.surface_flags, contents: w.contents, entity: 0
+        }
+        plane_type: w.kind, plane_signbits: w.signbits
+    }
+}
+
+priv fn upright_sphere(hi: q.Vec3, capsule: bool) -> Sphere {
+    let radius = if hi.x > hi.z { hi.z } else { hi.x }
+    Sphere { use: capsule, radius, half_height: hi.z, offset: q.Vec3.new(0.0, 0.0, hi.z - radius) }
+}
+
+priv fn set_move_bounds(mut w: Work) {
+    for i in 0..3 {
+        let a = w.start.at(i)
+        let b = w.end.at(i)
+        let low = if a < b { a } else { b }
+        let high = if a < b { b } else { a }
+        if w.sphere.use {
+            let reach = w.sphere.offset.at(i).abs().to_f64()
+            let radius = w.sphere.radius.to_f64()
+            w.mins.set(i, (low.to_f64() - reach - radius).to_f32())
+            w.maxs.set(i, (high.to_f64() + reach + radius).to_f32())
+        } else {
+            w.mins.set(i, low + w.lo.at(i))
+            w.maxs.set(i, high + w.hi.at(i))
+        }
+    }
+}
+
+/// CM_BoxTrace: sweeps a box (or the capsule inside it) from `start` to `end` and reports the
+/// first thing it hits with any of the `mask` contents. Model 0 is the world. `trace.entity` is
+/// 0, as in C; the caller fills it in.
+pub fn Map.box_trace(
+    mut m: Map, start: q.Vec3, end: q.Vec3, mins: q.Vec3, maxs: q.Vec3, model: i32, mask: i32, capsule: bool
+) -> Hit fails { BadModel } {
+    trace(mut m, start, end, mins, maxs, model, q.Vec3.ZERO, mask, capsule, .None)?
+}
+
+/// CM_TransformedBoxTrace: `box_trace` against a model moved to `origin` and turned by `angles`.
+/// The box itself isn't turned, so for rotated models only capsules and points are exact.
+pub fn Map.transformed_box_trace(
+    mut m: Map, start: q.Vec3, end: q.Vec3, mins: q.Vec3, maxs: q.Vec3, model: i32, mask: i32, origin: q.Vec3, angles: q.Vec3, capsule: bool
+) -> Hit fails { BadModel } {
+    let offset = mins.add(maxs).scale(0.5)
+    let lo = mins.sub(offset)
+    let hi = maxs.sub(offset)
+    let start_l = start.add(offset).sub(origin)
+    let end_l = end.add(offset).sub(origin)
+    let sphere = upright_sphere(hi, capsule)
+    // rotate start and end into the model's frame of reference
+    if model == BOX_MODEL || (angles.x == 0.0 && angles.y == 0.0 && angles.z == 0.0) {
+        let hit = trace(mut m, start_l, end_l, lo, hi, model, origin, mask, capsule, .Some(sphere))?
+        hit.trace.end = along(start, end, hit.trace.fraction)
+        return hit
+    }
+    let axes = angle_vectors(angles)
+    let left = negate(axes.right)
+    let t = sphere.offset.z
+    sphere.offset = q.Vec3.new(axes.forward.z * t, -left.z * t, axes.up.z * t)
+    let hit = trace(mut m, rotate(start_l, axes.forward, left, axes.up), rotate(end_l, axes.forward, left, axes.up), lo, hi, model, origin, mask, capsule, .Some(sphere))?
+    if hit.trace.fraction != 1.0 {
+        // rotate the plane back
+        let n = hit.trace.plane.normal
+        hit.trace.plane.normal = rotate(
+            n
+            q.Vec3.new(axes.forward.x, left.x, axes.up.x)
+            q.Vec3.new(axes.forward.y, left.y, axes.up.y)
+            q.Vec3.new(axes.forward.z, left.z, axes.up.z)
+        )
+    }
+    // the trace's own end could be rotated and have an offset
+    hit.trace.end = along(start, end, hit.trace.fraction)
+    hit
+}
+
+/// RotatePoint
+@inline
+priv fn rotate(p: q.Vec3, a: q.Vec3, b: q.Vec3, c: q.Vec3) -> q.Vec3 { q.Vec3.new(a.dot(p), b.dot(p), c.dot(p)) }

@@ -1,0 +1,131 @@
+/// State of one trace, and the plane arithmetic every kind of trace shares.
+namespace cm
+
+/// sphere_t: a capsule as two spheres `offset` either side of its center.
+@derive(Copy)
+priv struct Sphere {
+    use: bool = false
+    radius: f32 = 0.0
+    half_height: f32 = 0.0
+    offset: q.Vec3 = q.Vec3.ZERO
+}
+
+/// traceWork_t, with the trace_t being built spread through it.
+priv struct Work {
+    start: q.Vec3
+    end: q.Vec3
+    /// The box, centered: C's size[0] and size[1].
+    lo: q.Vec3
+    hi: q.Vec3
+    /// Box around the whole move.
+    mins: q.Vec3 = q.Vec3.ZERO
+    maxs: q.Vec3 = q.Vec3.ZERO
+    extents: q.Vec3 = q.Vec3.ZERO
+    origin: q.Vec3
+    sphere: Sphere
+    mask: i32
+    is_point: bool = false
+    all_solid: bool = false
+    start_solid: bool = false
+    fraction: f32 = 1.0
+    normal: q.Vec3 = q.Vec3.ZERO
+    dist: f32 = 0.0
+    kind: u32 = 0u32
+    signbits: u32 = 0u32
+    surface_flags: i32 = 0i32
+    contents: i32 = 0i32
+}
+
+/// A trace plus the two plane fields `q.Trace` has no room for but C's trace_t hands the game.
+@derive(Copy, Eq)
+pub struct Hit {
+    pub trace: q.Trace
+    /// plane.type
+    pub plane_type: u32
+    /// plane.signbits
+    pub plane_signbits: u32
+}
+
+/// How far the box corner nearest the plane sticks out along `normal`: DotProduct of
+/// tw->offsets[signbits] and the normal.
+@inline(always)
+priv fn corner_dot(w: Work, signbits: u32, normal: q.Vec3) -> f32 {
+    let x = if signbits & 1 != 0 { w.hi.x } else { w.lo.x }
+    let y = if signbits & 2 != 0 { w.hi.y } else { w.lo.y }
+    let z = if signbits & 4 != 0 { w.hi.z } else { w.lo.z }
+    x * normal.x + y * normal.y + z * normal.z
+}
+
+/// Bounds grown by SURFACE_CLIP_EPSILON for CM_BoundsIntersect, which compares floats with the
+/// double `mins - 0.125`. For a float x and a double t, x < t exactly when x is less than the
+/// smallest float not below t, so rounding outwards once here gives the same answers in f32.
+@derive(Copy)
+pub struct Reach {
+    priv lo: q.Vec3
+    priv hi: q.Vec3
+}
+
+priv fn reach_of(mins: q.Vec3, maxs: q.Vec3) -> Reach {
+    let r = Reach { lo: q.Vec3.ZERO, hi: q.Vec3.ZERO }
+    for i in 0..3 {
+        r.lo.set(i, float_at_least(mins.at(i).to_f64() - SURFACE_CLIP_EPSILON))
+        r.hi.set(i, -float_at_least(-(maxs.at(i).to_f64() + SURFACE_CLIP_EPSILON)))
+    }
+    r
+}
+
+/// The smallest f32 that is not below `t`.
+priv fn float_at_least(t: f64) -> f32 {
+    let f = t.to_f32()
+    if !(f.to_f64() < t) { return f }
+    // one step up
+    if f == 0.0 { return std.f32.from_bits(1) }
+    let bits = f.to_bits()
+    std.f32.from_bits(if f > 0.0 { bits + 1 } else { bits - 1 })
+}
+
+/// CM_BoundsIntersect
+@inline(always)
+priv fn bounds_intersect(mins: q.Vec3, maxs: q.Vec3, r: Reach) -> bool {
+    !(maxs.x < r.lo.x || maxs.y < r.lo.y || maxs.z < r.lo.z || mins.x > r.hi.x || mins.y > r.hi.y || mins.z > r.hi.z)
+}
+
+/// The fractions where a move enters and leaves a convex solid.
+@derive(Copy)
+priv struct Span {
+    enter: f32 = -1.0
+    leave: f32 = 1.0
+}
+
+@derive(Copy, Eq)
+priv enum Crossing {
+    /// Wholly in front of this plane: the solid is missed.
+    Outside
+    /// Behind the plane, or leaving through it, or not the latest entry.
+    Passed
+    /// This plane is now the latest one entered.
+    Entered
+}
+
+/// The step CM_TraceThroughBrush and CM_CheckFacetPlane share: `d1` and `d2` are the distances of
+/// start and end from the plane.
+@inline(always)
+priv fn cross_plane(d1: f32, d2: f32, mut s: Span) -> Crossing {
+    // if completely in front of face, no intersection with the entire brush
+    if d1 > 0.0 && (d2 >= 0.125 || d2 >= d1) { return .Outside }
+    // if it doesn't cross the plane, the plane isn't relevant
+    if d1 <= 0.0 && d2 <= 0.0 { return .Passed }
+    if d1 > d2 {
+        let f = ((d1.to_f64() - SURFACE_CLIP_EPSILON) / (d1 - d2).to_f64()).to_f32()
+        if f < 0.0 { f = 0.0 }
+        if f > s.enter {
+            s.enter = f
+            return .Entered
+        }
+    } else {
+        let f = ((d1.to_f64() + SURFACE_CLIP_EPSILON) / (d1 - d2).to_f64()).to_f32()
+        if f > 1.0 { f = 1.0 }
+        if f < s.leave { s.leave = f }
+    }
+    .Passed
+}

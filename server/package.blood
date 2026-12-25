@@ -1,0 +1,6 @@
+Package {
+    name: "server"
+    caps: []
+    test_caps: [.Fs, .Env, .Stdio, .Clock]
+    deps: [Dep { name: "q" }, Dep { name: "assets" }, Dep { name: "vm" }, Dep { name: "cm" }, Dep { name: "aas" }, Dep { name: "bot" }]
+}

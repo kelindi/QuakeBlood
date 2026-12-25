@@ -1,0 +1,188 @@
+/// Which leaf, which brushes, what contents, what can be seen: cm_test.c.
+namespace cm
+
+/// CM_PointLeafnum
+pub fn Map.point_leaf(mut m: Map, p: q.Vec3) -> i32 {
+    if m.nodes.is_empty() { return 0 }
+    let num: i32 = 0
+    while num >= 0 {
+        let n = m.nodes[num.to_u64()]
+        let d: f32 = if n.kind < 3 { p.at(n.kind.to_u64()) - n.dist } else { n.normal.dot(p) - n.dist }
+        num = if d < 0.0 { n.back } else { n.front }
+    }
+    m.counters.point_contents += 1
+    -1 - num
+}
+
+/// leafList_t
+@derive(Copy)
+priv struct LeafList {
+    mins: q.Vec3
+    maxs: q.Vec3
+    count: u64 = 0
+    last_leaf: i32 = 0i32
+    overflowed: bool = false
+}
+
+/// BoxOnPlaneSide: 1 in front, 2 behind, 3 both.
+@inline
+priv fn box_on_plane_side(mins: q.Vec3, maxs: q.Vec3, n: Node) -> u32 {
+    if n.kind < 3 {
+        let axis = n.kind.to_u64()
+        if n.dist <= mins.at(axis) { return 1 }
+        if n.dist >= maxs.at(axis) { return 2 }
+        return 3
+    }
+    let far: f32 = 0.0
+    let close: f32 = 0.0
+    for i in 0..3 {
+        let v = n.normal.at(i)
+        let negative = v < 0.0
+        far += v * (if negative { mins.at(i) } else { maxs.at(i) })
+        close += v * (if negative { maxs.at(i) } else { mins.at(i) })
+    }
+    let sides: u32 = 0
+    if far >= n.dist { sides = 1 }
+    if close < n.dist { sides |= 2 }
+    sides
+}
+
+/// CM_BoxLeafnums_r with CM_StoreLeafs
+priv fn list_leafs(m: Map, mut ll: LeafList, mut list: [i32], node: i32) {
+    let num = node
+    while num >= 0 {
+        let n = m.nodes[num.to_u64()]
+        let s = box_on_plane_side(ll.mins, ll.maxs, n)
+        if s == 1 {
+            num = n.front
+        } else {
+            if s != 2 { list_leafs(m, mut ll, mut list, n.front) }
+            num = n.back
+        }
+    }
+    let leaf = -1 - num
+    // store the last leaf even if the list is overflowed
+    if m.leafs[leaf.to_u64()].cluster != -1 { ll.last_leaf = leaf }
+    if ll.count >= list.len() {
+        ll.overflowed = true
+        return
+    }
+    list[ll.count] = leaf
+    ll.count += 1
+}
+
+/// CM_BoxLeafnums_r with CM_StoreBrushes
+priv fn list_brushes(mut m: Map, mut ll: LeafList, mut list: [i32], node: i32) {
+    let num = node
+    while num >= 0 {
+        let n = m.nodes[num.to_u64()]
+        let s = box_on_plane_side(ll.mins, ll.maxs, n)
+        if s == 1 {
+            num = n.front
+        } else {
+            if s != 2 { list_brushes(mut m, mut ll, mut list, n.front) }
+            num = n.back
+        }
+    }
+    let leaf = m.leafs[(-1 - num).to_u64()]
+    let first = leaf.first_brush.to_u64()
+    for k in first..first + leaf.brushes.to_u64() {
+        let at = m.leaf_brushes[k].brush.to_u64()
+        if m.brush_check[at] == m.check { continue }
+        m.brush_check[at] = m.check
+        let b = m.brushes[at]
+        if b.mins.x >= ll.maxs.x || b.maxs.x <= ll.mins.x
+            || b.mins.y >= ll.maxs.y || b.maxs.y <= ll.mins.y
+            || b.mins.z >= ll.maxs.z || b.maxs.z <= ll.mins.z { continue }
+        if ll.count >= list.len() {
+            ll.overflowed = true
+            return
+        }
+        list[ll.count] = at.to_i32()
+        ll.count += 1
+    }
+}
+
+/// What `box_leafs` found. `last_leaf` is the last one with a cluster even when the list was
+/// too short to hold it.
+@derive(Copy, Eq)
+pub struct BoxLeafs {
+    pub count: u64
+    pub last_leaf: i32
+    pub overflowed: bool
+}
+
+/// CM_BoxLeafnums: fills `list` with the leafs a box touches.
+pub fn Map.box_leafs(mut m: Map, mins: q.Vec3, maxs: q.Vec3, mut list: [i32]) -> BoxLeafs {
+    m.check = m.check.wrapping_add(1)
+    let ll = LeafList { mins, maxs }
+    if !m.nodes.is_empty() { list_leafs(m, mut ll, mut list, 0) }
+    BoxLeafs { count: ll.count, last_leaf: ll.last_leaf, overflowed: ll.overflowed }
+}
+
+/// CM_BoxBrushes: fills `list` with the numbers of the brushes a box overlaps and returns how many.
+pub fn Map.box_brushes(mut m: Map, mins: q.Vec3, maxs: q.Vec3, mut list: [i32]) -> u64 {
+    m.check = m.check.wrapping_add(1)
+    let ll = LeafList { mins, maxs }
+    if !m.nodes.is_empty() { list_brushes(mut m, mut ll, mut list, 0) }
+    ll.count
+}
+
+/// CM_BoundsIntersectPoint
+@inline
+priv fn near_bounds(mins: q.Vec3, maxs: q.Vec3, p: q.Vec3) -> bool {
+    !(maxs.x.to_f64() < p.x.to_f64() - SURFACE_CLIP_EPSILON
+        || maxs.y.to_f64() < p.y.to_f64() - SURFACE_CLIP_EPSILON
+        || maxs.z.to_f64() < p.z.to_f64() - SURFACE_CLIP_EPSILON
+        || mins.x.to_f64() > p.x.to_f64() + SURFACE_CLIP_EPSILON
+        || mins.y.to_f64() > p.y.to_f64() + SURFACE_CLIP_EPSILON
+        || mins.z.to_f64() > p.z.to_f64() + SURFACE_CLIP_EPSILON)
+}
+
+/// CM_PointContents: the combined contents of every brush the point is in.
+pub fn Map.point_contents(mut m: Map, p: q.Vec3, model: i32) -> i32 fails { BadModel } {
+    if m.nodes.is_empty() { return 0 }
+    let leaf = if model != 0 { m.model(model)?.leaf } else { m.leafs[m.point_leaf(p).to_u64()] }
+    let contents: i32 = 0
+    let first = leaf.first_brush.to_u64()
+    for k in first..first + leaf.brushes.to_u64() {
+        let b = m.brushes[m.leaf_brushes[k].brush]
+        if !near_bounds(b.mins, b.maxs, p) { continue }
+        let from = b.first_side.to_u64()
+        let inside = for i in from..from + b.sides.to_u64() {
+            if p.dot(m.sides[i].normal) > m.sides[i].dist { break false }
+        } else { true }
+        if inside { contents |= b.contents }
+    }
+    contents
+}
+
+/// CM_TransformedPointContents: `point_contents` for a model moved to `origin` and turned by
+/// `angles`.
+pub fn Map.transformed_point_contents(mut m: Map, p: q.Vec3, model: i32, origin: q.Vec3, angles: q.Vec3) -> i32 fails { BadModel } {
+    let l = p.sub(origin)
+    if model != BOX_MODEL && (angles.x != 0.0 || angles.y != 0.0 || angles.z != 0.0) {
+        let a = angle_vectors(angles)
+        l = q.Vec3.new(l.dot(a.forward), -l.dot(a.right), l.dot(a.up))
+    }
+    m.point_contents(l, model)?
+}
+
+/// CM_LeafCluster: -1 for a leaf outside every cluster.
+pub fn Map.leaf_cluster(m: Map, leaf: i32) -> i32 fails { BadArea } {
+    if leaf < 0 || leaf.to_u64() >= m.leafs.len() { fail BadArea { area: leaf } }
+    m.leafs[leaf.to_u64()].cluster
+}
+
+/// CM_LeafArea
+pub fn Map.leaf_area(m: Map, leaf: i32) -> i32 fails { BadArea } {
+    if leaf < 0 || leaf.to_u64() >= m.leafs.len() { fail BadArea { area: leaf } }
+    m.leafs[leaf.to_u64()].area
+}
+
+/// CM_ClusterPVS: one bit per cluster that might be visible from `cluster`. An invalid cluster
+/// gets the first row, as in C.
+pub fn Map.cluster_pvs(m: Map, cluster: i32) -> [u8] {
+    let row: u64 = if cluster < 0 || cluster >= m.num_clusters || !m.vised { 0 } else { cluster.to_u64() }
+    m.visibility.view_of()[row * m.cluster_bytes..(row + 1) * m.cluster_bytes]
+}

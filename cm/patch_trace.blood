@@ -1,0 +1,142 @@
+/// Tracing against curved surfaces: the second half of cm_patch.c.
+namespace cm
+
+/// Start and end distances from a facet plane pushed out by the size of the box or capsule. A
+/// surface plane (`border` false) moves by the box corner facing it; a border always moves
+/// outwards, which works even though it may be flipped because the box is centered.
+@inline(always)
+priv fn facet_distances(w: Work, p: PatchPlane, flipped: bool, border: bool) -> (q.Vec3, f32, f32, f32) {
+    let plane = if flipped { negate(p.normal) } else { p.normal }
+    let dist = if flipped { -p.dist } else { p.dist }
+    if w.sphere.use {
+        dist += w.sphere.radius
+        // find the closest point on the capsule to the plane
+        let toward = plane.dot(w.sphere.offset) > 0.0
+        let startp = if toward { w.start.sub(w.sphere.offset) } else { w.start.add(w.sphere.offset) }
+        let endp = if toward { w.end.sub(w.sphere.offset) } else { w.end.add(w.sphere.offset) };
+        (plane, dist, startp.dot(plane) - dist, endp.dot(plane) - dist)
+    } else {
+        let offset = corner_dot(w, p.signbits, plane)
+        if border { dist += offset.abs() } else { dist -= offset };
+        (plane, dist, w.start.dot(plane) - dist, w.end.dot(plane) - dist)
+    }
+}
+
+/// CM_TraceThroughPatchCollide
+priv fn trace_through_patch(mut m: Map, mut w: Work, p: Patch, number: i32) {
+    if !bounds_intersect(w.mins, w.maxs, m.patch_reach[number.to_u64()]) { return }
+    if w.is_point {
+        trace_point_through_patch(mut m, mut w, p, number)
+        return
+    }
+    let first = p.first_facet.to_u64()
+    for i in first..first + p.facets.to_u64() {
+        let facet = m.facets[i]
+        let span = Span {}
+        let (normal, dist, d1, d2) = facet_distances(w, m.patch_planes[facet.surface], false, false)
+        if cross_plane(d1, d2, mut span) == .Outside { continue }
+        let from = facet.first_border.to_u64()
+        let last = facet.borders.to_u64() - 1
+        let borders = m.borders.view_of()[from..from + last + 1]
+        let missed = false
+        let clipped_last = false
+        for j in 0..borders.len() {
+            let b = borders[j]
+            let (n, d, e1, e2) = facet_distances(w, m.patch_planes[b.plane.to_u32()], b.inward, true)
+            let crossed = cross_plane(e1, e2, mut span)
+            if crossed == .Outside {
+                missed = true
+                break
+            }
+            if crossed == .Entered {
+                // as in trace_through_brush, it can no longer be hit
+                if span.enter >= span.leave || span.enter >= w.fraction {
+                    missed = true
+                    break
+                }
+                normal = n
+                dist = d
+                clipped_last = j == last
+            }
+        }
+        // never clip against the back side
+        if missed || clipped_last { continue }
+        if span.enter < span.leave && span.enter >= 0.0 && span.enter < w.fraction {
+            m.debug_patch = number
+            m.debug_facet = (i - first).to_u32()
+            w.fraction = span.enter
+            w.normal = normal
+            w.dist = dist
+        }
+    }
+}
+
+/// CM_TracePointThroughPatchCollide: special case for point traces because the patch collide
+/// "brushes" have no volume.
+priv fn trace_point_through_patch(mut m: Map, mut w: Work, p: Patch, number: i32) {
+    if !m.player_curve_clip { return }
+    let base = p.first_plane.to_u64()
+    // determine the trace's relationship to all planes
+    for i in 0..p.planes.to_u64() {
+        let plane = m.patch_planes[base + i]
+        let offset = corner_dot(w, plane.signbits, plane.normal)
+        let d1: f32 = w.start.dot(plane.normal) - plane.dist + offset
+        let d2: f32 = w.end.dot(plane.normal) - plane.dist + offset
+        m.facing[i] = !(d1 <= 0.0)
+        let at: f32 = 99999.0
+        if d1 != d2 {
+            at = d1 / (d1 - d2)
+            if at <= 0.0 { at = 99999.0 }
+        }
+        m.crossing[i] = at
+    }
+    // see if any of the surface planes are intersected
+    let first = p.first_facet.to_u64()
+    for i in first..first + p.facets.to_u64() {
+        let facet = m.facets[i]
+        let surface = facet.surface.to_u64() - base
+        if !m.facing[surface] { continue }
+        let intersect = m.crossing[surface]
+        // behind the starting point, or already hit something closer
+        if intersect < 0.0 || intersect > w.fraction { continue }
+        let from = facet.first_border.to_u64()
+        let inside = for j in from..from + facet.borders.to_u64() {
+            let b = m.borders[j]
+            let k = b.plane.to_u64() - base
+            let at = m.crossing[k]
+            if (if m.facing[k] != b.inward { at > intersect } else { at < intersect }) { break false }
+        } else { true }
+        if !inside { continue }
+        // we hit this facet
+        m.debug_patch = number
+        m.debug_facet = (i - first).to_u32()
+        // calculate intersection with a slight pushoff
+        let plane = m.patch_planes[facet.surface]
+        let offset = corner_dot(w, plane.signbits, plane.normal)
+        let d1: f32 = w.start.dot(plane.normal) - plane.dist + offset
+        let d2: f32 = w.end.dot(plane.normal) - plane.dist + offset
+        w.fraction = ((d1.to_f64() - SURFACE_CLIP_EPSILON) / (d1 - d2).to_f64()).to_f32()
+        if w.fraction < 0.0 { w.fraction = 0.0 }
+        w.normal = plane.normal
+        w.dist = plane.dist
+    }
+}
+
+/// CM_PositionTestInPatchCollide
+priv fn position_test_in_patch(m: Map, w: Work, p: Patch) -> bool {
+    if w.is_point { return false }
+    let first = p.first_facet.to_u64()
+    for i in first..first + p.facets.to_u64() {
+        let facet = m.facets[i]
+        let (_, _, d, _) = facet_distances(w, m.patch_planes[facet.surface], false, false)
+        if d > 0.0 { continue }
+        let from = facet.first_border.to_u64()
+        let inside = for j in from..from + facet.borders.to_u64() {
+            let b = m.borders[j]
+            let (_, _, e, _) = facet_distances(w, m.patch_planes[b.plane.to_u32()], b.inward, true)
+            if e > 0.0 { break false }
+        } else { true }
+        if inside { return true }
+    }
+    false
+}

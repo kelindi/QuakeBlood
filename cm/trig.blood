@@ -1,0 +1,135 @@
+/// AngleVectors with musl's sin and cos, which the shipped engine uses. std's own differ in the
+/// last bit now and then, and a turned door must not.
+namespace cm
+
+/// The three axes of a rotation: rows of the matrix that takes world space into it.
+@derive(Copy)
+priv struct Axes {
+    forward: q.Vec3
+    right: q.Vec3
+    up: q.Vec3
+}
+
+/// AngleVectors
+priv fn angle_vectors(angles: q.Vec3) -> Axes {
+    let (sy, cy) = sin_cos_degrees(angles.y)
+    let (sp, cp) = sin_cos_degrees(angles.x)
+    let (sr, cr) = sin_cos_degrees(angles.z)
+    let m: f32 = -1.0
+    Axes {
+        forward: q.Vec3.new(cp * cy, cp * sy, -sp)
+        right: q.Vec3.new(m * sr * sp * cy + m * cr * -sy, m * sr * sp * sy + m * cr * cy, m * sr * cp)
+        up: q.Vec3.new(cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp)
+    }
+}
+
+priv fn sin_cos_degrees(degrees: f32) -> (f32, f32) {
+    let scale: f64 = 3.141_592_653_589_793 * 2.0 / 360.0
+    let angle: f32 = (degrees.to_f64() * scale).to_f32()
+    let x = angle.to_f64();
+    (sin(x).to_f32(), cos(x).to_f32())
+}
+
+/// The top 32 bits without the sign.
+@inline
+priv fn high_word(x: f64) -> u32 { ((x.to_bits() >> 32) & 0x7fff_ffff).to_u32() }
+
+priv fn sin(x: f64) -> f64 {
+    let ix = high_word(x)
+    if ix <= 0x3fe921fb {
+        if ix < 0x3e500000 { return x }
+        return sin_kernel(x, 0.0, false)
+    }
+    // musl switches to a big-number reduction here (angles past 94 million degrees)
+    if ix >= 0x413921fb { return std.f64.sin(x) }
+    let (n, y0, y1) = rem_pio2(x)
+    let k = n & 3
+    if k == 0 { sin_kernel(y0, y1, true) } else if k == 1 { cos_kernel(y0, y1) } else if k == 2 { -sin_kernel(y0, y1, true) } else { -cos_kernel(y0, y1) }
+}
+
+priv fn cos(x: f64) -> f64 {
+    let ix = high_word(x)
+    if ix <= 0x3fe921fb {
+        if ix < 0x3e46a09e { return 1.0 }
+        return cos_kernel(x, 0.0)
+    }
+    if ix >= 0x413921fb { return std.f64.cos(x) }
+    let (n, y0, y1) = rem_pio2(x)
+    let k = n & 3
+    if k == 0 { cos_kernel(y0, y1) } else if k == 1 { -sin_kernel(y0, y1, true) } else if k == 2 { -cos_kernel(y0, y1) } else { sin_kernel(y0, y1, true) }
+}
+
+/// __sin
+priv fn sin_kernel(x: f64, y: f64, tail: bool) -> f64 {
+    let z = x * x
+    let w = z * z
+    let r = 8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 + z * 2.75573137070700676789e-06) + z * w * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)
+    let v = z * x
+    let s1: f64 = -1.66666666666666324348e-01
+    if tail { x - ((z * (0.5 * y - v * r) - y) - v * s1) } else { x + v * (s1 + z * r) }
+}
+
+/// __cos
+priv fn cos_kernel(x: f64, y: f64) -> f64 {
+    let z = x * x
+    let w = z * z
+    let r = z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * 2.48015872894767294178e-05)) + w * w * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11))
+    let hz = 0.5 * z
+    let u = 1.0 - hz
+    u + (((1.0 - u) - hz) + (z * r - x * y))
+}
+
+/// __rem_pio2 below 2^20 * pi/2: the quarter turn and what is left over, in two parts.
+priv fn rem_pio2(x: f64) -> (i32, f64, f64) {
+    let ix = high_word(x)
+    let pio2_1: f64 = 1.57079632673412561417e+00
+    let pio2_1t: f64 = 6.07710050650619224932e-11
+    // small multiples, unless x is so close to one that the difference needs more bits
+    let near: i32 = if ix <= 0x4002d97c { 1 } else if ix <= 0x400f6a7a { 2 } else if ix <= 0x4015fdbc { 3 } else if ix <= 0x401c463b { 4 } else { 0 }
+    let close = if near == 0 { true } else if near <= 2 { (ix & 0xfffff) == 0x921fb } else if near == 3 { ix == 0x4012d97c } else { ix == 0x401921fb }
+    if !close {
+        let k = near.to_f64()
+        if x > 0.0 {
+            let z = x - k * pio2_1
+            let y0 = z - k * pio2_1t
+            return (near, y0, (z - y0) - k * pio2_1t)
+        }
+        let z = x + k * pio2_1
+        let y0 = z + k * pio2_1t
+        return (-near, y0, (z - y0) + k * pio2_1t)
+    }
+    let toint: f64 = 6_755_399_441_055_744.0
+    let pio4: f64 = 0.785398163397448309616
+    let f = x * 6.36619772367581382433e-01 + toint - toint
+    let r = x - f * pio2_1
+    let w = f * pio2_1t
+    if r - w < -pio4 {
+        f -= 1.0
+        r = x - f * pio2_1
+        w = f * pio2_1t
+    } else if r - w > pio4 {
+        f += 1.0
+        r = x - f * pio2_1
+        w = f * pio2_1t
+    }
+    let y0 = r - w
+    let ex: i64 = (ix >> 20).to_i64()
+    if ex - exponent(y0) > 16 {
+        let t = r
+        w = f * 6.07710050630396597660e-11
+        r = t - w
+        w = f * 2.02226624879595063154e-21 - ((t - r) - w)
+        y0 = r - w
+        if ex - exponent(y0) > 49 {
+            t = r
+            w = f * 2.02226624871116645580e-21
+            r = t - w
+            w = f * 8.47842766036889956997e-32 - ((t - r) - w)
+            y0 = r - w
+        }
+    };
+    (f.to_i32(), y0, (r - y0) - w)
+}
+
+@inline
+priv fn exponent(x: f64) -> i64 { ((x.to_bits() >> 52) & 0x7ff).to_i64() }

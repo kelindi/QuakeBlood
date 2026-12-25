@@ -1,4 +1,237 @@
+/// Collision and visibility: a port of ioquake3's cm_load, cm_trace, cm_patch, cm_test and cm_polylib.
+///
+/// Load a BSP with `Map.load`, then trace with `Map.box_trace` / `Map.transformed_box_trace`.
+/// Results match the shipped WebAssembly build of the C engine bit for bit; see `cm/oracle`.
+/// Queries take the map as `mut` because each one stamps the brushes and patches it has checked.
 namespace cm
 
-/// Package marker until the port lands.
-pub const VERSION: u32 = 1u32
+/// Handle `Map.temp_box_model` returns for a box (BOX_MODEL_HANDLE).
+pub const BOX_MODEL: i32 = 255i32
+
+/// Handle `Map.temp_box_model` returns for a capsule (CAPSULE_MODEL_HANDLE).
+pub const CAPSULE_MODEL: i32 = 254i32
+
+pub const MAX_SUBMODELS: u64 = 256
+
+pub const CONTENTS_BODY: i32 = 0x2000000i32
+
+/// Traces stop this far short of a surface (SURFACE_CLIP_EPSILON). C's literal is a double, and
+/// so is the arithmetic it takes part in.
+pub const SURFACE_CLIP_EPSILON: f64 = 0.125
+
+/// The file is not a usable version 46 BSP.
+pub struct BadMap {
+    pub why: str
+}
+
+/// A model handle that names no loaded submodel or temporary model.
+@derive(Copy)
+pub struct BadModel {
+    pub handle: i32
+}
+
+/// An area or leaf number outside the map, or a portal closed more often than it was opened.
+@derive(Copy)
+pub struct BadArea {
+    pub area: i32
+}
+
+/// A plane stored inside whatever uses it. `kind` is C's plane type: 0, 1, 2 for axial x, y, z.
+@derive(Copy)
+pub struct Side {
+    pub normal: q.Vec3
+    pub dist: f32
+    pub kind: u32
+    pub signbits: u32
+    pub surface_flags: i32
+    pub shader: i32
+}
+
+@derive(Copy)
+pub struct Brush {
+    pub mins: q.Vec3
+    pub maxs: q.Vec3
+    pub contents: i32
+    pub first_side: u32
+    pub sides: u32
+}
+
+/// A leaf's reference to a brush, with what a trace needs to dismiss it without looking further.
+@derive(Copy)
+pub struct LeafBrush {
+    pub reach: Reach
+    pub contents: i32
+    pub brush: u32
+}
+
+/// Children: 0 and up are nodes, negative are leaf `-1 - n`.
+@derive(Copy)
+pub struct Node {
+    pub normal: q.Vec3
+    pub dist: f32
+    pub kind: u32
+    pub signbits: u32
+    pub front: i32
+    pub back: i32
+}
+
+@derive(Copy)
+pub struct Leaf {
+    pub cluster: i32 = 0i32
+    pub area: i32 = 0i32
+    pub first_brush: u32 = 0u32
+    pub brushes: u32 = 0u32
+    pub first_surface: u32 = 0u32
+    pub surfaces: u32 = 0u32
+}
+
+/// cmodel_t. The world is model 0 and has no leaf of its own.
+@derive(Copy)
+pub struct Model {
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+    pub leaf: Leaf = Leaf {}
+}
+
+/// Statistics C keeps in c_traces and friends. The caller may zero them.
+@derive(Copy, Eq)
+pub struct Counters {
+    pub traces: u64 = 0
+    pub brush_traces: u64 = 0
+    pub patch_traces: u64 = 0
+    pub point_contents: u64 = 0
+}
+
+/// A loaded map with its area portal state (clipMap_t).
+pub struct Map {
+    /// Com_BlockChecksum of the whole file, as sent to clients.
+    pub checksum: u32 = 0u32
+    pub entity_string: Vec<u8> = []
+    pub models: Vec<Model> = []
+    pub nodes: Vec<Node> = []
+    pub leafs: Vec<Leaf> = []
+    pub leaf_brushes: Vec<LeafBrush> = []
+    pub leaf_surfaces: Vec<u32> = []
+    /// One extra at the end: the temporary box.
+    pub brushes: Vec<Brush> = []
+    pub sides: Vec<Side> = []
+    /// Per draw surface: index into `patches`, or -1.
+    pub surface_patches: Vec<i32> = []
+    pub patches: Vec<Patch> = []
+    pub patch_planes: Vec<PatchPlane> = []
+    pub facets: Vec<Facet> = []
+    pub borders: Vec<Border> = []
+    pub num_clusters: i32 = 0i32
+    pub cluster_bytes: u64 = 0
+    pub visibility: Vec<u8> = []
+    pub vised: bool = false
+    pub num_areas: u64 = 0
+    /// cm_noAreas: treat every area as connected.
+    pub no_areas: bool = false
+    /// cm_noCurves: ignore patches.
+    pub no_curves: bool = false
+    /// cm_playerCurveClip: whether point traces hit patches.
+    pub player_curve_clip: bool = true
+    pub counters: Counters = Counters {}
+    priv area_flood: Vec<i32> = []
+    priv area_valid: Vec<u32> = []
+    priv area_portals: Vec<i32> = []
+    priv flood_valid: u32 = 0u32
+    priv check: u32 = 0u32
+    priv brush_check: Vec<u32> = []
+    priv patch_check: Vec<u32> = []
+    /// Beside `patches`: their bounds as traces compare them.
+    priv patch_reach: Vec<Reach> = []
+    priv box_model: Model = Model {}
+    priv position_leafs: Vec<i32> = []
+    priv facing: Vec<bool> = []
+    priv crossing: Vec<f32> = []
+    priv debug_patch: i32 = -1i32
+    priv debug_facet: u32 = 0u32
+    priv debug_block: Option<[q.Vec3; 4]> = .None
+}
+
+/// A map with nothing in it, to hold before the first `Map.load` (CM_ClearMap).
+pub fn Map.empty() -> Map { Map {} }
+
+/// CM_NumInlineModels
+pub fn Map.num_models(m: Map) -> u64 { m.models.len() }
+
+/// CM_ClipHandleToModel, except that C refuses CAPSULE_MODEL here, which makes its own capsule
+/// code unreachable; this accepts it.
+pub fn Map.model(m: Map, handle: i32) -> Model fails { BadModel } {
+    if handle < 0 { fail BadModel { handle } }
+    let at = handle.to_u64()
+    if at < m.models.len() { return m.models[at] }
+    if handle == BOX_MODEL || handle == CAPSULE_MODEL { return m.box_model }
+    fail BadModel { handle }
+}
+
+/// CM_ModelBounds
+pub fn Map.model_bounds(m: Map, handle: i32) -> (q.Vec3, q.Vec3) fails { BadModel } {
+    let c = m.model(handle)?;
+    (c.mins, c.maxs)
+}
+
+/// CM_TempBoxModel: turns a bounding box into a model that lasts until the next call.
+pub fn Map.temp_box_model(mut m: Map, mins: q.Vec3, maxs: q.Vec3, capsule: bool) -> i32 {
+    m.box_model.mins = mins
+    m.box_model.maxs = maxs
+    if capsule { return CAPSULE_MODEL }
+    if m.brushes.is_empty() { return BOX_MODEL }
+    let last = m.brushes.len() - 1
+    let first = m.brushes[last].first_side.to_u64()
+    m.sides[first].dist = maxs.x
+    m.sides[first + 1].dist = -mins.x
+    m.sides[first + 2].dist = maxs.y
+    m.sides[first + 3].dist = -mins.y
+    m.sides[first + 4].dist = maxs.z
+    m.sides[first + 5].dist = -mins.z
+    m.brushes[last].mins = mins
+    m.brushes[last].maxs = maxs
+    m.leaf_brushes[m.box_model.leaf.first_brush].reach = reach_of(mins, maxs)
+    BOX_MODEL
+}
+
+/// Reserves the temporary box's brush, sides and leaf entry (CM_InitBoxHull).
+priv fn init_box_hull(mut m: Map) {
+    let first = m.sides.len()
+    for i in 0..6 {
+        let axis = i / 2
+        let negative = i % 2 == 1
+        let normal = q.Vec3.ZERO
+        normal.set(axis, if negative { -1.0 } else { 1.0 })
+        m.sides.push(Side {
+            normal, dist: 0.0, surface_flags: 0, shader: 0
+            kind: if negative { axis.to_u32() + 3 } else { axis.to_u32() }
+            signbits: signbits(normal)
+        })
+    }
+    m.box_model.leaf.first_brush = m.leaf_brushes.len().to_u32()
+    m.box_model.leaf.brushes = 1
+    m.brushes.push(Brush {
+        mins: q.Vec3.ZERO, maxs: q.Vec3.ZERO, contents: CONTENTS_BODY
+        first_side: first.to_u32(), sides: 6
+    })
+    add_leaf_brush(mut m, m.brushes.len().to_u32() - 1)
+}
+
+priv fn add_leaf_brush(mut m: Map, brush: u32) {
+    let b = m.brushes[brush]
+    m.leaf_brushes.push(LeafBrush { reach: reach_of(b.mins, b.maxs), contents: b.contents, brush })
+}
+
+/// SetPlaneSignbits
+@inline
+priv fn signbits(n: q.Vec3) -> u32 {
+    let b: u32 = 0
+    if n.x < 0.0 { b |= 1 }
+    if n.y < 0.0 { b |= 2 }
+    if n.z < 0.0 { b |= 4 }
+    b
+}
+
+/// PlaneTypeForNormal
+priv fn plane_kind(n: q.Vec3) -> u32 {
+    if n.x == 1.0 { 0 } else if n.y == 1.0 { 1 } else if n.z == 1.0 { 2 } else { 3 }
+}

@@ -1,0 +1,170 @@
+/// Turning a curved surface's control points into a grid of points on the curve: the first half
+/// of cm_patch.c.
+namespace cm
+
+/// MAX_GRID_SIZE
+priv const MAX_GRID: u64 = 129
+
+priv const SUBDIVIDE_DISTANCE: f32 = 16.0
+
+/// WRAP_POINT_EPSILON, POINT_EPSILON and PLANE_TRI_EPSILON; a double in C, as here.
+priv const POINT_EPSILON: f64 = 0.1
+
+/// cGrid_t
+priv struct Grid {
+    width: u64
+    height: u64
+    wrap_width: bool = false
+    wrap_height: bool = false
+    points: Vec<q.Vec3>
+}
+
+@inline
+priv fn grid_at(g: Grid, i: u64, j: u64) -> q.Vec3 { g.points[i * MAX_GRID + j] }
+
+@inline
+priv fn grid_set(mut g: Grid, i: u64, j: u64, p: q.Vec3) { g.points[i * MAX_GRID + j] = p }
+
+@inline
+priv fn apart(a: f32, b: f32) -> bool {
+    let d = (a - b).to_f64()
+    d < -POINT_EPSILON || d > POINT_EPSILON
+}
+
+/// CM_ComparePoints
+priv fn same_point(a: q.Vec3, b: q.Vec3) -> bool { !(apart(a.x, b.x) || apart(a.y, b.y) || apart(a.z, b.z)) }
+
+@inline
+priv fn half(a: f32, b: f32) -> f64 { 0.5 * (a + b).to_f64() }
+
+/// CM_NeedsSubdivision: is the quadratic curve too far from flat?
+priv fn needs_subdivision(a: q.Vec3, b: q.Vec3, c: q.Vec3) -> bool {
+    let delta = q.Vec3.ZERO
+    for i in 0..3 {
+        let line = half(a.at(i), c.at(i)).to_f32()
+        let curve = (0.5 * (half(a.at(i), b.at(i)) + half(b.at(i), c.at(i)))).to_f32()
+        delta.set(i, curve - line)
+    }
+    delta.length() >= SUBDIVIDE_DISTANCE
+}
+
+priv fn midpoint(a: q.Vec3, b: q.Vec3) -> q.Vec3 {
+    q.Vec3.new(half(a.x, b.x).to_f32(), half(a.y, b.y).to_f32(), half(a.z, b.z).to_f32())
+}
+
+/// CM_TransposeGrid
+priv fn transpose_grid(mut g: Grid) {
+    let low = std.num.min(g.width, g.height)
+    let high = std.num.max(g.width, g.height)
+    for i in 0..low {
+        for j in i + 1..high {
+            let a = grid_at(g, i, j)
+            let b = grid_at(g, j, i)
+            grid_set(mut g, i, j, b)
+            grid_set(mut g, j, i, a)
+        }
+    }
+    std.mem.swap(mut g.width, mut g.height)
+    std.mem.swap(mut g.wrap_width, mut g.wrap_height)
+}
+
+/// CM_SetGridWrapWidth: do the left and right columns meet?
+priv fn set_grid_wrap_width(mut g: Grid) {
+    let wrap = true
+    for i in 0..g.height {
+        if !same_point(grid_at(g, 0, i), grid_at(g, g.width - 1, i)) { wrap = false }
+    }
+    g.wrap_width = wrap
+}
+
+priv fn remove_column(mut g: Grid, column: u64) {
+    for k in column + 1..g.width {
+        for j in 0..g.height {
+            let p = grid_at(g, k, j)
+            grid_set(mut g, k - 1, j, p)
+        }
+    }
+    g.width -= 1
+}
+
+/// CM_SubdivideGridColumns: add or drop columns until all are close enough to the true curve.
+priv fn subdivide_grid_columns(mut g: Grid) fails { BadMap } {
+    let i: u64 = 0
+    while i + 2 < g.width {
+        // points[i] and [i+2] lie on the curve, [i+1] is its control point
+        let bent = for j in 0..g.height {
+            if needs_subdivision(grid_at(g, i, j), grid_at(g, i + 1, j), grid_at(g, i + 2, j)) { break true }
+        } else { false }
+        if !bent {
+            // all of the points were close enough that the control column can go
+            remove_column(mut g, i + 1)
+            i += 1
+            continue
+        }
+        // C writes past its grid here
+        if g.width + 2 > MAX_GRID { fail BadMap { why: "patch curves too much to subdivide" } }
+        for j in 0..g.height {
+            let prev = grid_at(g, i, j)
+            let mid = grid_at(g, i + 1, j)
+            let next = grid_at(g, i + 2, j)
+            // make room for two additional columns
+            let k = g.width - 1
+            while k > i + 1 {
+                let p = grid_at(g, k, j)
+                grid_set(mut g, k + 2, j, p)
+                k -= 1
+            }
+            // CM_Subdivide
+            let out1 = midpoint(prev, mid)
+            let out3 = midpoint(mid, next)
+            grid_set(mut g, i + 1, j, out1)
+            grid_set(mut g, i + 2, j, midpoint(out1, out3))
+            grid_set(mut g, i + 3, j, out3)
+        }
+        g.width += 2
+        // the new point at i+1 may need to be removed or subdivided further, so don't advance
+    }
+}
+
+/// CM_RemoveDegenerateColumns
+priv fn remove_degenerate_columns(mut g: Grid) {
+    let i: u64 = 0
+    while i + 1 < g.width {
+        let same = for j in 0..g.height {
+            if !same_point(grid_at(g, i, j), grid_at(g, i + 1, j)) { break false }
+        } else { true }
+        if same { remove_column(mut g, i + 1) } else { i += 1 }
+    }
+}
+
+/// CM_GeneratePatchCollide: builds the collision facets of a curved surface from its control
+/// points, packed as concatenated rows.
+priv fn generate_patch_collide(width: u64, height: u64, points: [q.Vec3]) -> PatchCollide fails { BadMap } {
+    if width <= 2 || height <= 2 { fail BadMap { why: "CM_GeneratePatchFacets: bad parameters" } }
+    if width % 2 == 0 || height % 2 == 0 { fail BadMap { why: "CM_GeneratePatchFacets: even sizes are invalid for quadratic meshes" } }
+    if width > MAX_GRID || height > MAX_GRID { fail BadMap { why: "CM_GeneratePatchFacets: source is > MAX_GRID_SIZE" } }
+    let g = Grid { width, height, points: Vec.filled<q.Vec3>(MAX_GRID * MAX_GRID, q.Vec3.ZERO) }
+    for i in 0..width {
+        for j in 0..height { grid_set(mut g, i, j, points[j * width + i]) }
+    }
+    set_grid_wrap_width(mut g)
+    subdivide_grid_columns(mut g)?
+    remove_degenerate_columns(mut g)
+    transpose_grid(mut g)
+    set_grid_wrap_width(mut g)
+    subdivide_grid_columns(mut g)?
+    remove_degenerate_columns(mut g)
+    // we now have a grid of points exactly on the curve; the surface they define is what collides
+    let lo = q.Vec3.new(99999.0, 99999.0, 99999.0)
+    let hi = q.Vec3.new(-99999.0, -99999.0, -99999.0)
+    for i in 0..g.width {
+        for j in 0..g.height { add_point_to_bounds(grid_at(g, i, j), mut lo, mut hi) }
+    }
+    let pc = PatchCollide {}
+    patch_collide_from_grid(g, mut pc) catch { BadWinding { why } => fail BadMap { why }, _ => ? }
+    // expand by one unit for epsilon purposes
+    let one = q.Vec3.new(1.0, 1.0, 1.0)
+    pc.mins = lo.sub(one)
+    pc.maxs = hi.add(one)
+    pc
+}

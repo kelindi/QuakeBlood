@@ -1,0 +1,64 @@
+/// Areas joined by doors: which can see each other right now. The end of cm_test.c.
+namespace cm
+
+/// CM_FloodArea_r
+priv fn flood_area(mut m: Map, area: u64, flood: i32) {
+    if m.area_valid[area] == m.flood_valid { return }
+    m.area_flood[area] = flood
+    m.area_valid[area] = m.flood_valid
+    for i in 0..m.num_areas {
+        if m.area_portals[area * m.num_areas + i] > 0 { flood_area(mut m, i, flood) }
+    }
+}
+
+/// CM_FloodAreaConnections
+priv fn flood_area_connections(mut m: Map) {
+    // all current floods are now invalid
+    m.flood_valid = m.flood_valid.wrapping_add(1)
+    let flood: i32 = 0
+    for i in 0..m.num_areas {
+        if m.area_valid[i] == m.flood_valid { continue }
+        flood += 1
+        flood_area(mut m, i, flood)
+    }
+}
+
+/// CM_AdjustAreaPortalState: opens or closes one door between two areas. Doors are counted, so
+/// two doors between the same areas both have to close. Negative areas are ignored.
+pub fn Map.adjust_area_portal(mut m: Map, area1: i32, area2: i32, open: bool) fails { BadArea } {
+    if area1 < 0 || area2 < 0 { return }
+    let a = area1.to_u64()
+    let b = area2.to_u64()
+    if a >= m.num_areas { fail BadArea { area: area1 } }
+    if b >= m.num_areas { fail BadArea { area: area2 } }
+    let step: i32 = if open { 1 } else { -1 }
+    m.area_portals[a * m.num_areas + b] += step
+    m.area_portals[b * m.num_areas + a] += step
+    if m.area_portals[b * m.num_areas + a] < 0 { fail BadArea { area: area2 } }
+    flood_area_connections(mut m)
+}
+
+/// CM_AreasConnected
+pub fn Map.areas_connected(m: Map, area1: i32, area2: i32) -> bool fails { BadArea } {
+    if m.no_areas { return true }
+    if area1 < 0 || area2 < 0 { return false }
+    if area1.to_u64() >= m.num_areas { fail BadArea { area: area1 } }
+    if area2.to_u64() >= m.num_areas { fail BadArea { area: area2 } }
+    m.area_flood[area1.to_u64()] == m.area_flood[area2.to_u64()]
+}
+
+/// CM_WriteAreaBits: sets a bit for every area connected to `area` (every area for -1) and
+/// returns the bytes used: `(num_areas + 7) / 8`, at most 32, which `buffer` must hold. Bits are or'd in, so several viewpoints can share a buffer.
+pub fn Map.write_area_bits(m: Map, mut buffer: [u8], area: i32) -> u64 fails { BadArea } {
+    let bytes = (m.num_areas + 7) / 8
+    if m.no_areas || area == -1 {
+        for i in 0..bytes { buffer[i] = 255 }
+        return bytes
+    }
+    if area < 0 || area.to_u64() >= m.num_areas { fail BadArea { area } }
+    let flood = m.area_flood[area.to_u64()]
+    for i in 0..m.num_areas {
+        if m.area_flood[i] == flood { buffer[i / 8] |= 1u8 << (i % 8).to_u8() }
+    }
+    bytes
+}

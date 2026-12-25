@@ -1,0 +1,84 @@
+/// Damaged files must be refused or load into something safe to trace; nothing may trap.
+namespace cm
+
+/// Traces, tests and lookups all over a map that may be nonsense.
+priv fn exercise(data: Vec<u8>, mut m: Map, cases: u64) fails { BadModel, BadArea } {
+    // aim with the undamaged file's surfaces; the brushes come from the damaged map
+    let g = Gen { state: 99, data: data.clone(), surfaces: 0, verts: 0, patches: [] }
+    let h = Hash {}
+    let list: Vec<i32> = Vec.filled<i32>(256, 0)
+    for n in 0..cases { let _ = run_case(mut g, mut m, mut h, mut list, n)? }
+    for i in -1..std.num.min(m.num_clusters, 50) { let _ = m.cluster_pvs(i).len() }
+    mix_areas(m, mut h)?
+}
+
+test "truncated files are refused" {
+    provide { std.sys.SystemFs } {
+        let (data, _) = load_map("courtyard")?
+        for i in 0..200 {
+            let cut = if i < 150 { i } else { data.len() * (i - 150) / 50 }
+            assert (try Map.load(data[0..cut])).is_err()
+        }
+    }
+}
+
+test "damaged files never trap" {
+    provide { std.sys.SystemFs } {
+        let (clean, _) = load_map("courtyard")?
+        let g = Gen { state: 4242, data: [], surfaces: 0, verts: 0, patches: [] }
+        let refused: u64 = 0
+        let loaded: u64 = 0
+        for round in 0..600 {
+            let d = clean.clone()
+            let lump_number = below(mut g, 17).to_u64()
+            let at = q.read_i32(d, 8 + lump_number * 8).to_u64()
+            let len = q.read_i32(d, 12 + lump_number * 8).to_u64()
+            for hit in 0..1 + below(mut g, 4) {
+                // a word of the header or of one lump
+                let p = if round % 6 == 0 || len < 8 { below(mut g, 36).to_u64() * 4 } else { at + below(mut g, (len / 4).to_u32()).to_u64() * 4 }
+                let kind = below(mut g, 6)
+                let v: u32 = if kind == 0 { 0xffffffffu32 } else if kind == 1 { 0x7fffffffu32 } else if kind == 2 { 0x80000000u32 } else if kind == 3 { 0x7fc00000u32 } else if kind == 4 { below(mut g, 5000) } else { below(mut g, 0xffffffffu32) }
+                for k in 0..4 { d[p + k] = ((v >> (k * 8).to_u32()) & 255).to_u8() }
+            }
+            let r = try Map.load(d)
+            if r is .Ok(_) {
+                loaded += 1
+                let m = Map.load(d)?
+                exercise(d, mut m, 60)?
+            } else {
+                refused += 1
+            }
+        }
+        assert refused > 50
+        assert loaded > 50
+    }
+}
+
+test "bad handles, areas and leafs are errors" {
+    provide { std.sys.SystemFs } {
+        let (_, m) = load_map("courtyard")?
+        let o = q.Vec3.ZERO
+        assert (try m.box_trace(o, o, o, o, -1, 1, false)).is_err()
+        assert (try m.box_trace(o, o, o, o, 200, 1, false)).is_err()
+        assert (try m.model_bounds(BOX_MODEL)).is_ok()
+        assert (try m.leaf_cluster(-1)).is_err()
+        assert (try m.leaf_area(m.leafs.len().to_i32())).is_err()
+        let past = m.num_areas.to_i32()
+        assert (try m.adjust_area_portal(0, past, true)).is_err()
+        assert (try m.adjust_area_portal(-1, 0, true)).is_ok()
+        // closed more often than opened
+        assert (try m.adjust_area_portal(0, 0, false)).is_err()
+    }
+}
+
+test "no map loaded" {
+    let m = Map.empty()
+    let o = q.Vec3.ZERO
+    assert (try m.box_trace(o, o, o, o, 0, 1, false)).is_err()
+    assert m.point_leaf(o) == 0
+    assert m.point_contents(o, 0)? == 0
+    let list: [i32; 4] = [0i32; 4]
+    assert m.box_leafs(o, o, mut list).count == 0
+    assert m.box_brushes(o, o, mut list) == 0
+    assert m.debug_surface(2.0)?.is_empty()
+}

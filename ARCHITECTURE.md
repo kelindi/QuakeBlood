@@ -23,7 +23,12 @@ A port of the Quake 3 engine (ioquake3) to Blood, running in the browser as WebA
 | `sound` | snd_dma, snd_mix, snd_mem | mixes to PCM; `web/js/audio.js` plays it |
 | `web` | sys, sdl, client, server glue | exports and browser host |
 
-Server (`sv_*`) and client (`cl_*`) come in the second wave, on top of these.
+| Package | Ports | Notes |
+|---|---|---|
+| `server` | sv_*, common.c, the engine side of botlib | runs qagame; no browser code, so it can also be a native dedicated server |
+| `client` | cl_*, cl_cin, cl_avi | runs cgame and ui; input, console, demos, video |
+
+**Test content:** OpenArena at `q.OPENARENA` is the main sample set. Read pk3 files through `assets`, or unpack what you need into the ignored `out/` folder of your worktree.
 
 ## Rules
 

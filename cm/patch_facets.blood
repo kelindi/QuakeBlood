@@ -1,0 +1,384 @@
+/// Building the facets, borders and bevels a curved surface collides with: the second half of
+/// cm_patch.c's generation code.
+namespace cm
+
+priv const MAX_FACETS: u64 = 1024
+
+priv const MAX_PATCH_PLANES: u64 = 4096
+
+/// 4 edges, 6 axial bevels and 16 edge bevels
+priv const MAX_BORDERS: u64 = 26
+
+priv const NORMAL_EPSILON: f64 = 0.0001
+
+priv const DIST_EPSILON: f64 = 0.02
+
+/// patchPlane_t
+@derive(Copy)
+pub struct PatchPlane {
+    pub normal: q.Vec3
+    pub dist: f32
+    pub signbits: u32
+}
+
+/// One edge of a facet. `plane` counts from the patch's first plane.
+@derive(Copy)
+pub struct Border {
+    pub plane: i32
+    pub inward: bool = false
+    pub no_adjust: bool = false
+}
+
+/// facet_t; its borders are `Map.borders[first_border ..]`, counted from the patch's first.
+@derive(Copy)
+pub struct Facet {
+    pub surface: u32
+    pub first_border: u32
+    pub borders: u32
+}
+
+/// cPatch_t and patchCollide_t: a curved surface as runs of the map's shared plane, facet and
+/// border lists.
+@derive(Copy)
+pub struct Patch {
+    pub mins: q.Vec3
+    pub maxs: q.Vec3
+    pub contents: i32
+    pub surface_flags: i32
+    pub first_plane: u32
+    pub planes: u32
+    pub first_facet: u32
+    pub facets: u32
+}
+
+/// A finished patch, before it joins a map.
+priv struct PatchCollide {
+    mins: q.Vec3 = q.Vec3.ZERO
+    maxs: q.Vec3 = q.Vec3.ZERO
+    planes: Vec<PatchPlane> = []
+    facets: Vec<Facet> = []
+    borders: Vec<Border> = []
+    mixed: Option<[q.Vec3; 4]> = .None
+}
+
+/// Appends a generated patch to the map's lists. Border and facet plane numbers become absolute.
+priv fn add_patch(mut m: Map, pc: PatchCollide, contents: i32, surface_flags: i32) {
+    let plane = m.patch_planes.len().to_u32()
+    let border = m.borders.len().to_u32()
+    m.patches.push(Patch {
+        mins: pc.mins, maxs: pc.maxs, contents, surface_flags
+        first_plane: plane, planes: pc.planes.len().to_u32()
+        first_facet: m.facets.len().to_u32(), facets: pc.facets.len().to_u32()
+    })
+    m.patch_check.push(0)
+    m.patch_reach.push(reach_of(pc.mins, pc.maxs))
+    for p in pc.planes { m.patch_planes.push(p) }
+    for f in pc.facets { m.facets.push(Facet { surface: f.surface + plane, first_border: f.first_border + border, borders: f.borders }) }
+    for b in pc.borders { m.borders.push(Border { plane: b.plane + plane.to_i32(), ..b }) }
+    while m.facing.len() < pc.planes.len() {
+        m.facing.push(false)
+        m.crossing.push(0.0)
+    }
+    if m.debug_block.is_none() { m.debug_block = pc.mixed }
+}
+
+/// CM_PlaneEqual: `.Some(flipped)` when the planes match, the same way up or not.
+priv fn plane_equal(p: PatchPlane, normal: q.Vec3, dist: f32) -> Option<bool> {
+    if near(p, normal, dist) { return .Some(false) }
+    if near(p, negate(normal), -dist) { return .Some(true) }
+    .None
+}
+
+priv fn near(p: PatchPlane, normal: q.Vec3, dist: f32) -> bool {
+    (p.normal.x - normal.x).abs().to_f64() < NORMAL_EPSILON
+        && (p.normal.y - normal.y).abs().to_f64() < NORMAL_EPSILON
+        && (p.normal.z - normal.z).abs().to_f64() < NORMAL_EPSILON
+        && (p.dist - dist).abs().to_f64() < DIST_EPSILON
+}
+
+/// CM_SnapVector
+priv fn snap_vector(mut n: q.Vec3) {
+    for i in 0..3 {
+        for unit in [1.0f32, -1.0f32] {
+            if (n.at(i) - unit).abs().to_f64() < NORMAL_EPSILON {
+                n = q.Vec3.ZERO
+                n.set(i, unit)
+                return
+            }
+        }
+    }
+}
+
+priv fn add_plane(mut pc: PatchCollide, normal: q.Vec3, dist: f32) -> i32 fails { BadMap } {
+    if pc.planes.len() == MAX_PATCH_PLANES { fail BadMap { why: "MAX_PATCH_PLANES" } }
+    pc.planes.push(PatchPlane { normal, dist, signbits: signbits(normal) })
+    pc.planes.len().to_i32() - 1
+}
+
+/// CM_FindPlane2: the plane's number and whether it is stored flipped.
+priv fn find_plane2(mut pc: PatchCollide, normal: q.Vec3, dist: f32) -> (i32, bool) fails { BadMap } {
+    for i in 0..pc.planes.len() {
+        if plane_equal(pc.planes[i], normal, dist) is .Some(flipped) { return (i.to_i32(), flipped) }
+    };
+    (add_plane(mut pc, normal, dist)?, false)
+}
+
+/// Is `p` more than PLANE_TRI_EPSILON off the plane?
+@inline
+priv fn off_plane(p: q.Vec3, plane: PatchPlane) -> bool {
+    let d = (p.dot(plane.normal) - plane.dist).to_f64()
+    d < -POINT_EPSILON || d > POINT_EPSILON
+}
+
+/// CM_FindPlane: the plane through three points, or -1 when they are in line.
+priv fn find_plane(mut pc: PatchCollide, p1: q.Vec3, p2: q.Vec3, p3: q.Vec3) -> i32 fails { BadMap } {
+    // CM_PlaneFromPoints
+    let normal = p3.sub(p1).cross(p2.sub(p1))
+    if normalize(mut normal) == 0.0 { return -1 }
+    let dist = p1.dot(normal)
+    // see if the points are close enough to an existing plane
+    for i in 0..pc.planes.len() {
+        let plane = pc.planes[i]
+        if normal.dot(plane.normal) < 0.0 { continue }
+        if off_plane(p1, plane) || off_plane(p2, plane) || off_plane(p3, plane) { continue }
+        return i.to_i32()
+    }
+    add_plane(mut pc, normal, dist)?
+}
+
+/// CM_PointOnPlaneSide
+priv fn point_on_plane_side(pc: PatchCollide, p: q.Vec3, plane: i32) -> PlaneSide {
+    if plane == -1 { return .On }
+    let at = pc.planes[plane.to_u64()]
+    let d = (p.dot(at.normal) - at.dist).to_f64()
+    if d > POINT_EPSILON { .Front } else if d < -POINT_EPSILON { .Back } else { .On }
+}
+
+/// The two triangle planes of every grid square.
+priv struct GridPlanes {
+    height: u64
+    planes: Vec<i32>
+}
+
+@inline
+priv fn tri_plane(gp: GridPlanes, i: u64, j: u64, tri: u64) -> i32 { gp.planes[(i * gp.height + j) * 2 + tri] }
+
+/// CM_EdgePlaneNum: a plane through one edge of square (i, j), standing on its surface.
+/// `k` is 0 top, 1 right, 2 bottom, 3 left, 4 and 5 the diagonal out of triangle 0 and 1.
+priv fn edge_plane(mut pc: PatchCollide, g: Grid, gp: GridPlanes, i: u64, j: u64, k: u64) -> i32 fails { BadMap } {
+    let near_tri: u64 = if k == 2 || k == 3 || k == 5 { 1 } else { 0 }
+    // CM_GridPlane
+    let p = tri_plane(gp, i, j, near_tri)
+    if p == -1 { p = tri_plane(gp, i, j, 1 - near_tri) }
+    if p == -1 { return -1 }
+    let (p1, p2, swapped) = if k == 0 {
+        (grid_at(g, i, j), grid_at(g, i + 1, j), false)
+    } else if k == 1 {
+        (grid_at(g, i + 1, j), grid_at(g, i + 1, j + 1), false)
+    } else if k == 2 {
+        (grid_at(g, i, j + 1), grid_at(g, i + 1, j + 1), true)
+    } else if k == 3 {
+        (grid_at(g, i, j), grid_at(g, i, j + 1), true)
+    } else if k == 4 {
+        (grid_at(g, i + 1, j + 1), grid_at(g, i, j), false)
+    } else {
+        (grid_at(g, i, j), grid_at(g, i + 1, j + 1), false)
+    }
+    let up = p1.ma(4.0, pc.planes[p.to_u64()].normal)
+    if swapped { find_plane(mut pc, p2, p1, up)? } else { find_plane(mut pc, p1, p2, up)? }
+}
+
+/// A facet being built.
+priv struct Draft {
+    surface: i32
+    borders: Vec<Border>
+}
+
+/// CM_SetBorderInward, for the whole square (`which` 2) or one of its triangles (0, 1).
+priv fn set_border_inward(mut f: Draft, mut pc: PatchCollide, g: Grid, i: u64, j: u64, which: u64) {
+    let square: [q.Vec3; 4] = [grid_at(g, i, j), grid_at(g, i + 1, j), grid_at(g, i + 1, j + 1), grid_at(g, i, j + 1)]
+    for k in 0..f.borders.len() {
+        let front = false
+        let back = false
+        for l in 0..4 {
+            // triangle 0 has corners 0 1 2, triangle 1 has 2 3 0
+            if (which == 0 && l == 3) || (which == 1 && l == 1) { continue }
+            let side = point_on_plane_side(pc, square[l], f.borders[k].plane)
+            if side == .Front { front = true }
+            if side == .Back { back = true }
+        }
+        if !front && !back {
+            // flat side border
+            f.borders[k].plane = -1
+        } else {
+            f.borders[k].inward = front && !back
+            // bisecting side border: remember the first for the debug view
+            if front && back && pc.mixed.is_none() { pc.mixed = .Some(square) }
+        }
+    }
+}
+
+/// The facet's surface polygon cut down by its borders, or nothing if they cut it all away.
+priv fn facet_winding(f: Draft, pc: PatchCollide) -> Option<Winding> fails { BadWinding } {
+    let surface = pc.planes[f.surface.to_u64()]
+    let w = Winding.for_plane(surface.normal, surface.dist)?
+    for b in f.borders {
+        if b.plane == f.surface { continue }
+        let p = pc.planes[b.plane.to_u64()]
+        let normal = if b.inward { p.normal } else { zero_minus(p.normal) }
+        let dist = if b.inward { p.dist } else { -p.dist }
+        if !w.chop(normal, dist, 0.1)? { return .None }
+    }
+    .Some(w)
+}
+
+/// CM_ValidateFacet: is the facet bounded by its borders?
+priv fn validate_facet(f: Draft, pc: PatchCollide) -> bool fails { BadWinding } {
+    if f.surface == -1 { return false }
+    let surface = pc.planes[f.surface.to_u64()]
+    let w = Winding.for_plane(surface.normal, surface.dist)?
+    for b in f.borders {
+        if b.plane == -1 { return false }
+        let p = pc.planes[b.plane.to_u64()]
+        let normal = if b.inward { p.normal } else { zero_minus(p.normal) }
+        let dist = if b.inward { p.dist } else { -p.dist }
+        if !w.chop(normal, dist, 0.1)? { return false }
+    }
+    // see if the facet is unreasonably large
+    let (lo, hi) = w.bounds()
+    for j in 0..3 {
+        if hi.at(j) - lo.at(j) > MAX_MAP_BOUNDS { return false }
+        if lo.at(j) >= MAX_MAP_BOUNDS || hi.at(j) <= -MAX_MAP_BOUNDS { return false }
+    }
+    true
+}
+
+/// Is the plane already the facet's surface or one of its borders?
+priv fn already_has(f: Draft, pc: PatchCollide, normal: q.Vec3, dist: f32) -> bool {
+    if plane_equal(pc.planes[f.surface.to_u64()], normal, dist).is_some() { return true }
+    for b in f.borders {
+        if plane_equal(pc.planes[b.plane.to_u64()], normal, dist).is_some() { return true }
+    }
+    false
+}
+
+/// CM_AddFacetBevels: extra borders so that boxes sliding along an edge meet a flat face.
+priv fn add_facet_bevels(mut f: Draft, mut pc: PatchCollide) fails { BadMap, BadWinding } {
+    let .Some(w) = facet_winding(f, pc)? else { return }
+    let (lo, hi) = w.bounds()
+    // add the axial planes
+    for axis in 0..3 {
+        for dir in [-1.0f32, 1.0f32] {
+            let normal = q.Vec3.ZERO
+            normal.set(axis, dir)
+            let dist = if dir == 1.0 { hi.at(axis) } else { -lo.at(axis) }
+            if already_has(f, pc, normal, dist) || f.borders.len() >= MAX_BORDERS { continue }
+            let (plane, inward) = find_plane2(mut pc, normal, dist)?
+            f.borders.push(Border { plane, inward })
+        }
+    }
+    // add the edge bevels, from the non-axial edges
+    let n = w.points.len()
+    for j in 0..n {
+        let edge = w.points[j].sub(w.points[(j + 1) % n])
+        // if it's a degenerate edge
+        if normalize(mut edge) < 0.5 { continue }
+        snap_vector(mut edge)
+        if edge.x.abs() == 1.0 || edge.y.abs() == 1.0 || edge.z.abs() == 1.0 { continue }
+        // try the six possible slanted axials from this edge
+        for axis in 0..3 {
+            for dir in [-1.0f32, 1.0f32] {
+                let axial = q.Vec3.ZERO
+                axial.set(axis, dir)
+                let normal = edge.cross(axial)
+                if normalize(mut normal) < 0.5 { continue }
+                let dist = w.points[j].dot(normal)
+                add_edge_bevel(mut f, mut pc, w, normal, dist)?
+            }
+        }
+    }
+    // add opposite plane
+    if f.borders.len() < MAX_BORDERS { f.borders.push(Border { plane: f.surface, inward: true }) }
+}
+
+priv fn add_edge_bevel(mut f: Draft, mut pc: PatchCollide, w: Winding, normal: q.Vec3, dist: f32) fails { BadMap, BadWinding } {
+    // only if all the points of the facet winding are behind this plane
+    for p in w.points {
+        let d: f32 = p.dot(normal) - dist
+        if d.to_f64() > 0.1 { return }
+    }
+    if already_has(f, pc, normal, dist) || f.borders.len() >= MAX_BORDERS { return }
+    // the plane stays in the list even if the bevel turns out to be invalid, as in C
+    let (plane, inward) = find_plane2(mut pc, normal, dist)?
+    let found = pc.planes[plane.to_u64()]
+    let rest = w.clone()
+    let normal2 = if inward { found.normal } else { negate(found.normal) }
+    let dist2 = if inward { found.dist } else { -found.dist }
+    if rest.chop(normal2, dist2, 0.1)? { f.borders.push(Border { plane, inward }) }
+}
+
+/// Finishes a drafted facet and keeps it if it is sound.
+priv fn finish_facet(mut pc: PatchCollide, g: Grid, i: u64, j: u64, which: u64, move f: Draft) fails { BadMap, BadWinding } {
+    if pc.facets.len() == MAX_FACETS { fail BadMap { why: "MAX_FACETS" } }
+    set_border_inward(mut f, mut pc, g, i, j, which)
+    if !validate_facet(f, pc)? { return }
+    add_facet_bevels(mut f, mut pc)?
+    pc.facets.push(Facet {
+        surface: f.surface.to_u32()
+        first_border: pc.borders.len().to_u32(), borders: f.borders.len().to_u32()
+    })
+    for b in f.borders { pc.borders.push(b) }
+}
+
+/// The border between a triangle and its neighbour: the neighbour's plane, or one standing on the
+/// edge when there is no neighbour or it is coplanar (then it also needs no adjusting).
+priv fn shared_border(mut pc: PatchCollide, g: Grid, gp: GridPlanes, i: u64, j: u64, k: u64, own: i32, neighbour: i32) -> Border fails { BadMap } {
+    let no_adjust = neighbour == own
+    let plane = if neighbour == -1 || no_adjust { edge_plane(mut pc, g, gp, i, j, k)? } else { neighbour }
+    Border { plane, no_adjust }
+}
+
+/// CM_PatchCollideFromGrid
+priv fn patch_collide_from_grid(g: Grid, mut pc: PatchCollide) fails { BadMap, BadWinding } {
+    if g.width < 2 || g.height < 2 { return }
+    let gp = GridPlanes { height: g.height, planes: Vec.filled<i32>(g.width * g.height * 2, -1) }
+    // find the planes for each triangle of the grid
+    for i in 0..g.width - 1 {
+        for j in 0..g.height - 1 {
+            let at = (i * g.height + j) * 2
+            gp.planes[at] = find_plane(mut pc, grid_at(g, i, j), grid_at(g, i + 1, j), grid_at(g, i + 1, j + 1))?
+            gp.planes[at + 1] = find_plane(mut pc, grid_at(g, i + 1, j + 1), grid_at(g, i, j + 1), grid_at(g, i, j))?
+        }
+    }
+    // create the borders for each facet
+    for i in 0..g.width - 1 {
+        for j in 0..g.height - 1 {
+            let own0 = tri_plane(gp, i, j, 0)
+            let own1 = tri_plane(gp, i, j, 1)
+            let beyond: i32 = if j > 0 { tri_plane(gp, i, j - 1, 1) } else if g.wrap_height { tri_plane(gp, i, g.height - 2, 1) } else { -1 }
+            let top = shared_border(mut pc, g, gp, i, j, 0, own0, beyond)?
+            beyond = if j + 2 < g.height { tri_plane(gp, i, j + 1, 0) } else if g.wrap_height { tri_plane(gp, i, 0, 0) } else { -1 }
+            let bottom = shared_border(mut pc, g, gp, i, j, 2, own1, beyond)?
+            beyond = if i > 0 { tri_plane(gp, i - 1, j, 0) } else if g.wrap_width { tri_plane(gp, g.width - 2, j, 0) } else { -1 }
+            let left = shared_border(mut pc, g, gp, i, j, 3, own1, beyond)?
+            beyond = if i + 2 < g.width { tri_plane(gp, i + 1, j, 1) } else if g.wrap_width { tri_plane(gp, 0, j, 1) } else { -1 }
+            let right = shared_border(mut pc, g, gp, i, j, 1, own0, beyond)?
+            if own0 == own1 {
+                // C checks for a full list before it skips a degenerate square
+                if pc.facets.len() == MAX_FACETS { fail BadMap { why: "MAX_FACETS" } }
+                if own0 == -1 { continue }
+                finish_facet(mut pc, g, i, j, 2, Draft { surface: own0, borders: [top, right, bottom, left] })?
+                continue
+            }
+            // two separate triangles, each bordered by the other
+            let across0 = own1
+            if across0 == -1 { across0 = bottom.plane }
+            if across0 == -1 { across0 = edge_plane(mut pc, g, gp, i, j, 4)? }
+            finish_facet(mut pc, g, i, j, 0, Draft { surface: own0, borders: [top, right, Border { plane: across0 }] })?
+            let across1 = own0
+            if across1 == -1 { across1 = top.plane }
+            if across1 == -1 { across1 = edge_plane(mut pc, g, gp, i, j, 5)? }
+            finish_facet(mut pc, g, i, j, 1, Draft { surface: own1, borders: [bottom, left, Border { plane: across1 }] })?
+        }
+    }
+}
