@@ -1,0 +1,150 @@
+namespace assets
+
+/// A TGA header for a 2 by 2 picture.
+priv fn tga(kind: u8, bits: u8, attributes: u8, body: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [2u8, 0, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, bits, attributes]
+    // the two byte comment the first field announces
+    out.push_bytes(b"hi")
+    out.push_bytes(body)
+    out
+}
+
+const BGR: [u8; 12] = b"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c"
+const FLIPPED: [u8; 16] = b"\x09\x08\x07\xff\x0c\x0b\x0a\xff\x03\x02\x01\xff\x06\x05\x04\xff"
+
+test "TGA rows run from the bottom, even in a file marked top-down" {
+    let p = decode_tga(tga(2, 24, 0, BGR))?
+    assert p.width == 2 && p.height == 2 && p.pixels == FLIPPED
+    assert decode_tga(tga(2, 24, 0x20, BGR))?.pixels == FLIPPED
+    assert decode_tga(tga(3, 8, 0, b"\x01\x02\x03\x04"))?.pixels == b"\x03\x03\x03\xff\x04\x04\x04\xff\x01\x01\x01\xff\x02\x02\x02\xff"
+}
+
+test "TGA runs cross rows and stop at the last pixel" {
+    let p = decode_tga(tga(10, 32, 0, b"\x82\x01\x02\x03\x04\x05\x09\x08\x07\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"))?
+    assert p.pixels == b"\x03\x02\x01\x04\x07\x08\x09\x06\x03\x02\x01\x04\x03\x02\x01\x04"
+}
+
+test "bad TGA files fail" {
+    assert (try decode_tga(tga(2, 24, 0, BGR[0..11]))).is_err()
+    assert (try decode_tga(tga(1, 24, 0, BGR))).is_err()
+    assert (try decode_tga(tga(2, 16, 0, BGR))).is_err()
+    assert (try decode_tga(tga(10, 24, 0, b"\x03\x01"))).is_err()
+    let huge = tga(10, 32, 0, b"\xff\x01\x02\x03\x04")
+    huge[13] = 255
+    huge[15] = 255
+    assert (try decode_tga(huge)).is_err()
+}
+
+priv fn bmp(bits: u16, height: i32, body: [u8]) -> Vec<u8> {
+    let palette: u64 = if bits == 8 { 1024 } else { 0 }
+    let out: Vec<u8> = []
+    out.push_str("BM")
+    out.push_u32_le((54 + palette + body.len()).to_u32())
+    out.push_u32_le(0)
+    out.push_u32_le((54 + palette).to_u32())
+    out.push_u32_le(40)
+    out.push_u32_le(1)
+    out.push_u32_le(height.to_u32())
+    out.push_u16_le(1)
+    out.push_u16_le(bits)
+    for _ in 0u32..6 { out.push_u32_le(0) }
+    for i in 0..palette { out.push((i / 4).to_u8()) }
+    out.push_bytes(body)
+    out
+}
+
+test "BMP" {
+    assert decode_bmp(bmp(32, 2, b"\x01\x02\x03\x04\x05\x06\x07\x08"))?.pixels == b"\x07\x06\x05\x08\x03\x02\x01\x04"
+    assert decode_bmp(bmp(32, -2, b"\x01\x02\x03\x04\x05\x06\x07\x08"))?.pixels == b"\x07\x06\x05\x08\x03\x02\x01\x04"
+    assert decode_bmp(bmp(8, 2, b"\x07\x09"))?.pixels == b"\x09\x09\x09\xff\x07\x07\x07\xff"
+    assert (try decode_bmp(bmp(24, 2, b"\x01\x02\x03"))).is_err()
+    assert (try decode_bmp(bmp(16, 1, b"\x01\x02"))).is_err()
+}
+
+test "PCX" {
+    let d: Vec<u8> = Vec.zeroed_u8(128)
+    d[0] = 10
+    d[1] = 5
+    d[2] = 1
+    d[3] = 8
+    d[8] = 2
+    d[65] = 1
+    d.push_bytes(b"\xc2\x05\x07")
+    let cut = d.clone()
+    d.push(0x0c)
+    for i in 0u32..768 { d.push((i / 3).to_u8()) }
+    let .Some(p) = decode_pcx(d) else { fail std.NotFound {} }
+    assert p.width == 3 && p.height == 1 && p.pixels == b"\x05\x05\x05\xff\x05\x05\x05\xff\x07\x07\x07\xff"
+    assert decode_pcx(cut).is_none()
+}
+
+test "a missing picture is looked for in the other formats, PNG first" {
+    let fs = Vfs.new("base")?
+    let red = image.png_encode(image.Image { w: 1, h: 1, pixels: [255u8, 0, 0, 255] })?
+    fs.put_loose("base/t/a.png", red.clone())
+    fs.put_loose("base/t/a.tga", tga(2, 24, 0, BGR))
+    fs.put_loose("base/t/b.png", std.bytes.of_str("not a picture"))
+    fs.put_loose("base/t/b.tga", tga(2, 24, 0, BGR))
+    fs.put_loose("base/t/c.dds", std.bytes.of_str("x"))
+    fs.put_loose("base/t/d.png", tga(2, 24, 0, BGR))
+    let names: Vec<str> = []
+    for ask in ["t/a", "t/a.tga", "t/a.jpg", "t/b.png", "t/b", "t/d.png", "t/none.tga"] {
+        let got = fs.load_picture(ask)?
+        names.push(if got is .Some(l) { l.name.clone() } else { "-" })
+    }
+    assert names == ["t/a.png", "t/a.tga", "t/a.png", "t/b.tga", "t/b.tga", "-", "-"]
+    let dds = try { fs.load_picture("t/c")?.is_some() } catch { BadPicture { .. } => true, _ => ? }
+    assert dds
+}
+
+test "sizes are rounded and reduced as the renderer's settings say" {
+    let t = MipTables.new()
+    let got: Vec<(u32, u32)> = []
+    for o in [UploadOptions {}, UploadOptions { round_down: false }, UploadOptions { picmip: 1 }, UploadOptions { picmip: 20 }, UploadOptions { mipmap: false }, UploadOptions { max_size: 64 }, UploadOptions { normal_map: true, picmip: 2 }] {
+        let p = Picture { width: 222, height: 99, pixels: Vec.zeroed_u8(222 * 99 * 4) }.fit_for_upload(t, o)?
+        assert p.pixels.len() == p.width.to_u64() * p.height.to_u64() * 4
+        got.push((p.width, p.height))
+    }
+    assert got == [(128, 64), (256, 128), (64, 32), (1, 1), (222, 99), (64, 32), (32, 16)]
+}
+
+priv fn wav(channels: u16, bits: u16, body: [u8], claimed: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str("RIFF....WAVEjunk")
+    // an odd chunk is padded to an even length
+    out.push_u32_le(3)
+    out.push_str("abc.fmt ")
+    out.push_u32_le(18)
+    out.push_u16_le(1)
+    out.push_u16_le(channels)
+    out.push_u32_le(22050)
+    out.push_u32_le(0)
+    out.push_u16_le(0)
+    out.push_u16_le(bits)
+    out.push_u16_le(0)
+    out.push_str("data")
+    out.push_u32_le(claimed)
+    out.push_bytes(body)
+    out
+}
+
+test "WAV" {
+    let s = decode_wav(wav(2, 16, b"\x01\x02\x03\x04\x05\x06\x07\x08", 8))?
+    assert s.rate == 22050 && s.width == 2 && s.channels == 2 && s.samples == 2 && s.data.len() == 8
+    let cut = decode_wav(wav(1, 8, b"\x01\x02\x03", 100))?
+    assert cut.samples == 3 && cut.data == b"\x01\x02\x03"
+    assert (try decode_wav(wav(1, 4, b"\x01", 1))).is_err()
+    assert (try decode_wav(wav(0, 16, b"\x01\x02", 2))).is_err()
+    assert (try decode_wav(b"RIFF")).is_err()
+}
+
+test "a sound is found under another extension, and Ogg says it isn't supported" {
+    let fs = Vfs.new("base")?
+    fs.put_loose("base/s/a.wav", wav(1, 8, b"\x01", 1))
+    fs.put_loose("base/s/b.ogg", std.bytes.of_str("OggS"))
+    let .Some(l) = fs.load_sound("s/a.ogg")? else { fail std.NotFound {} }
+    assert l.name == "s/a.wav"
+    assert fs.load_sound("s/none")?.is_none()
+    let ogg = try { fs.load_sound("s/b.wav")?.is_some() } catch { BadSound { .. } => true, _ => ? }
+    assert ogg
+}

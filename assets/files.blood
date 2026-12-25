@@ -1,0 +1,375 @@
+/// files.c in memory: mounted archives, loose files and the files the game writes, seen as one tree.
+/// There is no disk. The host mounts bytes, and saves whatever take_changes reports.
+///
+/// Search order, first match wins, as FS_Startup builds it: for the active mod, then the base
+/// game: written files, loose files, then archives from the last name to the first.
+namespace assets
+
+/// The cases where the C engine stops with an error instead of reporting a missing file.
+@derive(Eq, Show)
+pub enum FsError {
+    /// All 63 handles are in use.
+    NoFreeHandle
+    /// The handle isn't open.
+    BadHandle
+    /// Writing to a file that lives in a pk3.
+    InArchive
+    /// The game may not change .qvm, .pk3 or library files.
+    Protected { name: str }
+    BadOrigin
+    BadMode
+    /// A game folder name with a separator in it, "." or "..".
+    BadGame { name: str }
+    /// This archive is mounted already.
+    AlreadyMounted { name: str }
+    EmptyName
+}
+
+/// A loose or written file. Slots are reused once a file is removed and closed.
+priv struct Node {
+    /// "game/dir/file" as first written.
+    path: str = ""
+    key: str = ""
+    data: Vec<u8> = []
+    /// Written by the game, not supplied by the host.
+    home: bool = false
+    /// Still has a name. An open file can outlive its name.
+    linked: bool = false
+    /// Changed since take_changes last looked.
+    dirty: bool = false
+    opens: u32 = 0u32
+}
+
+@derive(Copy, Eq)
+priv enum Mount { Written { game: u32 }, Loose { game: u32 }, Pak { index: u32 } }
+
+@derive(Copy, Eq)
+priv enum Found { Nothing, InPak { pak: u32, entry: u32 }, InNode { node: u32 } }
+
+pub struct Vfs {
+    /// The folder writes go to: the mod's, or the base game's.
+    pub game: str
+    /// com_basegame
+    pub base_game: str
+    pub paks: Vec<Pak> = []
+    /// Demo protocol numbers a pure client may still open loose files for.
+    pub demo_protocols: Vec<i32> = [71, 68, 67, 66]
+    /// fs_checksumFeed
+    pub checksum_feed: i32 = 0i32
+    /// Active game folders, lowest priority first.
+    priv games: Vec<str>
+    priv mounts: Vec<Mount> = []
+    priv nodes: Vec<Node> = []
+    priv written: Map<str, u32> = Map.new()
+    priv loose: Map<str, u32> = Map.new()
+    priv removed: Vec<str> = []
+    priv handles: Vec<Handle> = []
+    /// Checksums a pure server allows; empty when any archive will do.
+    priv server_paks: Vec<i32> = []
+    priv wanted_paks: Vec<WantedPak> = []
+}
+
+/// FS_InitFilesystem for one base game folder, such as "eliminate". Mount archives next.
+pub fn Vfs.new(base_game: str) -> Vfs fails { FsError } {
+    check_game(base_game)?
+    let fs = Vfs { game: base_game.clone(), base_game: base_game.clone(), games: [base_game.clone()] }
+    rebuild_mounts(mut fs)
+    fs
+}
+
+/// FS_InvalidGameDir
+priv fn check_game(name: str) fails { FsError } {
+    if name.is_empty() || name == "." || name == ".." || name.contains("/") || name.contains("\\") { fail FsError.BadGame { name: name.clone() } }
+}
+
+/// Switches fs_basegame and fs_game, as FS_Restart does. Either may be "" or the base game.
+pub fn Vfs.set_games(mut fs: Vfs, second_base: str, game: str) fails { FsError } {
+    let games: Vec<str> = [fs.base_game.clone()]
+    for name in [second_base.clone(), game.clone()] {
+        if name.is_empty() || same_name(name, fs.base_game) { continue }
+        check_game(name)?
+        if !same_name(name, games[games.len() - 1]) { games.push(name.clone()) }
+    }
+    fs.game = games[games.len() - 1].clone()
+    fs.games = move games
+    rebuild_mounts(mut fs)
+}
+
+/// Mounts a pk3 in a game folder, in any order: archives rank by name, not by arrival. The bytes
+/// move in and stay as they are. An archive of a game that isn't active waits for set_games.
+pub fn Vfs.mount_pak(mut fs: Vfs, game: str, file_name: str, move bytes: Vec<u8>) fails { BadPak, FsError } {
+    check_game(game)?
+    let pak = Pak.open(game, file_name, move bytes, fs.checksum_feed)?
+    for p in fs.paks {
+        if same_name(p.game, game) && same_name(p.name, pak.name) { fail FsError.AlreadyMounted { name: pak.name.clone() } }
+    }
+    fs.paks.push(move pak)
+    rebuild_mounts(mut fs)
+}
+
+/// Adds or replaces a loose file supplied by the host, such as "eliminate/autoexec.cfg". The path
+/// starts with the game folder. It isn't reported as a change.
+pub fn Vfs.put_loose(mut fs: Vfs, path: str, move data: Vec<u8>) { fs.put(path, move data, false) }
+
+/// Puts back a file saved from an earlier visit. The path is one take_changes or written_files gave.
+pub fn Vfs.restore_written(mut fs: Vfs, path: str, move data: Vec<u8>) { fs.put(path, move data, true) }
+
+priv fn Vfs.put(mut fs: Vfs, path: str, move data: Vec<u8>, home: bool) {
+    let i = fs.create(path, home)
+    fs.nodes[i.to_u64()].data = move data
+}
+
+/// fopen(path, "w"): finds or makes the file and empties it.
+priv fn Vfs.create(mut fs: Vfs, path: str, home: bool) -> u32 {
+    let key = file_key(path)
+    let known = if home { fs.written.lookup(key) } else { fs.loose.lookup(key) }
+    if known is .Some(i) {
+        fs.nodes[i.to_u64()].data = []
+        return i
+    }
+    let slot = fs.nodes.len()
+    for i in 0..fs.nodes.len() {
+        if !fs.nodes[i].linked && fs.nodes[i].opens == 0 {
+            slot = i
+            break
+        }
+    }
+    let node = Node { path: clean_path(path), key: key.clone(), home, linked: true }
+    if slot == fs.nodes.len() { fs.nodes.push(move node) } else { fs.nodes[slot] = move node }
+    if home { fs.written.insert(move key, slot.to_u32()) } else { fs.loose.insert(move key, slot.to_u32()) }
+    slot.to_u32()
+}
+
+/// A file the game wrote or removed since the last look.
+pub struct Change { pub path: str, pub removed: bool }
+
+/// What the host should save or delete to keep the written files between visits. Each change is
+/// reported once.
+pub fn Vfs.take_changes(mut fs: Vfs) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for path in fs.removed {
+        // written again since: the entry below covers it
+        if !fs.written.contains(file_key(path)) { out.push(Change { path: path.clone(), removed: true }) }
+    }
+    fs.removed.clear()
+    for n in mut fs.nodes {
+        if n.home && n.linked && n.dirty {
+            n.dirty = false
+            out.push(Change { path: n.path.clone(), removed: false })
+        }
+    }
+    out
+}
+
+/// The path of every file the game has written: "game/dir/file".
+pub fn Vfs.written_files(fs: Vfs) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in fs.nodes { if n.home && n.linked { out.push(n.path.clone()) } }
+    out
+}
+
+/// The content of a written file, for the host to save.
+pub fn Vfs.written_data(fs: Vfs, path: str) -> Option<Vec<u8>> {
+    if fs.written.lookup(file_key(path)) is .Some(i) { .Some(fs.nodes[i.to_u64()].data.clone()) } else { .None }
+}
+
+/// FS_AddGameDirectories for every active game, then FS_ReorderPurePaks.
+priv fn rebuild_mounts(mut fs: Vfs) {
+    let out: Vec<Mount> = []
+    let g = fs.games.len()
+    while g > 0 {
+        g -= 1
+        out.push(.Written { game: g.to_u32() })
+        out.push(.Loose { game: g.to_u32() })
+        let mine: Vec<u32> = []
+        for i in 0..fs.paks.len() { if same_name(fs.paks[i].game, fs.games[g]) { mine.push(i.to_u32()) } }
+        let paks = fs.paks.view_of()
+        mine.sort_by { a, b => path_cmp(paks[b.to_u64()].name, paks[a.to_u64()].name) }
+        for i in mine { out.push(.Pak { index: i }) }
+    }
+    // archives a pure server names come first, in its order
+    let at: u64 = 0
+    for sum in fs.server_paks {
+        for i in at..out.len() {
+            if out[i] is .Pak(p) && fs.paks[p.to_u64()].checksum == sum {
+                let m = out[i]
+                let k = i
+                while k > at {
+                    out[k] = out[k - 1]
+                    k -= 1
+                }
+                out[at] = m
+                at += 1
+                break
+            }
+        }
+    }
+    fs.mounts = move out
+}
+
+/// FS_PakIsPure
+priv fn pak_is_pure(fs: Vfs, i: u32) -> bool {
+    fs.server_paks.is_empty() || fs.server_paks.contains(fs.paks[i.to_u64()].checksum)
+}
+
+/// Loose files a pure client may still use: configuration and demos.
+priv fn Vfs.loose_is_pure(fs: Vfs, name: str) -> bool {
+    if fs.server_paks.is_empty() { return true }
+    for ext in [".cfg", ".menu", ".game", ".dat"] { if has_extension(name, ext) { return true } }
+    fs.is_demo(name)
+}
+
+/// FS_IsDemoExt
+priv fn Vfs.is_demo(fs: Vfs, name: str) -> bool {
+    let at = std.text.rfind(name, ".") ?? name.len()
+    if at + 4 > name.len() || !same_prefix(name[at + 1..], "dm_", 3) { return false }
+    let n: i32 = 0
+    for i in at + 4..name.len() {
+        let c = name.byte(i)
+        if c < '0' || c > '9' || n > 100_000 { break }
+        n = n * 10 + (c - '0').to_i32()
+    }
+    fs.demo_protocols.contains(n)
+}
+
+/// The search of FS_FOpenFileRead. With any_pak, the pure list is ignored, as when C only asks
+/// whether a file exists.
+priv fn find_file(fs: Vfs, raw: str, any_pak: bool) -> Found {
+    let name = strip_slash(raw)
+    if name.is_empty() || is_unsafe(name) || name.contains("q3key") { return .Nothing }
+    // these two only load from outside the archives
+    let local_config = raw == "autoexec.cfg" || raw == "q3config.cfg"
+    let key = pak_key(name)
+    let loose_ok = any_pak || fs.loose_is_pure(name)
+    for m in fs.mounts {
+        match m {
+            .Pak(p) => {
+                if !local_config && (any_pak || pak_is_pure(fs, p)) {
+                    if fs.paks[p.to_u64()].index.lookup(key) is .Some(entry) { return .InPak { pak: p, entry } }
+                }
+            },
+            .Written(g) => {
+                if loose_ok && fs.written.lookup(file_key(join(fs.games[g.to_u64()], name))) is .Some(node) { return .InNode { node } }
+            },
+            .Loose(g) => {
+                if loose_ok && fs.loose.lookup(file_key(join(fs.games[g.to_u64()], name))) is .Some(node) { return .InNode { node } }
+            },
+        }
+    }
+    .Nothing
+}
+
+priv fn join(game: str, name: str) -> str { "$game/$name" }
+
+/// Notes which kinds of file were used from an archive, as FS_FOpenFileReadDir does.
+priv fn mark_used(mut p: Pak, name: str) {
+    let shared = false
+    for ext in [".shader", ".txt", ".cfg", ".config", ".bot", ".arena", ".menu"] { if has_extension(name, ext) { shared = true } }
+    if !shared && !same_name(name, "vm/qagame.qvm") && !name.contains("levelshots") { p.referenced |= GENERAL_REF }
+    if name.contains("cgame.qvm") { p.referenced |= CGAME_REF }
+    if name.contains("ui.qvm") { p.referenced |= UI_REF }
+}
+
+/// FS_ReadFile: the whole file, or .None if there isn't one. There is no extra 0 at the end.
+pub fn Vfs.read_file(mut fs: Vfs, name: str) -> Option<Vec<u8>> fails { FsError, BadPak } {
+    if name.is_empty() { fail FsError.EmptyName }
+    match find_file(fs, name, false) {
+        .Nothing => .None,
+        .InNode(node) => .Some(fs.nodes[node.to_u64()].data.clone()),
+        .InPak { pak, entry } => {
+            mark_used(mut fs.paks[pak.to_u64()], strip_slash(name))
+            .Some(fs.paks[pak.to_u64()].read(entry)?)
+        },
+    }
+}
+
+/// FS_ReadFile with no buffer: the length, without reading. .None if there is no such file.
+pub fn Vfs.file_length(mut fs: Vfs, name: str) -> Option<u64> {
+    match find_file(fs, name, false) {
+        .Nothing => .None,
+        .InNode(node) => .Some(fs.nodes[node.to_u64()].data.len()),
+        .InPak { pak, entry } => {
+            mark_used(mut fs.paks[pak.to_u64()], strip_slash(name))
+            .Some(fs.paks[pak.to_u64()].entries[entry.to_u64()].size.to_u64())
+        },
+    }
+}
+
+/// FS_FOpenFileRead with no handle: is the file anywhere, allowed by the server or not?
+pub fn Vfs.exists(fs: Vfs, name: str) -> bool { find_file(fs, name, true) != Found.Nothing }
+
+/// FS_FileIsInPAK: the pure checksum of the archive a file would come from.
+pub fn Vfs.pak_checksum_of(fs: Vfs, name: str) -> Option<i32> {
+    let bare = strip_slash(name)
+    if is_unsafe(bare) { return .None }
+    for m in fs.mounts {
+        if m is .Pak(p) && pak_is_pure(fs, p) && fs.paks[p.to_u64()].find(bare).is_some() { return .Some(fs.paks[p.to_u64()].pure_checksum) }
+    }
+    .None
+}
+
+/// FS_FileExists_HomeData: has the game written this file in its own folder?
+pub fn Vfs.written_exists(fs: Vfs, name: str) -> bool { fs.written.contains(file_key(join(fs.game, name))) }
+
+/// FS_CheckFilenameIsMutable
+priv fn check_mutable(name: str) fails { FsError } {
+    for ext in [".qvm", ".pk3", ".wasm", ".so", ".dylib", ".dll"] {
+        if has_extension(name, ext) { fail FsError.Protected { name: name.clone() } }
+    }
+}
+
+/// FS_WriteFile. False if the name can't be written, such as one with "..".
+pub fn Vfs.write_file(mut fs: Vfs, name: str, data: [u8]) -> bool fails { FsError } {
+    let .Some(i) = create_checked(mut fs, join(fs.game, name))? else { return false }
+    fs.nodes[i.to_u64()].data.push_bytes(data)
+    true
+}
+
+/// The checks before FS_OSPath_FOpenFileWrite opens a file, then the opening.
+priv fn create_checked(mut fs: Vfs, path: str) -> Option<u32> fails { FsError } {
+    check_mutable(path)?
+    if !fs.can_write(path) { return .None }
+    let i = fs.create(path, true)
+    fs.nodes[i.to_u64()].dirty = true
+    .Some(i)
+}
+
+/// A path that stays inside the game folder and isn't a folder itself.
+priv fn Vfs.can_write(fs: Vfs, path: str) -> bool {
+    if is_unsafe(path) || path.is_empty() || path.ends_with("/") || path.ends_with("\\") { return false }
+    let folder = "${file_key(path)}/"
+    for n in fs.nodes { if n.home && n.linked && n.key.starts_with(folder) { return false } }
+    true
+}
+
+/// FS_Remove_HomeData: deletes a written file from the current game folder. Loose files and
+/// archives are never touched.
+pub fn Vfs.remove(mut fs: Vfs, name: str) fails { FsError } {
+    check_mutable(name)?
+    let path = join(fs.game, name)
+    if !is_unsafe(path) { fs.unlink(path) }
+}
+
+priv fn Vfs.unlink(mut fs: Vfs, path: str) {
+    if fs.written.remove(file_key(path)) is .Some(i) {
+        fs.removed.push(fs.nodes[i.to_u64()].path.clone())
+        fs.nodes[i.to_u64()].linked = false
+        if fs.nodes[i.to_u64()].opens == 0 { fs.nodes[i.to_u64()] = Node {} }
+    }
+}
+
+/// FS_BaseDir_Rename_HomeData: both paths start with the game folder. safe refuses to make
+/// a protected file; only the downloader passes false.
+pub fn Vfs.rename(mut fs: Vfs, from: str, to: str, safe: bool) fails { FsError } {
+    if safe { check_mutable(to)? }
+    if is_unsafe(from) || !fs.can_write(to) || file_key(from) == file_key(to) { return }
+    let .Some(i) = fs.written.lookup(file_key(from)) else { return }
+    fs.unlink(to)
+    let _ = fs.written.remove(file_key(from))
+    let n = i.to_u64()
+    fs.removed.push(fs.nodes[n].path.clone())
+    fs.nodes[n].path = clean_path(to)
+    fs.nodes[n].key = file_key(to)
+    fs.nodes[n].dirty = true
+    fs.written.insert(file_key(to), i)
+}

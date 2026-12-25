@@ -1,0 +1,222 @@
+/// The handle calls of files.c, as game programs make them: open, read, write, seek, tell, close.
+namespace assets
+
+/// MAX_FILE_HANDLES; handle 0 means "no file".
+const MAX_HANDLES: u64 = 64
+/// One written file can't grow past this. C stops when the disk is full.
+const MAX_WRITTEN: u64 = 67_108_864
+
+/// fsMode_t
+@derive(Copy, Eq, Show)
+pub enum FileMode { Read, Write, Append, AppendSync }
+
+/// The mode a game program passes as a number.
+pub fn FileMode.from_i32(n: i32) -> FileMode fails { FsError } {
+    match n {
+        0 => .Read,
+        1 => .Write,
+        2 => .Append,
+        3 => .AppendSync,
+        _ => fail FsError.BadMode,
+    }
+}
+
+/// fsOrigin_t
+@derive(Copy, Eq, Show)
+pub enum SeekFrom { Current, End, Start }
+
+/// The origin a game program passes as a number.
+pub fn SeekFrom.from_i32(n: i32) -> SeekFrom fails { FsError } {
+    match n {
+        0 => .Current,
+        1 => .End,
+        2 => .Start,
+        _ => fail FsError.BadOrigin,
+    }
+}
+
+/// The result of an open: handle 0 and length -1 when there is no such file. Opening for
+/// writing gives length 0.
+@derive(Copy, Eq, Show)
+pub struct Opened { pub handle: i32, pub length: i32 }
+
+@derive(Copy, Eq)
+priv enum Target { Closed, InPak { pak: u32, entry: u32 }, InNode { node: u32 } }
+
+priv struct Handle {
+    target: Target = .Closed
+    /// How a loose or written file was opened.
+    mode: FileMode = .Read
+    at: u64 = 0u64
+    /// The inflated file, filled by the first read.
+    content: Option<Vec<u8>> = .None
+}
+
+const NOT_FOUND: Opened = Opened { handle: 0, length: -1 }
+
+/// FS_FOpenFileByMode
+pub fn Vfs.open(mut fs: Vfs, name: str, mode: FileMode) -> Opened fails { FsError } {
+    if mode == .Read { return fs.open_read(name)? }
+    fs.open_write(join(fs.game, name), mode)?
+}
+
+/// FS_FOpenFileRead: the first match in the search order.
+pub fn Vfs.open_read(mut fs: Vfs, name: str) -> Opened fails { FsError } {
+    match find_file(fs, name, false) {
+        .Nothing => NOT_FOUND,
+        .InNode(node) => fs.open_node(node, .Read)?,
+        .InPak { pak, entry } => {
+            let h = fs.free_handle()?
+            mark_used(mut fs.paks[pak.to_u64()], strip_slash(name))
+            fs.handles[h] = Handle { target: .InPak { pak, entry } }
+            Opened { handle: h.to_i32(), length: fs.paks[pak.to_u64()].entries[entry.to_u64()].size.to_i32() }
+        },
+    }
+}
+
+/// FS_BaseDir_FOpenFileRead: a loose or written file by its full path, "game/dir/file".
+pub fn Vfs.open_read_path(mut fs: Vfs, path: str) -> Opened fails { FsError } {
+    let key = file_key(path)
+    if fs.written.lookup(key) is .Some(node) { return fs.open_node(node, .Read)? }
+    if fs.loose.lookup(key) is .Some(node) { return fs.open_node(node, .Read)? }
+    NOT_FOUND
+}
+
+/// FS_BaseDir_FOpenFileWrite: creates a file by its full path, "game/dir/file".
+pub fn Vfs.open_write_path(mut fs: Vfs, path: str) -> Opened fails { FsError } { fs.open_write(path, .Write)? }
+
+priv fn Vfs.open_write(mut fs: Vfs, path: str, mode: FileMode) -> Opened fails { FsError } {
+    let _ = fs.free_handle()?
+    if mode != .Write {
+        check_mutable(path)?
+        if !is_unsafe(path) && fs.written.lookup(file_key(path)) is .Some(node) { return Opened { length: 0, ..fs.open_node(node, mode)? } }
+    }
+    let .Some(node) = create_checked(mut fs, path)? else { return NOT_FOUND }
+    fs.open_node(node, mode)?
+}
+
+priv fn Vfs.open_node(mut fs: Vfs, node: u32, mode: FileMode) -> Opened fails { FsError } {
+    let h = fs.free_handle()?
+    fs.nodes[node.to_u64()].opens += 1
+    fs.handles[h] = Handle { target: .InNode { node }, mode }
+    Opened { handle: h.to_i32(), length: fs.nodes[node.to_u64()].data.len().to_i32() }
+}
+
+/// FS_HandleForFile
+priv fn Vfs.free_handle(mut fs: Vfs) -> u64 fails { FsError } {
+    if fs.handles.is_empty() { fs.handles.push(Handle {}) }
+    for i in 1..fs.handles.len() { if fs.handles[i].target == .Closed { return i } }
+    if fs.handles.len() == MAX_HANDLES { fail FsError.NoFreeHandle }
+    fs.handles.push(Handle {})
+    fs.handles.len() - 1
+}
+
+/// The slot of an open handle.
+priv fn Vfs.slot(fs: Vfs, handle: i32) -> u64 fails { FsError } {
+    let h = handle.to_u64()
+    if handle < 1 || h >= fs.handles.len() || fs.handles[h].target == .Closed { fail FsError.BadHandle }
+    h
+}
+
+/// FS_FCloseFile. Closing handle 0 or a closed handle does nothing.
+pub fn Vfs.close(mut fs: Vfs, handle: i32) {
+    let h = fs.slot(handle) ?? 0
+    if h == 0 { return }
+    if fs.handles[h].target is .InNode(node) {
+        let n = node.to_u64()
+        fs.nodes[n].opens -= 1
+        if fs.nodes[n].opens == 0 && !fs.nodes[n].linked { fs.nodes[n] = Node {} }
+    }
+    fs.handles[h] = Handle {}
+}
+
+/// Closes every handle, as when a game program is unloaded or the level restarts.
+pub fn Vfs.close_all(mut fs: Vfs) { for h in 1..fs.handles.len() { fs.close(h.to_i32()) } }
+
+/// The file's current length.
+pub fn Vfs.length(fs: Vfs, handle: i32) -> u64 fails { FsError } {
+    match fs.handles[fs.slot(handle)?].target {
+        .InPak { pak, entry } => fs.paks[pak.to_u64()].entries[entry.to_u64()].size.to_u64(),
+        .InNode(node) => fs.nodes[node.to_u64()].data.len(),
+        .Closed => 0,
+    }
+}
+
+/// FS_Read: fills dst from the file and returns how many bytes there were. Handle 0, the end
+/// of the file and files opened for writing give 0.
+pub fn Vfs.read(mut fs: Vfs, handle: i32, mut dst: [u8]) -> u64 fails { FsError, BadPak } {
+    if handle == 0 { return 0 }
+    let h = fs.slot(handle)?
+    let at = fs.handles[h].at
+    let n: u64 = 0
+    match fs.handles[h].target {
+        .InPak { pak, entry } => {
+            let p = pak.to_u64()
+            if is_stored(fs.paks[p], entry) {
+                let range = packed_range(fs.paks[p], entry)?
+                n = copy_from(mut dst, pak_bytes(fs.paks[p], range), at)
+            } else {
+                if fs.handles[h].content.is_none() {
+                    let data = fs.paks[p].read(entry)?
+                    fs.handles[h].content = .Some(move data)
+                }
+                if fs.handles[h].content is .Some(data) { n = copy_from(mut dst, data, at) }
+            }
+        },
+        .InNode(node) => { if fs.handles[h].mode == .Read { n = copy_from(mut dst, fs.nodes[node.to_u64()].data, at) } },
+        .Closed => {},
+    }
+    fs.handles[h].at = at + n
+    n
+}
+
+priv fn copy_from(mut dst: [u8], src: [u8], at: u64) -> u64 {
+    if at >= src.len() { return 0 }
+    let n = std.num.min(dst.len(), src.len() - at)
+    std.slice.copy_bytes(mut dst, src[at..at + n])
+}
+
+/// FS_Write: returns the bytes written: all of them, or 0 if the file was opened for reading.
+pub fn Vfs.write(mut fs: Vfs, handle: i32, src: [u8]) -> u64 fails { FsError } {
+    if handle == 0 { return 0 }
+    let h = fs.slot(handle)?
+    let .InNode(node) = fs.handles[h].target else { fail FsError.InArchive }
+    if fs.handles[h].mode == .Read || src.len() == 0 { return 0 }
+    let i = node.to_u64()
+    let size = fs.nodes[i].data.len()
+    let at = if fs.handles[h].mode == .Write { fs.handles[h].at } else { size }
+    let end = at + src.len()
+    if end > MAX_WRITTEN { return 0 }
+    // a seek past the end leaves a gap of zeros
+    if at > size { fs.nodes[i].data.resize_u8(at, 0) }
+    let over = if at < fs.nodes[i].data.len() { std.num.min(fs.nodes[i].data.len() - at, src.len()) } else { 0 }
+    if over > 0 { fs.nodes[i].data.copy_from_slice(at, src, 0, over) }
+    fs.nodes[i].data.push_bytes(src[over..])
+    fs.nodes[i].dirty = true
+    fs.handles[h].at = end
+    src.len()
+}
+
+/// FS_FTell. A file opened for appending reports 0 until the first write.
+pub fn Vfs.tell(fs: Vfs, handle: i32) -> i32 fails { FsError } { fs.handles[fs.slot(handle)?].at.to_i32() }
+
+/// FS_Seek, with C's return values: the offset itself for a file in an archive, otherwise 0,
+/// or -1 for a place before the start. Archive files stop at their two ends.
+pub fn Vfs.seek(mut fs: Vfs, handle: i32, offset: i32, origin: SeekFrom) -> i32 fails { FsError } {
+    let h = fs.slot(handle)?
+    let size = fs.length(handle)?.to_i64()
+    let in_pak = fs.handles[h].target is .InPak { .. }
+    let from: i64 = match origin {
+        .Current => fs.handles[h].at.to_i64(),
+        .End => size,
+        .Start => 0,
+    }
+    let to = from + offset.to_i64()
+    if in_pak {
+        fs.handles[h].at = std.num.clamp(to, 0, size).to_u64()
+        return offset
+    }
+    if to < 0 { return -1 }
+    fs.handles[h].at = to.to_u64()
+    0
+}

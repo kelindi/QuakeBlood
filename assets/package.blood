@@ -2,5 +2,5 @@ Package {
     name: "assets"
     caps: []
     test_caps: [.Fs, .Env, .Stdio, .Clock]
-    deps: [Dep { name: "q" }]
+    deps: [Dep { name: "q" }, Dep { name: "image", source: .Blood }]
 }

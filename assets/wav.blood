@@ -1,0 +1,89 @@
+/// snd_codec_wav.c and the file search of snd_codec.c.
+namespace assets
+
+/// A decoded sound: snd_info_t and its samples.
+pub struct Sound {
+    /// Samples a second.
+    pub rate: i32
+    /// Bytes in one sample: 1 (unsigned) or 2 (signed, little endian).
+    pub width: u32
+    pub channels: u32
+    /// Samples for each channel.
+    pub samples: u64
+    pub data: Vec<u8>
+}
+
+/// Why a sound file can't be used. The C engine prints this and plays its default sound.
+@derive(Eq, Show)
+pub struct BadSound { pub why: str }
+
+/// S_ReadRIFFHeader and S_WAV_CodecLoad. The format number isn't checked, as in C: compressed WAV
+/// files play as noise. If the file ends early, so does the sound; C plays whatever was in memory.
+pub fn decode_wav(d: [u8]) -> Sound fails { BadSound } {
+    let .Some((at, size)) = find_chunk(d, 12, b"fmt ") else { fail BadSound { why: "couldn't find the fmt chunk" } }
+    if at + 16 > d.len() { fail BadSound { why: "fmt chunk cut short" } }
+    let channels = q.read_u16(d, at + 2)
+    let rate = q.read_i32(d, at + 4)
+    let bits = q.read_u16(d, at + 14)
+    if bits < 8 { fail BadSound { why: "less than 8 bit sound is not supported" } }
+    if channels == 0 || channels > 0x7fff || bits > 0x7fff { fail BadSound { why: "bad format" } }
+    let .Some((from, claimed)) = find_chunk(d, at + std.num.max(size, 16), b"data") else { fail BadSound { why: "couldn't find the data chunk" } }
+    let len = std.num.min(claimed, d.len() - from)
+    let width = bits / 8
+    Sound { rate, width, channels, samples: len / width.to_u64() / channels.to_u64(), data: d[from..from + len].to_vec() }
+}
+
+/// S_FindRIFFChunk: where the chunk's content starts, and its length.
+priv fn find_chunk(d: [u8], start: u64, name: [u8]) -> Option<(u64, u64)> {
+    let at = start
+    while at + 8 <= d.len() {
+        let len = q.read_u32(d, at + 4)
+        if len > 0x7fffffff { return .None }
+        if d[at..at + 4] == name { return .Some((at + 8, len.to_u64())) }
+        at += 8 + len.to_u64() + (len & 1).to_u64()
+    }
+    .None
+}
+
+/// A sound and the file it came from.
+pub struct LoadedSound { pub name: str, pub sound: Sound }
+
+/// S_CodecLoad: tries the name as given if it ends in a known extension, then the same name with each
+/// extension. .None means no such file. Ogg and Opus files fail: they aren't ported.
+pub fn Vfs.load_sound(mut fs: Vfs, name: str) -> Option<LoadedSound> fails { BadSound, FsError, BadPak } {
+    let base = cut_name(name)
+    let ext = extension(base)
+    let problem: str = ""
+    let tried: str = ""
+    for known in ["wav", "ogg", "opus"] {
+        if same_name(known, ext) {
+            if try_sound(mut fs, base, known, mut problem)? is .Some(s) { return .Some(s) }
+            tried = known.clone()
+            base = cut_name(strip_extension(name))
+            break
+        }
+    }
+    for known in ["wav", "ogg", "opus"] {
+        if known == tried { continue }
+        if try_sound(mut fs, "$base.$known", known, mut problem)? is .Some(s) { return .Some(s) }
+    }
+    if !problem.is_empty() { fail BadSound { why: move problem } }
+    .None
+}
+
+/// A damaged file is remembered in problem and the search goes on, as in C.
+priv fn try_sound(mut fs: Vfs, name: str, kind: str, mut problem: str) -> Option<LoadedSound> fails { FsError, BadPak } {
+    if kind != "wav" {
+        if fs.file_length(name).is_some() { problem = "$name: $kind sounds aren't supported" }
+        return .None
+    }
+    let .Some(data) = fs.read_file(name)? else { return .None }
+    let decoded = try decode_wav(data)
+    match move decoded {
+        .Ok(sound) => .Some(LoadedSound { name: name.clone(), sound }),
+        .Err(e) => {
+            problem = "$name: ${e.why}"
+            .None
+        },
+    }
+}

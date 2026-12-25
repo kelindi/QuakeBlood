@@ -1,0 +1,206 @@
+/// The CPU side of texture upload in renderergl2/tr_image.c: resampling to powers of two and
+/// halving. With a GPU that makes its own mipmaps the C engine only halves here for r_picmip and
+/// oversized textures; next_mip gives the same levels for a back end that uploads them itself.
+namespace assets
+
+/// NextPowerOfTwo
+pub fn next_power_of_two(n: u32) -> u32 {
+    let out: u32 = 1
+    while out < n { out = out << 1 }
+    out
+}
+
+/// How R_MipMapsRGB turns brightness into light and back, worked out once. Keep one for the whole
+/// session: building it costs a few thousand pow calls.
+pub struct MipTables {
+    /// A quarter of the light of each byte value.
+    priv light: Vec<f32>
+    /// The least light that comes out as each byte value.
+    priv floor: Vec<f32>
+    /// For light in 1/4096 steps, the byte value at the start of the step.
+    priv guess: Vec<u8>
+}
+
+const STEPS: f32 = 4096.0
+
+/// (byte)(powf(total, 1.0f / 2.2f) * 255.0f)
+priv fn to_byte(total: f32) -> u32 { (powf(total, 1.0 / 2.2) * 255.0).to_u32() }
+
+/// Rounded once, from double precision.
+priv fn powf(x: f32, y: f32) -> f32 { std.f64.pow(x.to_f64(), y.to_f64()).to_f32() }
+
+pub fn MipTables.new() -> MipTables {
+    let light: Vec<f32> = []
+    let floor: Vec<f32> = [0.0]
+    let guess: Vec<u8> = []
+    for i in 0u32..256 { light.push(powf(i.to_f32() / 255.0, 2.2) * 0.25) }
+    for want in 1u32..256 {
+        // bisect over the bits of the float, which sort like the values
+        let lo: u32 = 0
+        let hi = std.f32.to_bits(2.0)
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2
+            if to_byte(std.f32.from_bits(mid)) >= want { hi = mid } else { lo = mid }
+        }
+        floor.push(std.f32.from_bits(hi))
+    }
+    let v: u64 = 0
+    for i in 0u32..4097 {
+        while v < 255 && floor[v + 1] <= i.to_f32() / STEPS { v += 1 }
+        guess.push(v.to_u8())
+    }
+    MipTables { light, floor, guess }
+}
+
+@inline
+priv fn MipTables.byte_of(t: MipTables, total: f32) -> u8 {
+    let v = t.guess[std.num.min((total * STEPS).to_u64(), 4096)].to_u64()
+    while v < 255 && t.floor[v + 1] <= total { v += 1 }
+    v.to_u8()
+}
+
+/// R_MipMapsRGB: halves a picture in place, averaging light rather than byte values. A side of one
+/// pixel stays. The memory is kept, so a whole chain needs no more.
+pub fn Picture.next_mip(mut p: Picture, t: MipTables) {
+    let w = p.width.to_u64()
+    let h = p.height.to_u64()
+    if w == 1 && h == 1 { return }
+    let to: u64 = 0
+    if w == 1 || h == 1 {
+        for i in 0..w * h / 2 {
+            let a = i * 8
+            for c in 0u64..3 {
+                p.pixels[to + c] = t.byte_of((t.light[p.pixels[a + c].to_u64()] + t.light[p.pixels[a + 4 + c].to_u64()]) * 2.0)
+            }
+            p.pixels[to + 3] = ((p.pixels[a + 3].to_u32() + p.pixels[a + 7].to_u32()) >> 1).to_u8()
+            to += 4
+        }
+    } else {
+        for y in 0..h / 2 {
+            for x in 0..w / 2 {
+                let a = (y * 2 * w + x * 2) * 4
+                let b = a + w * 4
+                for c in 0u64..3 {
+                    let total = t.light[p.pixels[a + c].to_u64()] + t.light[p.pixels[a + 4 + c].to_u64()] + t.light[p.pixels[b + c].to_u64()] + t.light[p.pixels[b + 4 + c].to_u64()]
+                    p.pixels[to + c] = t.byte_of(total)
+                }
+                let alpha = p.pixels[a + 3].to_u32() + p.pixels[a + 7].to_u32() + p.pixels[b + 3].to_u32() + p.pixels[b + 7].to_u32()
+                p.pixels[to + 3] = (alpha >> 2).to_u8()
+                to += 4
+            }
+        }
+    }
+    p.halved()
+}
+
+priv fn Picture.halved(mut p: Picture) {
+    p.width = std.num.max(p.width / 2, 1)
+    p.height = std.num.max(p.height / 2, 1)
+    p.pixels.truncate(p.width.to_u64() * p.height.to_u64() * 4)
+}
+
+/// R_MipMapNormalHeight: halves a normal map in place. Directions are averaged and made unit length
+/// again; the height in alpha keeps the highest of four.
+pub fn Picture.next_normal_mip(mut p: Picture) {
+    let w = p.width.to_u64()
+    let h = p.height.to_u64()
+    if w == 1 && h == 1 { return }
+    let to: u64 = 0
+    // C leaves a map one pixel wide or high as it was, and so does this
+    for y in 0..h / 2 {
+        for x in 0..w / 2 {
+            let a = (y * 2 * w + x * 2) * 4
+            let b = a + w * 4
+            let v = q.Vec3.ZERO
+            for axis in 0u64..3 {
+                let sum = offset_float(p.pixels[a + axis]) + offset_float(p.pixels[a + 4 + axis]) + offset_float(p.pixels[b + axis]) + offset_float(p.pixels[b + 4 + axis])
+                v.set(axis, sum)
+            }
+            let scale = fast_inverse_sqrt(v.dot(v))
+            let top = std.num.max(std.num.max(p.pixels[a + 3], p.pixels[a + 7]), std.num.max(p.pixels[b + 3], p.pixels[b + 7]))
+            for axis in 0u64..3 { p.pixels[to + axis] = (v.at(axis) * scale * 127.5 + 128.0).to_i32().to_u8() }
+            p.pixels[to + 3] = top
+            to += 4
+        }
+    }
+    p.halved()
+}
+
+/// OffsetByteToFloat
+@inline
+priv fn offset_float(b: u8) -> f32 { b.to_f32() * 1.0 / 127.5 - 1.0 }
+
+/// Q_rsqrt
+@overflow(wrap)
+priv fn fast_inverse_sqrt(n: f32) -> f32 {
+    let half = n * 0.5
+    let y = std.f32.from_bits(0x5f3759dfu32 - (std.f32.to_bits(n) >> 1))
+    y * (1.5 - (half * y * y))
+}
+
+/// ResampleTexture: any size to any size up to 2048 wide, from four samples a pixel. Shrinking to
+/// less than half loses detail; halve with next_mip first.
+pub fn Picture.resample(p: Picture, width: u32, height: u32) -> Picture fails { BadPicture } {
+    if width > 2048 { fail BadPicture { why: "too wide to resample" } }
+    let out = blank(width, height)?
+    let w = p.width.to_u64()
+    let step = w * 0x10000 / width.to_u64()
+    let left: Vec<u64> = []
+    let right: Vec<u64> = []
+    for i in 0..width.to_u64() {
+        left.push((((step >> 2) + i * step) >> 16) * 4)
+        right.push(((3 * (step >> 2) + i * step) >> 16) * 4)
+    }
+    let to: u64 = 0
+    for y in 0..height {
+        let a = w * 4 * row_of(y, 0.25, p.height, height)
+        let b = w * 4 * row_of(y, 0.75, p.height, height)
+        for x in 0..left.len() {
+            for c in 0u64..4 {
+                let l = left[x] + c
+                let r = right[x] + c
+                let sum = p.pixels[a + l].to_u32() + p.pixels[a + r].to_u32() + p.pixels[b + l].to_u32() + p.pixels[b + r].to_u32()
+                out[to] = (sum >> 2).to_u8()
+                to += 1
+            }
+        }
+    }
+    Picture { width, height, pixels: move out }
+}
+
+priv fn row_of(y: u32, offset: f64, from: u32, to: u32) -> u64 { ((y.to_f64() + offset) * from.to_f64() / to.to_f64()).to_u64() }
+
+/// What the renderer's settings ask of a texture.
+@derive(Copy)
+pub struct UploadOptions {
+    /// IMGFLAG_MIPMAP. Without it the size stays as it is.
+    pub mipmap: bool = true
+    /// r_picmip, for textures with IMGFLAG_PICMIP; 0 for the others.
+    pub picmip: u32 = 0u32
+    /// r_roundImagesDown
+    pub round_down: bool = true
+    /// The GPU's largest texture side.
+    pub max_size: u32 = 4096u32
+    /// IMGTYPE_NORMAL and IMGTYPE_NORMALHEIGHT
+    pub normal_map: bool = false
+}
+
+/// RawImage_ScaleToPower2, without the r_imageUpsample option.
+pub fn Picture.fit_for_upload(move p: Picture, t: MipTables, o: UploadOptions) -> Picture fails { BadPicture } {
+    let width = if o.mipmap { next_power_of_two(p.width) } else { p.width }
+    let height = if o.mipmap { next_power_of_two(p.height) } else { p.height }
+    if o.round_down && width > p.width { width = width >> 1 }
+    if o.round_down && height > p.height { height = height >> 1 }
+    let out = if width != p.width || height != p.height { p.resample(width, height)? } else { move p }
+    let shift = std.num.min(o.picmip, 31)
+    width = width >> shift
+    height = height >> shift
+    while width > o.max_size || height > o.max_size {
+        width = width >> 1
+        height = height >> 1
+    }
+    while out.width > std.num.max(width, 1) || out.height > std.num.max(height, 1) {
+        if o.normal_map { out.next_normal_mip() } else { out.next_mip(t) }
+    }
+    out
+}

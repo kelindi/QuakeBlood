@@ -1,0 +1,275 @@
+namespace assets
+
+/// A small zip: names and contents, deflated when packed is set.
+priv fn zip_of(files: Vec<(str, str)>, packed: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let table: Vec<u8> = []
+    for (name, text) in files {
+        let raw = std.bytes.of_str(text)
+        let body = if packed { std.compress.deflate.deflate(raw) } else { raw.clone() }
+        let at = out.len().to_u32()
+        let common: Vec<u8> = []
+        common.push_u16_le(20)
+        common.push_u16_le(0)
+        common.push_u16_le(if packed { 8 } else { 0 })
+        common.push_u32_le(0)
+        common.push_u32_le(std.hash.crc32(raw))
+        common.push_u32_le(body.len().to_u32())
+        common.push_u32_le(raw.len().to_u32())
+        common.push_u16_le(name.len().to_u16())
+        common.push_u16_le(0)
+        out.push_u32_le(0x04034b50)
+        out.push_bytes(common)
+        out.push_str(name)
+        out.push_bytes(body)
+        table.push_u32_le(0x02014b50)
+        table.push_u16_le(20)
+        table.push_bytes(common)
+        table.push_u16_le(0)
+        table.push_u16_le(0)
+        table.push_u16_le(0)
+        table.push_u32_le(0)
+        table.push_u32_le(at)
+        table.push_str(name)
+    }
+    let from = out.len().to_u32()
+    out.push_bytes(table)
+    out.push_u32_le(0x06054b50)
+    out.push_u32_le(0)
+    out.push_u16_le(files.len().to_u16())
+    out.push_u16_le(files.len().to_u16())
+    out.push_u32_le(table.len().to_u32())
+    out.push_u32_le(from)
+    out.push_u16_le(0)
+    out
+}
+
+priv fn text_of(mut fs: Vfs, name: str) -> str fails { FsError, BadPak } {
+    if fs.read_file(name)? is .Some(d) { std.text.from_utf8_lossy(d) } else { "(none)" }
+}
+
+priv fn sample() -> Vfs fails { FsError, BadPak } {
+    let fs = Vfs.new("base")?
+    fs.mount_pak("base", "pak1.pk3", zip_of([("a.txt", "one"), ("Dir/B.txt", "one b")], true))?
+    fs.mount_pak("base", "pak0.pk3", zip_of([("a.txt", "zero"), ("dir/c.txt", "zero c"), ("autoexec.cfg", "bad")], false))?
+    fs.mount_pak("mod", "pak0.pk3", zip_of([("dir/c.txt", "mod c")], true))?
+    fs
+}
+
+test "the last archive by name wins, whatever order they arrive in" {
+    let fs = sample()?
+    assert text_of(mut fs, "a.txt")? == "one"
+    assert text_of(mut fs, "dir/c.txt")? == "zero c"
+    assert fs.loaded_pak_names() == "pak1 pak0"
+}
+
+test "names ignore case, separator style and one leading slash" {
+    let fs = sample()?
+    assert text_of(mut fs, "DIR\\b.TXT")? == "one b"
+    assert text_of(mut fs, "/dir/b.txt")? == "one b"
+    assert text_of(mut fs, "dir/../a.txt")? == "(none)"
+    fs.put_loose("base/Maps/X.cfg", std.bytes.of_str("x"))
+    assert text_of(mut fs, "maps//x.CFG")? == "x"
+}
+
+test "written beats loose beats archives, and a mod beats them all" {
+    let fs = sample()?
+    fs.put_loose("base/a.txt", std.bytes.of_str("loose"))
+    assert text_of(mut fs, "a.txt")? == "loose"
+    assert fs.write_file("a.txt", b"written")?
+    assert text_of(mut fs, "a.txt")? == "written"
+    fs.remove("a.txt")?
+    assert text_of(mut fs, "a.txt")? == "loose"
+    assert text_of(mut fs, "dir/c.txt")? == "zero c"
+    fs.set_games("", "mod")?
+    assert text_of(mut fs, "dir/c.txt")? == "mod c"
+    assert fs.write_file("save.dat", b"s")?
+    assert fs.written_files() == ["mod/save.dat"]
+    fs.set_games("", "")?
+    assert text_of(mut fs, "dir/c.txt")? == "zero c"
+}
+
+test "the settings files never come from an archive" {
+    let fs = sample()?
+    assert text_of(mut fs, "autoexec.cfg")? == "(none)"
+    fs.put_loose("base/autoexec.cfg", std.bytes.of_str("good"))
+    assert text_of(mut fs, "autoexec.cfg")? == "good"
+}
+
+test "handles write, append, seek and read" {
+    let fs = sample()?
+    let w = fs.open("dir/log.txt", .Write)?
+    assert w.handle == 1 && w.length == 0
+    assert fs.write(w.handle, b"hello world")? == 11
+    assert fs.seek(w.handle, 6, .Start)? == 0
+    assert fs.write(w.handle, b"W")? == 1
+    assert fs.tell(w.handle)? == 7
+    let b: [u8; 4] = [0u8; 4]
+    assert fs.read(w.handle, mut b)? == 0
+    fs.close(w.handle)
+    let a = fs.open("dir/log.txt", .Append)?
+    assert a.length == 0 && fs.tell(a.handle)? == 0
+    let _ = fs.write(a.handle, b"!!")?
+    let _ = fs.seek(a.handle, 0, .Start)?
+    let _ = fs.write(a.handle, b"?")?
+    fs.close(a.handle)
+    assert text_of(mut fs, "dir/log.txt")? == "hello World!!?"
+    let r = fs.open("dir/log.txt", .Read)?
+    assert r.length == 14
+    assert fs.seek(r.handle, -3, .End)? == 0
+    assert fs.read(r.handle, mut b)? == 3 && b[0..3] == b"!!?"
+    assert fs.write(r.handle, b"x")? == 0
+    assert fs.seek(r.handle, -99, .Current)? == -1
+    // emptied while open, as with a real file
+    assert fs.write_file("dir/log.txt", b"new")?
+    assert fs.length(r.handle)? == 3
+    // removed while open: still readable
+    fs.remove("dir/log.txt")?
+    assert !fs.exists("dir/log.txt")
+    let _ = fs.seek(r.handle, 0, .Start)?
+    assert fs.read(r.handle, mut b)? == 3 && b[0..3] == b"new"
+    fs.close(r.handle)
+    let missing = fs.open("nope", .Read)?
+    assert missing.handle == 0 && missing.length == -1
+}
+
+test "seeking past the end of a written file leaves zeros" {
+    let fs = Vfs.new("base")?
+    let w = fs.open("f", .Write)?
+    let _ = fs.seek(w.handle, 3, .Start)?
+    let _ = fs.write(w.handle, b"x")?
+    assert (fs.written_data("base/f") ?? []) == b"\x00\x00\x00x"
+}
+
+test "handles run out at 63 and come back" {
+    let fs = sample()?
+    for i in 1i32..64 { assert fs.open("a.txt", .Read)?.handle == i }
+    let full = try fs.open("a.txt", .Read)
+    assert full == Result.Err(FsError.NoFreeHandle)
+    fs.close(5)
+    fs.close(5)
+    fs.close(0)
+    assert fs.open("a.txt", .Read)?.handle == 5
+    fs.close_all()
+    let closed = try fs.length(5)
+    assert closed == Result.Err(FsError.BadHandle)
+}
+
+test "game programs can't write archives, programs or outside the folder" {
+    let fs = sample()?
+    let qvm = try fs.open("vm/cgame.qvm", .Write)
+    assert qvm == Result.Err(FsError.Protected { name: "base/vm/cgame.qvm" })
+    assert fs.open("../x.cfg", .Write)?.handle == 0
+    assert fs.open("", .Write)?.handle == 0
+    let r = fs.open("a.txt", .Read)?
+    let inside = try fs.write(r.handle, b"x")
+    assert inside == Result.Err(FsError.InArchive)
+    assert fs.written_files().is_empty()
+}
+
+test "changes are reported once for saving and come back on the next visit" {
+    let fs = Vfs.new("base")?
+    fs.put_loose("base/autoexec.cfg", std.bytes.of_str("host"))
+    let _ = fs.write_file("Q3config.cfg", b"seta x 1")?
+    let _ = fs.write_file("tmp", b"t")?
+    fs.remove("tmp")?
+    let c = fs.take_changes()
+    assert c.len() == 2 && c[0].path == "base/tmp" && c[0].removed && c[1].path == "base/Q3config.cfg" && !c[1].removed
+    assert fs.take_changes().is_empty()
+    fs.rename("base/q3config.cfg", "base/old.cfg", true)?
+    let d = fs.take_changes()
+    assert d.len() == 2 && d[0].path == "base/Q3config.cfg" && d[0].removed && d[1].path == "base/old.cfg"
+    let next = Vfs.new("base")?
+    next.restore_written("base/old.cfg", fs.written_data("base/old.cfg") ?? [])
+    assert next.take_changes().is_empty()
+    assert text_of(mut next, "old.cfg")? == "seta x 1"
+}
+
+test "listings merge loose files and archives" {
+    let fs = sample()?
+    fs.put_loose("base/dir/D.txt", std.bytes.of_str("d"))
+    fs.put_loose("base/dir/b.TXT", std.bytes.of_str("b"))
+    fs.put_loose("base/dir/deep/e.txt", std.bytes.of_str("e"))
+    assert fs.list_files("dir", ".txt") == ["D.txt", "b.TXT", "c.txt"]
+    assert fs.list_files("dir", "/") == [".", "..", "deep"]
+    assert fs.get_file_list("dir", ".txt", 64).bytes == b"D.txt\x00b.TXT\x00c.txt\x00"
+    // needs room for the name, its 0 and one more
+    let short = fs.get_file_list("dir", ".txt", 8)
+    assert short.count == 1 && short.bytes == b"D.txt\x00"
+    let none = fs.get_file_list("dir", ".xyz", 64)
+    assert none.count == 0 && none.bytes == b"\x00"
+    assert fs.list_matching("dir/*.txt") == ["dir/D.txt", "dir/b.TXT", "dir/deep/e.txt", "dir/c.txt"]
+}
+
+test "the mod list names other games with an archive" {
+    let fs = sample()?
+    fs.mount_pak("alpha", "z.pk3", zip_of([], false))?
+    fs.put_loose("mod/description.txt", std.bytes.of_str("My mod"))
+    let l = fs.get_file_list("$$modlist", "", 256)
+    assert l.count == 2 && l.bytes == b"mod\x00My mod\x00alpha\x00alpha\x00"
+}
+
+test "a pure server limits and orders the archives" {
+    let fs = sample()?
+    let sums = fs.loaded_pak_checksums().split(" ")
+    fs.put_loose("base/a.txt", std.bytes.of_str("loose"))
+    fs.put_loose("base/x.cfg", std.bytes.of_str("cfg"))
+    fs.put_loose("base/demos/x.dm_71", std.bytes.of_str("demo"))
+    fs.set_server_paks("${sums[1]} ${sums[0]}")
+    assert text_of(mut fs, "a.txt")? == "zero"
+    fs.set_server_paks(sums[0])
+    assert text_of(mut fs, "a.txt")? == "one"
+    assert text_of(mut fs, "dir/c.txt")? == "(none)"
+    assert fs.exists("dir/c.txt")
+    assert text_of(mut fs, "x.cfg")? == "cfg"
+    assert text_of(mut fs, "demos/x.dm_71")? == "demo"
+    fs.set_server_paks("")
+    assert text_of(mut fs, "a.txt")? == "loose"
+}
+
+test "archives the server has and we don't" {
+    let fs = sample()?
+    fs.set_server_referenced_paks("${fs.loaded_pak_checksums()} 5 6 7", "base/pak1 base/pak0 base/pak0 new/thing baseq3/pak0")
+    let m = fs.missing_paks()
+    assert m.len() == 2
+    assert m[0].remote == "base/pak0.pk3" && m[0].local == "base/pak0.00000005.pk3"
+    assert m[1].remote == "new/thing.pk3" && m[1].local == "new/thing.pk3"
+}
+
+test "damaged archives fail and never trap" {
+    let good = zip_of([("a.txt", "some text that repeats, some text that repeats"), ("b", "")], true)
+    let rng: u32 = 7
+    let opened: u64 = 0
+    for i in 0..good.len() * 4 {
+        let bad = good.clone()
+        rng = (rng ^ (rng << 13)) & 0x7fffffff
+        rng = rng ^ (rng >> 17)
+        rng = (rng ^ (rng << 5)) & 0x7fffffff
+        bad[i % good.len()] = rng.to_u8()
+        if i % 3 == 0 { bad.truncate(i % good.len()) }
+        let fs = Vfs.new("base")?
+        let mounted = try {
+            fs.mount_pak("base", "x.pk3", move bad)?
+            true
+        } catch { BadPak { .. } => false, _ => ? }
+        if mounted {
+            opened += 1
+            for j in 0..fs.paks[0].entries.len() { let _ = try fs.paks[0].read(j.to_u32()) }
+        }
+    }
+    assert opened > 100
+    let not_zip = try Pak.open("base", "x.pk3", [], 0)
+    assert not_zip.is_err()
+}
+
+test "filters follow Com_Filter" {
+    assert matches_filter("*maps/*.bsp", "maps/onrail.bsp")
+    assert matches_filter("maps\\on?ail*", "MAPS/ONRAIL.BSP")
+    assert matches_filter("pak[0-3].*", "pak2.pk3") && !matches_filter("pak[0-3].*", "pak4.pk3")
+    assert !matches_filter("*.bsp", "maps/onrail.aas")
+}
+
+test "block checksum is folded MD4" {
+    // MD4("abc") = a448017a af21d852 5fc10ae8 7aa6729d
+    assert block_checksum(b"abc") == (0x7a0148a4u32 ^ 0x52d821afu32 ^ 0xe80ac15fu32 ^ 0x9d72a67au32).to_i32()
+}

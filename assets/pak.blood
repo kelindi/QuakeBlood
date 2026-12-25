@@ -1,0 +1,154 @@
+/// FS_LoadZipFile and unzip.c: one mounted pk3. The archive's bytes are kept as they came; a file is
+/// inflated only when something reads it.
+namespace assets
+
+/// The archive isn't a zip file this engine can use.
+@derive(Eq, Show)
+pub struct BadPak { pub name: str, pub why: str }
+
+/// A file inside a pk3, in archive order.
+pub struct PakEntry {
+    /// Lower case, as FS_LoadZipFile stores it. Folders end in '/'.
+    pub name: str
+    pub size: u32
+    pub crc: u32
+    priv packed: u32
+    priv method: u32
+    priv encrypted: bool
+    /// Where the local header starts.
+    priv at: u64
+}
+
+pub struct Pak {
+    /// Game folder: "baseq3" or "eliminate".
+    pub game: str
+    /// File name without ".pk3".
+    pub name: str
+    /// What a pure server compares.
+    pub checksum: i32
+    /// The same mixed with the server's random number, to prove the client has the file.
+    pub pure_checksum: i32
+    /// FS_*_REF bits: which kinds of file were opened from here.
+    pub referenced: u32 = 0u32
+    pub entries: Vec<PakEntry>
+    priv index: Map<str, u32>
+    priv bytes: Vec<u8>
+}
+
+pub const GENERAL_REF: u32 = 1
+pub const UI_REF: u32 = 2
+pub const CGAME_REF: u32 = 4
+
+/// Reads the table of contents of a pk3. Takes ownership of the bytes and never copies them.
+pub fn Pak.open(game: str, file_name: str, move bytes: Vec<u8>, checksum_feed: i32) -> Pak fails { BadPak } {
+    let name = if file_name.len() > 4 && has_extension(file_name, ".pk3") { file_name[..file_name.len() - 4].clone() } else { file_name.clone() }
+    let entries = read_directory(name, bytes)?
+    let index: Map<str, u32> = Map.new()
+    // with two files of one name the later one wins, as in the C hash chains
+    for i in 0..entries.len() { index.insert(pak_key(entries[i].name), i.to_u32()) }
+    let pak = Pak { game: game.clone(), name, checksum: 0, pure_checksum: 0, entries, index, bytes }
+    pak.checksum = block_checksum(pak.crc_list())
+    pak.set_feed(checksum_feed)
+    pak
+}
+
+/// The CRC of every file that isn't empty, little endian: the text the checksums are made from.
+priv fn Pak.crc_list(p: Pak) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for e in p.entries { if e.size > 0 { out.push_u32_le(e.crc) } }
+    out
+}
+
+/// Recomputes pure_checksum for a new server number (fs_checksumFeed).
+pub fn Pak.set_feed(mut p: Pak, feed: i32) {
+    let mixed: Vec<u8> = []
+    mixed.push_u32_le(feed.to_u32())
+    mixed.push_bytes(p.crc_list())
+    p.pure_checksum = block_checksum(mixed)
+}
+
+/// The index of a file in entries, whatever its case.
+pub fn Pak.find(p: Pak, name: str) -> Option<u32> { p.index.lookup(pak_key(name)) }
+
+/// Where in the archive an entry's data lies: compressed, unless is_stored.
+priv fn packed_range(p: Pak, i: u32) -> (u64, u64) fails { BadPak } {
+    let e = p.entries[i.to_u64()]
+    if e.encrypted { fail BadPak { name: e.name.clone(), why: "encrypted" } }
+    let d = p.bytes.view_of()
+    if e.at + 30 > d.len() || q.read_u32(d, e.at) != 0x04034b50 { fail BadPak { name: e.name.clone(), why: "bad local header" } }
+    let from = e.at + 30 + q.read_u16(d, e.at + 26).to_u64() + q.read_u16(d, e.at + 28).to_u64()
+    if from + e.packed.to_u64() > d.len() { fail BadPak { name: e.name.clone(), why: "cut short" } }
+    (from, from + e.packed.to_u64())
+}
+
+/// The archive bytes in a range from packed_range.
+priv fn pak_bytes(p: Pak, range: (u64, u64)) -> [u8] { p.bytes.view_range(range.0, range.1) }
+
+priv fn is_stored(p: Pak, i: u32) -> bool { p.entries[i.to_u64()].method == 0 }
+
+/// Inflates one file.
+pub fn Pak.read(p: Pak, i: u32) -> Vec<u8> fails { BadPak } {
+    let range = packed_range(p, i)?
+    let packed = pak_bytes(p, range)
+    let e = p.entries[i.to_u64()]
+    let size = e.size.to_u64()
+    // deflate can't do better than about 1032 to 1, so a false size can't claim much memory
+    let out: Vec<u8> = Vec.with_capacity_u8(std.num.min(size, packed.len() * 1032 + 64))
+    if e.method == 0 {
+        if packed.len() != size { fail BadPak { name: e.name.clone(), why: "wrong size" } }
+        out.push_bytes(packed)
+    } else if e.method == 8 {
+        let options = std.compress.deflate.Options { max_out: size, max_blocks: std.u64.MAX, size_hint: size }
+        let n = std.compress.deflate.inflate_into(packed, options, mut out) catch {
+            _ => fail BadPak { name: e.name.clone(), why: "damaged data" }
+        }
+        if n != size { fail BadPak { name: e.name.clone(), why: "wrong size" } }
+    } else { fail BadPak { name: e.name.clone(), why: "unknown compression" } }
+    out
+}
+
+priv fn read_directory(pak: str, d: [u8]) -> Vec<PakEntry> fails { BadPak } {
+    let .Some(end) = find_end_record(d) else { fail BadPak { name: pak.clone(), why: "not a zip file" } }
+    let count = q.read_u16(d, end + 10)
+    if q.read_u16(d, end + 4) != 0 || q.read_u16(d, end + 6) != 0 || q.read_u16(d, end + 8) != count {
+        fail BadPak { name: pak.clone(), why: "split over several files" }
+    }
+    let table_size = q.read_u32(d, end + 12).to_u64()
+    let table_at = q.read_u32(d, end + 16).to_u64()
+    if table_at + table_size > end { fail BadPak { name: pak.clone(), why: "bad directory" } }
+    // anything in front of the zip shifts every offset
+    let base = end - (table_at + table_size)
+    let at = base + table_at
+    let out: Vec<PakEntry> = []
+    for _ in 0..count {
+        if at + 46 > end || q.read_u32(d, at) != 0x02014b50 { fail BadPak { name: pak.clone(), why: "bad directory" } }
+        let name_len = q.read_u16(d, at + 28).to_u64()
+        let next = at + 46 + name_len + q.read_u16(d, at + 30).to_u64() + q.read_u16(d, at + 32).to_u64()
+        if next > end { fail BadPak { name: pak.clone(), why: "bad directory" } }
+        // MAX_ZPATH
+        let name = std.text.from_utf8_lossy(d[at + 46..at + 46 + std.num.min(name_len, 255)])
+        out.push(PakEntry {
+            name: std.text.ascii_lower_str(name)
+            size: q.read_u32(d, at + 24)
+            crc: q.read_u32(d, at + 16)
+            packed: q.read_u32(d, at + 20)
+            method: q.read_u16(d, at + 10)
+            encrypted: q.read_u16(d, at + 8) & 1 != 0
+            at: base + q.read_u32(d, at + 42).to_u64()
+        })
+        at = next
+    }
+    out
+}
+
+/// unzlocal_SearchCentralDir: the last end record, allowing for a comment after it.
+priv fn find_end_record(d: [u8]) -> Option<u64> {
+    if d.len() < 22 { return .None }
+    let at = d.len() - 22
+    let stop: u64 = if at > 0xffff { at - 0xffff } else { 0 }
+    loop {
+        if q.read_u32(d, at) == 0x06054b50 { return .Some(at) }
+        if at == stop { return .None }
+        at -= 1
+    }
+}

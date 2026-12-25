@@ -1,0 +1,173 @@
+/// File name rules shared by the file system and the loaders. Quake paths are ASCII, compared
+/// without case, with '\\' the same as '/'.
+namespace assets
+
+/// MAX_QPATH: names of game assets are cut to 63 characters.
+pub const MAX_QPATH: u64 = 64
+
+/// The lookup key of a name inside an archive: lower case, with forward slashes.
+pub fn pak_key(name: str) -> str { std.text.ascii_lower_str(name).replace("\\", "/") }
+
+/// The lookup key of a loose file. FS_ReplaceSeparators also merges repeated separators there.
+pub fn file_key(name: str) -> str { std.text.ascii_lower_str(clean_path(name)) }
+
+/// FS_ReplaceSeparators: forward slashes only, and never two in a row.
+pub fn clean_path(name: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    let last_was_separator = false
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == '/' || c == '\\' {
+            out.push(name[from..i])
+            if !last_was_separator { out.push("/") }
+            last_was_separator = true
+            from = i + 1
+        } else { last_was_separator = false }
+    }
+    out.push(name[from..])
+    out
+}
+
+/// FS_IsExt and COM_CompareExtension: does the name end this way, ignoring case?
+pub fn has_extension(name: str, ext: str) -> bool {
+    if ext.len() > name.len() { return false }
+    let at = name.len() - ext.len()
+    for i in 0..ext.len() {
+        if std.text.ascii_lower(name.byte(at + i)) != std.text.ascii_lower(ext.byte(i)) { return false }
+    }
+    true
+}
+
+/// Q_stricmpn(a, b, n) == 0
+pub fn same_prefix(a: str, b: str, n: u64) -> bool {
+    for i in 0..n {
+        let x: u8 = if i < a.len() { std.text.ascii_lower(a.byte(i)) } else { 0 }
+        let y: u8 = if i < b.len() { std.text.ascii_lower(b.byte(i)) } else { 0 }
+        if x != y { return false }
+        if x == 0 { return true }
+    }
+    true
+}
+
+/// Q_stricmp(a, b) == 0
+pub fn same_name(a: str, b: str) -> bool { a.len() == b.len() && same_prefix(a, b, a.len()) }
+
+/// Where the extension's dot is, if the last path part has one.
+priv fn dot_of(name: str) -> Option<u64> {
+    let i = name.len()
+    while i > 0 {
+        i -= 1
+        if name.byte(i) == '.' { return .Some(i) }
+        if name.byte(i) == '/' { return .None }
+    }
+    .None
+}
+
+/// COM_GetExtension: the part after the last dot, or "".
+pub fn extension(name: str) -> str { if dot_of(name) is .Some(at) { name[at + 1..].clone() } else { "" } }
+
+/// COM_StripExtension
+pub fn strip_extension(name: str) -> str { if dot_of(name) is .Some(at) { name[..at].clone() } else { name.clone() } }
+
+/// Q_strncpyz into a MAX_QPATH buffer.
+pub fn cut_name(name: str) -> str {
+    if name.len() < MAX_QPATH { name.clone() } else { name[..name.floor_char_boundary(MAX_QPATH - 1)].clone() }
+}
+
+/// FS_PathCmp: orders without case, '\\' and ':' counting as '/'. Lower case sorts as upper case.
+pub fn path_cmp(a: str, b: str) -> Ordering {
+    let i: u64 = 0
+    loop {
+        let x: u8 = if i < a.len() { sort_byte(a.byte(i)) } else { 0 }
+        let y: u8 = if i < b.len() { sort_byte(b.byte(i)) } else { 0 }
+        // C compares signed characters
+        if x != y { return if x.to_i8() < y.to_i8() { .Less } else { .Greater } }
+        if x == 0 { return .Equal }
+        i += 1
+    }
+}
+
+priv fn sort_byte(c: u8) -> u8 {
+    if c >= 'a' && c <= 'z' { c - 32 } else if c == '\\' || c == ':' { '/' } else { c }
+}
+
+/// Paths that could climb out of the game folder are never opened.
+priv fn is_unsafe(name: str) -> bool { name.contains("..") || name.contains("::") }
+
+/// A leading separator on a game path is ignored.
+priv fn strip_slash(name: str) -> str {
+    if name.len() > 0 && (name.byte(0) == '/' || name.byte(0) == '\\') { name[1..].clone() } else { name.clone() }
+}
+
+/// Com_FilterPath without case: '*', '?' and [a-z] sets. Only the first 63 characters count.
+pub fn matches_filter(filter: str, name: str) -> bool {
+    filter_from(filter_text(filter), filter_text(name))
+}
+
+priv fn filter_text(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..std.num.min(s.len(), MAX_QPATH - 1) {
+        let c = s.byte(i)
+        out.push(if c == '\\' || c == ':' { '/' } else { std.text.ascii_lower(c) })
+    }
+    out
+}
+
+/// The byte at i, or the C string's terminating 0.
+priv fn at_or_zero(s: [u8], i: u64) -> u8 { if i < s.len() { s[i] } else { 0 } }
+
+priv fn filter_from(f: [u8], n: [u8]) -> bool {
+    let i: u64 = 0
+    let at: u64 = 0
+    while i < f.len() {
+        let c = f[i]
+        if c == '*' {
+            i += 1
+            let from = i
+            while i < f.len() && f[i] != '*' && f[i] != '?' && f[i] != '[' { i += 1 }
+            if i > from {
+                let .Some(found) = find_bytes(n, at, f[from..i]) else { return false }
+                at = found + (i - from)
+            }
+        } else if c == '?' {
+            i += 1
+            at += 1
+        } else if c == '[' && at_or_zero(f, i + 1) == '[' {
+            i += 1
+        } else if c == '[' {
+            i += 1
+            let hit = false
+            let x = at_or_zero(n, at)
+            while i < f.len() && !hit {
+                if f[i] == ']' && at_or_zero(f, i + 1) != ']' { break }
+                let hi = at_or_zero(f, i + 2)
+                if at_or_zero(f, i + 1) == '-' && hi != 0 && (hi != ']' || at_or_zero(f, i + 3) == ']') {
+                    if x >= f[i] && x <= hi { hit = true }
+                    i += 3
+                } else {
+                    if f[i] == x { hit = true }
+                    i += 1
+                }
+            }
+            if !hit { return false }
+            while i < f.len() && !(f[i] == ']' && at_or_zero(f, i + 1) != ']') { i += 1 }
+            i += 1
+            at += 1
+        } else {
+            if c != at_or_zero(n, at) { return false }
+            i += 1
+            at += 1
+        }
+    }
+    true
+}
+
+priv fn find_bytes(n: [u8], from: u64, want: [u8]) -> Option<u64> {
+    let i = from
+    while i + want.len() <= n.len() {
+        if n[i..i + want.len()] == want { return .Some(i) }
+        i += 1
+    }
+    .None
+}

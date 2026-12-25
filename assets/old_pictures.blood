@@ -1,0 +1,68 @@
+/// tr_image_bmp.c and tr_image_pcx.c. The game data has neither; mods may.
+namespace assets
+
+/// R_LoadBMP: uncompressed 8, 24 and 32 bit files. Rows run from the bottom whatever the
+/// header's height says. C's 16 bit path reads its own output buffer and writes past the end of it,
+/// so those files are refused here.
+pub fn decode_bmp(d: [u8]) -> Picture fails { BadPicture } {
+    if d.len() < 54 { fail BadPicture { why: "header too short" } }
+    let at = q.read_u32(d, 10).to_u64()
+    let bits = q.read_u16(d, 28)
+    if bits == 8 && d.len() < 54 + 1024 { fail BadPicture { why: "header too short" } }
+    if at > d.len() { fail BadPicture { why: "invalid offset value in header" } }
+    if d[0] != 'B' && d[1] != 'M' { fail BadPicture { why: "only Windows-style BMP files supported" } }
+    if q.read_u32(d, 2).to_u64() != d.len() { fail BadPicture { why: "header size does not match file size" } }
+    if q.read_u32(d, 30) != 0 { fail BadPicture { why: "only uncompressed BMP files supported" } }
+    if bits != 8 && bits != 24 && bits != 32 { fail BadPicture { why: "only 8, 24 and 32 bit BMP files supported" } }
+    let columns = q.read_i32(d, 18)
+    let rows = q.read_i32(d, 22)
+    if columns <= 0 || rows == 0 || rows == std.i32.MIN { fail BadPicture { why: "invalid image size" } }
+    let width = columns.to_u64()
+    let height = (if rows < 0 { -rows } else { rows }).to_u64()
+    let step = (bits / 8).to_u64()
+    if width * height > (d.len() - at) / step { fail BadPicture { why: "file truncated" } }
+    let out = blank(width.to_u32(), height.to_u32())?
+    let count = width * height
+    for i in 0..count {
+        let to = flipped(i, width, count)
+        if step == 1 { put_pixel(mut out, to, d, 54 + d[at + i].to_u64() * 4, 3) } else { put_pixel(mut out, to, d, at + i * step, step) }
+    }
+    Picture { width: width.to_u32(), height: height.to_u32(), pixels: move out }
+}
+
+/// R_LoadPCX: 8 bit files under 1024 pixels a side. The start corner is ignored, as in C.
+/// Anything else gives .None.
+pub fn decode_pcx(d: [u8]) -> Option<Picture> {
+    if d.len() < 128 { return .None }
+    let width = (q.read_u16(d, 8) + 1) & 0xffff
+    let height = (q.read_u16(d, 10) + 1) & 0xffff
+    if d[0] != 0x0a || d[1] != 5 || d[2] != 1 || d[65] != 1 || d[3] != 8 { return .None }
+    if width == 0 || height == 0 || width >= 1024 || height >= 1024 { return .None }
+    let count = width.to_u64() * height.to_u64()
+    let indexes: Vec<u8> = []
+    let at: u64 = 128
+    while indexes.len() < count {
+        if at >= d.len() { return .None }
+        let c = d[at]
+        let run: u64 = 1
+        at += 1
+        if c & 0xC0 == 0xC0 {
+            if at >= d.len() { return .None }
+            run = (c & 0x3F).to_u64()
+            c = d[at]
+            at += 1
+        }
+        for _ in 0..std.num.min(run, count - indexes.len()) { indexes.push(c) }
+    }
+    if d.len() < 128 + 769 || d[d.len() - 769] != 0x0c { return .None }
+    let palette = d.len() - 768
+    let out: Vec<u8> = Vec.with_capacity_u8(count * 4)
+    for p in indexes {
+        let c = palette + p.to_u64() * 3
+        out.push(d[c])
+        out.push(d[c + 1])
+        out.push(d[c + 2])
+        out.push(255)
+    }
+    .Some(Picture { width, height, pixels: move out })
+}

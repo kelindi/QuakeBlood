@@ -1,0 +1,70 @@
+/// tr_image_tga.c
+namespace assets
+
+/// R_LoadTGA: types 2 (RGB), 3 (gray) and 10 (run-length RGB). The first row in the file is always
+/// taken as the bottom one, even if the header says otherwise; the game's art relies on that.
+pub fn decode_tga(d: [u8]) -> Picture fails { BadPicture } {
+    if d.len() < 18 { fail BadPicture { why: "header too short" } }
+    let kind = d[2]
+    let bits = d[16]
+    if kind != 2 && kind != 10 && kind != 3 { fail BadPicture { why: "only type 2 (RGB), 3 (gray) and 10 (RGB) TGA images are supported" } }
+    if d[1] != 0 { fail BadPicture { why: "colormaps not supported" } }
+    if bits != 32 && bits != 24 && !(kind == 3 && bits == 8) { fail BadPicture { why: "only 32 or 24 bit images supported" } }
+    let width = q.read_u16(d, 12)
+    let height = q.read_u16(d, 14)
+    let step = (bits / 8).to_u64()
+    let at = 18 + d[0].to_u64()
+    let count = width.to_u64() * height.to_u64()
+    // checked before the pixels are allocated: a run is at most 128 pixels long
+    let room = if at < d.len() { d.len() - at } else { 0 }
+    let most = if kind == 10 { (room / (step + 1)) * 128 } else { room / step }
+    if count > most { fail BadPicture { why: "file truncated" } }
+    let out = blank(width, height)?
+    if kind == 10 { unpack_runs(d, at, step, width.to_u64(), mut out)? } else {
+        for i in 0..count { put_pixel(mut out, flipped(i, width.to_u64(), count), d, at + i * step, step) }
+    }
+    Picture { width, height, pixels: move out }
+}
+
+/// Where pixel i of the file goes, in bytes, with the rows turned upside down.
+@inline
+priv fn flipped(i: u64, width: u64, count: u64) -> u64 {
+    let column = i % width
+    (count - width - (i - column) + column) * 4
+}
+
+/// Stores one blue-green-red(-alpha) or gray pixel as RGBA.
+@inline
+priv fn put_pixel(mut out: Vec<u8>, to: u64, d: [u8], from: u64, step: u64) {
+    if step == 1 {
+        out[to] = d[from]
+        out[to + 1] = d[from]
+        out[to + 2] = d[from]
+        out[to + 3] = 255
+    } else {
+        out[to] = d[from + 2]
+        out[to + 1] = d[from + 1]
+        out[to + 2] = d[from]
+        out[to + 3] = if step == 4 { d[from + 3] } else { 255 }
+    }
+}
+
+/// Runs may continue from one row into the next; a run past the last pixel is cut.
+priv fn unpack_runs(d: [u8], start: u64, step: u64, width: u64, mut out: Vec<u8>) fails { BadPicture } {
+    let count = out.len() / 4
+    let at = start
+    let i: u64 = 0
+    while i < count {
+        if at >= d.len() { fail BadPicture { why: "file truncated" } }
+        let head = d[at]
+        let n = (head & 0x7f).to_u64() + 1
+        let repeat = head & 0x80 != 0
+        at += 1
+        if at + (if repeat { step } else { step * n }) > d.len() { fail BadPicture { why: "file truncated" } }
+        for k in 0..std.num.min(n, count - i) {
+            put_pixel(mut out, flipped(i + k, width, count), d, if repeat { at } else { at + k * step }, step)
+        }
+        at += if repeat { step } else { step * n }
+        i += n
+    }
+}

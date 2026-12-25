@@ -1,0 +1,218 @@
+/// Compares with what the C engine's own files.c, image loaders and WAV codec made of the same
+/// archives. assets/oracle/build.sh rewrites the fixtures; run it after the game data changes.
+namespace assets
+
+/// The live game. Someone may repack it at any time, so a file that has changed since the fixtures were
+/// written is left out of the comparison, and each test says how many it needs.
+const LIVE: str = "../eliminate-pro/build/data"
+const LOOSE: str = "../eliminate-pro/gamedata/baseq3"
+/// Real file names with made-up contents, which never change.
+const FROZEN: str = "assets/fixtures/names"
+
+priv fn check_mounted(folder: str) -> Vfs needs { std.sys.Fs } fails { std.sys.IoError, FsError, BadPak } {
+    let fs = Vfs.new("eliminate")?
+    // out of order on purpose: rank comes from the name
+    fs.mount_pak("eliminate", "data.pk3", std.sys.Fs.read("$folder/data.pk3")?)?
+    fs.mount_pak("eliminate", "code.pk3", std.sys.Fs.read("$folder/code.pk3")?)?
+    fs
+}
+
+/// The checksum the archives' own directories give for a file, or "" if it is gone.
+priv fn listed_crc(fs: Vfs, name: str) -> str {
+    for p in fs.paks { if p.find(name) is .Some(i) { return hex(p.entries[i.to_u64()].crc) } }
+    ""
+}
+
+priv fn fixture(name: str) -> Vec<Vec<str>> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<Vec<str>> = []
+    for line in std.sys.Fs.read_text("assets/fixtures/$name")?.lines() { if !line.is_empty() { out.push(line.split("|")) } }
+    out
+}
+
+priv fn hex(n: u32) -> str { hex8(n) }
+
+test "every file in the archives reads as the C engine reads it" {
+    provide { std.sys.SystemFs } {
+        let fs = check_mounted(LIVE)?
+        let wrong: Vec<str> = []
+        for p in fs.paks {
+            for i in 0..p.entries.len() {
+                if std.hash.crc32(p.read(i.to_u32())?) != p.entries[i].crc { wrong.push(p.entries[i].name.clone()) }
+            }
+        }
+        let compared: u64 = 0
+        for r in fixture("files.txt")? {
+            if r[1] != "-1" && r[2] != listed_crc(fs, r[0]) { continue }
+            let line = "${r[0]}|-1|00000000"
+            if fs.read_file(r[0])? is .Some(data) { line = "${r[0]}|${data.len()}|${hex(std.hash.crc32(data))}" }
+            if line != std.text.join(r, "|") { wrong.push(line) }
+            compared += 1
+        }
+        assert compared > 3000
+        assert std.text.join(wrong, "\n") == ""
+    }
+}
+
+test "every picture in the archives decodes as the C engine decodes it" {
+    provide { std.sys.SystemFs } {
+        let fs = check_mounted(LIVE)?
+        let wrong: Vec<str> = []
+        let compared: u64 = 0
+        let rows = fixture("images.txt")?
+        for r in rows {
+            if r[1] != listed_crc(fs, r[0]) { continue }
+            compared += 1
+            let loaded = fs.load_picture(r[0])?
+            let line = r[0].clone()
+            line.push("|${hex(std.hash.crc32(fs.read_file(r[0])? ?? []))}|")
+            if loaded is .Some(l) {
+                line.push("${l.picture.width}|${l.picture.height}|${hex(std.hash.crc32(l.picture.pixels))}")
+                if l.name != r[0] { line.push(" from ${l.name}") }
+            } else { line.push("none") }
+            // compared by tolerance below
+            if r[0] == SUBSAMPLED { continue }
+            if line != std.text.join(r, "|") { wrong.push(line) }
+        }
+        assert compared > 1300
+        assert std.text.join(wrong, "\n") == ""
+    }
+}
+
+/// The only JPEG here with half-size colour. The engine's jpeg-9f enlarges that colour with a bigger
+/// inverse transform, the image package filters it like libjpeg-turbo, so the two differ slightly.
+const SUBSAMPLED: str = "models/weapons2/magrail/bullet_mrk.jpg"
+
+test "the game's loose files load the same way, ahead of the archives" {
+    provide { std.sys.SystemFs } {
+        let fs = check_mounted(LIVE)?
+        let folder = "$LOOSE/gfx/2d"
+        for e in std.sys.Fs.list(folder)? {
+            if e.name.ends_with(".tga") || e.name.ends_with(".png") { fs.put_loose("eliminate/gfx/2d/${e.name}", std.sys.Fs.read("$folder/${e.name}")?) }
+        }
+        fs.set_server_paks("1")
+        assert fs.load_picture("gfx/2d/bigchars")?.is_none()
+        fs.set_server_paks("")
+        let compared: u64 = 0
+        for r in fixture("images.txt")? {
+            if !fs.loose.contains(file_key("eliminate/${r[0]}")) || r[1] != hex(std.hash.crc32(fs.read_file(r[0])? ?? [])) { continue }
+            assert fs.find_is_loose(r[0])
+            let .Some(l) = fs.load_picture(r[0])? else { fail std.NotFound {} }
+            assert hex(std.hash.crc32(l.picture.pixels)) == r[4]
+            compared += 1
+        }
+        assert compared > 5
+    }
+}
+
+priv fn Vfs.find_is_loose(fs: Vfs, name: str) -> bool { find_file(fs, name, false) is .InNode(_) }
+
+test "a JPEG with half-size colour stays close to the C engine" {
+    provide { std.sys.SystemFs } {
+        let fs = check_mounted(LIVE)?
+        let want = std.sys.Fs.read("assets/fixtures/bullet_mrk.rgba")?
+        let .Some(l) = fs.load_picture(SUBSAMPLED)? else { fail std.NotFound {} }
+        assert l.picture.pixels.len() == want.len()
+        let worst: i32 = 0
+        let sum: i32 = 0
+        for i in 0..want.len() {
+            let d = std.i32.abs(want[i].to_i32() - l.picture.pixels[i].to_i32())
+            worst = std.num.max(worst, d)
+            sum += d
+        }
+        assert worst <= 2
+        assert sum <= 50
+    }
+}
+
+test "every sound in the archives decodes as the C engine decodes it" {
+    provide { std.sys.SystemFs } {
+        let fs = check_mounted(LIVE)?
+        let wrong: Vec<str> = []
+        let compared: u64 = 0
+        let rows = fixture("sounds.txt")?
+        for r in rows {
+            if r[1] != listed_crc(fs, r[0]) { continue }
+            compared += 1
+            let line = "${r[0]}|${hex(std.hash.crc32(fs.read_file(r[0])? ?? []))}|"
+            if fs.load_sound(r[0])? is .Some(l) {
+                line.push("${l.sound.rate}|${l.sound.width}|${l.sound.channels}|${l.sound.samples}|${l.sound.data.len()}|${hex(std.hash.crc32(l.sound.data))}")
+            } else { line.push("none") }
+            if line != std.text.join(r, "|") { wrong.push(line) }
+        }
+        assert compared > 140
+        assert std.text.join(wrong, "\n") == ""
+    }
+}
+
+test "listings, checksums and seeks match the C engine" {
+    provide { std.sys.SystemFs } {
+        let fs = check_mounted(FROZEN)?
+        let rows = fixture("fs.txt")?
+        let handle: i32 = 0
+        let wrong: Vec<str> = []
+        for r in rows {
+            let want = std.text.join(r, "|")
+            let got = want.clone()
+            if r[0] == "list" {
+                // C also sees the archives themselves and the disk's "." and ".." in the game folder
+                if r[1] == "" && (r[2] == "" || r[2] == "/") { continue }
+                let l = fs.get_file_list(r[1], r[2], std.num.parse_u64(r[3])?)
+                let size: u64 = if l.count == 0 { 0 } else { l.bytes.len() }
+                got = "list|${r[1]}|${r[2]}|${r[3]}|${l.count}|$size|${hex(std.hash.crc32(l.bytes[0..size]))}"
+            } else if r[0] == "open" {
+                let o = fs.open(r[1], .Read)?
+                handle = o.handle
+                got = "open|${r[1]}|${o.length}"
+            } else if r[0] == "seek" {
+                let origin = SeekFrom.from_i32(std.num.parse_i64(r[2])?.to_i32())?
+                let result = fs.seek(handle, std.num.parse_i64(r[1])?.to_i32(), origin)?
+                let at = fs.tell(handle)?
+                let b: [u8; 8] = [0u8; 8]
+                let n = fs.read(handle, mut b)?
+                got = "seek|${r[1]}|${r[2]}|$result|$at|$n|${hex(std.hash.crc32(b[0..n]))}"
+            } else {
+                if r[1] == "12345" && r[0] == "names" {
+                    fs.set_checksum_feed(12345)
+                    for name in ["vm/cgame.qvm", "vm/ui.qvm", "maps/onrail.bsp"] { let _ = fs.read_file(name)? }
+                }
+                let text = if r[0] == "names" { fs.loaded_pak_names() } else if r[0] == "sums" { fs.loaded_pak_checksums() } else if r[0] == "pure" { fs.loaded_pak_pure_checksums() } else if r[0] == "refs" { fs.referenced_pak_pure_checksums() } else { fs.referenced_pak_names() }
+                got = "${r[0]}|${r[1]}|$text"
+            }
+            if got != want { wrong.push("$got, not $want") }
+        }
+        assert std.text.join(wrong, "\n") == ""
+    }
+}
+
+@overflow(wrap)
+priv fn noise(width: u32, height: u32) -> Picture {
+    let seed: u32 = 1
+    let pixels: Vec<u8> = []
+    for _ in 0..width * height * 4 {
+        seed = seed * 1664525 + 1013904223
+        pixels.push((seed >> 24).to_u8())
+    }
+    Picture { width, height, pixels }
+}
+
+test "resampling and mipmaps match the C engine" {
+    provide { std.sys.SystemFs } {
+        let t = MipTables.new()
+        let got: Vec<str> = []
+        for (w, h) in [(256u32, 256u32), (222, 99), (64, 16), (1, 32), (128, 66), (33, 1), (3, 5)] {
+            let p = noise(w, h).resample(next_power_of_two(w), next_power_of_two(h))?
+            got.push("resample|$w|$h|${p.width}|${p.height}|${hex(std.hash.crc32(p.pixels))}")
+            let size = "${p.width}|${p.height}"
+            let n = Picture { width: p.width, height: p.height, pixels: p.pixels.clone() }
+            while p.width > 1 || p.height > 1 {
+                p.next_mip(t)
+                got.push("rgb|$size|${p.width}|${p.height}|${hex(std.hash.crc32(p.pixels))}")
+            }
+            while n.width > 1 && n.height > 1 {
+                n.next_normal_mip()
+                got.push("normal|$size|${n.width}|${n.height}|${hex(std.hash.crc32(n.pixels))}")
+            }
+        }
+        assert std.text.join(got, "\n") == std.sys.Fs.read_text("assets/fixtures/mips.txt")?.trim()
+    }
+}

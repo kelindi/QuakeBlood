@@ -1,0 +1,151 @@
+/// The parts of files.c a server and client use to agree on archives (sv_pure and downloads).
+namespace assets
+
+/// An archive the server uses, which the client may have to fetch.
+priv struct WantedPak { name: str, checksum: i32 }
+
+/// Sets fs_checksumFeed, the server's random number, and forgets which archives were used.
+pub fn Vfs.set_checksum_feed(mut fs: Vfs, feed: i32) {
+    fs.checksum_feed = feed
+    for p in mut fs.paks {
+        p.set_feed(feed)
+        p.referenced = 0
+    }
+}
+
+/// FS_LoadedPakChecksums: "123 -456 ", in search order.
+pub fn Vfs.loaded_pak_checksums(fs: Vfs) -> str {
+    let out: str = ""
+    for m in fs.mounts { if m is .Pak(p) { out.push("${fs.paks[p.to_u64()].checksum} ") } }
+    out
+}
+
+/// FS_LoadedPakPureChecksums
+pub fn Vfs.loaded_pak_pure_checksums(fs: Vfs) -> str {
+    let out: str = ""
+    for m in fs.mounts { if m is .Pak(p) { out.push("${fs.paks[p.to_u64()].pure_checksum} ") } }
+    out
+}
+
+/// FS_LoadedPakNames: "data code"
+pub fn Vfs.loaded_pak_names(fs: Vfs) -> str {
+    let out: Vec<str> = []
+    for m in fs.mounts { if m is .Pak(p) { out.push(fs.paks[p.to_u64()].name.clone()) } }
+    std.text.join(out, " ")
+}
+
+/// Archives the server tells clients about: the ones it used, and everything from a mod.
+priv fn Vfs.is_shared(fs: Vfs, p: Pak) -> bool { p.referenced != 0 || !same_prefix(p.game, fs.base_game, fs.base_game.len()) }
+
+/// FS_ReferencedPakChecksums
+pub fn Vfs.referenced_pak_checksums(fs: Vfs) -> str {
+    let out: str = ""
+    for m in fs.mounts { if m is .Pak(i) && fs.is_shared(fs.paks[i.to_u64()]) { out.push("${fs.paks[i.to_u64()].checksum} ") } }
+    out
+}
+
+/// FS_ReferencedPakNames: "eliminate/data eliminate/code"
+pub fn Vfs.referenced_pak_names(fs: Vfs) -> str {
+    let out: Vec<str> = []
+    for m in fs.mounts { if m is .Pak(i) && fs.is_shared(fs.paks[i.to_u64()]) { out.push(join(fs.paks[i.to_u64()].game, fs.paks[i.to_u64()].name)) } }
+    std.text.join(out, " ")
+}
+
+/// FS_ReferencedPakPureChecksums: "cgame ui @ ref1 ref2 ... total ", a client's proof to a pure server.
+pub fn Vfs.referenced_pak_pure_checksums(fs: Vfs) -> str {
+    let out: str = ""
+    let total = fs.checksum_feed
+    let count: i32 = 0
+    for flag in [CGAME_REF, UI_REF, GENERAL_REF] {
+        if flag == GENERAL_REF { out.push("@ ") }
+        for m in fs.mounts {
+            let .Pak(i) = m else { continue }
+            let p = i.to_u64()
+            if fs.paks[p].referenced & flag == 0 { continue }
+            out.push("${fs.paks[p].pure_checksum} ")
+            if flag != GENERAL_REF { break }
+            total = total ^ fs.paks[p].pure_checksum
+            count += 1
+        }
+    }
+    out.push("${total ^ count} ")
+    out
+}
+
+/// FS_ClearPakReferences; 0 clears every kind.
+pub fn Vfs.clear_pak_references(mut fs: Vfs, flags: u32) {
+    for p in mut fs.paks { p.referenced = if flags == 0 { 0 } else { p.referenced & ~flags } }
+}
+
+/// FS_PureServerSetLoadedPaks: only archives with these checksums may be used, in this order.
+/// An empty list allows everything again. Unlike C, the new order applies at once.
+pub fn Vfs.set_server_paks(mut fs: Vfs, checksums: str) {
+    fs.server_paks = numbers(checksums)
+    rebuild_mounts(mut fs)
+}
+
+/// FS_PureServerSetReferencedPaks: what the server uses, for missing_paks.
+pub fn Vfs.set_server_referenced_paks(mut fs: Vfs, checksums: str, names: str) {
+    let sums = numbers(checksums)
+    let out: Vec<WantedPak> = []
+    for name in words(names) {
+        if out.len() == sums.len() { break }
+        out.push(WantedPak { name: name.clone(), checksum: sums[out.len()] })
+    }
+    fs.wanted_paks = move out
+}
+
+/// An archive the server has and this client doesn't.
+pub struct MissingPak {
+    /// "game/name.pk3" to ask the server for.
+    pub remote: str
+    /// Where to save it: another name if a different archive is there already.
+    pub local: str
+}
+
+/// FS_ComparePaks. Archives of the original game are never offered.
+pub fn Vfs.missing_paks(fs: Vfs) -> Vec<MissingPak> {
+    let out: Vec<MissingPak> = []
+    for w in fs.wanted_paks {
+        if is_id_pak(w.name) || w.name.contains("../") || w.name.contains("..\\") { continue }
+        let have = false
+        for p in fs.paks { if fs.is_active(p.game) && p.checksum == w.checksum { have = true } }
+        if have { continue }
+        let taken = fs.written.contains(file_key("${w.name}.pk3"))
+        for p in fs.paks { if same_name(join(p.game, p.name), w.name) { taken = true } }
+        let local = if taken { "${w.name}.${hex8(w.checksum.to_u32())}.pk3" } else { "${w.name}.pk3" }
+        out.push(MissingPak { remote: "${w.name}.pk3", local })
+    }
+    out
+}
+
+priv fn Vfs.is_active(fs: Vfs, game: str) -> bool {
+    for g in fs.games { if same_name(g, game) { return true } }
+    false
+}
+
+/// FS_idPak for both original games.
+priv fn is_id_pak(name: str) -> bool {
+    for n in 0u64..9 { if path_cmp(name, "baseq3/pak$n") == .Equal { return true } }
+    for n in 0u64..4 { if path_cmp(name, "missionpack/pak$n") == .Equal { return true } }
+    false
+}
+
+priv fn hex8(n: u32) -> str {
+    let out: Vec<u8> = []
+    out.push_hex(n.to_u64(), 8, .Lower)
+    out.to_str() ?? ""
+}
+
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in s.split(" ") { if !w.trim().is_empty() { out.push(w.trim()) } }
+    out
+}
+
+/// Each word through atoi, which also takes checksums printed as unsigned.
+priv fn numbers(s: str) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for w in words(s) { out.push((std.text.parse_i64(w) ?? 0).to_i32()) }
+    out
+}
