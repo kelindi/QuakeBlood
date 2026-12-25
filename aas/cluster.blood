@@ -1,0 +1,305 @@
+/// Dividing the areas into clusters joined by portals (be_aas_cluster.c). Only runs when a file has
+/// no clusters or `Options.force_clustering` asks for it.
+namespace aas
+
+priv const MAX_PORTALAREAS: u64 = 1024
+
+/// AAS_InitClustering
+pub fn World.init_clustering(mut w: World) {
+    if !w.loaded { return }
+    if !w.clusters.is_empty() && !w.options.force_clustering && !w.options.force_reachability { return }
+    for i in 1..w.num_areas {
+        // View portals become cluster portals again when recalculating.
+        if has(w.setting(i).contents, AREACONTENTS_VIEWPORTAL) { w.add_contents(i, AREACONTENTS_CLUSTERPORTAL) }
+        w.area_settings[i.to_u64()].cluster = 0
+    }
+    let found: i32 = 0
+    for i in 1..w.num_areas { found += w.check_area_for_possible_portals(i) }
+    w.say(PRT_MESSAGE, "$found possible portal areas\n")
+    for i in 1..w.num_areas {
+        if w.area_cluster_portal(i) { w.add_contents(i, AREACONTENTS_VIEWPORTAL) }
+    }
+    while true {
+        w.portals.clear()
+        w.portal_index.clear()
+        w.clusters.clear()
+        // Portal 0 and cluster 0 are dummies.
+        w.portals.push(Portal {})
+        w.clusters.push(Cluster {})
+        for i in 1..w.num_areas { if w.area_cluster_portal(i) { w.portals.push(Portal { area: i }) } }
+        let before = w.portals.len()
+        if w.find_clusters() && w.test_portals() { break }
+        let left: u64 = 1
+        for i in 1..w.num_areas { if w.area_cluster_portal(i) { left += 1 } }
+        // Each round has to give up a portal. The C code would try forever otherwise.
+        if left == before {
+            w.dump_data()
+            w.say(PRT_FATAL, "the areas can't be divided into clusters\n")
+            return
+        }
+    }
+    w.save_file = true
+    w.say(PRT_MESSAGE, "${w.portals.len()} portals created\n${w.clusters.len()} clusters created\n")
+}
+
+priv fn World.add_contents(mut w: World, area: i32, bits: i32) {
+    w.area_settings[area.to_u64()].contents = w.setting(area).contents | bits
+}
+
+priv fn World.drop_portal(mut w: World, area: i32) {
+    w.area_settings[area.to_u64()].contents = w.setting(area).contents & ~AREACONTENTS_CLUSTERPORTAL
+}
+
+/// AAS_UpdatePortal: tells a portal area it touches this cluster. False when it already had two.
+priv fn World.update_portal(mut w: World, area: i32, cluster: i32) -> bool {
+    let n: u64 = 1
+    while n < w.portals.len() && w.portals[n].area != area { n += 1 }
+    if n >= w.portals.len() { return true }
+    let p = w.portals[n]
+    if p.front_cluster == cluster || p.back_cluster == cluster { return true }
+    if p.front_cluster == 0 { w.portals[n].front_cluster = cluster }
+    else if p.back_cluster == 0 { w.portals[n].back_cluster = cluster }
+    else {
+        w.drop_portal(area)
+        return false
+    }
+    w.area_settings[area.to_u64()].cluster = -(n.to_i32())
+    // The cluster being flooded is always the last, so its portals are the end of the index.
+    w.portal_index.push(n.to_i32())
+    w.clusters[cluster.to_u64()].num_portals += 1
+    true
+}
+
+@derive(Copy)
+priv enum Flood {
+    Failed
+    Done
+    Entered
+}
+
+priv fn World.flood_enter(mut w: World, area: i32, cluster: i32) -> Flood {
+    if area <= 0 || area >= w.num_areas { return .Failed }
+    let s = w.setting(area)
+    if s.cluster > 0 {
+        if s.cluster == cluster { return .Done }
+        w.say(PRT_ERROR, "cluster $cluster touched cluster ${s.cluster} at area $area\n")
+        return .Failed
+    }
+    if w.area_cluster_portal(area) { return if w.update_portal(area, cluster) { .Done } else { .Failed } }
+    w.area_settings[area.to_u64()].cluster = cluster
+    w.area_settings[area.to_u64()].cluster_area = w.clusters[cluster.to_u64()].num_areas
+    w.clusters[cluster.to_u64()].num_areas += 1
+    .Entered
+}
+
+/// AAS_FloodClusterAreas_r, depth first through the reachabilities.
+priv fn World.flood_cluster_areas(mut w: World, area: i32, cluster: i32) -> bool {
+    match w.flood_enter(area, cluster) {
+        .Failed => { return false }
+        .Done => { return true }
+        .Entered => {}
+    }
+    let stack: Vec<(i32, i32)> = [(area, 0)]
+    while !stack.is_empty() {
+        let top = stack.len() - 1
+        let (n, i) = stack[top]
+        let s = w.setting(n)
+        if i >= s.num_reach {
+            stack.truncate(top)
+            continue
+        }
+        stack[top] = (n, i + 1)
+        let to = w.reach(s.first_reach + i).area
+        if to == 0 { continue }
+        match w.flood_enter(to, cluster) {
+            .Failed => { return false }
+            .Done => {}
+            .Entered => { stack.push((to, 0)) }
+        }
+    }
+    true
+}
+
+/// AAS_FloodClusterAreasUsingReachabilities: adds areas that only lead into the cluster.
+priv fn World.flood_inward_areas(mut w: World, cluster: i32) -> bool {
+    let i: i32 = 1
+    while i < w.num_areas {
+        let s = w.setting(i)
+        let leads_in = false
+        if s.cluster == 0 && !w.area_cluster_portal(i) {
+            for j in 0..s.num_reach {
+                let to = w.reach(s.first_reach + j).area
+                if !w.area_cluster_portal(to) && w.setting(to).cluster != 0 {
+                    leads_in = true
+                    break
+                }
+            }
+        }
+        if leads_in {
+            if !w.flood_cluster_areas(i, cluster) { return false }
+            i = 1
+        } else { i += 1 }
+    }
+    true
+}
+
+/// AAS_NumberClusterAreas: numbers areas and portals, those with reachabilities first.
+priv fn World.number_cluster_areas(mut w: World, cluster: i32) {
+    let k = cluster.to_u64()
+    let next: i32 = 0
+    for with_reach in 0..2 {
+        for i in 1..w.num_areas {
+            if w.setting(i).cluster != cluster || (w.area_reachability(i) == 0) != (with_reach == 1) { continue }
+            w.area_settings[i.to_u64()].cluster_area = next
+            next += 1
+        }
+        let c = w.clusters[k]
+        for i in 0..c.num_portals {
+            let n = w.portal_index[(c.first_portal + i).to_u64()].to_u64()
+            if (w.area_reachability(w.portals[n].area) == 0) != (with_reach == 1) { continue }
+            let side: u64 = if w.portals[n].front_cluster == cluster { 0 } else { 1 }
+            w.portals[n].cluster_area[side] = next
+            next += 1
+        }
+        if with_reach == 0 { w.clusters[k].num_reach_areas = next }
+    }
+    w.clusters[k].num_areas = next
+}
+
+/// AAS_FindClusters
+priv fn World.find_clusters(mut w: World) -> bool {
+    for i in 1..w.num_areas { w.area_settings[i.to_u64()].cluster = 0 }
+    for i in 1..w.num_areas {
+        let s = w.setting(i)
+        if s.cluster != 0 || s.num_reach == 0 || w.area_cluster_portal(i) { continue }
+        let cluster = w.clusters.len().to_i32()
+        w.clusters.push(Cluster { first_portal: w.portal_index.len().to_i32() })
+        if !w.flood_cluster_areas(i, cluster) || !w.flood_inward_areas(cluster) { return false }
+        w.number_cluster_areas(cluster)
+    }
+    true
+}
+
+/// AAS_TestPortals: every portal must lie between two clusters.
+priv fn World.test_portals(mut w: World) -> bool {
+    for i in 1..w.portals.len() {
+        let p = w.portals[i]
+        if p.front_cluster == 0 || p.back_cluster == 0 {
+            w.drop_portal(p.area)
+            return false
+        }
+    }
+    true
+}
+
+@inline
+priv fn other_side(f: Face, area: i32) -> i32 { if f.front_area != area { f.front_area } else { f.back_area } }
+
+/// AAS_ConnectedAreas: can you get from any of these areas to any other through their faces?
+priv fn World.connected_areas(w: World, areas: Vec<i32>) -> bool {
+    if areas.is_empty() { return false }
+    let seen: Vec<bool> = []
+    for _ in 0..areas.len() { seen.push(false) }
+    let work: Vec<u64> = [0]
+    seen[0] = true
+    let at: u64 = 0
+    while at < work.len() {
+        let n = areas[work[at]]
+        at += 1
+        let a = w.area(n)
+        for i in 0..a.num_faces {
+            let f = w.face(w.area_face(a, i))
+            if has(f.flags, FACE_SOLID) { continue }
+            let other = other_side(f, n)
+            for j in 0..areas.len() {
+                if areas[j] != other { continue }
+                if !seen[j] {
+                    seen[j] = true
+                    work.push(j)
+                }
+                break
+            }
+        }
+    }
+    work.len() == areas.len()
+}
+
+/// AAS_GetAdjacentAreasWithLessPresenceTypes_r, depth first.
+priv fn World.adjacent_lower_areas(w: World, area: i32) -> Vec<i32> {
+    let out: Vec<i32> = [area]
+    let stack: Vec<(i32, i32)> = [(area, 0)]
+    while !stack.is_empty() {
+        let top = stack.len() - 1
+        let (n, i) = stack[top]
+        let a = w.area(n)
+        if i >= a.num_faces {
+            stack.truncate(top)
+            continue
+        }
+        stack[top] = (n, i + 1)
+        let f = w.face(w.area_face(a, i))
+        if has(f.flags, FACE_SOLID) { continue }
+        let other = other_side(f, n)
+        let mine = w.setting(n).presence_type
+        let its = w.setting(other).presence_type
+        if (mine & ~its) != 0 && (its & ~mine) == 0 && !out.contains(other) && out.len() < MAX_PORTALAREAS {
+            out.push(other)
+            stack.push((other, 0))
+        }
+    }
+    out
+}
+
+/// AAS_CheckAreaForPossiblePortals: marks an area that has open faces in just two planes, like a
+/// doorway. Returns how many areas became portals.
+priv fn World.check_area_for_possible_portals(mut w: World, area: i32) -> i32 {
+    if w.area_cluster_portal(area) || !w.area_grounded(area) { return 0 }
+    let areas = w.adjacent_lower_areas(area)
+    let planes: [i32; 2] = [-1, -1]
+    // Index 0 is the front, 1 the back.
+    let front_faces: Vec<i32> = []
+    let back_faces: Vec<i32> = []
+    let front_areas: Vec<i32> = []
+    let back_areas: Vec<i32> = []
+    for n in areas {
+        let a = w.area(n)
+        let fronts: i32 = 0
+        let backs: i32 = 0
+        for j in 0..a.num_faces {
+            let face = iabs(w.area_face(a, j))
+            let f = w.face(face)
+            if has(f.flags, FACE_SOLID) { continue }
+            let shared = false
+            for other in areas { if other != n && (f.front_area == other || f.back_area == other) { shared = true } }
+            if shared { continue }
+            let other = if f.front_area == n { f.back_area } else { f.front_area }
+            if w.area_cluster_portal(other) { return 0 }
+            let plane = f.plane & ~1
+            if planes[0] < 0 || plane == planes[0] {
+                planes[0] = plane
+                front_faces.push(face)
+                if !front_areas.contains(other) { front_areas.push(other) }
+                fronts += 1
+            } else if planes[1] < 0 || plane == planes[1] {
+                planes[1] = plane
+                back_faces.push(face)
+                if !back_areas.contains(other) { back_areas.push(other) }
+                backs += 1
+            } else { return 0 }
+        }
+        // The C code looks at this last, but it has no effect before then.
+        if fronts == 0 || backs == 0 { return 0 }
+    }
+    if !w.connected_areas(front_areas) || !w.connected_areas(back_areas) { return 0 }
+    for a in front_faces { for b in back_faces { if w.share_edge(a, b) { return 0 } } }
+    for n in areas { w.add_contents(n, AREACONTENTS_CLUSTERPORTAL | AREACONTENTS_ROUTEPORTAL) }
+    areas.len().to_i32()
+}
+
+/// Do two faces have an edge in common?
+priv fn World.share_edge(w: World, a: i32, b: i32) -> bool {
+    let fa = w.face(a)
+    let fb = w.face(b)
+    for i in 0..fa.num_edges { for j in 0..fb.num_edges { if iabs(w.face_edge(fa, i)) == iabs(w.face_edge(fb, j)) { return true } } }
+    false
+}

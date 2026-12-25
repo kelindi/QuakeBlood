@@ -89,6 +89,9 @@ pub struct ServerChan {
     priv queue: Vec<QueuedMessage> = []
 }
 
+/// A connection's server end, with nothing waiting.
+pub fn ServerChan.new(move chan: NetChan) -> ServerChan { ServerChan { chan: move chan } }
+
 /// SV_Netchan_Transmit: ends the message, then sends it or its first fragment. If an earlier
 /// message is not out yet, this one waits. Keep calling send_next.
 pub fn ServerChan.transmit(mut s: ServerChan, mut n: Net, mut m: Msg) fails { ComError } {

@@ -1,0 +1,372 @@
+/// Lines and polygons that show the navigation data (be_aas_debug.c).
+///
+/// The C code tells the engine about each line at once. Here they collect in `World.debug` and the
+/// engine draws `debug.lines` and `debug.polygons` every frame; the `clear_shown_*` functions
+/// empty them.
+namespace aas
+
+pub const LINECOLOR_NONE: i32 = -1
+pub const LINECOLOR_RED: i32 = 1
+pub const LINECOLOR_GREEN: i32 = 2
+pub const LINECOLOR_BLUE: i32 = 3
+pub const LINECOLOR_YELLOW: i32 = 4
+pub const LINECOLOR_ORANGE: i32 = 5
+
+priv const MAX_DEBUGLINES: u64 = 1024
+priv const MAX_DEBUGPOLYGONS: u64 = 8192
+
+/// What botimport.DebugLineShow gets.
+@derive(Eq, Copy)
+pub struct DebugLine {
+    pub start: q.Vec3 = q.Vec3.ZERO
+    pub end: q.Vec3 = q.Vec3.ZERO
+    /// One of the LINECOLOR_ values.
+    pub color: i32 = 0
+    /// AAS_PermanentLine: clear_shown_debug_lines leaves it.
+    pub permanent: bool = false
+}
+
+/// What botimport.DebugPolygonCreate gets. The low three bits of `color` are red, green and blue.
+@derive(Eq)
+pub struct DebugPolygon {
+    pub color: i32 = 0
+    pub points: Vec<q.Vec3> = []
+}
+
+pub struct DebugDraw {
+    pub lines: Vec<DebugLine> = []
+    pub polygons: Vec<DebugPolygon> = []
+    /// How many of `lines` aren't permanent.
+    pub shown: u64 = 0
+    /// Where show_reachable_areas is.
+    pub reach: Reachability = Reachability {}
+    pub reach_index: i32 = 0
+    pub reach_area: i32 = 0
+    pub reach_time: f32 = 0.0
+}
+
+/// AAS_ClearShownPolygons
+pub fn World.clear_shown_polygons(mut w: World) { w.debug.polygons.clear() }
+
+/// AAS_ClearShownDebugLines
+pub fn World.clear_shown_debug_lines(mut w: World) {
+    let kept: Vec<DebugLine> = []
+    for l in w.debug.lines { if l.permanent { kept.push(l) } }
+    w.debug.lines = move kept
+    w.debug.shown = 0
+}
+
+/// AAS_ShowPolygon
+pub fn World.show_polygon(mut w: World, color: i32, move points: Vec<q.Vec3>) {
+    if w.debug.polygons.len() < MAX_DEBUGPOLYGONS { w.debug.polygons.push(DebugPolygon { color, points }) }
+}
+
+/// AAS_DebugLine. Does nothing once there are 1024 lines.
+pub fn World.debug_line(mut w: World, start: q.Vec3, end: q.Vec3, color: i32) {
+    if w.debug.shown >= MAX_DEBUGLINES { return }
+    w.debug.shown += 1
+    w.debug.lines.push(DebugLine { start, end, color })
+}
+
+/// AAS_PermanentLine
+pub fn World.permanent_line(mut w: World, start: q.Vec3, end: q.Vec3, color: i32) {
+    w.debug.lines.push(DebugLine { start, end, color, permanent: true })
+}
+
+/// The arm of a cross along one axis.
+priv fn arm(origin: q.Vec3, size: f32, axis: u64) -> (q.Vec3, q.Vec3) {
+    let start = origin
+    let end = origin
+    start.set(axis, start.at(axis) + size)
+    end.set(axis, end.at(axis) - size)
+    (start, end)
+}
+
+/// AAS_DrawPermanentCross
+pub fn World.draw_permanent_cross(mut w: World, origin: q.Vec3, size: f32, color: i32) {
+    for i in 0..3 {
+        let (start, end) = arm(origin, size, i)
+        w.debug_line(start, end, color)
+        w.permanent_line(start, end, color)
+    }
+}
+
+/// AAS_DrawCross
+pub fn World.draw_cross(mut w: World, origin: q.Vec3, size: f32, color: i32) {
+    for i in 0..3 {
+        let (start, end) = arm(origin, size, i)
+        w.debug_line(start, end, color)
+    }
+}
+
+/// AAS_DrawPlaneCross: a cross lying in a plane. `kind` is the plane's type.
+pub fn World.draw_plane_cross(mut w: World, point: q.Vec3, normal: q.Vec3, dist: f32, kind: i32, color: i32) {
+    let n0 = (kind & 0xFF).to_u64() % 3
+    let n1 = (n0 + 1) % 3
+    let n2 = (n0 + 2) % 3
+    let corners: [q.Vec3; 4] = [point, point, point, point]
+    let along: [f32; 4] = [-6.0, 6.0, 6.0, -6.0]
+    let across: [f32; 4] = [-6.0, 6.0, -6.0, 6.0]
+    for i in 0..4 {
+        let p = point
+        p.set(n1, p.at(n1) + along[i])
+        p.set(n2, p.at(n2) + across[i])
+        p.set(n0, (dist - (p.at(n1) * normal.at(n1) + p.at(n2) * normal.at(n2))) / normal.at(n0))
+        corners[i] = p
+    }
+    w.debug_line(corners[0], corners[1], color)
+    w.debug_line(corners[2], corners[3], color)
+}
+
+/// AAS_ShowBoundingBox
+pub fn World.show_bounding_box(mut w: World, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) {
+    let lo = origin.add(mins)
+    let hi = origin.add(maxs)
+    let xs: [f32; 4] = [hi.x, lo.x, lo.x, hi.x]
+    let ys: [f32; 4] = [hi.y, hi.y, lo.y, lo.y]
+    for i in 0..4 {
+        let j = (i + 1) & 3
+        w.debug_line(q.Vec3.new(xs[i], ys[i], hi.z), q.Vec3.new(xs[j], ys[j], hi.z), LINECOLOR_RED)
+        w.debug_line(q.Vec3.new(xs[i], ys[i], lo.z), q.Vec3.new(xs[j], ys[j], lo.z), LINECOLOR_RED)
+        w.debug_line(q.Vec3.new(xs[i], ys[i], hi.z), q.Vec3.new(xs[i], ys[i], lo.z), LINECOLOR_RED)
+    }
+}
+
+priv fn World.face_in_range(mut w: World, face: i32) -> bool {
+    if face >= 0 && face.to_u64() < w.faces.len() { return true }
+    w.say(PRT_ERROR, "facenum $face out of range\n")
+    false
+}
+
+priv fn World.area_in_range(mut w: World, area: i32) -> bool {
+    if area >= 0 && area < w.num_areas { return true }
+    w.say(PRT_ERROR, "area $area out of range [0, ${w.num_areas}]\n")
+    false
+}
+
+/// AAS_ShowFace: a face's edges in changing colours, and its normal.
+pub fn World.show_face(mut w: World, face: i32) {
+    if !w.face_in_range(face) { return }
+    let f = w.face(face)
+    if f.num_edges == 0 { return }
+    let color = LINECOLOR_YELLOW
+    for i in 0..f.num_edges {
+        let e = w.edge(w.face_edge(f, i))
+        color = if color == LINECOLOR_YELLOW { LINECOLOR_RED } else { color + 1 }
+        w.debug_line(w.vertex(e.v[0]), w.vertex(e.v[1]), color)
+    }
+    let start = w.vertex(w.edge(w.face_edge(f, 0)).v[0])
+    w.debug_line(start, start.ma(20.0, w.plane(f.plane).normal), LINECOLOR_RED)
+}
+
+/// AAS_ShowFacePolygon
+pub fn World.show_face_polygon(mut w: World, face: i32, color: i32, flip: bool) {
+    if !w.face_in_range(face) { return }
+    let f = w.face(face)
+    let points: Vec<q.Vec3> = []
+    for i in 0..f.num_edges { points.push(w.edge_ends(w.face_edge(f, if flip { f.num_edges - 1 - i } else { i })).0) }
+    w.show_polygon(color, move points)
+}
+
+priv fn walkable_face(f: Face) -> bool { has(f.flags, FACE_GROUND | FACE_LADDER) }
+
+/// AAS_ShowArea: an area's edges, or only those of its ground and ladders.
+pub fn World.show_area(mut w: World, area: i32, ground_faces_only: bool) {
+    if !w.area_in_range(area) { return }
+    let a = w.area(area)
+    let edges: Vec<i32> = []
+    for i in 0..a.num_faces {
+        let f = w.face(w.area_face(a, i))
+        if ground_faces_only && !walkable_face(f) { continue }
+        for j in 0..f.num_edges {
+            let edge = iabs(w.face_edge(f, j))
+            if edges.len() < MAX_DEBUGLINES && !edges.contains(edge) { edges.push(edge) }
+        }
+    }
+    let colors: [i32; 4] = [LINECOLOR_RED, LINECOLOR_BLUE, LINECOLOR_GREEN, LINECOLOR_YELLOW]
+    for n in 0..edges.len() {
+        let e = w.edge(edges[n])
+        w.debug_line(w.vertex(e.v[0]), w.vertex(e.v[1]), colors[n % 4])
+    }
+}
+
+/// AAS_ShowAreaPolygons
+pub fn World.show_area_polygons(mut w: World, area: i32, color: i32, ground_faces_only: bool) {
+    if !w.area_in_range(area) { return }
+    let a = w.area(area)
+    for i in 0..a.num_faces {
+        let face = iabs(w.area_face(a, i))
+        let f = w.face(face)
+        if !ground_faces_only || walkable_face(f) { w.show_face_polygon(face, color, f.front_area != area) }
+    }
+}
+
+/// AAS_PrintTravelType's text.
+pub fn travel_type_name(travel_type: i32) -> str {
+    match travel_type & TRAVELTYPE_MASK {
+        TRAVEL_INVALID => "TRAVEL_INVALID",
+        TRAVEL_WALK => "TRAVEL_WALK",
+        TRAVEL_CROUCH => "TRAVEL_CROUCH",
+        TRAVEL_BARRIERJUMP => "TRAVEL_BARRIERJUMP",
+        TRAVEL_JUMP => "TRAVEL_JUMP",
+        TRAVEL_LADDER => "TRAVEL_LADDER",
+        TRAVEL_WALKOFFLEDGE => "TRAVEL_WALKOFFLEDGE",
+        TRAVEL_SWIM => "TRAVEL_SWIM",
+        TRAVEL_WATERJUMP => "TRAVEL_WATERJUMP",
+        TRAVEL_TELEPORT => "TRAVEL_TELEPORT",
+        TRAVEL_ELEVATOR => "TRAVEL_ELEVATOR",
+        TRAVEL_ROCKETJUMP => "TRAVEL_ROCKETJUMP",
+        TRAVEL_BFGJUMP => "TRAVEL_BFGJUMP",
+        TRAVEL_GRAPPLEHOOK => "TRAVEL_GRAPPLEHOOK",
+        TRAVEL_JUMPPAD => "TRAVEL_JUMPPAD",
+        TRAVEL_FUNCBOB => "TRAVEL_FUNCBOB",
+        _ => "UNKNOWN TRAVEL TYPE",
+    }
+}
+
+/// AAS_DrawArrow
+pub fn World.draw_arrow(mut w: World, start: q.Vec3, end: q.Vec3, line_color: i32, arrow_color: i32) {
+    let dir = end.sub(start)
+    normalize(mut dir)
+    let up = dir.dot(UP).to_f64()
+    let cross = if up > 0.99 || up < -0.99 { q.Vec3.new(1.0, 0.0, 0.0) } else { dir.cross(UP) }
+    let back = end.ma(-6.0, dir)
+    w.debug_line(start, end, line_color)
+    w.debug_line(back.ma(6.0, cross), end, arrow_color)
+    w.debug_line(back.ma(-6.0, cross), end, arrow_color)
+}
+
+/// AAS_ShowReachability: the target area, an arrow, and the path of a jump.
+pub fn World.show_reachability<H: Host>(mut w: World, mut h: H, r: Reachability) {
+    w.show_area_polygons(r.area, 5, true)
+    w.draw_arrow(r.start, r.end, LINECOLOR_BLUE, LINECOLOR_YELLOW)
+    let kind = r.travel_type & TRAVELTYPE_MASK
+    let dir = q.Vec3.new(r.end.x - r.start.x, r.end.y - r.start.y, 0.0)
+    normalize(mut dir)
+    let m = MoveQuery { origin: r.start, on_ground: true, max_frames: 30, visualize: true }
+    let hazards = SE_ENTERWATER | SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE
+    if kind == TRAVEL_JUMP || kind == TRAVEL_WALKOFFLEDGE {
+        let (_, speed) = w.horizontal_velocity_for_jump(w.settings.jump_vel, r.start, r.end)
+        m.velocity = dir.scale(speed)
+        m.cmd_move.z = w.settings.jump_vel
+        m.cmd_frames = 3
+        m.stop_event = SE_HITGROUND | hazards
+        let _ = w.predict_client_movement(mut h, m)
+        if kind == TRAVEL_JUMP {
+            let run = w.jump_reach_run_start(mut h, r)
+            w.draw_cross(run, 4.0, LINECOLOR_BLUE)
+        }
+    } else if kind == TRAVEL_ROCKETJUMP {
+        let up = w.rocket_jump_z_velocity(mut h, r.start)
+        let (_, speed) = w.horizontal_velocity_for_jump(up, r.start, r.end)
+        m.velocity.z = up
+        m.cmd_move = dir.scale(speed)
+        m.cmd_frames = 30
+        m.stop_event = hazards | SE_TOUCHJUMPPAD | SE_HITGROUNDAREA
+        m.stop_area = r.area
+        let _ = w.predict_client_movement(mut h, m)
+    } else if kind == TRAVEL_JUMPPAD {
+        // The edge and face numbers hold the speeds.
+        m.velocity = dir.scale(r.edge.to_f32())
+        m.velocity.z = r.face.to_f32()
+        m.cmd_frames = 30
+        m.stop_event = hazards | SE_TOUCHJUMPPAD | SE_HITGROUNDAREA
+        m.stop_area = r.area
+        let _ = w.predict_client_movement(mut h, m)
+    }
+}
+
+/// AAS_ShowReachableAreas: shows the ways out of an area in turn, 1.5 seconds each.
+pub fn World.show_reachable_areas<H: Host>(mut w: World, mut h: H, area: i32) {
+    if !w.area_in_range(area) { return }
+    if area != w.debug.reach_area {
+        w.debug.reach_index = 0
+        w.debug.reach_area = area
+    }
+    let s = w.setting(area)
+    if s.num_reach == 0 { return }
+    if w.debug.reach_index >= s.num_reach { w.debug.reach_index = 0 }
+    if w.time - w.debug.reach_time > 1.5 {
+        w.debug.reach = w.reach(s.first_reach + w.debug.reach_index)
+        w.debug.reach_index += 1
+        w.debug.reach_time = w.time
+        w.say(PRT_MESSAGE, "${travel_type_name(w.debug.reach.travel_type)}\n")
+    }
+    let r = w.debug.reach
+    w.show_reachability(mut h, r)
+}
+
+/// AAS_FloodAreas: shows the ground of all areas of a cluster that a point's area leads to
+/// without crossing a view portal. In solid it starts from the dummy area 0, as in C.
+pub fn World.flood_areas(mut w: World, origin: q.Vec3) {
+    if !w.loaded || w.num_areas == 0 { return }
+    let start = w.point_area_num(origin)
+    let cluster = w.area_cluster(start)
+    let done: Vec<bool> = []
+    for _ in 0..w.areas.len() { done.push(false) }
+    // The C function calls itself; here each entry is an area and how many neighbours it has tried.
+    let stack: Vec<(i32, i32)> = [(start, 0)]
+    w.show_area_polygons(start, 1, true)
+    while !stack.is_empty() {
+        let top = stack.len() - 1
+        let (area, i) = stack[top]
+        stack[top] = (area, i + 1)
+        let a = w.area(area)
+        let s = w.setting(area)
+        let next: i32 = 0
+        if i < a.num_faces {
+            let f = w.face(w.area_face(a, i))
+            next = if f.front_area == area { f.back_area } else { f.front_area }
+        } else if i - a.num_faces < s.num_reach { next = w.reach(s.first_reach + i - a.num_faces).area } else {
+            stack.truncate(top)
+            continue
+        }
+        if next == 0 || done[next.to_u64()] { continue }
+        done[next.to_u64()] = true
+        if has(w.setting(next).contents, AREACONTENTS_VIEWPORTAL) || w.area_cluster(next) != cluster { continue }
+        w.show_area_polygons(next, 1, true)
+        stack.push((next, 0))
+    }
+}
+
+/// AAS_TestMovementPrediction: draws where a bot looking along `dir` would run and jump to.
+pub fn World.test_movement_prediction<H: Host>(mut w: World, mut h: H, ent: i32, origin: q.Vec3, dir: q.Vec3) {
+    let along = dir
+    if !w.swimming(mut h, origin) { along.z = 0.0 }
+    normalize(mut along)
+    let push = along.scale(400.0)
+    push.z = 224.0
+    w.clear_shown_debug_lines()
+    let _ = w.predict_client_movement(mut h, MoveQuery { ent, origin, on_ground: true, cmd_move: push, cmd_frames: 13, max_frames: 13, stop_event: SE_HITGROUND, visualize: true })
+}
+
+/// AAS_RoutingInfo
+pub fn World.routing_info(mut w: World) {
+    w.say(PRT_MESSAGE, "${w.routing.area_cache_updates} area cache updates\n")
+    w.say(PRT_MESSAGE, "${w.routing.portal_cache_updates} portal cache updates\n")
+    w.say(PRT_MESSAGE, "${w.routing.cache_bytes} bytes routing cache\n")
+}
+
+/// AAS_FileInfo: prints how much of everything the loaded file has.
+pub fn World.file_info(mut w: World) {
+    let grounded: u64 = 0
+    for s in w.area_settings { if has(s.flags, AREA_GROUNDED) { grounded += 1 } }
+    let areas = w.num_areas.to_u64()
+    let counts: [(str, u64); 15] = [
+        ("version", 5), ("numvertexes", w.vertexes.len()), ("numplanes", w.planes.len()), ("numedges", w.edges.len()),
+        ("edgeindexsize", w.edge_index.len()), ("numfaces", w.faces.len()), ("faceindexsize", w.face_index.len()), ("numareas", areas),
+        ("numareasettings", areas), ("reachabilitysize", w.reachability.len()), ("numnodes", w.nodes.len()), ("numportals", w.portals.len()),
+        ("portalindexsize", w.portal_index.len()), ("numclusters", w.clusters.len()), ("num grounded areas", grounded),
+    ]
+    for c in counts { w.say(PRT_MESSAGE, "${c.0} = ${c.1}\n") }
+    let sizes: [(str, u64); 7] = [
+        ("planes", w.planes.len() * 20), ("areas", areas * 48), ("areasettings", areas * 28), ("nodes", w.nodes.len() * 12),
+        ("reachability", w.reachability.len() * 44), ("portals", w.portals.len() * 20), ("clusters", w.clusters.len() * 16),
+    ]
+    let total: u64 = 0
+    for s in sizes {
+        w.say(PRT_MESSAGE, "${s.0} size ${s.1} bytes\n")
+        total += s.1
+    }
+    w.say(PRT_MESSAGE, "optimized size ${total / 1024} KB\n")
+}

@@ -1,0 +1,154 @@
+/// What the bots know about the game's entities (be_aas_entity.c).
+namespace aas
+
+/// VectorCompare. Unlike a bitwise compare, 0 equals -0.
+@inline
+pub fn same(a: q.Vec3, b: q.Vec3) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }
+
+priv fn World.entity_in_range(w: World, ent: i32) -> bool { ent >= 0 && ent.to_u64() < w.entities.len() }
+
+/// AAS_UpdateEntity. `.None` unlinks the entity. Returns false when no map is loaded or the number
+/// is out of range.
+pub fn World.update_entity<H: Host>(mut w: World, mut h: H, ent: i32, state: Option<EntityState>) -> bool {
+    if !w.loaded || !w.entity_in_range(ent) { return false }
+    let n = ent.to_u64()
+    let .Some(s) = state else {
+        w.unlink_from_areas(w.entities[n].areas)
+        w.entities[n].areas = NIL
+        return true
+    }
+    let i = w.entities[n].info
+    i.update_time = w.time - i.local_time
+    i.kind = s.kind
+    i.flags = s.flags
+    i.local_time = w.time
+    i.last_vis_origin = i.origin
+    i.old_origin = s.old_origin
+    i.solid = s.solid
+    i.ground_ent = s.ground_ent
+    i.model_index = s.model_index
+    i.model_index2 = s.model_index2
+    i.frame = s.frame
+    i.event = s.event
+    i.event_parm = s.event_parm
+    i.powerups = s.powerups
+    i.weapon = s.weapon
+    i.legs_anim = s.legs_anim
+    i.torso_anim = s.torso_anim
+    i.number = ent
+    i.valid = true
+    // Everything is linked in the first frame.
+    let relink = w.num_frames == 1
+    if i.solid == SOLID_BSP {
+        if !same(s.angles, i.angles) {
+            i.angles = s.angles
+            relink = true
+        }
+        let b = h.model_bounds(i.model_index, i.angles)
+        i.mins = b.mins
+        i.maxs = b.maxs
+    } else if i.solid == SOLID_BBOX {
+        if !same(s.mins, i.mins) || !same(s.maxs, i.maxs) {
+            i.mins = s.mins
+            i.maxs = s.maxs
+            relink = true
+        }
+        i.angles = s.angles
+    }
+    if !same(s.origin, i.origin) {
+        i.origin = s.origin
+        relink = true
+    }
+    w.entities[n].info = i.clone()
+    if relink && ent != ENTITYNUM_WORLD {
+        w.unlink_from_areas(w.entities[n].areas)
+        let first = w.link_entity_client_bbox(i.mins.add(i.origin), i.maxs.add(i.origin), ent, PRESENCE_NORMAL)
+        w.entities[n].areas = first
+    }
+    true
+}
+
+/// AAS_EntityInfo. All zero when the number is out of range or the world isn't ready.
+pub fn World.entity_info(w: World, ent: i32) -> EntityInfo {
+    if w.initialized && w.entity_in_range(ent) { w.entities[ent.to_u64()].info } else { EntityInfo {} }
+}
+
+/// AAS_EntityOrigin
+pub fn World.entity_origin(w: World, ent: i32) -> q.Vec3 {
+    if w.entity_in_range(ent) { w.entities[ent.to_u64()].info.origin } else { q.Vec3.ZERO }
+}
+
+/// AAS_EntityModelindex
+pub fn World.entity_modelindex(w: World, ent: i32) -> i32 {
+    if w.entity_in_range(ent) { w.entities[ent.to_u64()].info.model_index } else { 0 }
+}
+
+/// AAS_EntityType
+pub fn World.entity_type(w: World, ent: i32) -> i32 { w.entity_info(ent).kind }
+
+/// AAS_EntityModelNum
+pub fn World.entity_model_num(w: World, ent: i32) -> i32 { w.entity_info(ent).model_index }
+
+/// AAS_EntitySize: mins and maxs.
+pub fn World.entity_size(w: World, ent: i32) -> (q.Vec3, q.Vec3) {
+    let i = w.entity_info(ent)
+    (i.mins, i.maxs)
+}
+
+/// AAS_OriginOfMoverWithModelNum
+pub fn World.origin_of_mover_with_model_num(w: World, model: i32) -> Option<q.Vec3> {
+    for e in w.entities {
+        if e.info.kind == ET_MOVER && e.info.model_index == model { return .Some(e.info.origin) }
+    }
+    .None
+}
+
+/// AAS_InvalidateEntities
+pub fn World.invalidate_entities(mut w: World) {
+    for i in 0..w.entities.len() {
+        w.entities[i].info.valid = false
+        w.entities[i].info.number = i.to_i32()
+    }
+}
+
+/// AAS_UnlinkInvalidEntities
+pub fn World.unlink_invalid_entities(mut w: World) {
+    for i in 0..w.entities.len() {
+        if !w.entities[i].info.valid && w.entities[i].areas != NIL {
+            w.unlink_from_areas(w.entities[i].areas)
+            w.entities[i].areas = NIL
+        }
+    }
+}
+
+/// AAS_NearestEntity: the closest entity with this model within 40 units sideways, else 0.
+pub fn World.nearest_entity(w: World, origin: q.Vec3, model_index: i32) -> i32 {
+    let best: i32 = 0
+    let best_dist: f32 = 99999.0
+    for i in 0..w.entities.len() {
+        let e = w.entities[i].info
+        if e.model_index != model_index { continue }
+        let dir = e.origin.sub(origin)
+        if std.f32.abs(dir.x) < 40.0 && std.f32.abs(dir.y) < 40.0 {
+            let dist = dir.length()
+            if dist < best_dist {
+                best_dist = dist
+                best = i.to_i32()
+            }
+        }
+    }
+    best
+}
+
+/// AAS_BestReachableEntityArea
+pub fn World.best_reachable_entity_area(w: World, ent: i32) -> i32 {
+    if w.entity_in_range(ent) { w.best_reachable_link_area(w.entities[ent.to_u64()].areas) } else { 0 }
+}
+
+/// AAS_NextEntity: the next valid entity after `ent` (-1 to start), 0 at the end.
+pub fn World.next_entity(w: World, ent: i32) -> i32 {
+    if !w.loaded { return 0 }
+    let first: u64 = if ent < 0 { 0 } else { ent.to_u64() + 1 }
+    for i in first..w.entities.len() { if w.entities[i].info.valid { return i.to_i32() } }
+    0
+}

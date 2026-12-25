@@ -1,0 +1,221 @@
+/// Saving the routing caches and loading them again, the maps/NAME.rcd files (be_aas_route.c).
+///
+/// The C code writes its cache structures as they are in memory. This writes the same bytes as the
+/// 32-bit engine, with 0 for the pointers. The current C reader takes the structure's size from the
+/// wrong place and so can't load any file; this one reads what both write.
+///
+/// The travel times depend on the areas and clusters the file names by checksum.
+namespace aas
+
+/// 'C' 'R' 'E' 'M' with the C first in the top byte.
+priv const RCID: i32 = 0x4352454D
+priv const RCVERSION: i32 = 2
+priv const HEADER: u64 = 32
+/// sizeof(aas_routingcache_t) in the 32-bit engine, and where `traveltimes` starts in it.
+priv const RECORD: u64 = 64
+priv const TIMES_AT: u64 = 60
+
+/// CRC_ProcessString
+@overflow(wrap)
+pub fn crc_process_string(data: [u8]) -> u16 {
+    let crc: u32 = 0xFFFF
+    for b in data {
+        crc = crc ^ (b.to_u32() << 8)
+        for _ in 0..8 { crc = if (crc & 0x8000) != 0 { ((crc << 1) ^ 0x1021) & 0xFFFF } else { (crc << 1) & 0xFFFF } }
+    }
+    crc.to_u16()
+}
+
+priv fn World.areas_crc(w: World) -> i32 {
+    let b = std.bytes.Bytes.new()
+    for i in 0..w.num_areas { put_area(mut b, w.area(i)) }
+    crc_process_string(b.view_of()).to_i32()
+}
+
+priv fn World.clusters_crc(w: World) -> i32 {
+    let b = std.bytes.Bytes.new()
+    for c in w.clusters { put_cluster(mut b, c) }
+    crc_process_string(b.view_of()).to_i32()
+}
+
+/// Appends a list of caches and returns how many there were.
+priv fn World.put_caches(w: World, mut b: std.bytes.Bytes, first: i32) -> i32 {
+    let count: i32 = 0
+    let n = first
+    while n != NIL {
+        let k = n.to_u64()
+        put_cache(mut b, w.routing.caches[k], w.area(w.routing.caches[k].area).center)
+        count += 1
+        n = w.routing.caches[k].next
+    }
+    count
+}
+
+priv fn put_cache(mut b: std.bytes.Bytes, c: Cache, origin: q.Vec3) {
+    put_i32(mut b, if c.area_cache { 1 } else { 0 })
+    b.push_u32_le(c.time.to_bits())
+    put_i32(mut b, (RECORD + c.times.len() * 3).to_i32())
+    put_i32(mut b, c.cluster)
+    put_i32(mut b, c.area)
+    put_vec(mut b, origin)
+    let start_travel_time: f32 = 1.0
+    b.push_u32_le(start_travel_time.to_bits())
+    put_i32(mut b, c.travel_flags)
+    // Five pointers.
+    for _ in 0..5 { put_i32(mut b, 0) }
+    for t in c.times { b.push_u16_le(t) }
+    put_i32(mut b, 0)
+    for r in c.reaches { b.push_byte(r) }
+}
+
+/// AAS_WriteRouteCache: the bytes for maps/NAME.rcd. The C engine writes them in the frame after
+/// `saveroutingcache` is set.
+pub fn World.route_cache_bytes(mut w: World) -> Vec<u8> {
+    let body = std.bytes.Bytes.new()
+    let portal_caches: i32 = 0
+    let area_caches: i32 = 0
+    for first in w.routing.portal_caches { portal_caches += w.put_caches(mut body, first) }
+    for first in w.routing.cluster_caches { area_caches += w.put_caches(mut body, first) }
+    let b = std.bytes.Bytes.with_capacity(HEADER + body.len())
+    put_i32(mut b, RCID)
+    put_i32(mut b, RCVERSION)
+    put_i32(mut b, w.num_areas)
+    put_i32(mut b, w.clusters.len().to_i32())
+    put_i32(mut b, w.areas_crc())
+    put_i32(mut b, w.clusters_crc())
+    put_i32(mut b, portal_caches)
+    put_i32(mut b, area_caches)
+    b.push_bytes(body.view_of())
+    w.say(PRT_MESSAGE, "written ${body.len()} bytes of routing cache\n")
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Why a route cache can't be used. Routing works without it; the caches just fill again.
+@derive(Eq, Copy)
+pub enum RouteCacheError {
+    NotRouteCache
+    WrongVersion { version: i32 }
+    /// Made for other navigation data.
+    OutOfDate
+    /// Cut short, or a cache in it doesn't fit the map.
+    Damaged
+}
+
+/// AAS_ReadRouteCache. To load a file with the map, put it in `route_cache_file` instead. Checks
+/// the whole file before taking anything from it.
+pub fn World.read_route_cache(mut w: World, file: [u8]) fails { RouteCacheError } {
+    if !w.routing.ready || file.len() < HEADER || q.read_i32(file, 0) != RCID { fail .NotRouteCache }
+    if q.read_i32(file, 4) != RCVERSION { fail .WrongVersion { version: q.read_i32(file, 4) } }
+    if q.read_i32(file, 8) != w.num_areas || q.read_i32(file, 12) != w.clusters.len().to_i32() { fail .OutOfDate }
+    if q.read_i32(file, 16) != w.areas_crc() || q.read_i32(file, 20) != w.clusters_crc() { fail .OutOfDate }
+    let portal_caches = q.read_i32(file, 24)
+    let area_caches = q.read_i32(file, 28)
+    if portal_caches < 0 || area_caches < 0 { fail .Damaged }
+    let owners = w.slot_areas()
+    let records: Vec<u64> = []
+    let at = HEADER
+    for i in 0..portal_caches.to_i64() + area_caches.to_i64() {
+        let .Some(size) = w.check_record(file, at, i >= portal_caches.to_i64(), owners) else { fail .Damaged }
+        records.push(at)
+        at += size
+    }
+    for r in records { w.take_record(file, r) }
+    w.routing.relink_by_time()
+}
+
+/// The area behind every place in `cluster_caches`, or -1.
+priv fn World.slot_areas(w: World) -> Vec<i32> {
+    let owners: Vec<i32> = []
+    for _ in 0..w.routing.cluster_caches.len() { owners.push(-1) }
+    for a in 1..w.num_areas {
+        let c = w.setting(a).cluster
+        if c > 0 { owners[w.cluster_cache_slot(c, a)] = a } else if c < 0 {
+            let p = w.portals[(-c).to_u64()]
+            owners[w.cluster_cache_slot(p.front_cluster, a)] = a
+            owners[w.cluster_cache_slot(p.back_cluster, a)] = a
+        }
+    }
+    owners
+}
+
+/// The size of the cache at `at` when everything in it fits this map.
+priv fn World.check_record(w: World, file: [u8], at: u64, area_cache: bool, owners: Vec<i32>) -> Option<u64> {
+    if at + RECORD > file.len() { return .None }
+    let size = q.read_i32(file, at + 8)
+    let cluster = q.read_i32(file, at + 12)
+    let area = q.read_i32(file, at + 16)
+    if file[at] != (if area_cache { 1 } else { 0 }) || size < RECORD.to_i32() || at + size.to_u64() > file.len() || !w.valid_area(area) { return .None }
+    if cluster < 0 || cluster.to_u64() >= w.clusters.len() { return .None }
+    let own = w.setting(area).cluster
+    if own != cluster {
+        if own >= 0 { return .None }
+        let p = w.portals[(-own).to_u64()]
+        if p.front_cluster != cluster && p.back_cluster != cluster { return .None }
+    }
+    let count = if area_cache { w.clusters[cluster.to_u64()].num_reach_areas.to_u64() } else { w.portals.len() }
+    if size.to_u64() != RECORD + count * 3 { return .None }
+    let reaches = at + RECORD + count * 2
+    for i in 0..count {
+        let reach = file[reaches + i].to_i32()
+        if reach == 0 { continue }
+        let owner = if area_cache { owners[w.routing.cluster_first[cluster.to_u64()].to_u64() + i] } else { w.portals[i].area }
+        if owner < 0 || reach >= w.setting(owner).num_reach { return .None }
+    }
+    .Some(size.to_u64())
+}
+
+/// AAS_ReadCache, and linking the cache in at the front of its list.
+priv fn World.take_record(mut w: World, file: [u8], at: u64) {
+    let area_cache = file[at] == 1
+    let count = (q.read_i32(file, at + 8).to_u64() - RECORD) / 3
+    let cluster = q.read_i32(file, at + 12)
+    let area = q.read_i32(file, at + 16)
+    let n = w.routing.alloc_cache(count.to_i32(), cluster, area, q.read_i32(file, at + 36))
+    let k = n.to_u64()
+    w.routing.caches[k].area_cache = area_cache
+    w.routing.caches[k].time = q.read_f32(file, at + 4)
+    for i in 0..count {
+        w.routing.caches[k].times[i] = q.read_u16(file, at + TIMES_AT + i * 2).to_u16()
+        w.routing.caches[k].reaches[i] = file[at + RECORD + count * 2 + i]
+    }
+    let first: i32 = NIL
+    if area_cache {
+        let slot = w.cluster_cache_slot(cluster, area)
+        first = w.routing.cluster_caches[slot]
+        w.routing.cluster_caches[slot] = n
+    } else {
+        first = w.routing.portal_caches[area.to_u64()]
+        w.routing.portal_caches[area.to_u64()] = n
+    }
+    w.routing.caches[k].next = first
+    if first != NIL { w.routing.caches[first.to_u64()].prev = n }
+}
+
+/// Builds the list by last use again from the caches' times. Afterwards the caches count as unused
+/// since before the map started.
+priv fn Routing.relink_by_time(mut r: Routing) {
+    let order: Vec<(f32, i32)> = []
+    let is_free: Vec<bool> = []
+    for _ in 0..r.caches.len() { is_free.push(false) }
+    for n in r.free_caches { is_free[n.to_u64()] = true }
+    for i in 0..r.caches.len() { if !is_free[i] { order.push((r.caches[i].time, i.to_i32())) } }
+    order.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else if a.1 < b.1 { .Less } else { .Greater } }
+    r.oldest = NIL
+    r.newest = NIL
+    for o in order { r.link_cache(o.1) }
+}
+
+/// AAS_CreateAllRoutingCache: works out every route with the default travel flags, for a complete
+/// route cache file. Slow, and the memory limit still applies.
+pub fn World.create_all_routing_cache(mut w: World) {
+    if !w.routing.ready { return }
+    let was = w.initialized
+    w.initialized = true
+    w.say(PRT_MESSAGE, "AAS_CreateAllRoutingCache\n")
+    for i in 1..w.num_areas {
+        if w.area_reachability(i) == 0 { continue }
+        let center = w.area(i).center
+        for j in 1..w.num_areas { if i != j && w.area_reachability(j) != 0 { w.area_travel_time_to_goal_area(i, .Some(center), j, TFL_DEFAULT) } }
+    }
+    w.initialized = was
+}

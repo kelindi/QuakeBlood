@@ -1,0 +1,162 @@
+/// Sweeping a standing or crouching bot, or a line, through the areas (be_aas_sample.c).
+namespace aas
+
+priv const STACK: u64 = 127
+
+@derive(Copy)
+priv struct Step {
+    start: q.Vec3 = q.Vec3.ZERO
+    end: q.Vec3 = q.Vec3.ZERO
+    plane: i32 = 0
+    node: i32 = 0
+}
+
+/// AAS_TraceClientBBox. Entities block only when `pass_ent` is 0 or more; that entity never does.
+pub fn World.trace_client_bbox<H: Host>(w: World, mut h: H, start: q.Vec3, end: q.Vec3, presence_type: i32, pass_ent: i32) -> Trace {
+    let t = Trace {}
+    if !w.loaded { return t }
+    let stack: [Step; 127] = [Step {}; 127]
+    stack[0] = Step { start, end, node: 1 }
+    let depth: u64 = 1
+    while depth > 0 {
+        depth -= 1
+        let s = stack[depth]
+        if s.node <= 0 {
+            if s.node < 0 && has(w.setting(-s.node).presence_type, presence_type) {
+                if pass_ent >= 0 && w.area_entity_collision(mut h, -s.node, s.start, s.end, presence_type, pass_ent, mut t) {
+                    if !t.start_solid { t.fraction = t.end.sub(start).length() / end.sub(start).length() }
+                    return t
+                }
+                t.last_area = -s.node
+                continue
+            }
+            // Solid, or an area too low for this box.
+            let dir = q.Vec3.ZERO
+            let at = s.start
+            if same(at, start) {
+                t.start_solid = true
+                t.fraction = 0.0
+            } else {
+                t.start_solid = false
+                dir = end.sub(start)
+                let gone = at.sub(start).length()
+                t.fraction = gone / normalize(mut dir)
+                at = at.ma(-0.125, dir)
+            }
+            t.end = at
+            t.ent = 0
+            t.area = -s.node
+            t.plane = s.plane
+            if dir.dot(w.plane(t.plane).normal) > 0.0 { t.plane = t.plane ^ 1 }
+            return t
+        }
+        let node = w.nodes[s.node.to_u64()]
+        let p = w.planes[node.plane.to_u64()]
+        let front = s.start.dot(p.normal) - p.dist
+        let back = s.end.dot(p.normal) - p.dist
+        if front >= 0.0 && back >= 0.0 {
+            stack[depth].node = node.children[0]
+            depth += 1
+        } else if front < 0.0 && back < 0.0 {
+            stack[depth].node = node.children[1]
+            depth += 1
+        } else {
+            if front == back { front -= 0.001 }
+            // The epsilon is a double in C, so the division is too.
+            let near: f64 = if front < 0.0 { front.to_f64() + 0.125 } else { front.to_f64() - 0.125 }
+            let frac: f32 = (near / (front - back).to_f64()).to_f32()
+            if frac < 0.0 { frac = 0.001 } else if frac > 1.0 { frac = 0.999 }
+            let mid = s.start.ma(frac, s.end.sub(s.start))
+            let side: u64 = if front < 0.0 { 1 } else { 0 }
+            stack[depth] = Step { start: mid, end: s.end, plane: node.plane, node: node.children[1 - side] }
+            depth += 1
+            if depth >= STACK { return t }
+            stack[depth] = Step { start: s.start, end: mid, plane: s.plane, node: node.children[side] }
+            depth += 1
+        }
+        if depth >= STACK { return t }
+    }
+    t.start_solid = false
+    t.fraction = 1.0
+    t.end = end
+    t.ent = 0
+    t.area = 0
+    t.plane = 0
+    t
+}
+
+/// AAS_TraceClientBBox ignoring entities, as with a pass entity of -1.
+pub fn World.trace_client_areas(w: World, start: q.Vec3, end: q.Vec3, presence_type: i32) -> Trace {
+    let none = NoHost {}
+    w.trace_client_bbox(mut none, start, end, presence_type, -1)
+}
+
+/// AAS_AreaEntityCollision: the nearest hit on an entity linked into the area.
+priv fn World.area_entity_collision<H: Host>(w: World, mut h: H, area: i32, start: q.Vec3, end: q.Vec3, presence_type: i32, pass_ent: i32, mut t: Trace) -> bool {
+    let link = w.links.area_heads[area.to_u64()]
+    if link == NIL { return false }
+    let (mins, maxs) = presence_type_bounding_box(presence_type)
+    let best = q.Trace {}
+    let hit = false
+    while link != NIL {
+        let l = w.links.heap[link.to_u64()]
+        if l.ent != pass_ent {
+            let e = h.entity_trace(start, mins, maxs, end, l.ent, CONTENTS_SOLID | CONTENTS_PLAYERCLIP)
+            if e.fraction < best.fraction {
+                best = e
+                hit = true
+            }
+        }
+        link = l.next_ent
+    }
+    if hit {
+        t.start_solid = best.start_solid
+        t.ent = best.entity
+        t.end = best.end
+        t.area = 0
+        t.plane = 0
+    }
+    hit
+}
+
+/// AAS_TraceAreas: the areas a line passes through, in order, at most `max` of them. Clears `hits`
+/// first. An area can appear more than once.
+pub fn World.trace_areas(w: World, start: q.Vec3, end: q.Vec3, max: u64, mut hits: Vec<AreaHit>) {
+    hits.clear()
+    if !w.loaded { return }
+    let stack: [Step; 127] = [Step {}; 127]
+    stack[0] = Step { start, end, node: 1 }
+    let depth: u64 = 1
+    while depth > 0 {
+        depth -= 1
+        let s = stack[depth]
+        if s.node < 0 {
+            hits.push(AreaHit { area: -s.node, point: s.start })
+            if hits.len() >= max { return }
+            continue
+        }
+        if s.node == 0 { continue }
+        let node = w.nodes[s.node.to_u64()]
+        let p = w.planes[node.plane.to_u64()]
+        let front = s.start.dot(p.normal) - p.dist
+        let back = s.end.dot(p.normal) - p.dist
+        if front > 0.0 && back > 0.0 {
+            stack[depth].node = node.children[0]
+            depth += 1
+        } else if front <= 0.0 && back <= 0.0 {
+            stack[depth].node = node.children[1]
+            depth += 1
+        } else {
+            let frac = front / (front - back)
+            if frac < 0.0 { frac = 0.0 } else if frac > 1.0 { frac = 1.0 }
+            let mid = s.start.ma(frac, s.end.sub(s.start))
+            let side: u64 = if front < 0.0 { 1 } else { 0 }
+            stack[depth] = Step { start: mid, end: s.end, plane: node.plane, node: node.children[1 - side] }
+            depth += 1
+            if depth >= STACK { return }
+            stack[depth] = Step { start: s.start, end: mid, plane: s.plane, node: node.children[side] }
+            depth += 1
+        }
+        if depth >= STACK { return }
+    }
+}

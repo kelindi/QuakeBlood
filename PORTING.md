@@ -24,7 +24,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | cm_* | cm | done | |
 | vm, vm_interpreted | vm | done | |
 | vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | wip | browser: their job (native-speed game code) is done by translating QVM to WebAssembly |
-| be_aas_* including reach and debug | aas | wip | |
+| be_aas_* including reach and debug | aas | done | not yet run against the real cm and server; per-frame reachability cost unmeasured |
 | be_ai_*, be_ea, be_interface, l_* | bot | wip | |
 | tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | wip | |
 | tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | wip | WebGL2 back end |

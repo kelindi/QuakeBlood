@@ -1,4 +1,167 @@
+/// The navigation data of one map and everything the bots ask of it (aas_t, be_aas_main.c).
+///
+/// Life of a `World`: `World.new(options)` once, `load_map` per map, then every server frame
+/// `start_frame` followed by `update_entity` for each entity. Queries answer from the second
+/// step on; `initialized` tells when routing works.
 namespace aas
 
-/// Package marker until the port lands.
-pub const VERSION: u32 = 1u32
+pub struct World {
+    pub options: Options = Options {}
+    pub settings: Settings = Settings {}
+    pub loaded: bool = false
+    pub initialized: bool = false
+    /// Reachabilities or clusters were recalculated, so the file is worth saving.
+    pub save_file: bool = false
+    /// The .aas bytes to store after a recalculation. Empty otherwise.
+    pub output_file: Vec<u8> = []
+    pub messages: Vec<Message> = []
+    pub bsp_checksum: i32 = 0
+    pub time: f32 = 0.0
+    pub num_frames: i32 = 0
+    pub map_name: str = ""
+
+    pub bboxes: Vec<BBox> = []
+    pub vertexes: Vec<q.Vec3> = []
+    pub planes: Vec<Plane> = []
+    pub edges: Vec<Edge> = []
+    pub edge_index: Vec<i32> = []
+    pub faces: Vec<Face> = []
+    pub face_index: Vec<i32> = []
+    /// Area 0 is a dummy. `areas` and `area_settings` always hold it, even when `num_areas` is 0.
+    pub areas: Vec<Area> = []
+    pub area_settings: Vec<AreaSettings> = []
+    pub num_areas: i32 = 0
+    pub reachability: Vec<Reachability> = []
+    pub nodes: Vec<Node> = []
+    pub portals: Vec<Portal> = []
+    pub portal_index: Vec<i32> = []
+    pub clusters: Vec<Cluster> = []
+
+    pub entities: Vec<Entity> = []
+    pub links: Links = Links {}
+    pub bsp_entities: Vec<BspEntity> = []
+    pub routing: Routing = Routing {}
+    pub calc: ReachCalc = ReachCalc {}
+    /// Scratch for AAS_AlternativeRouteGoals.
+    pub mid_range: Vec<MidRange> = []
+    pub mid_members: Vec<i32> = []
+    /// Set this to maps/NAME.rcd's bytes between `load_map` and the first `start_frame` to begin
+    /// with saved routing caches. See route_cache_bytes.
+    pub route_cache_file: Vec<u8> = []
+    pub debug: DebugDraw = DebugDraw {}
+    /// Scratch for predict_client_movement.
+    pub move_hits: Vec<AreaHit> = []
+}
+
+/// aas_entity_t
+@derive(Eq)
+pub struct Entity {
+    pub info: EntityInfo = EntityInfo {}
+    /// The first of the entity's area links, or NIL.
+    pub areas: i32 = NIL
+}
+
+/// AAS_Setup
+pub fn World.new(options: Options) -> World {
+    let w = World { options }
+    for i in 0..options.max_entities.to_u64() {
+        w.entities.push(Entity { info: EntityInfo { number: i.to_i32() } })
+    }
+    w
+}
+
+pub fn World.say(mut w: World, kind: i32, move text: str) { w.messages.push(Message { kind, text }) }
+
+/// AAS_LoadMap: `file` is maps/NAME.aas, `entity_text` the map's entity lump, `checksum` the
+/// map's checksum (sv_mapChecksum). On failure nothing is loaded and every query answers "none".
+pub fn World.load_map<H: Host>(mut w: World, mut h: H, name: str, file: [u8], entity_text: [u8], checksum: i32) fails { LoadError } {
+    w.initialized = false
+    w.free_routing()
+    w.route_cache_file.clear()
+    w.debug = DebugDraw {}
+    w.map_name = name.clone()
+    for e in mut w.entities { e.areas = NIL }
+    w.load_bsp_entities(entity_text)
+    w.dump_data()
+    w.load_file(file, checksum)?
+    w.init_links()
+    w.init_reachability(mut h)
+}
+
+/// AAS_StartFrame. Finishes initialising after `load_map`; recalculating a map's reachabilities
+/// spreads over many frames.
+pub fn World.start_frame<H: Host>(mut w: World, mut h: H, time: f32) {
+    w.time = time
+    w.unlink_invalid_entities()
+    w.invalidate_entities()
+    w.continue_init(mut h)
+    w.routing.frame_updates = 0
+    w.num_frames += 1
+}
+
+/// AAS_ContinueInit
+pub fn World.continue_init<H: Host>(mut w: World, mut h: H) {
+    if !w.loaded || w.initialized { return }
+    if w.continue_init_reachability(mut h) { return }
+    w.init_clustering()
+    if w.save_file || w.options.force_write {
+        if w.options.optimize { w.optimize() }
+        w.output_file = w.file_bytes()
+    }
+    w.init_routing()
+    w.initialized = true
+    w.say(PRT_MESSAGE, "AAS initialized.\n")
+}
+
+/// AAS_Shutdown: back to a fresh `World` with the same options.
+pub fn World.shutdown(mut w: World) {
+    let options = w.options
+    w = World.new(options)
+}
+
+/// AAS_DumpAASData
+pub fn World.dump_data(mut w: World) {
+    w.loaded = false
+    w.initialized = false
+    w.save_file = false
+    w.output_file.clear()
+    w.num_areas = 0
+    w.bboxes.clear()
+    w.vertexes.clear()
+    w.planes.clear()
+    w.edges.clear()
+    w.edge_index.clear()
+    w.faces.clear()
+    w.face_index.clear()
+    w.areas.clear()
+    w.area_settings.clear()
+    w.reachability.clear()
+    w.nodes.clear()
+    w.portals.clear()
+    w.portal_index.clear()
+    w.clusters.clear()
+}
+
+@inline
+pub fn World.area(w: World, n: i32) -> Area { w.areas[n.to_u64()] }
+@inline
+pub fn World.setting(w: World, n: i32) -> AreaSettings { w.area_settings[n.to_u64()] }
+@inline
+pub fn World.plane(w: World, n: i32) -> Plane { w.planes[n.to_u64()] }
+@inline
+pub fn World.face(w: World, n: i32) -> Face { w.faces[iabs(n).to_u64()] }
+@inline
+pub fn World.edge(w: World, n: i32) -> Edge { w.edges[iabs(n).to_u64()] }
+@inline
+pub fn World.reach(w: World, n: i32) -> Reachability { w.reachability[n.to_u64()] }
+@inline
+pub fn World.vertex(w: World, n: i32) -> q.Vec3 { w.vertexes[n.to_u64()] }
+/// The signed face number at place `i` of an area.
+@inline
+pub fn World.area_face(w: World, a: Area, i: i32) -> i32 { w.face_index[(a.first_face + i).to_u64()] }
+/// The signed edge number at place `i` of a face.
+@inline
+pub fn World.face_edge(w: World, f: Face, i: i32) -> i32 { w.edge_index[(f.first_edge + i).to_u64()] }
+
+@inline
+pub fn has(flags: i32, bit: i32) -> bool { (flags & bit) != 0 }

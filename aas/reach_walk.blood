@@ -1,0 +1,356 @@
+/// Reachabilities on foot and in water: swim, walk, step, barrier jump, water jump, falling off a
+/// ledge (be_aas_reach.c).
+namespace aas
+
+/// How far inside the areas the points are placed.
+priv const INSIDE: f32 = 2.0
+priv const INSIDE_WALK_END: f32 = 5.0
+/// A double in C.
+priv const INSIDE_WALK_START: f64 = 0.1
+priv const INSIDE_WATER_JUMP: f32 = 15.0
+
+/// AAS_Reachability_Swim
+pub fn World.reach_swim<H: Host>(mut w: World, mut h: H, from: i32, to: i32) -> bool {
+    if !w.area_swim(from) || !w.area_swim(to) || w.area_crouch(to) { return false }
+    let a = w.area(from)
+    let b = w.area(to)
+    for i in 0..3 { if a.mins.at(i) > b.maxs.at(i) + 10.0 || a.maxs.at(i) < b.mins.at(i) - 10.0 { return false } }
+    for i in 0..a.num_faces {
+        let signed = w.area_face(a, i)
+        let face = iabs(signed)
+        for j in 0..b.num_faces {
+            if iabs(w.area_face(b, j)) != face { continue }
+            let start = w.face_center(face)
+            if (h.point_contents(start) & (CONTENTS_LAVA | CONTENTS_SLIME | CONTENTS_WATER)) == 0 { continue }
+            let plane = w.plane(w.face(face).plane ^ (if signed < 0 { 1 } else { 0 }))
+            return w.add_reach(from, Reachability {
+                area: to, face, start, end: start.ma(-INSIDE, plane.normal), travel_type: TRAVEL_SWIM,
+                // Avoid small areas.
+                travel_time: if w.area_volume(to) < 800.0 { 201 } else { 1 },
+            })
+        }
+    }
+    false
+}
+
+/// AAS_Reachability_EqualFloorHeight: areas whose ground faces share an edge.
+pub fn World.reach_equal_floor(mut w: World, from: i32, to: i32) -> bool {
+    if !w.area_grounded(from) || !w.area_grounded(to) { return false }
+    let a = w.area(from)
+    let b = w.area(to)
+    if far_apart(a, b, 10.0) || b.mins.z > a.maxs.z { return false }
+    let best_height: f32 = 99999.0
+    let best_length: f32 = 0.0
+    let found = false
+    let r = Reachability { area: to, travel_type: TRAVEL_WALK, travel_time: 1 }
+    for i in 0..a.num_faces {
+        let f = w.face(w.area_face(a, i))
+        if !has(f.flags, FACE_GROUND) { continue }
+        for j in 0..b.num_faces {
+            let g = w.face(w.area_face(b, j))
+            if !has(g.flags, FACE_GROUND) { continue }
+            for k in 0..f.num_edges {
+                let edge = w.face_edge(f, k)
+                for l in 0..g.num_edges {
+                    if iabs(edge) != iabs(w.face_edge(g, l)) { continue }
+                    let e = w.edge(edge)
+                    let length = w.vertex(e.v[1]).sub(w.vertex(e.v[0])).length()
+                    let mid = middle(w.vertex(e.v[0]), w.vertex(e.v[1]))
+                    // The normal points into the second area, as edges run counter clockwise.
+                    let (first, second) = w.edge_ends(edge)
+                    let normal = first.sub(second).cross(w.plane(g.plane).normal)
+                    normalize(mut normal)
+                    let end = mid.ma(INSIDE_WALK_END, normal)
+                    let start = ma64(mid, INSIDE_WALK_START, normal)
+                    end.z += 0.125
+                    let height = UP.dot(start)
+                    // The lowest edge, or the longest of those about as low.
+                    if height < best_height || (height < best_height + 1.0 && length > best_length) {
+                        best_height = height
+                        best_length = length
+                        r.edge = edge
+                        r.start = start
+                        r.end = end
+                        found = true
+                    }
+                }
+            }
+        }
+    }
+    if !found { return false }
+    if !w.area_crouch(from) && w.area_crouch(to) { r.travel_time = w.crouch_time(1.0) }
+    w.add_reach(from, r)
+}
+
+/// A walk's travel time with crouching down added.
+priv fn World.crouch_time(w: World, t: f32) -> u16 { time16((t + w.settings.rs_start_crouch).to_f64()) }
+
+/// Whether two areas are more than `gap` apart seen from above.
+pub fn far_apart(a: Area, b: Area, gap: f32) -> bool {
+    a.mins.x > b.maxs.x + gap || a.maxs.x < b.mins.x - gap || a.mins.y > b.maxs.y + gap || a.maxs.y < b.mins.y - gap
+}
+
+/// The best pair of edges found between two areas.
+@derive(Eq, Copy)
+priv struct EdgePair {
+    found: bool = false
+    dist: f32 = 99999.0
+    length: f32 = 0.0
+    edge: i32 = 0
+    start: q.Vec3 = q.Vec3.ZERO
+    end: q.Vec3 = q.Vec3.ZERO
+    /// Points into the second area.
+    normal: q.Vec3 = q.Vec3.ZERO
+}
+
+/// The least height difference wins; when about the same, the longer overlap.
+pub fn EdgePair.offer(mut p: EdgePair, dist: f32, length: f32, edge: i32, start: q.Vec3, end: q.Vec3, normal: q.Vec3) {
+    if dist < p.dist || (dist < p.dist + 1.0 && length > p.length) { p = EdgePair { found: true, dist, length, edge, start, end, normal } }
+}
+
+/// The first half of AAS_Reachability_Step_Barrier_WaterJump_WalkOffLedge: finds edges of the
+/// second area's ground right above or below an edge of the first area's ground, or of its water
+/// surface (the second result).
+priv fn World.step_edges(w: World, from: i32, to: i32) -> (EdgePair, EdgePair) {
+    let ground = EdgePair {}
+    let water = EdgePair {}
+    let a = w.area(from)
+    let b = w.area(to)
+    let swim = w.area_swim(from)
+    for i in 0..a.num_faces {
+        let face = w.area_face(a, i)
+        let f = w.face(face)
+        let on_ground = has(f.flags, FACE_GROUND)
+        if !on_ground {
+            if !swim { continue }
+            // It must be more or less horizontal.
+            if w.plane(f.plane ^ (if face < 0 { 0 } else { 1 })).normal.dot(UP).to_f64() < 0.7 { continue }
+        }
+        for k in 0..f.num_edges {
+            let edge = w.face_edge(f, k)
+            let side = edge < 0
+            // A water face is shared, so it may be wound for the other area.
+            if !on_ground { side = side == (face < 0) }
+            let e = w.edge(edge)
+            let v1 = w.vertex(e.v[if side { 0 } else { 1 }])
+            let v2 = w.vertex(e.v[if side { 1 } else { 0 }])
+            let normal = v2.sub(v1).cross(UP)
+            normalize(mut normal)
+            // C reuses this variable below for the height difference, so after the first overlap
+            // the plane spot uses that. v1 and v2 stay swapped as well.
+            let dist = normal.dot(v1)
+            for j in 0..b.num_faces {
+                let g = w.face(w.area_face(b, j))
+                if !has(g.flags, FACE_GROUND) { continue }
+                for l in 0..g.num_edges {
+                    let e2 = w.edge(w.face_edge(g, l))
+                    let v3 = w.vertex(e2.v[0])
+                    let v4 = w.vertex(e2.v[1])
+                    if outside_tenth(normal.dot(v3) - dist) || outside_tenth(normal.dot(v4) - dist) { continue }
+                    let ort = UP.cross(normal)
+                    let ort_dot = ort.dot(ort)
+                    let x1 = v1.dot(ort) / ort_dot
+                    let x2 = v2.dot(ort) / ort_dot
+                    let x3 = v3.dot(ort) / ort_dot
+                    let x4 = v4.dot(ort) / ort_dot
+                    if x1 > x2 {
+                        std.mem.swap(mut x1, mut x2)
+                        std.mem.swap(mut v1, mut v2)
+                    }
+                    if x3 > x4 {
+                        std.mem.swap(mut x3, mut x4)
+                        std.mem.swap(mut v3, mut v4)
+                    }
+                    let y1 = v1.z
+                    let y2 = v2.z
+                    let y3 = v3.z
+                    let y4 = v4.z
+                    if x2 <= x3 || x4 <= x1 { continue }
+                    // The ends of the overlap: p on the first area's edge, r on the second's.
+                    let p1 = v1
+                    let p2 = v2
+                    let r1 = v3
+                    let r2 = v4
+                    let dist1 = y3 - y1
+                    let dist2 = y4 - y2
+                    if !(below_by(x1, x3, 0.5) && below_by(x4, x2, 0.5) && below_by(x3, x1, 0.5) && below_by(x2, x4, 0.5)) {
+                        if about(x1, x3) {} else if x1 < x3 {
+                            let y = y1 + (x3 - x1) * (y2 - y1) / (x2 - x1)
+                            dist1 = y3 - y
+                            p1 = q.Vec3.new(v3.x, v3.y, y)
+                        } else {
+                            let y = y3 + (x1 - x3) * (y4 - y3) / (x4 - x3)
+                            dist1 = y - y1
+                            r1 = q.Vec3.new(v1.x, v1.y, y)
+                        }
+                        if about(x2, x4) {} else if x2 < x4 {
+                            let y = y3 + (x2 - x3) * (y4 - y3) / (x4 - x3)
+                            dist2 = y - y2
+                            r2 = q.Vec3.new(v2.x, v2.y, y)
+                        } else {
+                            let y = y1 + (x4 - x1) * (y2 - y1) / (x2 - x1)
+                            dist2 = y4 - y
+                            p2 = q.Vec3.new(v4.x, v4.y, y)
+                        }
+                    }
+                    let start = p1
+                    let end = r1
+                    dist = dist1
+                    if dist1 > dist2 - 1.0 && dist1 < dist2 + 1.0 {
+                        start = middle(p1, p2)
+                        end = middle(r1, r2)
+                    } else if !(dist1 < dist2) {
+                        dist = dist2
+                        start = p2
+                        end = r2
+                    }
+                    let length = r2.sub(r1).length()
+                    if on_ground { ground.offer(dist, length, iabs(edge), start, end, normal) }
+                    else { water.offer(dist, length, iabs(edge), start, end, normal) }
+                }
+            }
+        }
+    }
+    (ground, water)
+}
+
+priv fn outside_tenth(d: f32) -> bool { d.to_f64() < -0.1 || d.to_f64() > 0.1 }
+/// a - by < b in doubles.
+priv fn below_by(a: f32, b: f32, by: f64) -> bool { a.to_f64() - by < b.to_f64() }
+priv fn about(a: f32, b: f32) -> bool { a.to_f64() > b.to_f64() - 0.1 && a.to_f64() < b.to_f64() + 0.1 }
+
+/// AAS_Reachability_Step_Barrier_WaterJump_WalkOffLedge
+pub fn World.reach_step(mut w: World, from: i32, to: i32) -> bool {
+    if (!w.area_grounded(from) && !w.area_swim(from)) || (!w.area_grounded(to) && !w.area_swim(to)) { return false }
+    if far_apart(w.area(from), w.area(to), 10.0) { return false }
+    let (ground, water) = w.step_edges(from, to)
+    let s = w.settings
+    let walk = Reachability {
+        area: to, edge: ground.edge, start: ma64(ground.start, INSIDE_WALK_START, ground.normal),
+        end: ground.end.ma(INSIDE_WALK_END, ground.normal), travel_type: TRAVEL_WALK,
+    }
+    // A step up, or level ground.
+    if ground.found && ground.dist >= 0.0 && ground.dist < s.max_step {
+        if !w.area_crouch(from) && w.area_crouch(to) { walk.travel_time = w.crouch_time(0.0) }
+        return w.add_reach(from, walk)
+    }
+    // Out of water that reaches high enough up the edge.
+    if water.found {
+        let spot = water.end.ma(-INSIDE, water.normal)
+        spot.z -= s.max_water_jump
+        if w.area_liquid(w.point_area_num(spot)) && water.dist < s.max_water_jump + 24.0 && !w.area_crouch(from) && !w.area_crouch(to) {
+            return w.add_reach(from, Reachability {
+                area: to, edge: water.edge, start: water.start, end: water.end.ma(INSIDE_WATER_JUMP, water.normal),
+                travel_type: TRAVEL_WATERJUMP, travel_time: time16(s.rs_water_jump.to_f64()),
+            })
+        }
+    }
+    if !ground.found { return false }
+    // Up a barrier, from dry ground or thin water.
+    if ground.dist > 0.0 && ground.dist < s.max_barrier && (!water.found || ground.dist - water.dist < 16.0)
+        && !w.area_crouch(from) && !w.area_crouch(to) {
+        walk.travel_type = TRAVEL_BARRIERJUMP
+        walk.travel_time = time16(s.rs_barrier_jump.to_f64())
+        return w.add_reach(from, walk)
+    }
+    if !(ground.dist < 0.0) { return false }
+    if ground.dist > -s.max_step {
+        walk.travel_time = 1
+        return w.add_reach(from, walk)
+    }
+    // Off a ledge.
+    let height = std.f32.abs(ground.dist)
+    if s.rs_max_fall_height != 0.0 && !(height < s.rs_max_fall_height) { return false }
+    let end = ground.end.ma(INSIDE, ground.normal)
+    let top = q.Vec3.new(end.x, end.y, ground.start.z)
+    let bottom = end
+    bottom.z += 4.0
+    let t = w.trace_client_areas(top, bottom, PRESENCE_NORMAL)
+    if t.start_solid || !(t.fraction >= 1.0) { return false }
+    t.end.z += 1.0
+    if w.point_area_num(t.end) != to || w.crosses_portal(top, bottom) { return false }
+    let time = time16(s.rs_start_walk_off_ledge.to_f64() + height.to_f64() * 50.0 / s.gravity.to_f64())
+    if !w.area_swim(to) && !w.area_jump_pad(to) {
+        let delta = w.fall_delta(ground.dist)
+        if delta > s.fall_delta5 { time = time16((time.to_f32() + s.rs_fall_damage5).to_f64()) }
+        if delta > s.fall_delta10 { time = time16((time.to_f32() + s.rs_fall_damage10).to_f64()) }
+    }
+    w.add_reach(from, Reachability { area: to, edge: ground.edge, start: ground.start, end, travel_type: TRAVEL_WALKOFFLEDGE, travel_time: time })
+}
+
+/// Whether any of the first ten areas along a line is a cluster portal.
+priv fn World.crosses_portal(mut w: World, start: q.Vec3, end: q.Vec3) -> bool {
+    let hits: Vec<AreaHit> = std.mem.take(mut w.move_hits)
+    w.trace_areas(start, end, 10, mut hits)
+    let crosses = false
+    for hit in hits { if w.area_cluster_portal(hit.area) { crosses = true } }
+    w.move_hits = move hits
+    crosses
+}
+
+/// A time with the cost of a hard landing after falling `distance`.
+pub fn World.landing_time(w: World, time: u16, distance: f32) -> u16 {
+    let s = w.settings
+    let delta = w.fall_delta(distance)
+    if delta > s.fall_delta5 { time16((time.to_f32() + s.rs_fall_damage5).to_f64()) }
+    else if delta > s.fall_delta10 { time16((time.to_f32() + s.rs_fall_damage10).to_f64()) }
+    else { time }
+}
+
+/// AAS_Reachability_WalkOffLedge: more ledges, found from the edges of an area's ground.
+pub fn World.reach_walk_off_ledge(mut w: World, area: i32) {
+    if !w.area_grounded(area) || w.area_swim(area) { return }
+    let a = w.area(area)
+    for i in 0..a.num_faces {
+        let f = w.face(w.area_face(a, i))
+        if !has(f.flags, FACE_GROUND) { continue }
+        for k in 0..f.num_edges {
+            let edge = w.face_edge(f, k)
+            for j in 0..a.num_faces {
+                let wall = w.area_face(a, j)
+                let g = w.face(wall)
+                if has(g.flags, FACE_GROUND) { continue }
+                for l in 0..g.num_edges {
+                    if iabs(w.face_edge(g, l)) == iabs(edge) && !w.ledge_over(area, f, edge, wall) { break }
+                }
+            }
+        }
+    }
+}
+
+/// One edge of the ground with the face `wall` on it. False when the wall needs no further look.
+priv fn World.ledge_over(mut w: World, area: i32, ground: Face, edge: i32, wall: i32) -> bool {
+    let g = w.face(wall)
+    let other = if g.front_area == area { g.back_area } else { g.front_area }
+    if w.area_grounded(other) && !w.gap_beyond(w.area(other), edge, wall) { return false }
+    let (v1, v2) = w.edge_ends(edge)
+    let dir = w.plane(ground.plane).normal.cross(v2.sub(v1))
+    normalize(mut dir)
+    let mid = middle(v1, v2).ma(8.0, dir)
+    let below = mid
+    below.z -= 1000.0
+    let t = w.trace_client_areas(mid, below, PRESENCE_CROUCH)
+    if t.start_solid { return false }
+    let to = w.point_area_num(t.end)
+    if to == area || w.reachability_exists(area, to) || (!w.area_grounded(to) && !w.area_swim(to)) { return false }
+    if w.area_slime(to) || w.area_lava(to) || w.crosses_portal(mid, below) { return false }
+    let s = w.settings
+    let height = std.f32.abs(mid.z - t.end.z)
+    if s.rs_max_fall_height != 0.0 && height > s.rs_max_fall_height { return false }
+    let time = time16(s.rs_start_walk_off_ledge.to_f64() + height.to_f64() * 50.0 / s.gravity.to_f64())
+    if !w.area_swim(to) && !w.area_jump_pad(to) { time = w.landing_time(time, mid.z - t.end.z) }
+    w.add_reach(area, Reachability { area: to, edge, start: mid, end: t.end, travel_type: TRAVEL_WALKOFFLEDGE, travel_time: time })
+}
+
+/// Whether the grounded area behind a wall has no ground at the edge.
+priv fn World.gap_beyond(w: World, a: Area, edge: i32, wall: i32) -> bool {
+    for n in 0..a.num_faces {
+        let face = w.area_face(a, n)
+        if iabs(face) == iabs(wall) { continue }
+        let f = w.face(face)
+        for m in 0..f.num_edges {
+            if iabs(w.face_edge(f, m)) == iabs(edge) { return !has(f.flags, FACE_SOLID) || !has(f.flags, FACE_GROUND) }
+        }
+    }
+    false
+}

@@ -1,0 +1,66 @@
+/// Vector helpers with the C code's exact rounding.
+namespace aas
+
+pub const UP: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+
+@inline
+pub fn iabs(n: i32) -> i32 { if n < 0 { -n } else { n } }
+
+/// VectorNormalize: scales `v` to length 1 and returns its old length. Zero stays zero.
+pub fn normalize(mut v: q.Vec3) -> f32 {
+    let length = v.x * v.x + v.y * v.y + v.z * v.z
+    if length != 0.0 {
+        let inverse = 1.0 / std.f32.sqrt(length)
+        length *= inverse
+        v.x *= inverse
+        v.y *= inverse
+        v.z *= inverse
+    }
+    length
+}
+
+/// VectorScale where C passes a double.
+pub fn scale64(v: q.Vec3, s: f64) -> q.Vec3 {
+    q.Vec3 { x: (v.x.to_f64() * s).to_f32(), y: (v.y.to_f64() * s).to_f32(), z: (v.z.to_f64() * s).to_f32() }
+}
+
+/// VectorMA where C passes a double: a + b * s.
+pub fn ma64(a: q.Vec3, s: f64, b: q.Vec3) -> q.Vec3 {
+    q.Vec3 {
+        x: (a.x.to_f64() + b.x.to_f64() * s).to_f32(),
+        y: (a.y.to_f64() + b.y.to_f64() * s).to_f32(),
+        z: (a.z.to_f64() + b.z.to_f64() * s).to_f32(),
+    }
+}
+
+pub fn middle(a: q.Vec3, b: q.Vec3) -> q.Vec3 { a.add(b).scale(0.5) }
+
+/// AngleVectors: forward, right and up for angles in degrees (pitch, yaw, roll).
+pub fn angle_vectors(angles: q.Vec3) -> (q.Vec3, q.Vec3, q.Vec3) {
+    let rad = std.f64.PI * 2.0 / 360.0
+    let ya: f32 = (angles.y.to_f64() * rad).to_f32()
+    let pa: f32 = (angles.x.to_f64() * rad).to_f32()
+    let ra: f32 = (angles.z.to_f64() * rad).to_f32()
+    let sy: f32 = std.f64.sin(ya.to_f64()).to_f32()
+    let cy: f32 = std.f64.cos(ya.to_f64()).to_f32()
+    let sp: f32 = std.f64.sin(pa.to_f64()).to_f32()
+    let cp: f32 = std.f64.cos(pa.to_f64()).to_f32()
+    let sr: f32 = std.f64.sin(ra.to_f64()).to_f32()
+    let cr: f32 = std.f64.cos(ra.to_f64()).to_f32()
+    let forward = q.Vec3.new(cp * cy, cp * sy, -sp)
+    let right = q.Vec3.new(-1.0 * sr * sp * cy + -1.0 * cr * (-sy), -1.0 * sr * sp * sy + -1.0 * cr * cy, -1.0 * sr * cp)
+    let up = q.Vec3.new(cr * sp * cy + (-sr) * (-sy), cr * sp * sy + (-sr) * cy, cr * cp)
+    (forward, right, up)
+}
+
+/// AAS_ProjectPointOntoVector: the point's projection onto the line through `start` and `end`.
+pub fn project_point_onto_vector(point: q.Vec3, start: q.Vec3, end: q.Vec3) -> q.Vec3 {
+    let dir = end.sub(start)
+    normalize(mut dir)
+    start.ma(point.sub(start).dot(dir), dir)
+}
+
+/// DistancePointToLine
+pub fn distance_point_to_line(v1: q.Vec3, v2: q.Vec3, point: q.Vec3) -> f32 {
+    point.sub(project_point_onto_vector(point, v1, v2)).length()
+}

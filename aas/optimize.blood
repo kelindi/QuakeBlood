@@ -1,0 +1,91 @@
+/// Dropping everything routing doesn't need (be_aas_optimize.c): all faces but ladders, and the
+/// edges and vertexes only they used.
+namespace aas
+
+priv struct Kept {
+    vertexes: Vec<q.Vec3> = []
+    edges: Vec<Edge> = [Edge {}]
+    edge_index: Vec<i32> = []
+    faces: Vec<Face> = [Face {}]
+    face_index: Vec<i32> = []
+    /// Where each old vertex, edge and face went; 0 for nowhere.
+    vertex_to: Vec<i32> = []
+    edge_to: Vec<i32> = []
+    face_to: Vec<i32> = []
+}
+
+/// AAS_OptimizeEdge
+priv fn World.keep_edge(w: World, mut k: Kept, number: i32) -> i32 {
+    let n = iabs(number).to_u64()
+    if k.edge_to[n] == 0 {
+        let e = Edge {}
+        for i in 0..2 {
+            let v = w.edges[n].v[i]
+            // The vertex that went to place 0 looks as if it wasn't kept, so it's stored again, as in C.
+            if k.vertex_to[v.to_u64()] == 0 {
+                k.vertex_to[v.to_u64()] = k.vertexes.len().to_i32()
+                k.vertexes.push(w.vertex(v))
+                e.v[i] = k.vertexes.len().to_i32() - 1
+            } else { e.v[i] = k.vertex_to[v.to_u64()] }
+        }
+        k.edge_to[n] = k.edges.len().to_i32()
+        k.edges.push(e)
+    }
+    if number > 0 { k.edge_to[n] } else { -k.edge_to[n] }
+}
+
+/// AAS_OptimizeFace
+priv fn World.keep_face(w: World, mut k: Kept, number: i32) -> i32 {
+    let n = iabs(number).to_u64()
+    let f = w.faces[n]
+    if !has(f.flags, FACE_LADDER) { return 0 }
+    if k.face_to[n] == 0 {
+        let first = k.edge_index.len().to_i32()
+        for i in 0..f.num_edges {
+            let e = w.keep_edge(mut k, w.face_edge(f, i))
+            if e != 0 { k.edge_index.push(e) }
+        }
+        k.face_to[n] = k.faces.len().to_i32()
+        f.first_edge = first
+        f.num_edges = k.edge_index.len().to_i32() - first
+        k.faces.push(f)
+    }
+    if number > 0 { k.face_to[n] } else { -k.face_to[n] }
+}
+
+priv fn moved(to: Vec<i32>, number: i32) -> i32 {
+    let n = iabs(number).to_u64()
+    if n >= to.len() { 0 } else if number < 0 { -to[n] } else { to[n] }
+}
+
+/// AAS_Optimize
+pub fn World.optimize(mut w: World) {
+    let k = Kept {}
+    for _ in 0..w.vertexes.len() { k.vertex_to.push(0) }
+    for _ in 0..w.edges.len() { k.edge_to.push(0) }
+    for _ in 0..w.faces.len() { k.face_to.push(0) }
+    w.areas[0] = Area {}
+    for i in 1..w.areas.len() {
+        let a = w.areas[i]
+        let first = k.face_index.len().to_i32()
+        for j in 0..a.num_faces {
+            let f = w.keep_face(mut k, w.area_face(a, j))
+            if f != 0 { k.face_index.push(f) }
+        }
+        w.areas[i].first_face = first
+        w.areas[i].num_faces = k.face_index.len().to_i32() - first
+    }
+    for i in 0..w.reachability.len() {
+        let kind = w.reachability[i].travel_type & TRAVELTYPE_MASK
+        // These keep other things in `face` and `edge`.
+        if kind == TRAVEL_ELEVATOR || kind == TRAVEL_JUMPPAD || kind == TRAVEL_FUNCBOB { continue }
+        w.reachability[i].face = moved(k.face_to, w.reachability[i].face)
+        w.reachability[i].edge = moved(k.edge_to, w.reachability[i].edge)
+    }
+    w.vertexes = std.mem.take(mut k.vertexes)
+    w.edges = std.mem.take(mut k.edges)
+    w.edge_index = std.mem.take(mut k.edge_index)
+    w.faces = std.mem.take(mut k.faces)
+    w.face_index = std.mem.take(mut k.face_index)
+    w.say(PRT_MESSAGE, "AAS data optimized.\n")
+}

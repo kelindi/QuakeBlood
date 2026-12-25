@@ -1,0 +1,49 @@
+/// What the navigation code asks of the engine: collision and visibility.
+///
+/// The server implements `Host` on a small struct of its own that can reach the collision map and
+/// the game's entities, and passes it as `mut` to the functions that need it:
+///
+///     impl aas.Host for server.BotHost {
+///         fn trace(mut h: Self, ...) -> q.Trace { ... }
+///         ...
+///     }
+///     let hit = world.trace_client_bbox(mut host, start, end, aas.PRESENCE_NORMAL, client)
+///
+/// It is a trait rather than a service because a collision trace updates scratch state in the map,
+/// and Blood layers can't hold a `mut` borrow.
+namespace aas
+
+/// A brush model's box, from `Host.model_bounds`.
+@derive(Eq, Copy)
+pub struct ModelBounds {
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+}
+
+pub trait Host {
+    /// botimport.Trace, SV_Trace: sweeps a box through the world and its entities, ignoring
+    /// `pass_ent`. A zero `mins` and `maxs` is a line.
+    fn trace(mut h: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, pass_ent: i32, mask: i32) -> q.Trace
+    /// botimport.EntityTrace, SV_ClipToEntity: sweeps a box against one entity only.
+    fn entity_trace(mut h: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, ent: i32, mask: i32) -> q.Trace
+    /// botimport.PointContents: SV_PointContents with no entity to ignore.
+    fn point_contents(mut h: Self, point: q.Vec3) -> i32
+    /// botimport.inPVS
+    fn in_pvs(mut h: Self, a: q.Vec3, b: q.Vec3) -> bool
+    /// botimport.BSPModelMinsMaxsOrigin. The model's own box, or, when any angle isn't zero, a
+    /// cube of half-size RadiusFromBounds. The C callback always gives a zero origin.
+    fn model_bounds(mut h: Self, model: i32, angles: q.Vec3) -> ModelBounds
+}
+
+/// A host with no world: nothing blocks, everything is air and visible. Used where the C code
+/// traces with entities off, and handy in tests.
+@derive(Eq, Copy)
+pub struct NoHost {}
+
+impl Host for NoHost {
+    fn trace(mut h: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, pass_ent: i32, mask: i32) -> q.Trace { q.Trace { end } }
+    fn entity_trace(mut h: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, ent: i32, mask: i32) -> q.Trace { q.Trace { end } }
+    fn point_contents(mut h: Self, point: q.Vec3) -> i32 { 0 }
+    fn in_pvs(mut h: Self, a: q.Vec3, b: q.Vec3) -> bool { true }
+    fn model_bounds(mut h: Self, model: i32, angles: q.Vec3) -> ModelBounds { ModelBounds {} }
+}

@@ -1,0 +1,294 @@
+/// Reading and writing .aas files (be_aas_file.c).
+namespace aas
+
+priv const AASID: u32 = 0x53414145
+priv const VERSION_OLD: i32 = 4
+priv const VERSION: i32 = 5
+priv const HEADER_SIZE: u64 = 124
+/// Bytes per element of each lump, in file order.
+priv const LUMP_SIZES: [u64; 14] = [32, 12, 20, 8, 4, 24, 4, 48, 28, 44, 12, 20, 4, 16]
+
+/// AAS_DData: the header of version 5 files, after the first 8 bytes, is xored with i * 119.
+priv fn header_key(i: u64) -> u8 { ((i * 119) & 255).to_u8() }
+
+/// AAS_LoadAASFile, plus a check of every index the queries follow, so that a damaged file is
+/// refused here instead of trapping later.
+pub fn World.load_file(mut w: World, file: [u8], checksum: i32) fails { LoadError } {
+    if file.len() < 12 || q.read_u32(file, 0) != AASID { fail .WrongId }
+    let version = q.read_i32(file, 4)
+    if version != VERSION_OLD && version != VERSION { fail .WrongVersion { version } }
+    if file.len() < HEADER_SIZE { fail .BadLump { lump: 0 } }
+    let head: Vec<u8> = []
+    for i in 0..HEADER_SIZE {
+        head.push(if version == VERSION && i >= 8 { file[i] ^ header_key(i - 8) } else { file[i] })
+    }
+    let made_for = q.read_i32(head, 8)
+    if made_for != checksum { fail .OutOfDate { checksum: made_for } }
+    let at: [u64; 14] = [0; 14]
+    let count: [u64; 14] = [0; 14]
+    for i in 0..14 {
+        let offset = q.read_u32(head, 12 + i * 8).to_u64()
+        let length = q.read_u32(head, 16 + i * 8).to_u64()
+        if length > 0 && offset + length > file.len() { fail .BadLump { lump: i.to_i32() } }
+        at[i] = offset
+        count[i] = length / LUMP_SIZES[i]
+    }
+    w.bsp_checksum = checksum
+    for i in 0..count[0] {
+        let p = at[0] + i * 32
+        w.bboxes.push(BBox { presence_type: q.read_i32(file, p), flags: q.read_i32(file, p + 4), mins: q.read_vec3(file, p + 8), maxs: q.read_vec3(file, p + 20) })
+    }
+    for i in 0..count[1] { w.vertexes.push(q.read_vec3(file, at[1] + i * 12)) }
+    for i in 0..count[2] {
+        let p = at[2] + i * 20
+        w.planes.push(Plane { normal: q.read_vec3(file, p), dist: q.read_f32(file, p + 12), kind: q.read_i32(file, p + 16) })
+    }
+    for i in 0..count[3] {
+        let p = at[3] + i * 8
+        w.edges.push(Edge { v: [q.read_i32(file, p), q.read_i32(file, p + 4)] })
+    }
+    read_ints(file, at[4], count[4], mut w.edge_index)
+    for i in 0..count[5] {
+        let p = at[5] + i * 24
+        w.faces.push(Face {
+            plane: q.read_i32(file, p), flags: q.read_i32(file, p + 4), num_edges: q.read_i32(file, p + 8),
+            first_edge: q.read_i32(file, p + 12), front_area: q.read_i32(file, p + 16), back_area: q.read_i32(file, p + 20),
+        })
+    }
+    read_ints(file, at[6], count[6], mut w.face_index)
+    for i in 0..count[7] {
+        let p = at[7] + i * 48
+        w.areas.push(Area {
+            area: q.read_i32(file, p), num_faces: q.read_i32(file, p + 4), first_face: q.read_i32(file, p + 8),
+            mins: q.read_vec3(file, p + 12), maxs: q.read_vec3(file, p + 24), center: q.read_vec3(file, p + 36),
+        })
+    }
+    for i in 0..count[8] {
+        let p = at[8] + i * 28
+        w.area_settings.push(AreaSettings {
+            contents: q.read_i32(file, p), flags: q.read_i32(file, p + 4), presence_type: q.read_i32(file, p + 8),
+            cluster: q.read_i32(file, p + 12), cluster_area: q.read_i32(file, p + 16),
+            num_reach: q.read_i32(file, p + 20), first_reach: q.read_i32(file, p + 24),
+        })
+    }
+    for i in 0..count[9] {
+        let p = at[9] + i * 44
+        w.reachability.push(Reachability {
+            area: q.read_i32(file, p), face: q.read_i32(file, p + 4), edge: q.read_i32(file, p + 8),
+            start: q.read_vec3(file, p + 12), end: q.read_vec3(file, p + 24),
+            travel_type: q.read_i32(file, p + 36), travel_time: q.read_u16(file, p + 40).to_u16(),
+        })
+    }
+    for i in 0..count[10] {
+        let p = at[10] + i * 12
+        w.nodes.push(Node { plane: q.read_i32(file, p), children: [q.read_i32(file, p + 4), q.read_i32(file, p + 8)] })
+    }
+    for i in 0..count[11] {
+        let p = at[11] + i * 20
+        w.portals.push(Portal {
+            area: q.read_i32(file, p), front_cluster: q.read_i32(file, p + 4), back_cluster: q.read_i32(file, p + 8),
+            cluster_area: [q.read_i32(file, p + 12), q.read_i32(file, p + 16)],
+        })
+    }
+    read_ints(file, at[12], count[12], mut w.portal_index)
+    for i in 0..count[13] {
+        let p = at[13] + i * 16
+        w.clusters.push(Cluster {
+            num_areas: q.read_i32(file, p), num_reach_areas: q.read_i32(file, p + 4),
+            num_portals: q.read_i32(file, p + 8), first_portal: q.read_i32(file, p + 12),
+        })
+    }
+    w.num_areas = count[7].to_i32()
+    // The C code allocates one zeroed element for an empty lump, and area 0 does get read.
+    if w.areas.is_empty() { w.areas.push(Area {}) }
+    if w.area_settings.is_empty() { w.area_settings.push(AreaSettings {}) }
+    let bad = w.find_bad_lump()
+    if bad >= 0 {
+        w.dump_data()
+        fail .BadLump { lump: bad }
+    }
+    w.loaded = true
+}
+
+priv fn read_ints(file: [u8], at: u64, count: u64, mut out: Vec<i32>) {
+    out.reserve(count)
+    for i in 0..count { out.push(q.read_i32(file, at + i * 4)) }
+}
+
+/// True when `first..first + count` lies inside `0..size`.
+priv fn spans(first: i32, count: i32, size: u64) -> bool {
+    count >= 0 && (count == 0 || (first >= 0 && first.to_u64() + count.to_u64() <= size))
+}
+
+priv fn within(n: i32, size: u64) -> bool { n >= 0 && n.to_u64() < size }
+
+/// The lump holding an index that points nowhere, or -1.
+priv fn World.find_bad_lump(w: World) -> i32 {
+    let areas = w.areas.len()
+    if w.area_settings.len() != areas { return 8 }
+    for p in w.planes { if !p.dist.is_finite() { return 2 } }
+    if w.planes.len() % 2 != 0 { return 2 }
+    for e in w.edges { if w.vertexes.len() > 0 && !(within(e.v[0], w.vertexes.len()) && within(e.v[1], w.vertexes.len())) { return 3 } }
+    for n in w.edge_index { if n == std.i32.MIN || !within(iabs(n), w.edges.len()) || w.vertexes.is_empty() { return 4 } }
+    for f in w.faces {
+        if !spans(f.first_edge, f.num_edges, w.edge_index.len()) || !within(f.front_area, areas) || !within(f.back_area, areas) { return 5 }
+        if f.num_edges > 0 && !within(f.plane, w.planes.len()) { return 5 }
+    }
+    for n in w.face_index { if n == std.i32.MIN || !within(iabs(n), w.faces.len()) { return 6 } }
+    for a in w.areas { if !spans(a.first_face, a.num_faces, w.face_index.len()) { return 7 } }
+    for s in w.area_settings {
+        if !spans(s.first_reach, s.num_reach, w.reachability.len()) { return 8 }
+        if s.cluster > 0 {
+            if !within(s.cluster, w.clusters.len()) { return 8 }
+            if !within(s.cluster_area, w.clusters[s.cluster.to_u64()].num_areas.to_u64()) { return 8 }
+        } else if s.cluster < 0 && (s.cluster == std.i32.MIN || !within(-s.cluster, w.portals.len())) { return 8 }
+    }
+    for r in w.reachability { if !within(r.area, areas) { return 9 } }
+    if !w.nodes_ok() { return 10 }
+    for i in 0..w.portals.len() {
+        let p = w.portals[i]
+        if !within(p.area, areas) || !within(p.front_cluster, w.clusters.len()) || !within(p.back_cluster, w.clusters.len()) { return 11 }
+        if i > 0 {
+            if !within(p.cluster_area[0], w.clusters[p.front_cluster.to_u64()].num_areas.to_u64()) { return 11 }
+            if !within(p.cluster_area[1], w.clusters[p.back_cluster.to_u64()].num_areas.to_u64()) { return 11 }
+        }
+    }
+    for n in w.portal_index { if !within(n, w.portals.len()) { return 12 } }
+    for c in w.clusters {
+        if c.num_areas < 0 || c.num_areas > w.num_areas || c.num_reach_areas < 0 || c.num_reach_areas > c.num_areas { return 13 }
+        if !spans(c.first_portal, c.num_portals, w.portal_index.len()) { return 13 }
+    }
+    -1
+}
+
+/// The nodes under node 1 must form a tree whose links all exist.
+priv fn World.nodes_ok(w: World) -> bool {
+    if w.nodes.len() < 2 { return false }
+    let seen: Vec<bool> = []
+    for _ in 0..w.nodes.len() { seen.push(false) }
+    let stack: Vec<i32> = [1]
+    while (try stack.pop()).ok() is .Some(n) {
+        if seen[n.to_u64()] { return false }
+        seen[n.to_u64()] = true
+        let node = w.nodes[n.to_u64()]
+        // Both planes of a pair must exist.
+        if node.plane < 0 || (node.plane | 1).to_u64() >= w.planes.len() { return false }
+        for side in 0..2 {
+            let c = node.children[side]
+            if c > 0 {
+                if !within(c, w.nodes.len()) { return false }
+                stack.push(c)
+            } else if c == std.i32.MIN || !within(-c, w.areas.len()) { return false }
+        }
+    }
+    true
+}
+
+/// AAS_WriteAASFile: the current data as a version 5 file.
+pub fn World.file_bytes(w: World) -> Vec<u8> {
+    let areas = w.num_areas.to_u64()
+    let count: [u64; 14] = [
+        w.bboxes.len(), w.vertexes.len(), w.planes.len(), w.edges.len(), w.edge_index.len(), w.faces.len(), w.face_index.len(),
+        areas, areas, w.reachability.len(), w.nodes.len(), w.portals.len(), w.portal_index.len(), w.clusters.len(),
+    ]
+    let head = std.bytes.Bytes.new()
+    head.push_u32_le(w.bsp_checksum.to_u32())
+    let at: u64 = HEADER_SIZE
+    for i in 0..14 {
+        let size = count[i] * LUMP_SIZES[i]
+        head.push_u32_le(at.to_u32())
+        head.push_u32_le(size.to_u32())
+        at += size
+    }
+    let b = std.bytes.Bytes.with_capacity(at)
+    b.push_u32_le(AASID)
+    b.push_u32_le(VERSION.to_u32())
+    let raw = head.view_of()
+    for i in 0..raw.len() { b.push_byte(raw[i] ^ header_key(i)) }
+    for x in w.bboxes {
+        put_i32(mut b, x.presence_type)
+        put_i32(mut b, x.flags)
+        put_vec(mut b, x.mins)
+        put_vec(mut b, x.maxs)
+    }
+    for v in w.vertexes { put_vec(mut b, v) }
+    for p in w.planes {
+        put_vec(mut b, p.normal)
+        b.push_u32_le(p.dist.to_bits())
+        put_i32(mut b, p.kind)
+    }
+    for e in w.edges {
+        put_i32(mut b, e.v[0])
+        put_i32(mut b, e.v[1])
+    }
+    for n in w.edge_index { put_i32(mut b, n) }
+    for f in w.faces {
+        put_i32(mut b, f.plane)
+        put_i32(mut b, f.flags)
+        put_i32(mut b, f.num_edges)
+        put_i32(mut b, f.first_edge)
+        put_i32(mut b, f.front_area)
+        put_i32(mut b, f.back_area)
+    }
+    for n in w.face_index { put_i32(mut b, n) }
+    for i in 0..areas { put_area(mut b, w.areas[i]) }
+    for i in 0..areas {
+        let s = w.area_settings[i]
+        put_i32(mut b, s.contents)
+        put_i32(mut b, s.flags)
+        put_i32(mut b, s.presence_type)
+        put_i32(mut b, s.cluster)
+        put_i32(mut b, s.cluster_area)
+        put_i32(mut b, s.num_reach)
+        put_i32(mut b, s.first_reach)
+    }
+    for r in w.reachability {
+        put_i32(mut b, r.area)
+        put_i32(mut b, r.face)
+        put_i32(mut b, r.edge)
+        put_vec(mut b, r.start)
+        put_vec(mut b, r.end)
+        put_i32(mut b, r.travel_type)
+        b.push_u16_le(r.travel_time)
+        b.push_u16_le(0)
+    }
+    for n in w.nodes {
+        put_i32(mut b, n.plane)
+        put_i32(mut b, n.children[0])
+        put_i32(mut b, n.children[1])
+    }
+    for p in w.portals {
+        put_i32(mut b, p.area)
+        put_i32(mut b, p.front_cluster)
+        put_i32(mut b, p.back_cluster)
+        put_i32(mut b, p.cluster_area[0])
+        put_i32(mut b, p.cluster_area[1])
+    }
+    for n in w.portal_index { put_i32(mut b, n) }
+    for c in w.clusters { put_cluster(mut b, c) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+pub fn put_area(mut b: std.bytes.Bytes, a: Area) {
+    put_i32(mut b, a.area)
+    put_i32(mut b, a.num_faces)
+    put_i32(mut b, a.first_face)
+    put_vec(mut b, a.mins)
+    put_vec(mut b, a.maxs)
+    put_vec(mut b, a.center)
+}
+
+pub fn put_cluster(mut b: std.bytes.Bytes, c: Cluster) {
+    put_i32(mut b, c.num_areas)
+    put_i32(mut b, c.num_reach_areas)
+    put_i32(mut b, c.num_portals)
+    put_i32(mut b, c.first_portal)
+}
+
+pub fn put_i32(mut b: std.bytes.Bytes, n: i32) { b.push_u32_le(n.to_u32()) }
+
+pub fn put_vec(mut b: std.bytes.Bytes, v: q.Vec3) {
+    b.push_u32_le(v.x.to_bits())
+    b.push_u32_le(v.y.to_bits())
+    b.push_u32_le(v.z.to_bits())
+}

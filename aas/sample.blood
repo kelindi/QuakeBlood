@@ -1,0 +1,210 @@
+/// Which area a point is in, and what an area is like (be_aas_sample.c, be_aas_reach.c).
+namespace aas
+
+/// AAS_PresenceTypeBoundingBox: the box a bot fills standing or crouching.
+pub fn presence_type_bounding_box(presence_type: i32) -> (q.Vec3, q.Vec3) {
+    if presence_type == PRESENCE_NORMAL {
+        (q.Vec3 { x: -15.0, y: -15.0, z: -24.0 }, q.Vec3 { x: 15.0, y: 15.0, z: 32.0 })
+    } else {
+        (q.Vec3 { x: -15.0, y: -15.0, z: -24.0 }, q.Vec3 { x: 15.0, y: 15.0, z: 8.0 })
+    }
+}
+
+/// AAS_PointAreaNum: the area holding a point, 0 in solid or when nothing is loaded.
+pub fn World.point_area_num(w: World, point: q.Vec3) -> i32 {
+    if !w.loaded { return 0 }
+    let n: i32 = 1
+    while n > 0 {
+        let node = w.nodes[n.to_u64()]
+        let p = w.planes[node.plane.to_u64()]
+        n = if point.dot(p.normal) - p.dist > 0.0 { node.children[0] } else { node.children[1] }
+    }
+    -n
+}
+
+/// AAS_PointReachabilityAreaIndex with a point: the area's number among all areas that have
+/// reachabilities. For a portal the C code reads outside its table; this uses the portal's front
+/// cluster, as was meant.
+pub fn World.point_reachability_area_index(w: World, origin: q.Vec3) -> i32 {
+    if !w.initialized { return 0 }
+    let area = w.point_area_num(origin)
+    if area == 0 || w.area_reachability(area) == 0 { return 0 }
+    let s = w.setting(area)
+    let cluster = s.cluster
+    let index = s.cluster_area
+    if cluster < 0 {
+        let p = w.portals[(-cluster).to_u64()]
+        cluster = p.front_cluster
+        index = p.cluster_area[0]
+    }
+    for i in 0..cluster.to_u64() { index += w.clusters[i].num_reach_areas }
+    index
+}
+
+/// AAS_PointReachabilityAreaIndex with no point: how many areas have reachabilities.
+pub fn World.num_reachability_areas(w: World) -> i32 {
+    if !w.initialized { return 0 }
+    let index: i32 = 0
+    for c in w.clusters { index += c.num_reach_areas }
+    index
+}
+
+/// True for the number of a real area.
+@inline
+pub fn World.valid_area(w: World, area: i32) -> bool { area > 0 && area < w.num_areas }
+
+/// AAS_AreaCluster
+pub fn World.area_cluster(w: World, area: i32) -> i32 { if w.valid_area(area) { w.setting(area).cluster } else { 0 } }
+
+/// AAS_AreaPresenceType
+pub fn World.area_presence_type(w: World, area: i32) -> i32 {
+    if w.loaded && w.valid_area(area) { w.setting(area).presence_type } else { 0 }
+}
+
+/// AAS_PointPresenceType
+pub fn World.point_presence_type(w: World, point: q.Vec3) -> i32 {
+    if !w.loaded { return 0 }
+    let area = w.point_area_num(point)
+    if area == 0 { PRESENCE_NONE } else { w.setting(area).presence_type }
+}
+
+/// AAS_AreaInfo
+pub fn World.area_info(w: World, area: i32) -> Option<AreaInfo> {
+    if !w.valid_area(area) { return .None }
+    let s = w.setting(area)
+    let a = w.area(area)
+    .Some(AreaInfo {
+        contents: s.contents, flags: s.flags, presence_type: s.presence_type, cluster: s.cluster,
+        mins: a.mins, maxs: a.maxs, center: a.center,
+    })
+}
+
+/// AAS_AreaReachability: how many ways lead out of an area.
+pub fn World.area_reachability(w: World, area: i32) -> i32 {
+    if area < 0 || area >= w.num_areas { 0 } else { w.setting(area).num_reach }
+}
+
+/// AAS_AreaCrouch
+pub fn World.area_crouch(w: World, area: i32) -> bool { !has(w.setting(area).presence_type, PRESENCE_NORMAL) }
+/// AAS_AreaSwim
+pub fn World.area_swim(w: World, area: i32) -> bool { has(w.setting(area).flags, AREA_LIQUID) }
+/// AAS_AreaLiquid
+pub fn World.area_liquid(w: World, area: i32) -> bool { has(w.setting(area).flags, AREA_LIQUID) }
+/// AAS_AreaLava
+pub fn World.area_lava(w: World, area: i32) -> bool { has(w.setting(area).contents, AREACONTENTS_LAVA) }
+/// AAS_AreaSlime
+pub fn World.area_slime(w: World, area: i32) -> bool { has(w.setting(area).contents, AREACONTENTS_SLIME) }
+/// AAS_AreaGrounded
+pub fn World.area_grounded(w: World, area: i32) -> bool { has(w.setting(area).flags, AREA_GROUNDED) }
+/// AAS_AreaLadder
+pub fn World.area_ladder(w: World, area: i32) -> bool { has(w.setting(area).flags, AREA_LADDER) }
+/// AAS_AreaJumpPad
+pub fn World.area_jump_pad(w: World, area: i32) -> bool { has(w.setting(area).contents, AREACONTENTS_JUMPPAD) }
+/// AAS_AreaTeleporter
+pub fn World.area_teleporter(w: World, area: i32) -> bool { has(w.setting(area).contents, AREACONTENTS_TELEPORTER) }
+/// AAS_AreaClusterPortal
+pub fn World.area_cluster_portal(w: World, area: i32) -> bool { has(w.setting(area).contents, AREACONTENTS_CLUSTERPORTAL) }
+/// AAS_AreaDoNotEnter
+pub fn World.area_do_not_enter(w: World, area: i32) -> bool { has(w.setting(area).contents, AREACONTENTS_DONOTENTER) }
+
+/// The edge's two ends, first the one the face's winding starts at.
+pub fn World.edge_ends(w: World, edge: i32) -> (q.Vec3, q.Vec3) {
+    let e = w.edge(edge)
+    if edge < 0 { (w.vertex(e.v[1]), w.vertex(e.v[0])) } else { (w.vertex(e.v[0]), w.vertex(e.v[1])) }
+}
+
+/// AAS_InsideFace: is the point inside the face's edges, seen along `normal`?
+pub fn World.inside_face(w: World, face: Face, normal: q.Vec3, point: q.Vec3, epsilon: f32) -> bool {
+    if !w.loaded { return false }
+    for i in 0..face.num_edges.to_u64() {
+        let (a, b) = w.edge_ends(w.face_edge(face, i.to_i32()))
+        if point.sub(a).dot(b.sub(a).cross(normal)) < -epsilon { return false }
+    }
+    true
+}
+
+/// AAS_PointInsideFace
+pub fn World.point_inside_face(w: World, face: i32, point: q.Vec3, epsilon: f32) -> bool {
+    if !w.loaded { return false }
+    let f = w.face(face)
+    w.inside_face(f, w.plane(f.plane).normal, point, epsilon)
+}
+
+/// AAS_AreaGroundFace: the number of the ground face under or over a point, 0 when there's none.
+pub fn World.area_ground_face(w: World, area: i32, point: q.Vec3) -> i32 {
+    if !w.loaded { return 0 }
+    let a = w.area(area)
+    for i in 0..a.num_faces.to_u64() {
+        let n = iabs(w.area_face(a, i.to_i32()))
+        let f = w.face(n)
+        if !has(f.flags, FACE_GROUND) { continue }
+        let normal = if w.plane(f.plane).normal.z < 0.0 { q.Vec3.new(-0.0, -0.0, -1.0) } else { UP }
+        if w.inside_face(f, normal, point, 0.01) { return n }
+    }
+    0
+}
+
+/// AAS_FacePlane
+pub fn World.face_plane(w: World, face: i32) -> Plane { w.plane(w.face(face).plane) }
+
+/// AAS_TraceEndFace: the number of the face a trace ended on, 0 when unknown.
+pub fn World.trace_end_face(w: World, t: Trace) -> i32 {
+    if !w.loaded || t.start_solid { return 0 }
+    let a = w.area(t.last_area)
+    for i in 0..a.num_faces.to_u64() {
+        let n = iabs(w.area_face(a, i.to_i32()))
+        let f = w.face(n)
+        if (f.plane & ~1) == (t.plane & ~1) && w.inside_face(f, w.plane(f.plane).normal, t.end, 0.01) { return n }
+    }
+    0
+}
+
+/// AAS_FaceArea
+pub fn World.face_size(w: World, f: Face) -> f32 {
+    let (v, _) = w.edge_ends(w.face_edge(f, 0))
+    let total: f32 = 0.0
+    let i: i32 = 1
+    while i < f.num_edges - 1 {
+        let (a, b) = w.edge_ends(w.face_edge(f, i))
+        total += 0.5 * a.sub(v).cross(b.sub(v)).length()
+        i += 1
+    }
+    total
+}
+
+/// AAS_AreaVolume
+pub fn World.area_volume(w: World, area: i32) -> f32 {
+    let a = w.area(area)
+    if a.num_faces == 0 { return 0.0 }
+    let corner = w.vertex(w.edge(w.face_edge(w.face(w.area_face(a, 0)), 0)).v[0])
+    let volume: f32 = 0.0
+    for i in 0..a.num_faces.to_u64() {
+        let f = w.face(w.area_face(a, i.to_i32()))
+        let p = w.plane(f.plane ^ (if f.back_area != area { 1 } else { 0 }))
+        let d = -(corner.dot(p.normal) - p.dist)
+        volume += d * w.face_size(f)
+    }
+    volume / 3.0
+}
+
+/// AAS_AreaGroundFaceArea: how much ground an area has to stand on.
+pub fn World.area_ground_face_area(w: World, area: i32) -> f32 {
+    let total: f32 = 0.0
+    let a = w.area(area)
+    for i in 0..a.num_faces.to_u64() {
+        let f = w.face(w.area_face(a, i.to_i32()))
+        if has(f.flags, FACE_GROUND) { total += w.face_size(f) }
+    }
+    total
+}
+
+/// AAS_FaceCenter
+pub fn World.face_center(w: World, face: i32) -> q.Vec3 {
+    let f = w.face(face)
+    let c = q.Vec3.ZERO
+    for i in 0..f.num_edges.to_u64() {
+        let e = w.edge(w.face_edge(f, i.to_i32()))
+        c = c.add(w.vertex(e.v[0])).add(w.vertex(e.v[1]))
+    }
+    c.scale((0.5 / f.num_edges.to_f64()).to_f32())
+}

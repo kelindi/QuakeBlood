@@ -1,0 +1,546 @@
+/// Travel times inside clusters and between them, and the caches holding them (be_aas_route.c).
+///
+/// An area cache holds, for one goal area, the travel time from every area of one cluster. A
+/// portal cache holds, for one goal area, the travel time from every cluster portal. Both are kept
+/// per set of travel flags until memory runs short; then the ones used longest ago go first.
+namespace aas
+
+priv const DISTANCEFACTOR_CROUCH: f32 = 1.3
+priv const DISTANCEFACTOR_WALK: f32 = 0.33
+/// sizeof(aas_routingcache_t) in the 32-bit engine.
+priv const CACHE_HEADER_BYTES: i64 = 64
+/// The free memory AAS_AreaRouteToGoalArea insists on.
+priv const MIN_FREE_BYTES: i64 = 1048576
+/// Only this many reachabilities per area take part in routing.
+priv const MAX_AREA_REACHABILITIES: i32 = 128
+priv const MAX_REACHABILITYPASSAREAS: u64 = 32
+
+/// aas_reversedlink_t: reachability `link` leads here from `area`.
+@derive(Eq, Copy)
+pub struct RevLink {
+    pub area: i32 = 0
+    pub link: i32 = 0
+}
+
+/// aas_routingcache_t. `area_cache` tells CACHETYPE_AREA from CACHETYPE_PORTAL.
+pub struct Cache {
+    pub area_cache: bool = false
+    pub time: f32 = 0.0
+    pub cluster: i32 = 0
+    pub area: i32 = 0
+    pub travel_flags: i32 = 0
+    /// Neighbours in the list of caches with the same goal.
+    pub prev: i32 = NIL
+    pub next: i32 = NIL
+    /// Neighbours by last use.
+    pub time_prev: i32 = NIL
+    pub time_next: i32 = NIL
+    pub times: Vec<u16> = []
+    pub reaches: Vec<u8> = []
+}
+
+/// aas_routingupdate_t
+@derive(Eq, Copy)
+pub struct Update {
+    cluster: i32 = 0
+    area: i32 = 0
+    time: u16 = 0
+    /// Where this area's travel times start in `Routing.times`; NIL for all zero.
+    times: i32 = NIL
+    /// Where the area was entered (NearestHideArea only).
+    start: q.Vec3 = q.Vec3.ZERO
+    listed: bool = false
+    next: i32 = NIL
+}
+
+/// The routing part of aas_t.
+pub struct Routing {
+    pub ready: bool = false
+    /// areacontentstravelflags
+    pub contents_flags: Vec<i32> = []
+    /// The links into area `a` are `rev_links[rev_first[a]..rev_first[a + 1]]`.
+    pub rev_first: Vec<i32> = []
+    pub rev_links: Vec<RevLink> = []
+    /// areatraveltimes: for area `a`, a table with a row per reachability out and a column per link in.
+    pub times_first: Vec<i32> = []
+    pub times: Vec<u16> = []
+    pub portal_max_times: Vec<i32> = []
+    /// clusterareacache: the first cache of area `i` in cluster `c` is `cluster_caches[cluster_first[c] + i]`.
+    pub cluster_first: Vec<i32> = []
+    pub cluster_caches: Vec<i32> = []
+    pub portal_caches: Vec<i32> = []
+    pub caches: Vec<Cache> = []
+    pub free_caches: Vec<i32> = []
+    pub oldest: i32 = NIL
+    pub newest: i32 = NIL
+    /// routingcachesize
+    pub cache_bytes: i64 = 0
+    /// frameroutingupdates. The C engine counts these per frame but no longer limits them.
+    pub frame_updates: i32 = 0
+    pub area_cache_updates: i32 = 0
+    pub portal_cache_updates: i32 = 0
+    pub area_update: Vec<Update> = []
+    pub portal_update: Vec<Update> = []
+    pub hide_update: Vec<Update> = []
+    pub hide_times: Vec<u16> = []
+    /// The areas reachability `r` passes are `pass_areas[pass_first[r]..pass_first[r + 1]]`.
+    pub pass_first: Vec<i32> = []
+    pub pass_areas: Vec<i32> = []
+}
+
+/// A C int stored in an unsigned short.
+@inline
+pub fn short(n: i32) -> u16 { (n & 0xFFFF).to_u16() }
+
+/// AAS_TravelFlagForType
+pub fn travel_flag_for_type(travel_type: i32) -> i32 {
+    let flags: i32 = 0
+    if has(travel_type, TRAVELFLAG_NOTTEAM1) { flags = flags | TFL_NOTTEAM1 }
+    if has(travel_type, TRAVELFLAG_NOTTEAM2) { flags = flags | TFL_NOTTEAM2 }
+    let t = travel_type & TRAVELTYPE_MASK
+    if t >= 32 { return TFL_INVALID }
+    flags | (match t {
+        TRAVEL_WALK => TFL_WALK,
+        TRAVEL_CROUCH => TFL_CROUCH,
+        TRAVEL_BARRIERJUMP => TFL_BARRIERJUMP,
+        TRAVEL_JUMP => TFL_JUMP,
+        TRAVEL_LADDER => TFL_LADDER,
+        TRAVEL_WALKOFFLEDGE => TFL_WALKOFFLEDGE,
+        TRAVEL_SWIM => TFL_SWIM,
+        TRAVEL_WATERJUMP => TFL_WATERJUMP,
+        TRAVEL_TELEPORT => TFL_TELEPORT,
+        TRAVEL_ELEVATOR => TFL_ELEVATOR,
+        TRAVEL_ROCKETJUMP => TFL_ROCKETJUMP,
+        TRAVEL_BFGJUMP => TFL_BFGJUMP,
+        TRAVEL_GRAPPLEHOOK => TFL_GRAPPLEHOOK,
+        TRAVEL_DOUBLEJUMP => TFL_DOUBLEJUMP,
+        TRAVEL_RAMPJUMP => TFL_RAMPJUMP,
+        TRAVEL_STRAFEJUMP => TFL_STRAFEJUMP,
+        TRAVEL_JUMPPAD => TFL_JUMPPAD,
+        TRAVEL_FUNCBOB => TFL_FUNCBOB,
+        _ => TFL_INVALID,
+    })
+}
+
+/// AAS_ClusterAreaNum: an area's number inside a cluster it belongs to.
+@inline
+pub fn World.cluster_area_num(w: World, cluster: i32, area: i32) -> i32 {
+    let s = w.setting(area)
+    if s.cluster > 0 { return s.cluster_area }
+    let p = w.portals[(-s.cluster).to_u64()]
+    if p.front_cluster != cluster { p.cluster_area[1] } else { p.cluster_area[0] }
+}
+
+/// AAS_GetAreaContentsTravelFlags
+priv fn World.contents_travel_flags(w: World, area: i32) -> i32 {
+    let s = w.setting(area)
+    let c = s.contents
+    let f = if has(c, AREACONTENTS_WATER) { TFL_WATER } else if has(c, AREACONTENTS_SLIME) { TFL_SLIME } else if has(c, AREACONTENTS_LAVA) { TFL_LAVA } else { TFL_AIR }
+    if has(c, AREACONTENTS_DONOTENTER) { f = f | TFL_DONOTENTER }
+    if has(c, AREACONTENTS_NOTTEAM1) { f = f | TFL_NOTTEAM1 }
+    if has(c, AREACONTENTS_NOTTEAM2) { f = f | TFL_NOTTEAM2 }
+    if has(s.flags, AREA_BRIDGE) { f = f | TFL_BRIDGE }
+    f
+}
+
+/// AAS_AreaContentsTravelFlags
+pub fn World.area_contents_travel_flags(w: World, area: i32) -> i32 {
+    if area >= 0 && area.to_u64() < w.routing.contents_flags.len() { w.routing.contents_flags[area.to_u64()] } else { 0 }
+}
+
+/// AAS_AreaTravelTime: hundredths of a second to cross an area from `start` to `end`.
+pub fn World.area_travel_time(w: World, area: i32, start: q.Vec3, end: q.Vec3) -> i32 {
+    let dist = start.sub(end).length()
+    if w.area_crouch(area) { dist *= DISTANCEFACTOR_CROUCH } else if !w.area_swim(area) { dist *= DISTANCEFACTOR_WALK }
+    let n = dist.to_i32()
+    if n <= 0 { 1 } else { short(n).to_i32() }
+}
+
+/// AAS_InitRouting. Takes `route_cache_file` when it suits the map.
+pub fn World.init_routing(mut w: World) {
+    w.free_routing()
+    let areas = w.areas.len()
+    for i in 0..areas { w.routing.contents_flags.push(w.contents_travel_flags(i.to_i32())) }
+    let most: i32 = 0
+    for c in w.clusters { most = std.num.max(most, c.num_reach_areas) }
+    for _ in 0..most { w.routing.area_update.push(Update {}) }
+    for _ in 0..w.portals.len() + 1 { w.routing.portal_update.push(Update {}) }
+    for _ in 0..areas {
+        w.routing.hide_update.push(Update {})
+        w.routing.hide_times.push(0)
+        w.routing.portal_caches.push(NIL)
+    }
+    w.create_reversed_reachability()
+    let total: i32 = 0
+    for c in w.clusters {
+        w.routing.cluster_first.push(total)
+        total += c.num_areas
+    }
+    for _ in 0..total { w.routing.cluster_caches.push(NIL) }
+    w.calculate_area_travel_times()
+    w.init_reachability_areas()
+    w.routing.ready = true
+    let saved = std.mem.take(mut w.route_cache_file)
+    if saved.is_empty() { return }
+    try { w.read_route_cache(saved)? } catch {
+        RouteCacheError.NotRouteCache => w.say(PRT_ERROR, "maps/${w.map_name}.rcd is not a route cache dump\n"),
+        RouteCacheError.WrongVersion { version } => w.say(PRT_ERROR, "route cache dump has wrong version $version, should be 2\n"),
+        RouteCacheError.OutOfDate => w.say(PRT_MESSAGE, "maps/${w.map_name}.rcd was made for other navigation data\n"),
+        RouteCacheError.Damaged => w.say(PRT_ERROR, "maps/${w.map_name}.rcd is damaged\n"),
+    }
+}
+
+/// AAS_FreeRoutingCaches
+pub fn World.free_routing(mut w: World) { w.routing = Routing {} }
+
+/// AAS_CreateReversedReachability. The C code builds lists by adding in front, so the links of an
+/// area are in the reverse of the order they were found in.
+priv fn World.create_reversed_reachability(mut w: World) {
+    let areas = w.areas.len()
+    let next: Vec<i32> = []
+    for _ in 0..areas + 1 { next.push(0) }
+    for i in 1..areas {
+        let s = w.area_settings[i]
+        if s.num_reach >= MAX_AREA_REACHABILITIES { w.say(PRT_WARNING, "area $i has more than 128 reachabilities\n") }
+        for n in 0..std.num.min(s.num_reach, MAX_AREA_REACHABILITIES) { next[w.reach(s.first_reach + n).area.to_u64()] += 1 }
+    }
+    // `next[a]` becomes one past the end of area a's links, which then fill backwards.
+    let total: i32 = 0
+    for a in 0..areas {
+        w.routing.rev_first.push(total)
+        total += next[a]
+        next[a] = total
+    }
+    w.routing.rev_first.push(total)
+    for _ in 0..total { w.routing.rev_links.push(RevLink {}) }
+    for i in 1..areas {
+        let s = w.area_settings[i]
+        for n in 0..std.num.min(s.num_reach, MAX_AREA_REACHABILITIES) {
+            let link = s.first_reach + n
+            let to = w.reach(link).area.to_u64()
+            next[to] -= 1
+            w.routing.rev_links[next[to].to_u64()] = RevLink { area: i.to_i32(), link }
+        }
+    }
+}
+
+/// AAS_CalculateAreaTravelTimes and AAS_InitPortalMaxTravelTimes
+priv fn World.calculate_area_travel_times(mut w: World) {
+    for i in 0..w.areas.len() {
+        let s = w.area_settings[i]
+        w.routing.times_first.push(w.routing.times.len().to_i32())
+        for l in 0..s.num_reach {
+            let start = w.reach(s.first_reach + l).start
+            for n in w.routing.rev_first[i]..w.routing.rev_first[i + 1] {
+                let end = w.reach(w.routing.rev_links[n.to_u64()].link).end
+                w.routing.times.push(short(w.area_travel_time(i.to_i32(), end, start)))
+            }
+        }
+    }
+    w.routing.times_first.push(w.routing.times.len().to_i32())
+    for p in w.portals {
+        let most: i32 = 0
+        for n in w.routing.times_first[p.area.to_u64()]..w.routing.times_first[p.area.to_u64() + 1] {
+            most = std.num.max(most, w.routing.times[n.to_u64()].to_i32())
+        }
+        w.routing.portal_max_times.push(most)
+    }
+}
+
+/// AAS_InitReachabilityAreas: the areas that jumps, falls and grapples pass on the way.
+priv fn World.init_reachability_areas(mut w: World) {
+    let hits: Vec<AreaHit> = []
+    for r in w.reachability {
+        w.routing.pass_first.push(w.routing.pass_areas.len().to_i32())
+        let start = r.start
+        let end = r.end
+        let kind = r.travel_type & TRAVELTYPE_MASK
+        if kind == TRAVEL_BARRIERJUMP || kind == TRAVEL_WATERJUMP { end = q.Vec3.new(r.start.x, r.start.y, r.end.z) }
+        else if kind == TRAVEL_WALKOFFLEDGE { start = q.Vec3.new(r.end.x, r.end.y, r.start.z) }
+        else if kind != TRAVEL_GRAPPLEHOOK { continue }
+        w.trace_areas(start, end, MAX_REACHABILITYPASSAREAS, mut hits)
+        for hit in hits { w.routing.pass_areas.push(hit.area) }
+    }
+    w.routing.pass_first.push(w.routing.pass_areas.len().to_i32())
+}
+
+/// AAS_UnlinkCache
+priv fn Routing.unlink_cache(mut r: Routing, n: i32) {
+    let prev = r.caches[n.to_u64()].time_prev
+    let next = r.caches[n.to_u64()].time_next
+    if next != NIL { r.caches[next.to_u64()].time_prev = prev } else { r.newest = prev }
+    if prev != NIL { r.caches[prev.to_u64()].time_next = next } else { r.oldest = next }
+    r.caches[n.to_u64()].time_prev = NIL
+    r.caches[n.to_u64()].time_next = NIL
+}
+
+/// AAS_LinkCache
+pub fn Routing.link_cache(mut r: Routing, n: i32) {
+    if r.newest != NIL { r.caches[r.newest.to_u64()].time_next = n } else { r.oldest = n }
+    r.caches[n.to_u64()].time_prev = r.newest
+    r.caches[n.to_u64()].time_next = NIL
+    r.newest = n
+}
+
+priv fn cache_size(travel_times: u64) -> i64 { CACHE_HEADER_BYTES + travel_times.to_i64() * 3 }
+
+/// AAS_FreeRoutingCache. The slot and its buffers are used again.
+priv fn Routing.free_cache(mut r: Routing, n: i32) {
+    r.unlink_cache(n)
+    r.cache_bytes -= cache_size(r.caches[n.to_u64()].times.len())
+    r.free_caches.push(n)
+}
+
+/// Frees a whole list of caches with the same goal.
+priv fn Routing.free_list(mut r: Routing, first: i32) {
+    let n = first
+    while n != NIL {
+        let next = r.caches[n.to_u64()].next
+        r.free_cache(n)
+        n = next
+    }
+}
+
+priv fn Cache.reset(mut c: Cache, travel_times: i32, cluster: i32, area: i32, travel_flags: i32) {
+    c.cluster = cluster
+    c.area = area
+    c.travel_flags = travel_flags
+    c.prev = NIL
+    c.next = NIL
+    c.time_prev = NIL
+    c.time_next = NIL
+    c.times.clear()
+    c.reaches.clear()
+    for _ in 0..travel_times {
+        c.times.push(0)
+        c.reaches.push(0)
+    }
+}
+
+/// AAS_AllocRoutingCache
+pub fn Routing.alloc_cache(mut r: Routing, travel_times: i32, cluster: i32, area: i32, travel_flags: i32) -> i32 {
+    let n: i32 = 0
+    if r.free_caches.is_empty() {
+        n = r.caches.len().to_i32()
+        r.caches.push(Cache {})
+    } else {
+        n = r.free_caches[r.free_caches.len() - 1]
+        r.free_caches.truncate(r.free_caches.len() - 1)
+    }
+    r.caches[n.to_u64()].reset(travel_times, cluster, area, travel_flags)
+    r.cache_bytes += cache_size(travel_times.to_u64())
+    n
+}
+
+/// AAS_FreeOldestCache. Caches leading to a portal area stay. False when nothing can go.
+pub fn World.free_oldest_cache(mut w: World) -> bool {
+    let n = w.routing.oldest
+    while n != NIL && w.routing.caches[n.to_u64()].area_cache && w.setting(w.routing.caches[n.to_u64()].area).cluster < 0 {
+        n = w.routing.caches[n.to_u64()].time_next
+    }
+    if n == NIL { return false }
+    let area_cache = w.routing.caches[n.to_u64()].area_cache
+    let cluster = w.routing.caches[n.to_u64()].cluster
+    let area = w.routing.caches[n.to_u64()].area
+    let prev = w.routing.caches[n.to_u64()].prev
+    let next = w.routing.caches[n.to_u64()].next
+    if prev != NIL { w.routing.caches[prev.to_u64()].next = next }
+    else if area_cache { w.routing.cluster_caches[w.cluster_cache_slot(cluster, area)] = next }
+    else { w.routing.portal_caches[area.to_u64()] = next }
+    if next != NIL { w.routing.caches[next.to_u64()].prev = prev }
+    w.routing.free_cache(n)
+    true
+}
+
+/// Makes room before a route query, as AAS_AreaRouteToGoalArea does.
+pub fn World.limit_caches(mut w: World) {
+    while w.options.zone_bytes - w.options.other_bytes - w.routing.cache_bytes < MIN_FREE_BYTES {
+        if !w.free_oldest_cache() { break }
+    }
+}
+
+@inline
+pub fn World.cluster_cache_slot(w: World, cluster: i32, area: i32) -> u64 {
+    (w.routing.cluster_first[cluster.to_u64()] + w.cluster_area_num(cluster, area)).to_u64()
+}
+
+/// AAS_RemoveRoutingCacheInCluster
+priv fn World.remove_routing_cache_in_cluster(mut w: World, cluster: i32) {
+    let first = w.routing.cluster_first[cluster.to_u64()]
+    for i in first..first + w.clusters[cluster.to_u64()].num_areas {
+        w.routing.free_list(w.routing.cluster_caches[i.to_u64()])
+        w.routing.cluster_caches[i.to_u64()] = NIL
+    }
+}
+
+/// AAS_RemoveRoutingCacheUsingArea
+priv fn World.remove_routing_cache_using_area(mut w: World, area: i32) {
+    let cluster = w.setting(area).cluster
+    if cluster > 0 { w.remove_routing_cache_in_cluster(cluster) }
+    else {
+        let p = w.portals[(-cluster).to_u64()]
+        w.remove_routing_cache_in_cluster(p.front_cluster)
+        w.remove_routing_cache_in_cluster(p.back_cluster)
+    }
+    for i in 0..w.routing.portal_caches.len() {
+        w.routing.free_list(w.routing.portal_caches[i])
+        w.routing.portal_caches[i] = NIL
+    }
+}
+
+/// AAS_EnableRoutingArea: lets routes pass an area (1) or not (0), or only asks (-1). Returns
+/// whether it was enabled before.
+pub fn World.enable_routing_area(mut w: World, area: i32, enable: i32) -> bool {
+    if !w.valid_area(area) { return false }
+    let was = !has(w.setting(area).flags, AREA_DISABLED)
+    if enable < 0 { return was }
+    let flags = w.setting(area).flags
+    w.area_settings[area.to_u64()].flags = if enable > 0 { flags & ~AREA_DISABLED } else { flags | AREA_DISABLED }
+    if was != (enable > 0) && w.routing.ready { w.remove_routing_cache_using_area(area) }
+    was
+}
+
+/// AAS_GetAreaRoutingCache: travel times to `area` from the areas of a cluster it belongs to.
+pub fn World.area_routing_cache(mut w: World, cluster: i32, area: i32, travel_flags: i32) -> i32 {
+    let slot = w.cluster_cache_slot(cluster, area)
+    let first = w.routing.cluster_caches[slot]
+    let n = first
+    while n != NIL && w.routing.caches[n.to_u64()].travel_flags != travel_flags { n = w.routing.caches[n.to_u64()].next }
+    if n == NIL {
+        n = w.routing.alloc_cache(w.clusters[cluster.to_u64()].num_reach_areas, cluster, area, travel_flags)
+        w.routing.caches[n.to_u64()].next = first
+        if first != NIL { w.routing.caches[first.to_u64()].prev = n }
+        w.routing.cluster_caches[slot] = n
+        w.update_area_routing_cache(n)
+    } else { w.routing.unlink_cache(n) }
+    w.routing.caches[n.to_u64()].time = w.time
+    w.routing.caches[n.to_u64()].area_cache = true
+    w.routing.link_cache(n)
+    n
+}
+
+/// AAS_UpdateAreaRoutingCache: spreads travel times backwards from the goal through the cluster.
+priv fn World.update_area_routing_cache(mut w: World, n: i32) {
+    let k = n.to_u64()
+    let cluster = w.routing.caches[k].cluster
+    let goal = w.routing.caches[k].area
+    let bad = ~w.routing.caches[k].travel_flags
+    w.routing.area_cache_updates += 1
+    w.routing.frame_updates += 1
+    let reach_areas = w.clusters[cluster.to_u64()].num_reach_areas
+    let first = w.cluster_area_num(cluster, goal)
+    if first >= reach_areas { return }
+    let times = std.mem.take(mut w.routing.caches[k].times)
+    let reaches = std.mem.take(mut w.routing.caches[k].reaches)
+    let update = std.mem.take(mut w.routing.area_update)
+    update[first.to_u64()] = Update { area: goal, time: 1 }
+    times[first.to_u64()] = 1
+    let head = first
+    let tail = first
+    while head != NIL {
+        let cur = update[head.to_u64()]
+        update[head.to_u64()].listed = false
+        head = cur.next
+        if head == NIL { tail = NIL }
+        let from = w.routing.rev_first[cur.area.to_u64()]
+        for i in from..w.routing.rev_first[cur.area.to_u64() + 1] {
+            let link = w.routing.rev_links[i.to_u64()]
+            let r = w.reach(link.link)
+            if has(travel_flag_for_type(r.travel_type), bad) { continue }
+            if has(w.setting(r.area).flags, AREA_DISABLED) { continue }
+            if has(w.routing.contents_flags[r.area.to_u64()], bad) { continue }
+            let s = w.setting(link.area)
+            if s.cluster > 0 && s.cluster != cluster { continue }
+            let at = w.cluster_area_num(cluster, link.area)
+            if at >= reach_areas { continue }
+            let through: i32 = if cur.times == NIL { 0 } else { w.routing.times[(cur.times + i - from).to_u64()].to_i32() }
+            let t = short(cur.time.to_i32() + through + r.travel_time.to_i32())
+            let a = at.to_u64()
+            if times[a] != 0 && times[a] <= t { continue }
+            times[a] = t
+            let out = link.link - s.first_reach
+            reaches[a] = (out & 255).to_u8()
+            let links = w.routing.rev_first[link.area.to_u64() + 1] - w.routing.rev_first[link.area.to_u64()]
+            update[a].area = link.area
+            update[a].time = t
+            update[a].times = w.routing.times_first[link.area.to_u64()] + out * links
+            if !update[a].listed {
+                update[a].next = NIL
+                update[a].listed = true
+                if tail != NIL { update[tail.to_u64()].next = at } else { head = at }
+                tail = at
+            }
+        }
+    }
+    w.routing.area_update = move update
+    w.routing.caches[k].times = move times
+    w.routing.caches[k].reaches = move reaches
+}
+
+/// AAS_GetPortalRoutingCache: travel times to `area` from every portal.
+pub fn World.portal_routing_cache(mut w: World, cluster: i32, area: i32, travel_flags: i32) -> i32 {
+    let first = w.routing.portal_caches[area.to_u64()]
+    let n = first
+    while n != NIL && w.routing.caches[n.to_u64()].travel_flags != travel_flags { n = w.routing.caches[n.to_u64()].next }
+    if n == NIL {
+        n = w.routing.alloc_cache(w.portals.len().to_i32(), cluster, area, travel_flags)
+        w.routing.caches[n.to_u64()].next = first
+        if first != NIL { w.routing.caches[first.to_u64()].prev = n }
+        w.routing.portal_caches[area.to_u64()] = n
+        w.update_portal_routing_cache(n)
+    } else { w.routing.unlink_cache(n) }
+    w.routing.caches[n.to_u64()].time = w.time
+    w.routing.caches[n.to_u64()].area_cache = false
+    w.routing.link_cache(n)
+    n
+}
+
+/// AAS_UpdatePortalRoutingCache: spreads travel times from the goal over the portals.
+priv fn World.update_portal_routing_cache(mut w: World, n: i32) {
+    let k = n.to_u64()
+    let goal = w.routing.caches[k].area
+    let travel_flags = w.routing.caches[k].travel_flags
+    w.routing.portal_cache_updates += 1
+    let times = std.mem.take(mut w.routing.caches[k].times)
+    let update = std.mem.take(mut w.routing.portal_update)
+    let own = w.setting(goal).cluster
+    if own < 0 { times[(-own).to_u64()] = 1 }
+    let head = w.portals.len().to_i32()
+    let tail = head
+    update[head.to_u64()] = Update { cluster: w.routing.caches[k].cluster, area: goal, time: 1 }
+    while head != NIL {
+        let cur = update[head.to_u64()]
+        update[head.to_u64()].listed = false
+        head = cur.next
+        if head == NIL { tail = NIL }
+        // Cluster 0 is a dummy; a portal with only one side leads there.
+        if cur.cluster == 0 { continue }
+        let c = w.clusters[cur.cluster.to_u64()]
+        let cache = w.area_routing_cache(cur.cluster, cur.area, travel_flags).to_u64()
+        for i in 0..c.num_portals {
+            let number = w.portal_index[(c.first_portal + i).to_u64()]
+            let p = w.portals[number.to_u64()]
+            if p.area == cur.area { continue }
+            let at = w.cluster_area_num(cur.cluster, p.area)
+            if at >= c.num_reach_areas { continue }
+            let there = w.routing.caches[cache].times[at.to_u64()]
+            if there == 0 { continue }
+            let t = short(there.to_i32() + cur.time.to_i32())
+            let a = number.to_u64()
+            if times[a] != 0 && times[a] <= t { continue }
+            times[a] = t
+            update[a].cluster = if p.front_cluster == cur.cluster { p.back_cluster } else { p.front_cluster }
+            update[a].area = p.area
+            // Plus the longest way through the portal area itself.
+            update[a].time = short(t.to_i32() + w.routing.portal_max_times[a])
+            if !update[a].listed {
+                update[a].next = NIL
+                update[a].listed = true
+                if tail != NIL { update[tail.to_u64()].next = number } else { head = number }
+                tail = number
+            }
+        }
+    }
+    w.routing.portal_update = move update
+    w.routing.caches[k].times = move times
+}

@@ -1,0 +1,520 @@
+/// Reachabilities that map entities give: jump pads, teleporters, lifts and bobbing platforms
+/// (be_aas_reach.c).
+namespace aas
+
+/// AAS_GetJumpPadInfo's results.
+@derive(Eq, Copy)
+pub struct JumpPad {
+    /// Where a bot stands on the pad.
+    pub start: q.Vec3 = q.Vec3.ZERO
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+    pub velocity: q.Vec3 = q.Vec3.ZERO
+}
+
+/// The number in a "*12" model key, 0 when there is none.
+priv fn World.model_number(w: World, ent: i32) -> i32 {
+    let text = w.value_for_bsp_epair_key(ent, "model") ?? ""
+    let n: i32 = 0
+    let i: u64 = 1
+    while i < text.len() && text.byte(i) >= 48 && text.byte(i) <= 57 && n < 100000 {
+        n = n * 10 + (text.byte(i) - 48).to_i32()
+        i += 1
+    }
+    n
+}
+
+/// The first entity whose key has this value, 0 when none has.
+priv fn World.entity_with(w: World, key: str, value: str) -> i32 {
+    let ent = w.next_bsp_entity(0)
+    while ent != 0 && !w.bsp_value_is(ent, key, value) { ent = w.next_bsp_entity(ent) }
+    ent
+}
+
+/// AAS_GetJumpPadInfo: where a trigger_push is and how it throws a bot. None when it has no target.
+pub fn World.get_jump_pad_info<H: Host>(mut w: World, mut h: H, ent: i32) -> Option<JumpPad> {
+    let bounds = h.model_bounds(w.model_number(ent), q.Vec3.ZERO)
+    let origin = middle(bounds.mins, bounds.maxs)
+    let above = origin
+    above.z += 64.0
+    let t = w.trace_client_areas(above, origin, PRESENCE_CROUCH)
+    if t.start_solid { w.say(PRT_MESSAGE, "trigger_push start solid\n") }
+    let pad = JumpPad { start: if t.start_solid { origin } else { t.end }, mins: bounds.mins, maxs: bounds.maxs }
+    pad.start.z += 0.125
+    let target = w.value_for_bsp_epair_key(ent, "target") ?? ""
+    let dest = w.entity_with("targetname", target)
+    if dest == 0 {
+        w.say(PRT_MESSAGE, "trigger_push without target entity $target\n")
+        return .None
+    }
+    let to = w.vector_for_bsp_epair_key(dest, "origin") ?? q.Vec3.ZERO
+    let g = w.settings.gravity
+    let time: f32 = std.f64.sqrt((to.z - origin.z).to_f64() / (0.5 * g.to_f64())).to_f32()
+    if time == 0.0 {
+        w.say(PRT_MESSAGE, "trigger_push without time\n")
+        return .None
+    }
+    let dir = to.sub(origin)
+    let dist = normalize(mut dir)
+    let forward = dist / time * 1.1
+    pad.velocity = q.Vec3.new(dir.x * forward, dir.y * forward, time * g)
+    .Some(pad)
+}
+
+/// Copies a list of area links.
+priv fn World.linked_areas(w: World, first: i32) -> Vec<i32> {
+    let v: Vec<i32> = []
+    let at = first
+    while at != NIL {
+        let l = w.links.heap[at.to_u64()]
+        v.push(l.area)
+        at = l.next_area
+    }
+    v
+}
+
+/// AAS_BestReachableFromJumpPadArea: the jump pad area to walk to for something that can only be
+/// touched while flying off that pad. 0 when no pad throws a bot through the box.
+pub fn World.best_reachable_from_jump_pad_area<H: Host>(mut w: World, mut h: H, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> i32 {
+    if !w.loaded { return 0 }
+    let ent = w.next_bsp_entity(0)
+    while ent != 0 {
+        let e = ent
+        ent = w.next_bsp_entity(ent)
+        if !w.bsp_value_is(e, "classname", "trigger_push") { continue }
+        let .Some(pad) = w.get_jump_pad_info(mut h, e) else { continue }
+        let first = w.link_entity_client_bbox(pad.mins, pad.maxs, -1, PRESENCE_CROUCH)
+        let areas = w.linked_areas(first)
+        w.unlink_from_areas(first)
+        let on_pad = false
+        for a in areas { if w.area_jump_pad(a) { on_pad = true } }
+        if !on_pad {
+            w.say(PRT_MESSAGE, "trigger_push not in any jump pad area\n")
+            continue
+        }
+        let m = w.predict_client_movement(mut h, MoveQuery {
+            origin: pad.start, velocity: pad.velocity, max_frames: 30, stop_event: SE_HITBOUNDINGBOX,
+            mins: origin.add(mins), maxs: origin.add(maxs), visualize: w.options.visualize_jump_pads,
+        })
+        if m.frames >= 30 { continue }
+        let best: i32 = 0
+        let best_volume: f32 = 0.0
+        for a in areas {
+            if !w.area_jump_pad(a) { continue }
+            let volume = w.area_volume(a)
+            if volume >= best_volume {
+                best = a
+                best_volume = volume
+            }
+        }
+        return best
+    }
+    0
+}
+
+/// AAS_TravelFlagsForTeam: an entity the bots of one team must not use.
+priv fn World.travel_flags_for_team(w: World, ent: i32) -> i32 {
+    let team = w.int_for_bsp_epair_key(ent, "bot_notteam") ?? 0
+    if team == 1 { TRAVELFLAG_NOTTEAM1 } else if team == 2 { TRAVELFLAG_NOTTEAM2 } else { 0 }
+}
+
+/// AAS_Reachability_JumpPad
+pub fn World.reach_jump_pads<H: Host>(mut w: World, mut h: H) {
+    let ent = w.next_bsp_entity(0)
+    while ent != 0 {
+        let e = ent
+        ent = w.next_bsp_entity(ent)
+        if !w.bsp_value_is(e, "classname", "trigger_push") { continue }
+        let .Some(pad) = w.get_jump_pad_info(mut h, e) else { continue }
+        let first = w.link_entity_client_bbox(pad.mins, pad.maxs, -1, PRESENCE_CROUCH)
+        let areas = w.linked_areas(first)
+        let on_pad = false
+        for a in areas { if w.area_jump_pad(a) { on_pad = true } }
+        if !on_pad {
+            w.say(PRT_MESSAGE, "trigger_push not in any jump pad area\n")
+            w.unlink_from_areas(first)
+            continue
+        }
+        let flags = w.travel_flags_for_team(e)
+        if pad.velocity.x != 0.0 || pad.velocity.y != 0.0 { w.reach_flight(mut h, mut pad, areas, flags) }
+        if std.f32.abs(pad.velocity.x) > 100.0 || std.f32.abs(pad.velocity.y) > 100.0 {
+            w.calc.leaked.push(first)
+            continue
+        }
+        for to in 1..w.num_areas { w.reach_steered_flight(mut h, pad, areas, flags, to) }
+        w.unlink_from_areas(first)
+    }
+}
+
+/// Where a jump pad throws a bot that doesn't steer. While that is another part of the same pad,
+/// goes on from there, and `pad` with it.
+priv fn World.reach_flight<H: Host>(mut w: World, mut h: H, mut pad: JumpPad, areas: Vec<i32>, flags: i32) {
+    for _ in 0..20 {
+        let m = w.predict_client_movement(mut h, MoveQuery {
+            origin: pad.start, velocity: pad.velocity, max_frames: 30, visualize: w.options.visualize_jump_pads,
+            stop_event: SE_HITGROUND | SE_ENTERWATER | SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE | SE_TOUCHJUMPPAD | SE_TOUCHTELEPORTER,
+        })
+        if areas.contains(m.end_area) && w.area_jump_pad(m.end_area) {
+            pad.start = m.end
+            pad.velocity = m.velocity
+            continue
+        }
+        if m.end_area == 0 { return }
+        let v = pad.velocity
+        for a in areas {
+            if !w.area_jump_pad(a) || w.reachability_exists(a, m.end_area) { continue }
+            w.add_reach(a, Reachability {
+                area: m.end_area, face: v.z.to_i32(), edge: std.f64.sqrt((v.x * v.x + v.y * v.y).to_f64()).to_i32(), start: pad.start, end: m.end,
+                travel_type: TRAVEL_JUMPPAD | flags, travel_time: time16(w.settings.rs_jump_pad.to_f64()),
+            })
+        }
+        return
+    }
+}
+
+/// Whether a bot steering in the air gets from a jump pad to the ground of an area.
+priv fn World.reach_steered_flight<H: Host>(mut w: World, mut h: H, pad: JumpPad, areas: Vec<i32>, flags: i32, to: i32) {
+    for a in areas { if w.reachability_exists(a, to) || (a == to && w.area_jump_pad(a)) { return } }
+    let b = w.area(to)
+    for i in 0..b.num_faces {
+        let face = w.area_face(b, i)
+        if !has(w.face(face).flags, FACE_GROUND) { continue }
+        let center = w.face_center(face)
+        if center.z < pad.start.z { continue }
+        let (can, speed) = w.horizontal_velocity_for_jump(pad.velocity.z, pad.start, center)
+        if !can || !(speed < 150.0) { continue }
+        let dir = center.sub(pad.start)
+        dir.z = 0.0
+        let push = dir.scale(speed)
+        let m = w.predict_client_movement(mut h, MoveQuery {
+            origin: pad.start, velocity: pad.velocity, cmd_move: push, cmd_frames: 30, max_frames: 30,
+            stop_event: SE_ENTERWATER | SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE | SE_TOUCHJUMPPAD | SE_TOUCHTELEPORTER | SE_HITGROUNDAREA,
+            stop_area: to,
+        })
+        if m.frames >= 30 || has(m.stop_event, SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE) { continue }
+        if !has(m.stop_event, SE_HITGROUNDAREA | SE_TOUCHJUMPPAD | SE_TOUCHTELEPORTER) || areas.contains(m.end_area) { continue }
+        for a in areas {
+            if !w.area_jump_pad(a) || w.reachability_exists(a, to) { continue }
+            w.add_reach(a, Reachability {
+                area: m.end_area, face: pad.velocity.z.to_i32(), edge: std.f64.sqrt((push.x * push.x + push.y * push.y).to_f64()).to_i32(),
+                start: pad.start, end: center, travel_type: TRAVEL_JUMPPAD | flags, travel_time: time16(w.settings.rs_air_controlled_jump_pad.to_f64()),
+            })
+        }
+    }
+}
+
+/// The name a teleporter sends to, or none when `ent` isn't a working teleporter.
+priv fn World.teleport_target(mut w: World, ent: i32) -> Option<str> {
+    let direct = w.bsp_value_is(ent, "classname", "trigger_teleport")
+    if !direct && !w.bsp_value_is(ent, "classname", "trigger_multiple") { return .None }
+    let .Some(target) = w.value_for_bsp_epair_key(ent, "target") else {
+        w.say(PRT_ERROR, if direct { "trigger_teleport without target\n" } else { "trigger_multiple without target\n" })
+        return .None
+    }
+    if direct { return .Some(target) }
+    let via = w.next_bsp_entity(0)
+    while via != 0 && !(w.bsp_value_is(via, "classname", "target_teleporter") && w.bsp_value_is(via, "targetname", target)) { via = w.next_bsp_entity(via) }
+    if via == 0 { return .None }
+    let onward = w.value_for_bsp_epair_key(via, "target")
+    if onward.is_none() { w.say(PRT_ERROR, "target_teleporter without target\n") }
+    onward
+}
+
+/// AAS_Reachability_Teleport
+pub fn World.reach_teleports<H: Host>(mut w: World, mut h: H) {
+    let ent = w.next_bsp_entity(0)
+    while ent != 0 {
+        let e = ent
+        ent = w.next_bsp_entity(ent)
+        let .Some(target) = w.teleport_target(e) else { continue }
+        let dest = w.entity_with("targetname", target)
+        if dest == 0 {
+            w.say(PRT_ERROR, "teleporter without misc_teleporter_dest ($target)\n")
+            continue
+        }
+        let .Some(end) = w.vector_for_bsp_epair_key(dest, "origin") else {
+            w.say(PRT_ERROR, "teleporter destination ($target) without origin\n")
+            continue
+        }
+        let to = w.point_area_num(end)
+        // Follow the bot out, unless it arrives in another teleporter or on a jump pad.
+        if !w.area_teleporter(to) && !w.area_jump_pad(to) {
+            let below = end
+            below.z -= 64.0
+            if w.trace_client_areas(end, below, PRESENCE_CROUCH).start_solid {
+                w.say(PRT_ERROR, "teleporter destination ($target) in solid\n")
+                continue
+            }
+            let angle = w.float_for_bsp_epair_key(dest, "angle") ?? 0.0
+            let m = w.predict_client_movement(mut h, MoveQuery {
+                origin: end, velocity: if angle != 0.0 { angle_vectors(q.Vec3.new(0.0, angle, 0.0)).0.scale(400.0) } else { q.Vec3.ZERO }, max_frames: 30,
+                stop_event: SE_HITGROUND | SE_ENTERWATER | SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE | SE_TOUCHJUMPPAD | SE_TOUCHTELEPORTER,
+            })
+            if has(m.stop_event, SE_ENTERSLIME | SE_ENTERLAVA) { w.say(PRT_WARNING, "teleported into slime or lava at dest $target\n") }
+            end = m.end
+            to = w.point_area_num(end)
+        }
+        let bounds = h.model_bounds(w.model_number(e), q.Vec3.ZERO)
+        let first = w.link_entity_client_bbox(bounds.mins, bounds.maxs, -1, PRESENCE_CROUCH)
+        let areas = w.linked_areas(first)
+        w.unlink_from_areas(first)
+        if areas.is_empty() { w.say(PRT_MESSAGE, "trigger_multiple not in any area\n") }
+        for a in areas {
+            if !w.area_teleporter(a) { continue }
+            let r = Reachability {
+                area: to, start: middle(bounds.mins, bounds.maxs), end, travel_type: TRAVEL_TELEPORT | w.travel_flags_for_team(e),
+                travel_time: time16(w.settings.rs_teleport.to_f64()),
+            }
+            if !w.add_reach(a, r) { break }
+        }
+    }
+}
+
+/// The point at place `i` around a box: the middles of the sides, then the corners.
+priv fn around(mins: q.Vec3, maxs: q.Vec3, mids: q.Vec3, i: u64, z: f32) -> q.Vec3 {
+    let xs: [f32; 8] = [mins.x, mids.x, maxs.x, mids.x, mins.x, maxs.x, maxs.x, mins.x]
+    let ys: [f32; 8] = [mids.y, maxs.y, mids.y, mins.y, maxs.y, maxs.y, mins.y, mins.y]
+    q.Vec3.new(xs[i], ys[i], z)
+}
+
+@derive(Copy)
+priv struct Lift {
+    ent: i32
+    model: i32
+    origin: q.Vec3
+    /// Just above the platform in its two positions.
+    bottom: q.Vec3
+    top: q.Vec3
+    height: f32
+    speed: f32
+}
+
+/// AAS_Reachability_Elevator
+pub fn World.reach_elevators<H: Host>(mut w: World, mut h: H) {
+    let ent = w.next_bsp_entity(0)
+    while ent != 0 {
+        let e = ent
+        ent = w.next_bsp_entity(ent)
+        if !w.bsp_value_is(e, "classname", "func_plat") { continue }
+        let model = w.model_number(e)
+        if model <= 0 {
+            w.say(PRT_ERROR, "func_plat with no or an invalid model number\n")
+            continue
+        }
+        let bounds = h.model_bounds(model, q.Vec3.ZERO)
+        let origin = w.vector_for_bsp_epair_key(e, "origin") ?? q.Vec3.ZERO
+        let lip = w.nonzero(e, "lip", 8.0)
+        let height = w.nonzero(e, "height", bounds.maxs.z - bounds.mins.z - lip)
+        let low = origin.z - height
+        let at = q.Vec3.new(origin.x, origin.y, low).ma(0.5, bounds.mins.add(bounds.maxs))
+        let lift = Lift {
+            ent: e, model, origin, height, speed: w.nonzero(e, "speed", 200.0),
+            bottom: q.Vec3.new(at.x, at.y, bounds.maxs.z - (origin.z - low) + 2.0), top: q.Vec3.new(at.x, at.y, bounds.maxs.z + 2.0),
+        }
+        let one = q.Vec3.new(1.0, 1.0, 1.0)
+        let mins = bounds.mins.sub(one)
+        let maxs = bounds.maxs.add(one)
+        let mids = middle(mins, maxs)
+        // The box around the top grows with every try and stays that way, as in C.
+        let top_mins = mins
+        let top_maxs = maxs
+        for i in 0..9 {
+            let from: i32 = 0
+            let start = lift.bottom
+            start.z += 24.0
+            if i < 8 {
+                start = origin.add(around(mins, maxs, mids, i, 0.0))
+                start.z = lift.bottom.z + 16.0
+                for _ in 0..16 {
+                    let area = w.point_area_num(start)
+                    if area != 0 && (w.area_grounded(area) || w.area_swim(area)) {
+                        from = area
+                        break
+                    }
+                    start.z += 4.0
+                }
+            } else {
+                let middle_top = lift.top
+                middle_top.z += 24.0
+                from = w.point_area_num(middle_top)
+            }
+            if from == 0 { continue }
+            for _ in 0..3 {
+                for k in 0..3 {
+                    top_mins.set(k, top_mins.at(k) - 4.0)
+                    top_maxs.set(k, top_maxs.at(k) + 4.0)
+                }
+                if w.reach_lift_tops(lift, from, start, top_mins, top_maxs, mids) { break }
+            }
+        }
+    }
+}
+
+/// A key's number, or `other` when it's missing or 0.
+priv fn World.nonzero(w: World, ent: i32, key: str, other: f32) -> f32 {
+    let n = w.float_for_bsp_epair_key(ent, key) ?? 0.0
+    if n == 0.0 { other } else { n }
+}
+
+/// Finds ground around the top of a lift. True when a reachability was made.
+priv fn World.reach_lift_tops(mut w: World, lift: Lift, from: i32, bottom: q.Vec3, mins: q.Vec3, maxs: q.Vec3, mids: q.Vec3) -> bool {
+    let made = false
+    for j in 0..8 {
+        let end = lift.origin.add(around(mins, maxs, mids, j, 0.0))
+        end.z = lift.top.z + 16.0
+        let to: i32 = 0
+        for _ in 0..16 {
+            let area = w.point_area_num(end)
+            if area != 0 && (w.area_grounded(area) || w.area_swim(area)) {
+                let a = lift.top
+                a.z += 32.0
+                let b = end
+                b.z += 1.0
+                if w.trace_client_areas(a, b, PRESENCE_CROUCH).fraction >= 1.0 {
+                    to = area
+                    break
+                }
+            }
+            end.z += 4.0
+        }
+        if to == 0 || to == from || !w.area_grounded(to) || w.reachability_exists(from, to) { continue }
+        let dir = bottom.sub(lift.bottom)
+        normalize(mut dir)
+        let start = q.Vec3.new(bottom.x + 24.0 * dir.x, bottom.y + 24.0 * dir.y, bottom.z)
+        let inside = true
+        for p in 0..3 { if start.at(p) < lift.origin.at(p) + mins.at(p) || start.at(p) > lift.origin.at(p) + maxs.at(p) { inside = false } }
+        if inside { continue }
+        let r = Reachability {
+            area: to, face: lift.model, edge: lift.height.to_i32(), start, end, travel_type: TRAVEL_ELEVATOR | w.travel_flags_for_team(lift.ent),
+            travel_time: time16((w.settings.rs_start_elevator + lift.height * 100.0 / lift.speed).to_f64()),
+        }
+        if w.add_reach(from, r) { made = true }
+    }
+    made
+}
+
+/// AAS_FindFaceReachabilities: every area from which a bot can step onto the face with these
+/// corners, or with `towards` false, step off it to. The newest comes first.
+priv fn World.find_face_reachabilities(mut w: World, points: [q.Vec3; 4], plane: Plane, towards: bool) -> Vec<Reachability> {
+    let found: Vec<Reachability> = []
+    let c = Closest {}
+    let best_face: i32 = 0
+    for i in 1..w.num_areas {
+        let area = w.area(i)
+        c.dist = 999999.0
+        for j in 0..area.num_faces {
+            let n = w.area_face(area, j)
+            let f = w.face(n)
+            if !has(f.flags, FACE_GROUND) { continue }
+            for k in 0..f.num_edges {
+                let e = w.edge(w.face_edge(f, k))
+                for l in 0..4 {
+                    let before = c.dist
+                    c.edges(w.vertex(e.v[0]), w.vertex(e.v[1]), points[l], points[(l + 1) % 4], w.plane(f.plane), plane)
+                    if c.dist < before { best_face = n }
+                }
+            }
+        }
+        if c.dist > 192.0 { continue }
+        // C stores the middles back and lets the next area start from them.
+        c.start = middle(c.start, c.start2)
+        c.end = middle(c.end, c.end2)
+        if !towards { std.mem.swap(mut c.start, mut c.end) }
+        let flat = c.end.sub(c.start)
+        flat.z = 0.0
+        let dist = flat.length()
+        if dist > 2.0 * w.max_jump_distance(w.settings.jump_vel) || c.end.z - 32.0 > c.start.z || c.end.z < c.start.z - 128.0 { continue }
+        if dist > 32.0 && !w.horizontal_velocity_for_jump(0.0, c.start, c.end).0 { continue }
+        c.start.z += 1.0
+        c.end.z += 1.0
+        let spot = if towards { c.end } else { c.start }
+        let ground = w.face_plane(best_face)
+        spot.z = if best_face == 0 { 0.0 } else { (ground.dist - ground.normal.dot(spot)) / ground.normal.z }
+        // Beside the platform, only go down.
+        if !w.point_inside_face(best_face, spot, 0.1) && c.end.z - 16.0 > c.start.z { continue }
+        found.push(Reachability { area: i, start: c.start, end: c.end })
+        w.permanent_line(c.start, c.end, if towards { LINECOLOR_RED } else { LINECOLOR_GREEN })
+    }
+    let newest_first: Vec<Reachability> = []
+    for i in 0..found.len() { newest_first.push(found[found.len() - 1 - i]) }
+    newest_first
+}
+
+/// The corners of a bobbing platform's top, at the height a bot's origin has standing on it.
+priv fn top_corners(at: q.Vec3, mins: q.Vec3, maxs: q.Vec3, mid: q.Vec3) -> [q.Vec3; 4] {
+    let z = at.z + (maxs.z - mid.z) + 24.0
+    let x1 = at.x + (maxs.x - mid.x)
+    let x2 = at.x + (mins.x - mid.x)
+    let y1 = at.y + (maxs.y - mid.y)
+    let y2 = at.y + (mins.y - mid.y)
+    [q.Vec3.new(x1, y1, z), q.Vec3.new(x1, y2, z), q.Vec3.new(x2, y2, z), q.Vec3.new(x2, y1, z)]
+}
+
+/// AAS_Reachability_FuncBobbing
+pub fn World.reach_func_bobbing<H: Host>(mut w: World, mut h: H) {
+    let ent = w.next_bsp_entity(0)
+    while ent != 0 {
+        let e = ent
+        ent = w.next_bsp_entity(ent)
+        if !w.bsp_value_is(e, "classname", "func_bobbing") { continue }
+        let height = w.nonzero(e, "height", 32.0)
+        let model = w.model_number(e)
+        if model <= 0 {
+            w.say(PRT_ERROR, "func_bobbing with no or an invalid model number\n")
+            continue
+        }
+        let origin = w.vector_for_bsp_epair_key(e, "origin") ?? q.Vec3.ZERO
+        let bounds = h.model_bounds(model, q.Vec3.ZERO)
+        let mins = bounds.mins.add(origin)
+        let maxs = bounds.maxs.add(origin)
+        let mid = middle(mins, maxs)
+        let spawn_flags = w.int_for_bsp_epair_key(e, "spawnflags") ?? 0
+        let axis: u64 = if has(spawn_flags, 1) { 0 } else if has(spawn_flags, 2) { 1 } else { 2 }
+        let a = mid
+        let b = mid
+        a.set(axis, a.at(axis) - height)
+        b.set(axis, b.at(axis) + height)
+        let lift = maxs.z - mid.z + 24.0
+        let a_top = q.Vec3.new(a.x, a.y, a.z + lift)
+        let b_top = q.Vec3.new(b.x, b.y, b.z + lift)
+        if w.point_area_num(a_top) == 0 || w.point_area_num(b_top) == 0 { continue }
+        let a_corners = top_corners(a, mins, maxs, mid)
+        let b_corners = top_corners(b, mins, maxs, mid)
+        let r = Reachability { face: (spawn_flags << 16) | model, travel_type: TRAVEL_FUNCBOB | w.travel_flags_for_team(e), travel_time: time16(w.settings.rs_func_bob.to_f64()) }
+        r.edge = (a.at(axis).to_i32() << 16) | (b.at(axis).to_i32() & 0xFFFF)
+        w.reach_bob_ride(a_corners, b_corners, a_top, r)
+        // Those that go up and down are only ridden up.
+        if !has(spawn_flags, 3) { continue }
+        r.edge = (b.at(axis).to_i32() << 16) | (a.at(axis).to_i32() & 0xFFFF)
+        w.reach_bob_ride(b_corners, a_corners, b_top, r)
+    }
+}
+
+/// One direction: from every area next to the platform at `on` to every area next to it at `off`.
+priv fn World.reach_bob_ride(mut w: World, on: [q.Vec3; 4], off: [q.Vec3; 4], on_top: q.Vec3, like: Reachability) {
+    let starts = w.find_face_reachabilities(on, Plane { normal: UP, dist: on[0].z }, true)
+    let ends = w.find_face_reachabilities(off, Plane { normal: UP, dist: off[0].z }, false)
+    let hits: Vec<AreaHit> = []
+    for s in starts {
+        // Each pair moves the start point a bit further back, as in C.
+        let p = s.start
+        for e in ends {
+            let dir = p.sub(on_top)
+            dir.z = 0.0
+            normalize(mut dir)
+            let from = p.ma(1.0, dir)
+            let to = p.ma(16.0, dir)
+            from.z += 1.0
+            to.z += 1.0
+            w.trace_areas(from, to, 10, mut hits)
+            if hits.is_empty() { continue }
+            p = if hits.len() > 1 { hits[1].point } else { to }
+            if w.point_area_num(p) == 0 || w.point_area_num(e.end) == 0 { continue }
+            let r = like
+            r.area = e.area
+            r.start = p
+            r.end = e.end
+            w.add_reach(s.area, r)
+        }
+    }
+}

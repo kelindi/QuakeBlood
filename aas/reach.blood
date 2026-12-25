@@ -1,0 +1,215 @@
+/// Calculating reachabilities: how a bot can get from each area to others (be_aas_reach.c).
+///
+/// This runs only when a map's file has none, or with `Options.force_reachability`.
+/// `continue_init_reachability` does a slice of the work every frame.
+///
+/// The travel kinds are in reach_walk.blood (swim, walk, step, fall), reach_jump.blood (jump,
+/// ladder, rocket jump, grapple) and reach_ents.blood (jump pads, teleporters, lifts, bobbers).
+namespace aas
+
+/// AAS_MAX_REACHABILITYSIZE
+priv const MAX_REACHABILITIES: u64 = 65536
+/// The most areas looked at in one frame.
+priv const AREAS_PER_FRAME: i32 = 2000
+
+/// aas_lreachability_t
+@derive(Eq, Copy)
+pub struct LinkedReach {
+    pub reach: Reachability = Reachability {}
+    pub next: i32 = NIL
+}
+
+/// The state of a calculation between frames.
+pub struct ReachCalc {
+    /// The next area to work on. `num_areas` + 2 or more when there is nothing to do.
+    pub next_area: i32 = 0
+    /// Progress already reported, in thousandths.
+    pub permille: i32 = 0
+    pub found: Vec<LinkedReach> = []
+    /// The newest reachability of each area, an index into `found`.
+    pub heads: Vec<i32> = []
+    /// Links the C code forgets to free after a jump pad with a sideways push. They hide those
+    /// areas from later triggers, so they're kept until the calculation ends.
+    pub leaked: Vec<i32> = []
+}
+
+/// AAS_ReachabilityExists
+pub fn World.reachability_exists(w: World, from: i32, to: i32) -> bool {
+    let at = w.calc.heads[from.to_u64()]
+    while at != NIL {
+        let l = w.calc.found[at.to_u64()]
+        if l.reach.area == to { return true }
+        at = l.next
+    }
+    false
+}
+
+/// AAS_AllocReachability and linking the result in: false when there's no room left.
+pub fn World.add_reach(mut w: World, from: i32, r: Reachability) -> bool {
+    let n = w.calc.found.len()
+    if n >= MAX_REACHABILITIES { return false }
+    if n + 1 == MAX_REACHABILITIES { w.say(PRT_FATAL, "AAS_MAX_REACHABILITYSIZE\n") }
+    w.calc.found.push(LinkedReach { reach: r, next: w.calc.heads[from.to_u64()] })
+    w.calc.heads[from.to_u64()] = n.to_i32()
+    true
+}
+
+/// A travel time as C stores a float in an unsigned short.
+pub fn time16(t: f64) -> u16 { t.to_i32().to_u16() }
+
+/// AAS_FallDelta: how hard a fall of this height lands.
+pub fn World.fall_delta(w: World, distance: f32) -> f32 {
+    let g = w.settings.gravity
+    let t: f32 = std.f64.sqrt(std.f64.abs(distance.to_f64()) * 2.0 / g.to_f64()).to_f32()
+    let delta = t * g
+    ((delta * delta).to_f64() * 0.0001).to_f32()
+}
+
+/// AAS_FallDamageDistance: the longest fall that doesn't hurt.
+pub fn World.fall_damage_distance(w: World) -> i32 {
+    let g = w.settings.gravity
+    let top: f32 = std.f64.sqrt(300000.0).to_f32()
+    let t = top / g
+    (0.5 * g.to_f64() * t.to_f64() * t.to_f64()).to_i32()
+}
+
+/// AAS_MaxJumpHeight
+pub fn World.max_jump_height(w: World, jump_vel: f32) -> f32 {
+    let g = w.settings.gravity
+    let ratio = (jump_vel / g).to_f64()
+    (0.5 * g.to_f64() * ratio * ratio).to_f32()
+}
+
+/// AAS_MaxJumpDistance
+pub fn World.max_jump_distance(w: World, jump_vel: f32) -> f32 {
+    let g = w.settings.gravity
+    let t: f32 = std.f64.sqrt(w.settings.rs_max_jump_fall_height.to_f64() / (0.5 * g.to_f64())).to_f32()
+    w.settings.max_velocity * (t + jump_vel / g)
+}
+
+/// Whether a slope is one a bot stands on, compared in doubles as in C.
+pub fn standable(normal: q.Vec3) -> bool { normal.dot(UP).to_f64() >= 0.7 }
+
+/// AAS_SetWeaponJumpAreaFlags: marks the areas worth a rocket jump, those with good items.
+priv fn World.set_weapon_jump_area_flags<H: Host>(mut w: World, mut h: H) {
+    let items: [str; 12] = [
+        "item_armor_body", "item_armor_combat", "item_health_mega", "weapon_grenadelauncher", "weapon_rocketlauncher",
+        "weapon_lightning", "weapon_plasmagun", "weapon_railgun", "weapon_bfg", "item_quad", "item_regen", "item_invulnerability",
+    ]
+    let mins = q.Vec3.new(-15.0, -15.0, -15.0)
+    let maxs = q.Vec3.new(15.0, 15.0, 15.0)
+    let count: i32 = 0
+    let ent = w.next_bsp_entity(0)
+    while ent != 0 {
+        let e = ent
+        ent = w.next_bsp_entity(ent)
+        let wanted = false
+        for item in items { if w.bsp_value_is(e, "classname", item) { wanted = true } }
+        if !wanted { continue }
+        let .Some(origin) = w.vector_for_bsp_epair_key(e, "origin") else { continue }
+        // An item with spawn flag 1 hangs in the air.
+        if ((w.int_for_bsp_epair_key(e, "spawnflags") ?? 0) & 1) == 0 {
+            let floor = w.drop_to_floor(mut h, origin, mins, maxs)
+            if floor is .Some(p) { origin = p } else {
+                let name = w.value_for_bsp_epair_key(e, "classname") ?? ""
+                w.say(PRT_MESSAGE, "$name in solid at (${origin.x} ${origin.y} ${origin.z})\n")
+            }
+        }
+        let area = w.best_reachable_area(origin, mins, maxs).area
+        w.area_settings[area.to_u64()].flags = w.area_settings[area.to_u64()].flags | AREA_WEAPONJUMP
+        count += 1
+    }
+    for i in 1..w.num_areas {
+        if !w.area_jump_pad(i) { continue }
+        w.area_settings[i.to_u64()].flags = w.area_settings[i.to_u64()].flags | AREA_WEAPONJUMP
+        count += 1
+    }
+    w.say(PRT_MESSAGE, "$count weapon jump areas\n")
+}
+
+/// AAS_InitReachability
+pub fn World.init_reachability<H: Host>(mut w: World, mut h: H) {
+    w.calc = ReachCalc { next_area: w.num_areas + 2 }
+    if !w.loaded || (!w.reachability.is_empty() && !w.options.force_reachability) { return }
+    w.save_file = true
+    // Area 0 is a dummy.
+    w.calc.next_area = 1
+    for _ in 0..w.area_settings.len() { w.calc.heads.push(NIL) }
+    w.set_weapon_jump_area_flags(mut h)
+}
+
+/// AAS_ContinueInitReachability: true while there is more to do.
+pub fn World.continue_init_reachability<H: Host>(mut w: World, mut h: H) -> bool {
+    let n = w.num_areas
+    if !w.loaded || w.calc.next_area >= n + 2 { return false }
+    if w.calc.next_area == 1 {
+        w.say(PRT_MESSAGE, "calculating reachability...\n")
+        w.calc.permille = 0
+    }
+    // The C code also stops after a second of work; there's no clock here.
+    let i = w.calc.next_area
+    let stop = i + AREAS_PER_FRAME
+    while i < n && i < stop {
+        w.calc.next_area += 1
+        if !w.area_jump_pad(i) {
+            w.reach_from_area(mut h, i)
+            if w.calc.next_area * 1000 / n > w.calc.permille { break }
+        }
+        i += 1
+    }
+    if w.calc.next_area == n {
+        w.say(PRT_MESSAGE, "\r100.0%\nplease wait while storing reachability...\n")
+        w.calc.next_area += 1
+    } else if w.calc.next_area == n + 1 {
+        for a in 1..n { if !w.area_jump_pad(a) { w.reach_walk_off_ledge(a) } }
+        w.reach_jump_pads(mut h)
+        w.reach_teleports(mut h)
+        w.reach_elevators(mut h)
+        w.reach_func_bobbing(mut h)
+        w.store_reachability()
+        w.calc.next_area += 1
+        w.say(PRT_MESSAGE, "calculating clusters...\n")
+    } else {
+        let p = w.calc.next_area * 1000 / n
+        w.calc.permille = p
+        w.say(PRT_MESSAGE, "\r${p / 10}.${p % 10}%")
+    }
+    true
+}
+
+/// Every reachability from one area that needs no entity.
+priv fn World.reach_from_area<H: Host>(mut w: World, mut h: H, i: i32) {
+    let teleporter = w.area_teleporter(i)
+    for j in 1..w.num_areas {
+        // Out of a teleporter only into teleporters and jump pads.
+        if i == j || (teleporter && !w.area_teleporter(j) && !w.area_jump_pad(j)) || w.reachability_exists(i, j) { continue }
+        if w.reach_swim(mut h, i, j) || w.reach_equal_floor(i, j) || w.reach_step(i, j) || w.reach_ladder(i, j) { continue }
+        w.reach_jump(mut h, i, j)
+    }
+    if teleporter { return }
+    for j in 1..w.num_areas {
+        if i == j || w.reachability_exists(i, j) { continue }
+        if w.options.grapple_reach { w.reach_grapple(mut h, i, j) }
+        w.reach_weapon_jump(mut h, i, j)
+    }
+}
+
+/// AAS_StoreReachability, and freeing what the calculation used.
+priv fn World.store_reachability(mut w: World) {
+    w.reachability.clear()
+    w.reachability.push(Reachability {})
+    for i in 0..w.num_areas.to_u64() {
+        let first = w.reachability.len().to_i32()
+        let at = w.calc.heads[i]
+        while at != NIL {
+            let l = w.calc.found[at.to_u64()]
+            w.reachability.push(l.reach)
+            at = l.next
+        }
+        w.area_settings[i].first_reach = first
+        w.area_settings[i].num_reach = w.reachability.len().to_i32() - first
+    }
+    let leaked = std.mem.take(mut w.calc.leaked)
+    for first in leaked { w.unlink_from_areas(first) }
+    w.calc = ReachCalc { next_area: w.calc.next_area }
+}

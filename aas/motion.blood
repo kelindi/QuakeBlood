@@ -1,0 +1,394 @@
+/// Predicting where a bot ends up when it moves (be_aas_move.c).
+namespace aas
+
+/// AAS_DropToFloor: the point below where the box comes to rest, or none when it starts in solid.
+pub fn World.drop_to_floor<H: Host>(w: World, mut h: H, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> Option<q.Vec3> {
+    let end = origin
+    end.z -= 100.0
+    let t = h.trace(origin, mins, maxs, end, 0, CONTENTS_SOLID)
+    if t.start_solid { .None } else { .Some(t.end) }
+}
+
+/// AAS_AgainstLadder
+pub fn World.against_ladder(w: World, origin: q.Vec3) -> bool {
+    let p = origin
+    let area = w.point_area_num(p)
+    if area == 0 {
+        p.x += 1.0
+        area = w.point_area_num(p)
+    }
+    if area == 0 {
+        p.y += 1.0
+        area = w.point_area_num(p)
+    }
+    if area == 0 {
+        p.x -= 2.0
+        area = w.point_area_num(p)
+    }
+    if area == 0 {
+        p.y -= 2.0
+        area = w.point_area_num(p)
+    }
+    if area == 0 || !w.area_ladder(area) || w.area_crouch(area) { return false }
+    let a = w.area(area)
+    for i in 0..a.num_faces.to_u64() {
+        let n = w.area_face(a, i.to_i32())
+        let f = w.face(n)
+        if !has(f.flags, FACE_LADDER) { continue }
+        let plane = w.plane(f.plane ^ (if n < 0 { 1 } else { 0 }))
+        if std.f32.abs(plane.normal.dot(origin) - plane.dist) < 3.0 && w.point_inside_face(iabs(n), origin, 0.1) { return true }
+    }
+    false
+}
+
+/// AAS_OnGround
+pub fn World.on_ground<H: Host>(w: World, mut h: H, origin: q.Vec3, presence_type: i32, pass_ent: i32) -> bool {
+    let end = origin
+    end.z -= 10.0
+    let t = w.trace_client_bbox(mut h, origin, end, presence_type, pass_ent)
+    if t.start_solid || t.fraction >= 1.0 || origin.z - t.end.z > 10.0 { return false }
+    !(w.trace_plane(t).normal.dot(UP) < w.settings.max_steepness)
+}
+
+/// The plane a trace hit. An entity hit has no plane number, so it reads plane 0, as in C.
+priv fn World.trace_plane(w: World, t: Trace) -> Plane { if w.planes.is_empty() { Plane {} } else { w.plane(t.plane) } }
+
+/// AAS_Swimming
+pub fn World.swimming<H: Host>(w: World, mut h: H, origin: q.Vec3) -> bool {
+    let p = origin
+    p.z -= 2.0
+    (h.point_contents(p) & (CONTENTS_LAVA | CONTENTS_SLIME | CONTENTS_WATER)) != 0
+}
+
+/// AAS_SetMovedir: a mover's direction. Yaw -1 means up, -2 down.
+pub fn set_movedir(angles: q.Vec3) -> q.Vec3 {
+    if same(angles, q.Vec3.new(0.0, -1.0, 0.0)) { return UP }
+    if same(angles, q.Vec3.new(0.0, -2.0, 0.0)) { return q.Vec3.new(0.0, 0.0, -1.0) }
+    angle_vectors(angles).0
+}
+
+/// AAS_JumpReachRunStart: how far back to go for a run-up before a jump.
+pub fn World.jump_reach_run_start<H: Host>(mut w: World, mut h: H, r: Reachability) -> q.Vec3 {
+    let dir = q.Vec3.new(r.start.x - r.end.x, r.start.y - r.end.y, 0.0)
+    normalize(mut dir)
+    let start = r.start
+    start.z += 1.0
+    let move_ = w.predict_client_movement(mut h, MoveQuery {
+        origin: start, on_ground: true, cmd_move: dir.scale(400.0), cmd_frames: 1, max_frames: 2,
+        stop_event: SE_ENTERWATER | SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE | SE_GAP,
+    })
+    if has(move_.stop_event, SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE) { start } else { move_.end }
+}
+
+/// AAS_WeaponJumpZVelocity
+priv fn World.weapon_jump_z_velocity<H: Host>(w: World, mut h: H, origin: q.Vec3, radius_damage: f32) -> f32 {
+    let start = origin
+    start.z += 8.0
+    let (forward, right, _) = angle_vectors(q.Vec3.new(90.0, 0.0, 0.0))
+    start.x += forward.x * 8.0 + right.x * 8.0
+    start.y += forward.y * 8.0 + right.y * 8.0
+    start.z += forward.z * 8.0 + right.z * 8.0 + -8.0
+    let t = h.trace(start, q.Vec3.ZERO, q.Vec3.ZERO, start.ma(500.0, forward), 1, CONTENTS_SOLID)
+    let away = t.end.sub(origin.ma(0.5, q.Vec3.new(0.0, 0.0, 8.0)))
+    let points: f32 = (radius_damage.to_f64() - 0.5 * away.length().to_f64()).to_f32()
+    if points < 0.0 { points = 0.0 }
+    points *= 0.5
+    let dir = origin.sub(t.end)
+    normalize(mut dir)
+    (dir.z.to_f64() * (1600.0 * points.to_f64() / 200.0)).to_f32() + w.settings.jump_vel
+}
+
+/// AAS_RocketJumpZVelocity
+pub fn World.rocket_jump_z_velocity<H: Host>(w: World, mut h: H, origin: q.Vec3) -> f32 { w.weapon_jump_z_velocity(mut h, origin, 120.0) }
+/// AAS_BFGJumpZVelocity
+pub fn World.bfg_jump_z_velocity<H: Host>(w: World, mut h: H, origin: q.Vec3) -> f32 { w.weapon_jump_z_velocity(mut h, origin, 120.0) }
+
+/// AAS_Accelerate
+priv fn accelerate(mut velocity: q.Vec3, frame_time: f32, wish_dir: q.Vec3, wish_speed: f32, accel: f32) {
+    let add = wish_speed - velocity.dot(wish_dir)
+    if add <= 0.0 { return }
+    let speed = accel * frame_time * wish_speed
+    if speed > add { speed = add }
+    velocity.x += speed * wish_dir.x
+    velocity.y += speed * wish_dir.y
+    velocity.z += speed * wish_dir.z
+}
+
+/// AAS_ApplyFriction
+priv fn apply_friction(mut velocity: q.Vec3, friction: f32, stop_speed: f32, frame_time: f32) {
+    let speed = std.f32.sqrt(velocity.x * velocity.x + velocity.y * velocity.y)
+    if speed != 0.0 {
+        let control = if speed < stop_speed { stop_speed } else { speed }
+        let next = speed - frame_time * control * friction
+        if next < 0.0 { next = 0.0 }
+        next /= speed
+        velocity.x *= next
+        velocity.y *= next
+    }
+}
+
+/// Takes away the part of a velocity that goes into a plane. VectorMA is a macro, so in the C code
+/// each component is worked out with the ones before it already changed; bots move by that rule.
+priv fn slide(mut v: q.Vec3, normal: q.Vec3) {
+    v.x += normal.x * -v.dot(normal)
+    v.y += normal.y * -v.dot(normal)
+    v.z += normal.z * -v.dot(normal)
+}
+
+/// AAS_ClipToBBox: where a moving bot first touches a box, or none.
+priv fn clip_to_bbox(start: q.Vec3, end: q.Vec3, presence_type: i32, mins: q.Vec3, maxs: q.Vec3) -> Option<Trace> {
+    let (box_mins, box_maxs) = presence_type_bounding_box(presence_type)
+    let lo = mins.sub(box_maxs)
+    let hi = maxs.sub(box_mins)
+    let dir = end.sub(start)
+    for i in 0..3 {
+        if start.at(i) < lo.at(i) && end.at(i) < lo.at(i) { return .None }
+        if start.at(i) > hi.at(i) && end.at(i) > hi.at(i) { return .None }
+    }
+    for i in 0..3 {
+        let dist = if dir.at(i) > 0.0 { lo.at(i) } else { hi.at(i) }
+        let front = start.at(i) - dist
+        let back = end.at(i) - dist
+        let frac = front / (front - back)
+        let a = (i + 1) % 3
+        let b = (i + 2) % 3
+        let pa = start.at(a) + dir.at(a) * frac
+        let pb = start.at(b) + dir.at(b) * frac
+        if pa > lo.at(a) && pa < hi.at(a) && pb > lo.at(b) && pb < hi.at(b) {
+            return .Some(Trace { fraction: frac, end: start.ma(frac, dir) })
+        }
+    }
+    .None
+}
+
+/// AAS_PredictClientMovement, and AAS_ClientMovementHitBBox when `stop_event` is
+/// SE_HITBOUNDINGBOX: moves a bot frame by frame until something in `stop_event` happens.
+pub fn World.predict_client_movement<H: Host>(mut w: World, mut h: H, m: MoveQuery) -> ClientMove {
+    let s = w.settings
+    let dt = if m.frame_time <= 0.0 { 0.1 } else { m.frame_time }
+    let jump_vel = s.jump_vel * dt
+    let presence = m.presence_type
+    let on_ground = m.on_ground
+    let t = Trace {}
+    let org = m.origin
+    org.z += 0.25
+    let vel = m.velocity.scale(dt)
+    let jump_frame: i32 = -1
+    let hits: Vec<AreaHit> = std.mem.take(mut w.move_hits)
+    defer { w.move_hits = move hits }
+    for n in 0..std.num.max(m.max_frames, 0) {
+        let result = ClientMove { ok: true, frames: n, time: n.to_f32() * dt }
+        let swimming = w.swimming(mut h, org)
+        let gravity = if swimming { s.water_gravity } else { s.gravity }
+        // Doubles in C.
+        let fall: f64 = gravity.to_f64() * 0.1 * dt.to_f64()
+        vel.z = (vel.z.to_f64() - fall).to_f32()
+        if on_ground || swimming {
+            vel = vel.scale(1.0 / dt)
+            apply_friction(mut vel, if swimming { s.water_friction } else { s.friction }, s.stop_speed, dt)
+            vel = vel.scale(dt)
+        }
+        let crouch = false
+        if n < m.cmd_frames {
+            let max_vel = s.max_walk_velocity
+            let accel = s.air_accelerate
+            let wish = m.cmd_move
+            if on_ground {
+                if m.cmd_move.z < -300.0 {
+                    crouch = true
+                    max_vel = s.max_crouch_velocity
+                }
+                if !swimming && m.cmd_move.z > 1.0 {
+                    // Minus the gravity for one frame, plus 5 for safety.
+                    vel.z = (jump_vel.to_f64() - fall + 5.0).to_f32()
+                    jump_frame = n
+                } else { accel = s.walk_accelerate }
+            }
+            if swimming {
+                max_vel = s.max_swim_velocity
+                accel = s.swim_accelerate
+            } else { wish.z = 0.0 }
+            let wish_speed = normalize(mut wish)
+            if wish_speed > max_vel { wish_speed = max_vel }
+            vel = vel.scale(1.0 / dt)
+            accelerate(mut vel, dt, wish, wish_speed, accel)
+            vel = vel.scale(dt)
+        }
+        if crouch { presence = PRESENCE_CROUCH }
+        else if presence == PRESENCE_CROUCH && has(w.point_presence_type(org), PRESENCE_NORMAL) { presence = PRESENCE_NORMAL }
+        let last_org = org
+        let left = vel
+        let tries: i32 = 0
+        while true {
+            let end = org.add(left)
+            t = w.trace_client_bbox(mut h, org, end, presence, m.ent)
+            result.presence_type = presence
+            if m.visualize {
+                if t.start_solid { w.say(PRT_MESSAGE, "PredictMovement: start solid\n") }
+                w.debug_line(org, t.end, LINECOLOR_RED)
+            }
+            if has(m.stop_event, SE_ENTERAREA | SE_TOUCHJUMPPAD | SE_TOUCHTELEPORTER | SE_TOUCHCLUSTERPORTAL) {
+                w.trace_areas(org, t.end, 20, mut hits)
+                for hit in hits {
+                    let event = w.touch_event(hit.area, m.stop_event, m.stop_area, n)
+                    if event != SE_NONE {
+                        result.end = hit.point
+                        result.end_area = hit.area
+                        result.velocity = vel.scale(1.0 / dt)
+                        result.trace = t
+                        result.stop_event = event
+                        return result
+                    }
+                }
+            }
+            if has(m.stop_event, SE_HITBOUNDINGBOX) {
+                // The C code resets the trace even when it misses the box.
+                let clipped = clip_to_bbox(org, t.end, presence, m.mins, m.maxs)
+                if clipped is .Some(c) {
+                    result.end = c.end
+                    result.end_area = w.point_area_num(c.end)
+                    result.velocity = vel.scale(1.0 / dt)
+                    result.trace = c
+                    result.stop_event = SE_HITBOUNDINGBOX
+                    return result
+                }
+                t.fraction = 1.0
+            }
+            org = t.end
+            if t.fraction < 1.0 {
+                let normal = w.trace_plane(t).normal
+                if has(m.stop_event, SE_HITGROUNDAREA) && normal.dot(UP) > s.max_steepness {
+                    let start = org
+                    start.z += 0.5
+                    if w.point_area_num(start) == m.stop_area {
+                        result.end = start
+                        result.end_area = m.stop_area
+                        result.velocity = vel.scale(1.0 / dt)
+                        result.trace = t
+                        result.stop_event = SE_HITGROUNDAREA
+                        return result
+                    }
+                }
+                let step = false
+                if normal.z == 0.0 && (jump_frame < 0 || n - jump_frame > 2) {
+                    let step_end = org.ma(-0.25, normal)
+                    let start = step_end
+                    start.z += s.max_step
+                    let st = w.trace_client_bbox(mut h, start, step_end, presence, m.ent)
+                    if !st.start_solid && w.trace_plane(st).normal.dot(UP) > s.max_steepness {
+                        left = end.sub(st.end)
+                        left.z = 0.0
+                        vel.z = 0.0
+                        if m.visualize && st.end.z - org.z > 0.125 { w.debug_line(org, q.Vec3.new(org.x, org.y, st.end.z), LINECOLOR_BLUE) }
+                        org.z = st.end.z
+                        step = true
+                    }
+                }
+                if !step {
+                    slide(mut left, normal)
+                    let old = vel
+                    slide(mut vel, normal)
+                    if normal.dot(UP) > s.max_steepness { on_ground = true }
+                    if has(m.stop_event, SE_HITGROUNDDAMAGE) {
+                        let delta: f32 = 0.0
+                        if old.z < 0.0 && vel.z > old.z && !on_ground { delta = old.z }
+                        else if on_ground { delta = vel.z - old.z }
+                        if delta != 0.0 {
+                            delta *= 10.0
+                            delta = ((delta * delta).to_f64() * 0.0001).to_f32()
+                            if swimming { delta = 0.0 }
+                            if delta > 40.0 {
+                                result.end = org
+                                result.end_area = w.point_area_num(org)
+                                // Not divided by the frame time in C either.
+                                result.velocity = vel
+                                result.trace = t
+                                result.stop_event = SE_HITGROUNDDAMAGE
+                                return result
+                            }
+                        }
+                    }
+                }
+            }
+            tries += 1
+            if tries > 20 { return ClientMove {} }
+            if !(t.fraction < 1.0) { break }
+        }
+        if vel.z <= 10.0 {
+            let feet = org
+            feet.z -= 22.0
+            let contents = h.point_contents(feet)
+            let area = w.point_area_num(org)
+            let ac = w.setting(area).contents
+            let event: i32 = 0
+            if has(contents, CONTENTS_LAVA) || has(ac, AREACONTENTS_LAVA) { event = event | SE_ENTERLAVA }
+            if has(contents, CONTENTS_SLIME) || has(ac, AREACONTENTS_SLIME) { event = event | SE_ENTERSLIME }
+            if has(contents, CONTENTS_WATER) || has(ac, AREACONTENTS_WATER) { event = event | SE_ENTERWATER }
+            if has(event, m.stop_event) {
+                result.end = org
+                result.end_area = area
+                result.velocity = vel.scale(1.0 / dt)
+                result.stop_event = event & m.stop_event
+                result.end_contents = contents
+                return result
+            }
+        }
+        on_ground = w.on_ground(mut h, org, presence, m.ent)
+        let stopped: i32 = 0
+        let at = org
+        if on_ground {
+            if has(m.stop_event, SE_HITGROUND) { stopped = SE_HITGROUND }
+        } else if has(m.stop_event, SE_LEAVEGROUND) { stopped = SE_LEAVEGROUND }
+        else if has(m.stop_event, SE_GAP) {
+            let end = org
+            end.z -= 48.0 + s.max_barrier
+            let gap = w.trace_client_areas(org, end, PRESENCE_CROUCH)
+            // Lower than one step and not into water.
+            if !gap.start_solid && gap.end.z < org.z - s.max_step - 1.0 && !has(h.point_contents(end), CONTENTS_WATER) {
+                stopped = SE_GAP
+                at = last_org
+            }
+        }
+        if stopped != 0 {
+            result.end = at
+            result.end_area = w.point_area_num(at)
+            result.velocity = vel.scale(1.0 / dt)
+            result.trace = t
+            result.stop_event = stopped
+            return result
+        }
+    }
+    let frames = std.num.max(m.max_frames, 0)
+    ClientMove {
+        ok: true, end: org, end_area: w.point_area_num(org), velocity: vel.scale(1.0 / dt), presence_type: presence,
+        time: frames.to_f32() * dt, frames,
+    }
+}
+
+/// Which wanted event entering this area is, if any.
+priv fn World.touch_event(w: World, area: i32, stop_event: i32, stop_area: i32, frame: i32) -> i32 {
+    let contents = w.setting(area).contents
+    if has(stop_event, SE_ENTERAREA) && area == stop_area { SE_ENTERAREA }
+    else if has(stop_event, SE_TOUCHJUMPPAD) && frame != 0 && has(contents, AREACONTENTS_JUMPPAD) { SE_TOUCHJUMPPAD }
+    else if has(stop_event, SE_TOUCHTELEPORTER) && has(contents, AREACONTENTS_TELEPORTER) { SE_TOUCHTELEPORTER }
+    else if has(stop_event, SE_TOUCHCLUSTERPORTAL) && has(contents, AREACONTENTS_CLUSTERPORTAL) { SE_TOUCHCLUSTERPORTAL }
+    else { SE_NONE }
+}
+
+/// AAS_HorizontalVelocityForJump: whether a jump with this upward speed can get from `start` to
+/// `end`, and the horizontal speed it takes (the maximum when it can't).
+pub fn World.horizontal_velocity_for_jump(w: World, z_velocity: f32, start: q.Vec3, end: q.Vec3) -> (bool, f32) {
+    let g = w.settings.gravity
+    let fastest = w.settings.max_velocity
+    let ratio = z_velocity / g
+    let max_jump: f32 = (0.5 * g.to_f64() * ratio.to_f64() * ratio.to_f64()).to_f32()
+    let top = start.z + max_jump
+    let fall = top - end.z
+    if fall < 0.0 { return (false, fastest) }
+    let t: f32 = std.f64.sqrt(fall.to_f64() / (0.5 * g.to_f64())).to_f32()
+    let dir = end.sub(start)
+    let total = t + ratio
+    if total == 0.0 { return (false, fastest) }
+    let speed: f32 = (std.f64.sqrt((dir.x * dir.x + dir.y * dir.y).to_f64()) / total.to_f64()).to_f32()
+    if speed > fastest { (false, fastest) } else { (true, speed) }
+}

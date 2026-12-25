@@ -1,0 +1,227 @@
+/// Recalculated reachabilities, clusters and optimized files against the C code's (oracle/main.c's
+/// calc and pads modes), and route cache files.
+namespace aas
+
+/// The areas made-up entity `k` sits in, as in main.c's makeentities.
+priv struct Made {
+    text: Vec<u8> = []
+    areas: Vec<i32> = []
+}
+
+priv fn standing_area(w: World, mut a: Ask) -> i32 {
+    let area: i32 = 0
+    for _ in 0..50 {
+        area = random_area(w, mut a)
+        if w.area_grounded(area) { break }
+    }
+    area
+}
+
+/// Adds jump pads, teleporters, bobbers and lifts around random areas to an entity lump.
+priv fn make_entities(w: World, text: [u8]) -> Made {
+    let names: [str; 5] = ["trigger_push", "trigger_teleport", "trigger_multiple", "func_bobbing", "func_plat"]
+    let m = Made {}
+    let s = ""
+    let a = Ask { seed: 777 }
+    for k in 0..20 {
+        let kind = k % 5
+        let area = standing_area(w, mut a)
+        m.areas.push(area)
+        let c = w.area(standing_area(w, mut a)).center
+        let z = c.z.to_i32() + (if kind == 0 { a.below(300) } else { 0 })
+        // C evaluates these arguments in order here.
+        let height = a.below(200)
+        let flags = a.below(3)
+        let team = a.below(4)
+        s.push("{\n\"classname\" \"${names[kind]}\"\n\"model\" \"*${1000 + area}\"\n\"target\" \"made$k\"\n\"height\" \"$height\"\n\"spawnflags\" \"$flags\"\n\"bot_notteam\" \"$team\"\n}\n")
+        if kind == 2 { s.push("{\n\"classname\" \"target_teleporter\"\n\"targetname\" \"made$k\"\n\"target\" \"madeb$k\"\n}\n") }
+        let name = if kind == 2 { "madeb$k" } else { "made$k" }
+        s.push("{\n\"classname\" \"info_notnull\"\n\"targetname\" \"$name\"\n\"origin\" \"${c.x.to_i32()} ${c.y.to_i32()} $z\"\n\"angle\" \"${a.below(4) * 90}\"\n}\n")
+    }
+    for b in text { if b != 0 { m.text.push(b) } }
+    for b in std.bytes.of_str(s) { m.text.push(b) }
+    m
+}
+
+/// Makes the areas around the made-up triggers jump pads or teleporters.
+priv fn mark_areas(mut w: World, m: Made) {
+    let areas: Vec<i32> = []
+    for k in 0..20 {
+        if k % 5 > 2 { continue }
+        let b = made_bounds(w, m.areas[k])
+        w.bbox_areas(b.mins, b.maxs, 256, mut areas)
+        let what = if k % 5 == 0 { AREACONTENTS_JUMPPAD } else { AREACONTENTS_TELEPORTER }
+        for n in areas { w.area_settings[n.to_u64()].contents = w.area_settings[n.to_u64()].contents | what }
+    }
+}
+
+/// Loads a map as main.c's calc mode does and works everything out.
+priv fn calculate(map: str, options: Options, stripped: bool, made: bool) -> World needs { std.sys.Fs } fails { std.sys.IoError, LoadError } {
+    let h = new_host(map)?
+    let file = std.sys.Fs.read("$MAPS_DIR/$map.aas")?
+    let sum = file_checksum(file)
+    if stripped { file = strip_file(file, sum)? }
+    let text = entity_text(h.bsp)
+    let w = World.new(options)
+    w.load_map(mut h, map, file, text, sum)?
+    if made && w.num_areas > 1 {
+        let m = make_entities(w, text)
+        w.load_map(mut h, map, file, m.text, sum)?
+        mark_areas(mut w, m)
+    }
+    let frame: i32 = 1
+    while w.loaded && !w.initialized {
+        w.start_frame(mut h, frame.to_f32() * 0.1)
+        frame += 1
+    }
+    w
+}
+
+/// A file without reachabilities and clusters, as the map compiler first makes it.
+priv fn strip_file(file: [u8], sum: i32) -> Vec<u8> fails { LoadError } {
+    let w = World.new(Options {})
+    w.load_file(file, sum)?
+    w.reachability.clear()
+    w.portals.clear()
+    w.portal_index.clear()
+    w.clusters.clear()
+    for i in 0..w.area_settings.len() {
+        let s = w.area_settings[i]
+        w.area_settings[i] = AreaSettings { contents: s.contents, flags: s.flags, presence_type: s.presence_type }
+    }
+    w.file_bytes()
+}
+
+priv fn check_file(map: str, section: str, options: Options, answers: Vec<str>, mut bad: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, LoadError } {
+    let w = calculate(map, options, section.contains("s"), section.contains("e"))?
+    assert(w.initialized && w.save_file)
+    let a = Ask {}
+    for i in 0..w.output_file.len() {
+        a.int(w.output_file[i].to_i32())
+        if i % 65536 == 65535 { a.block() }
+    }
+    check(map, "calc-$section", mut a, answers, mut bad)?
+}
+
+test "recalculated clusters give the C code's file" {
+    provide { std.sys.Host } {
+        let answers = read_answers()?
+        let bad = ""
+        for map in test_maps(answers) {
+            check_file(map, "c", Options { force_clustering: true }, answers, mut bad)?
+            check_file(map, "co", Options { force_clustering: true, optimize: true }, answers, mut bad)?
+        }
+        std.sys.Stdio.eprintln(bad)
+        assert(bad.is_empty())
+    }
+}
+
+test "reachabilities worked out from nothing give the C code's file" {
+    provide { std.sys.Host } {
+        let answers = read_answers()?
+        let bad = ""
+        for map in test_maps(answers) {
+            check_file(map, "s", Options {}, answers, mut bad)?
+            check_file(map, "rco", Options { force_reachability: true, force_clustering: true, optimize: true }, answers, mut bad)?
+            // With the grappling hook, and jump pads, teleporters, bobbers and lifts all over the map.
+            check_file(map, "sge", Options { grapple_reach: true }, answers, mut bad)?
+        }
+        std.sys.Stdio.eprintln(bad)
+        assert(bad.is_empty())
+    }
+}
+
+test "things over jump pads are reached from the C code's areas" {
+    provide { std.sys.Host } {
+        let answers = read_answers()?
+        let bad = ""
+        for map in test_maps(answers) {
+            let w = calculate(map, Options {}, false, true)?
+            if w.num_areas < 2 { continue }
+            let h = new_host(map)?
+            let a = Ask {}
+            for _ in 0..200 {
+                let p = random_point(w, mut a)
+                let mins = q.Vec3.ZERO
+                let maxs = q.Vec3.ZERO
+                for j in 0..3 {
+                    mins.set(j, -15.0 - a.rf() * 200.0)
+                    maxs.set(j, 15.0 + a.rf() * 200.0)
+                }
+                a.int(w.best_reachable_from_jump_pad_area(mut h, p, mins, maxs))
+            }
+            check(map, "pads", mut a, answers, mut bad)?
+        }
+        std.sys.Stdio.eprintln(bad)
+        assert(bad.is_empty())
+    }
+}
+
+/// Asks for a spread of routes, so that caches exist.
+priv fn fill_routes(mut w: World) {
+    for i in 1..w.num_areas { w.area_travel_time_to_goal_area(1 + i * 7 % (w.num_areas - 1), .None, i, TFL_DEFAULT) }
+}
+
+test "a route cache file loads with its map" {
+    provide { std.sys.Host } {
+        let w = load_test_map("oa_dm7", Options {})?
+        fill_routes(mut w)
+        let saved = w.route_cache_bytes()
+        assert(saved.len() > 1000)
+        let file = std.sys.Fs.read("$MAPS_DIR/oa_dm7.aas")?
+        let again = World.new(Options {})
+        let h = NoHost {}
+        again.load_map(mut h, "oa_dm7", file, [], file_checksum(file))?
+        again.route_cache_file = saved.clone()
+        again.start_frame(mut h, 0.1)
+        assert(again.initialized && again.route_cache_bytes().len() == saved.len())
+        // The routes come out of the file, not from new calculations.
+        fill_routes(mut again)
+        assert(again.routing.area_cache_updates == 0 && again.routing.portal_cache_updates == 0)
+        let other = load_test_map("fan", Options {})?
+        assert((try other.read_route_cache(saved)).err() == .Some(.OutOfDate))
+    }
+}
+
+test "damaged route caches are refused or harmless" {
+    provide { std.sys.Host } {
+        let w = load_test_map("fan", Options {})?
+        fill_routes(mut w)
+        let saved = w.route_cache_bytes()
+        for n in 0..100 { assert((try w.read_route_cache(saved[0..saved.len() * n / 100])).is_err()) }
+        let at: u64 = 0
+        while at < saved.len() {
+            let old = saved[at]
+            let noises: [u8; 3] = [255, 128, 1]
+            for noise in noises {
+                saved[at] = old ^ noise
+                let fresh = load_test_map("fan", Options {})?
+                if (try fresh.read_route_cache(saved)).is_ok() { fill_routes(mut fresh) }
+            }
+            saved[at] = old
+            at += if at < 200 { 1 } else { saved.len() / 100 + 1 }
+        }
+    }
+}
+
+test "damaged files don't stop the reachability calculation" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read("$MAPS_DIR/fan.aas")?
+        let sum = file_checksum(file)
+        file = strip_file(file, sum)?
+        let h = new_host("fan")?
+        let text = entity_text(h.bsp)
+        let at: u64 = 124
+        while at < file.len() {
+            let old = file[at]
+            file[at] = old ^ 255
+            let w = World.new(Options { grapple_reach: true })
+            if (try w.load_map(mut h, "fan", file, text, sum)).is_ok() {
+                for i in 1i32..1000 { if !w.initialized { w.start_frame(mut h, i.to_f32() * 0.1) } }
+                assert(w.initialized)
+            }
+            file[at] = old
+            at += file.len() / 150 + 1
+        }
+    }
+}

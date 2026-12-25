@@ -1,0 +1,386 @@
+/// Reachabilities by jumping, ladder, rocket jump and grappling hook (be_aas_reach.c).
+namespace aas
+
+/// The closest two edges so far. Where they run parallel, `start`..`start2` and `end`..`end2`
+/// span the closest part.
+@derive(Eq, Copy)
+pub struct Closest {
+    pub dist: f32 = 999999.0
+    pub start: q.Vec3 = q.Vec3.ZERO
+    pub start2: q.Vec3 = q.Vec3.ZERO
+    pub end: q.Vec3 = q.Vec3.ZERO
+    pub end2: q.Vec3 = q.Vec3.ZERO
+}
+
+/// VectorDistance
+priv fn distance(a: q.Vec3, b: q.Vec3) -> f32 { b.sub(a).length() }
+/// VectorBetweenVectors
+priv fn between(p: q.Vec3, a: q.Vec3, b: q.Vec3) -> bool { p.sub(a).dot(p.sub(b)) <= 0.0 }
+
+/// Moves the nearer end of a span out to `p` when that makes it longer.
+priv fn widen(mut a: q.Vec3, mut b: q.Vec3, p: q.Vec3) {
+    let da = distance(a, p)
+    let db = distance(b, p)
+    let span = distance(a, b)
+    if da > db { if da > span { b = p } } else if db > span { a = p }
+}
+
+priv fn Closest.closer(mut c: Closest, start: q.Vec3, end: q.Vec3) {
+    let dist = distance(start, end)
+    if dist < c.dist { c = Closest { dist, start, start2: start, end, end2: end } }
+}
+
+/// A point on one edge and the point opposite it, `dist` apart.
+pub fn Closest.offer(mut c: Closest, start: q.Vec3, end: q.Vec3) {
+    let dist = distance(start, end).to_f64()
+    if dist > c.dist.to_f64() - 0.5 && dist < c.dist.to_f64() + 0.5 {
+        widen(mut c.start, mut c.start2, start)
+        widen(mut c.end, mut c.end2, end)
+    } else { c.closer(start, end) }
+}
+
+/// The point on the edge from `base` along `dir` nearest to `p` seen from above, at the height the
+/// ground plane has there.
+priv fn opposite(p: q.Vec3, base: q.Vec3, dir: q.Vec3, ground: Plane) -> q.Vec3 {
+    let r = q.Vec3.new(base.x, p.y, 0.0)
+    if dir.x != 0.0 {
+        let slope = dir.y / dir.x
+        let offset = base.y - slope * base.x
+        r.x = (p.dot(dir) - (slope * dir.x + offset * dir.y)) / dir.x
+        r.y = slope * r.x + offset
+    }
+    r.z = (ground.dist - ground.normal.dot(r)) / ground.normal.z
+    r
+}
+
+/// AAS_ClosestEdgePoints: tries edge v1 v2 on plane1 against edge v3 v4 on plane2.
+pub fn Closest.edges(mut c: Closest, v1: q.Vec3, v2: q.Vec3, v3: q.Vec3, v4: q.Vec3, plane1: Plane, plane2: Plane) {
+    let dir1 = v2.sub(v1)
+    let dir2 = v4.sub(v3)
+    dir1.z = 0.0
+    dir2.z = 0.0
+    let p1 = opposite(v1, v3, dir2, plane2)
+    let p2 = opposite(v2, v3, dir2, plane2)
+    let p3 = opposite(v3, v1, dir1, plane1)
+    let p4 = opposite(v4, v1, dir1, plane1)
+    let found = false
+    if between(p1, v3, v4) {
+        c.offer(v1, p1)
+        found = true
+    }
+    if between(p2, v3, v4) {
+        c.offer(v2, p2)
+        found = true
+    }
+    if between(p3, v1, v2) {
+        c.offer(p3, v3)
+        found = true
+    }
+    if between(p4, v1, v2) {
+        c.offer(p4, v4)
+        found = true
+    }
+    if found { return }
+    c.closer(v1, v3)
+    c.closer(v1, v4)
+    c.closer(v2, v3)
+    c.closer(v2, v4)
+}
+
+/// Whether there is ground to simply walk on just below a spot, or the spot is in solid.
+priv fn World.blocked_or_walkable<H: Host>(w: World, mut h: H, p: q.Vec3) -> bool {
+    let end = p
+    end.z -= 100.0
+    let t = w.trace_client_areas(p, end, PRESENCE_NORMAL)
+    if t.start_solid { return true }
+    t.fraction < 1.0 && standable(w.plane(t.plane).normal) && (h.point_contents(t.end) & (CONTENTS_LAVA | CONTENTS_SLIME)) == 0
+        && p.z - t.end.z <= w.settings.max_barrier
+}
+
+/// AAS_Reachability_Jump: jumping over a gap, or running off a ledge over it.
+pub fn World.reach_jump<H: Host>(mut w: World, mut h: H, from: i32, to: i32) {
+    if !w.area_grounded(from) || !w.area_grounded(to) || w.area_crouch(from) || w.area_crouch(to) { return }
+    let a = w.area(from)
+    let b = w.area(to)
+    let s = w.settings
+    let max_distance = 2.0 * w.max_jump_distance(s.jump_vel)
+    if far_apart(a, b, max_distance) || b.mins.z > a.maxs.z + w.max_jump_height(s.jump_vel) { return }
+    let c = Closest {}
+    for i in 0..a.num_faces {
+        let f = w.face(w.area_face(a, i))
+        if !has(f.flags, FACE_GROUND) { continue }
+        for j in 0..b.num_faces {
+            let g = w.face(w.area_face(b, j))
+            if !has(g.flags, FACE_GROUND) { continue }
+            for k in 0..f.num_edges {
+                let e = w.edge(w.face_edge(f, k))
+                for l in 0..g.num_edges {
+                    let e2 = w.edge(w.face_edge(g, l))
+                    c.edges(w.vertex(e.v[0]), w.vertex(e.v[1]), w.vertex(e2.v[0]), w.vertex(e2.v[1]), w.plane(f.plane), w.plane(g.plane))
+                }
+            }
+        }
+    }
+    let start = middle(c.start, c.start2)
+    let end = middle(c.end, c.end2)
+    if !(c.dist > 4.0 && c.dist < max_distance) { return }
+    let kind = TRAVEL_WALKOFFLEDGE
+    let speed: f32 = 400.0
+    if !(c.dist <= 48.0 && std.f32.abs(start.z - end.z) < 8.0) {
+        let (falls, fall_speed) = w.horizontal_velocity_for_jump(0.0, start, end)
+        speed = fall_speed * 1.2
+        if !falls {
+            let (jumps, jump_speed) = w.horizontal_velocity_for_jump(s.jump_vel, start, end)
+            if !jumps { return }
+            speed = jump_speed * 1.05
+            kind = TRAVEL_JUMP
+            let flat = end.sub(start)
+            flat.z = 0.0
+            if flat.length() < 10.0 { return }
+        }
+    }
+    let dir = end.sub(start)
+    normalize(mut dir)
+    if w.blocked_or_walkable(mut h, start.ma(1.0, dir)) || w.blocked_or_walkable(mut h, end.ma(-1.0, dir)) { return }
+    dir = end.sub(start)
+    dir.z = 0.0
+    normalize(mut dir)
+    if !w.jump_arrives(mut h, from, to, start, end, dir.cross(UP), speed, if kind == TRAVEL_JUMP { s.jump_vel } else { 0.0 }) { return }
+    let time: u16 = 0
+    dir = end.sub(start)
+    let height = dir.z
+    dir.z = 0.0
+    if kind == TRAVEL_WALKOFFLEDGE && height > dir.length() { time = time16((s.rs_start_walk_off_ledge + height * 50.0 / s.gravity).to_f64()) }
+    else { time = time16((s.rs_start_jump + distance(end, start) * 240.0 / s.max_walk_velocity).to_f64()) }
+    if !w.area_jump_pad(to) { time = w.landing_time(time, start.z - end.z) }
+    let _ = w.add_reach(from, Reachability { area: to, start, end, travel_type: kind, travel_time: time })
+}
+
+/// Predicts the jump aimed at `end` and at a unit to either side: does one land in the area?
+priv fn World.jump_arrives<H: Host>(
+    mut w: World, mut h: H, from: i32, to: i32, start: q.Vec3, end: q.Vec3, sideways: q.Vec3, speed: f32, up: f32,
+) -> bool {
+    let stop = SE_HITGROUND | SE_ENTERWATER | SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE
+    if !w.area_cluster_portal(from) && !w.area_cluster_portal(to) { stop = stop | SE_TOUCHCLUSTERPORTAL }
+    for i in 0..3 {
+        let aim = if i == 0 { end } else if i == 1 { end.add(sideways) } else { end.sub(sideways) }
+        let dir = aim.sub(start)
+        dir.z = 0.0
+        normalize(mut dir)
+        let m = w.predict_client_movement(mut h, MoveQuery {
+            origin: start, on_ground: true, velocity: dir.scale(speed), cmd_move: q.Vec3.new(0.0, 0.0, up), cmd_frames: 3,
+            max_frames: 30, stop_event: stop,
+        })
+        if m.frames >= 30 || has(m.stop_event, SE_ENTERSLIME | SE_ENTERLAVA | SE_TOUCHCLUSTERPORTAL) { return false }
+        // Look back a bit too, as the bot could have rushed through the area.
+        let back = m.end.ma(-64.0, dir)
+        back.z += 1.0
+        let hits: Vec<AreaHit> = std.mem.take(mut w.move_hits)
+        w.trace_areas(m.end, back, 10, mut hits)
+        let arrives = false
+        for hit in hits { if hit.area == to { arrives = true } }
+        w.move_hits = move hits
+        if arrives { return true }
+    }
+    false
+}
+
+/// The two ladder faces, one of each area, that share an edge.
+@derive(Eq, Copy)
+priv struct LadderPair {
+    size1: f32 = -9999.0
+    size2: f32 = -9999.0
+    face1: i32 = 0
+    face2: i32 = 0
+    edge: i32 = 0
+}
+
+/// The first edge of `f` that `g` has too, or 0.
+priv fn World.shared_edge(w: World, f: Face, g: Face) -> i32 {
+    for k in 0..f.num_edges {
+        let edge = w.face_edge(f, k)
+        for l in 0..g.num_edges { if iabs(edge) == iabs(w.face_edge(g, l)) { return edge } }
+    }
+    0
+}
+
+/// Whether a face is about vertical, compared in doubles as in C.
+priv fn upright(p: Plane) -> bool { std.f32.abs(p.normal.dot(UP)).to_f64() < 0.1 }
+
+/// AAS_Reachability_Ladder. Works both ways at once.
+pub fn World.reach_ladder(mut w: World, from: i32, to: i32) -> bool {
+    if !w.area_ladder(from) || !w.area_ladder(to) { return false }
+    let a = w.area(from)
+    let b = w.area(to)
+    let best = LadderPair {}
+    for i in 0..a.num_faces {
+        let n = w.area_face(a, i)
+        let f = w.face(n)
+        if !has(f.flags, FACE_LADDER) { continue }
+        for j in 0..b.num_faces {
+            let m = w.area_face(b, j)
+            let g = w.face(m)
+            if !has(g.flags, FACE_LADDER) { continue }
+            let edge = w.shared_edge(f, g)
+            if edge == 0 { continue }
+            let size1 = w.face_size(f)
+            let size2 = w.face_size(g)
+            if size1 > best.size1 && size2 > best.size2 { best = LadderPair { size1, size2, face1: n, face2: m, edge } }
+        }
+    }
+    if best.edge == 0 { return false }
+    let face1 = w.face(best.face1)
+    let face2 = w.face(best.face2)
+    let plane1 = w.plane(face1.plane ^ (if best.face1 < 0 { 1 } else { 0 }))
+    let plane2 = w.plane(face2.plane ^ (if best.face2 < 0 { 1 } else { 0 }))
+    let (v1, v2) = w.edge_ends(best.edge)
+    let along = v2.sub(v1)
+    let dir = plane1.normal.cross(along)
+    normalize(mut dir)
+    // 32 is more than a bot's half width.
+    let point1 = middle(v1, v2).ma(-32.0, dir)
+    let point2 = middle(v1, v2).ma(32.0, dir)
+    let upright1 = upright(plane1)
+    let upright2 = upright(plane2)
+    if !upright1 && !upright2 { return false }
+    let up = Reachability { area: to, face: best.face1, edge: iabs(best.edge), start: point1, travel_type: TRAVEL_LADDER, travel_time: 10 }
+    let down = Reachability { area: from, face: best.face2, edge: iabs(best.edge), start: point2, travel_type: TRAVEL_LADDER, travel_time: 10 }
+    // On along the ladder, unless it makes a sharp corner or the edge is upright.
+    if upright1 && upright2 && plane1.normal.dot(plane2.normal).to_f64() > 0.7 && std.f32.abs(along.dot(UP)).to_f64() < 0.7 {
+        up.end = point2.ma(-3.0, plane1.normal)
+        down.end = point1.ma(-3.0, plane1.normal)
+        return w.add_reach(from, up) && w.add_reach(to, down)
+    }
+    // Off the top, where the second ladder face is also ground, and back by stepping over the edge.
+    if upright1 && has(face2.flags, FACE_GROUND) {
+        up.end = q.Vec3.new(point2.x, point2.y, point2.z + 16.0).ma(-15.0, plane1.normal)
+        down.end = point1
+        down.travel_type = TRAVEL_WALKOFFLEDGE
+        return w.add_reach(from, up) && w.add_reach(to, down)
+    }
+    if !upright1 { return false }
+    w.reach_ladder_foot(from, best.face1)
+}
+
+/// The end of AAS_Reachability_Ladder: getting on and off at the lowest edge of a ladder.
+priv fn World.reach_ladder_foot(mut w: World, from: i32, face: i32) -> bool {
+    let f = w.face(face)
+    let lowest = q.Vec3.new(0.0, 0.0, 99999.0)
+    let lowest_edge: i32 = 0
+    for i in 0..f.num_edges {
+        let n = iabs(w.face_edge(f, i))
+        let mid = middle(w.vertex(w.edge(n).v[0]), w.vertex(w.edge(n).v[1]))
+        if mid.z < lowest.z {
+            lowest = mid
+            lowest_edge = n
+        }
+    }
+    let normal = w.plane(f.plane).normal
+    let start = lowest.ma(5.0, normal)
+    let end = start
+    start.z += 5.0
+    end.z -= 100.0
+    let t = w.trace_client_areas(start, end, PRESENCE_NORMAL)
+    t.end.z += 1.0
+    let to = w.point_area_num(t.end)
+    let b = w.area(to)
+    for i in 0..b.num_faces {
+        let g = w.face(w.area_face(b, i))
+        if has(g.flags, FACE_LADDER) && upright(w.plane(g.plane)) { return false }
+    }
+    if to == from || w.reachability_exists(from, to) || w.reachability_exists(to, from) { return false }
+    if !(start.z - t.end.z < w.max_jump_height(w.settings.jump_vel)) { return false }
+    let up = lowest.ma(-5.0, normal)
+    up.z += 10.0
+    w.add_reach(from, Reachability { area: to, face, edge: lowest_edge, start: lowest, end: t.end, travel_type: TRAVEL_LADDER, travel_time: 10 })
+        && w.add_reach(to, Reachability { area: from, face, edge: lowest_edge, start: t.end, end: up, travel_type: TRAVEL_JUMP, travel_time: 10 })
+}
+
+/// Where a bot in the middle of the area would stand, or none.
+priv fn World.standing_point(w: World, area: i32) -> Option<q.Vec3> {
+    let start = w.area(area).center
+    let end = start
+    end.z -= 1000.0
+    let t = w.trace_client_areas(start, end, PRESENCE_CROUCH)
+    if t.start_solid { .None } else { .Some(t.end) }
+}
+
+/// AAS_Reachability_WeaponJump: rocket jumping up to an area with a good item.
+pub fn World.reach_weapon_jump<H: Host>(mut w: World, mut h: H, from: i32, to: i32) {
+    if !w.area_grounded(from) || w.area_swim(from) || !w.area_grounded(to) || !has(w.setting(to).flags, AREA_WEAPONJUMP) { return }
+    let b = w.area(to)
+    if b.maxs.z < w.area(from).mins.z { return }
+    let .Some(start) = w.standing_point(from) else { return }
+    for i in 0..b.num_faces {
+        let face = w.area_face(b, i)
+        if !has(w.face(face).flags, FACE_GROUND) { continue }
+        let center = w.face_center(face)
+        if center.z < start.z + 64.0 { continue }
+        let up = w.rocket_jump_z_velocity(mut h, start)
+        let (can, speed) = w.horizontal_velocity_for_jump(up, start, center)
+        if !can || !(speed < 300.0) { continue }
+        let dir = center.sub(start)
+        dir.z = 0.0
+        let m = w.predict_client_movement(mut h, MoveQuery {
+            origin: start, on_ground: true, velocity: q.Vec3.new(0.0, 0.0, up), cmd_move: dir.scale(speed), cmd_frames: 30, max_frames: 30,
+            stop_event: SE_ENTERWATER | SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE | SE_TOUCHJUMPPAD | SE_HITGROUND | SE_HITGROUNDAREA,
+            stop_area: to,
+        })
+        if m.frames < 30 && !has(m.stop_event, SE_ENTERSLIME | SE_ENTERLAVA | SE_HITGROUNDDAMAGE) && has(m.stop_event, SE_HITGROUNDAREA | SE_TOUCHJUMPPAD) {
+            w.add_reach(from, Reachability { area: to, start, end: center, travel_type: TRAVEL_ROCKETJUMP, travel_time: time16(w.settings.rs_rocket_jump.to_f64()) })
+            return
+        }
+    }
+}
+
+/// AAS_Reachability_Grapple: hooking onto a wall or ceiling of the second area and dropping down.
+pub fn World.reach_grapple<H: Host>(mut w: World, mut h: H, from: i32, to: i32) {
+    if !w.area_grounded(from) || w.area_swim(from) || w.area_crouch(from) { return }
+    let b = w.area(to)
+    if b.maxs.z < w.area(from).mins.z { return }
+    let .Some(start) = w.standing_point(from) else { return }
+    for i in 0..b.num_faces {
+        let face = w.area_face(b, i)
+        let f = w.face(face)
+        if !has(f.flags, FACE_SOLID) { continue }
+        let normal = w.plane(f.plane).normal
+        let corner = w.vertex(w.edge(w.face_edge(f, 0)).v[0])
+        // Facing away.
+        if normal.dot(corner.sub(start)) > 0.0 { continue }
+        let center = w.face_center(face)
+        // Only up, and only walls and ceilings.
+        if center.z < start.z + 64.0 || normal.dot(q.Vec3.new(0.0, 0.0, -1.0)) < 0.0 { continue }
+        let dir = center.sub(start)
+        let rise = dir.z
+        dir.z = 0.0
+        let flat = dir.length()
+        if flat == 0.0 || flat > 2000.0 { continue }
+        // At least 15 degrees up: tan(15).
+        if (rise / flat).to_f64() < 0.2679491924311227 { continue }
+        let hook = h.trace(center, q.Vec3.ZERO, q.Vec3.ZERO, center.ma(-500.0, normal), 0, CONTENTS_SOLID)
+        if has(hook.surface_flags, SURF_SKY) || hook.fraction * 500.0 > 32.0 { continue }
+        dir = center.sub(start)
+        normalize(mut dir)
+        let t = w.trace_client_areas(start.ma(4.0, dir), hook.end, PRESENCE_NORMAL)
+        if t.end.sub(center).length() > 24.0 { continue }
+        let below = t.end
+        below.z -= w.fall_damage_distance().to_f32()
+        t = w.trace_client_areas(t.end, below, PRESENCE_NORMAL)
+        if t.fraction >= 1.0 { continue }
+        let end_area = w.point_area_num(t.end)
+        if w.area_slime(end_area) || w.area_lava(end_area) || end_area == from { continue }
+        if w.reachability_exists(from, end_area) || !w.area_grounded(end_area) || w.grapple_crosses_portal(start, hook.end) { continue }
+        let time = time16(w.settings.rs_start_grapple.to_f64() + hook.end.sub(start).length().to_f64() * 0.25)
+        if !w.add_reach(from, Reachability { area: end_area, face, start, end: hook.end, travel_type: TRAVEL_GRAPPLEHOOK, travel_time: time }) { return }
+    }
+}
+
+/// Whether a line passes a cluster portal, or too many areas to tell.
+priv fn World.grapple_crosses_portal(mut w: World, start: q.Vec3, end: q.Vec3) -> bool {
+    let hits: Vec<AreaHit> = std.mem.take(mut w.move_hits)
+    w.trace_areas(start, end, 20, mut hits)
+    let crosses = hits.len() >= 20
+    for hit in hits { if w.area_cluster_portal(hit.area) { crosses = true } }
+    w.move_hits = move hits
+    crosses
+}

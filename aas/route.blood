@@ -1,0 +1,341 @@
+/// Finding the way from area to area (be_aas_route.c, be_aas_routealt.c).
+namespace aas
+
+/// AAS_AreaRouteToGoalArea: the travel time and first reachability on the way to a goal area.
+/// Without an `origin` the time from the bot to that reachability isn't counted.
+pub fn World.area_route_to_goal_area(mut w: World, area: i32, origin: Option<q.Vec3>, goal_area: i32, travel_flags: i32) -> Option<Route> {
+    if !w.initialized { return .None }
+    if area == goal_area { return .Some(Route { travel_time: 1, reach: 0 }) }
+    if !w.valid_area(area) || !w.valid_area(goal_area) { return .None }
+    let s = w.setting(area)
+    let goal = w.setting(goal_area)
+    if s.num_reach == 0 || goal.num_reach == 0 { return .None }
+    w.limit_caches()
+    let flags = travel_flags
+    if w.area_do_not_enter(area) || w.area_do_not_enter(goal_area) { flags = flags | TFL_DONOTENTER }
+    let cluster = s.cluster
+    let goal_cluster = goal.cluster
+    if cluster < 0 && goal_cluster > 0 {
+        let p = w.portals[(-cluster).to_u64()]
+        if p.front_cluster == goal_cluster || p.back_cluster == goal_cluster { cluster = goal_cluster }
+    } else if cluster > 0 && goal_cluster < 0 {
+        let p = w.portals[(-goal_cluster).to_u64()]
+        if p.front_cluster == cluster || p.back_cluster == cluster { goal_cluster = cluster }
+    }
+    // In one cluster, a shorter way through another cluster isn't considered.
+    if cluster > 0 && cluster == goal_cluster {
+        let cache = w.area_routing_cache(cluster, goal_area, flags).to_u64()
+        let at = w.cluster_area_num(cluster, area)
+        if at >= w.clusters[cluster.to_u64()].num_reach_areas { return .None }
+        let t = w.routing.caches[cache].times[at.to_u64()].to_i32()
+        if t != 0 {
+            let reach = s.first_reach + w.routing.caches[cache].reaches[at.to_u64()].to_i32()
+            if origin is .Some(from) { t += w.area_travel_time(area, from, w.reach(reach).start) }
+            return .Some(Route { travel_time: t, reach })
+        }
+    }
+    cluster = s.cluster
+    goal_cluster = goal.cluster
+    if goal_cluster < 0 { goal_cluster = w.portals[(-goal_cluster).to_u64()].front_cluster }
+    let portal_cache = w.portal_routing_cache(goal_cluster, goal_area, flags).to_u64()
+    if cluster < 0 {
+        let at = (-cluster).to_u64()
+        // Portal caches hold no reachabilities, so this is always the area's first one, as in C.
+        return .Some(Route {
+            travel_time: w.routing.caches[portal_cache].times[at].to_i32(),
+            reach: s.first_reach + w.routing.caches[portal_cache].reaches[at].to_i32(),
+        })
+    }
+    let best: Option<Route> = .None
+    let best_time: u16 = 0
+    let c = w.clusters[cluster.to_u64()]
+    for i in 0..c.num_portals {
+        let number = w.portal_index[(c.first_portal + i).to_u64()]
+        let from_portal = w.routing.caches[portal_cache].times[number.to_u64()]
+        if from_portal == 0 { continue }
+        let cache = w.area_routing_cache(cluster, w.portals[number.to_u64()].area, flags).to_u64()
+        let at = w.cluster_area_num(cluster, area)
+        if at >= c.num_reach_areas { continue }
+        let to_portal = w.routing.caches[cache].times[at.to_u64()]
+        if to_portal == 0 { continue }
+        let reach = s.first_reach + w.routing.caches[cache].reaches[at.to_u64()].to_i32()
+        let t = from_portal.to_i32() + to_portal.to_i32() + w.routing.portal_max_times[number.to_u64()]
+        if origin is .Some(from) { t += w.area_travel_time(area, from, w.reach(reach).start) }
+        if best_time == 0 || short(t) < best_time {
+            best_time = short(t)
+            // Without an origin the C code never stores the reachability, and callers ignore it.
+            best = .Some(Route { travel_time: best_time.to_i32(), reach })
+        }
+    }
+    best
+}
+
+/// AAS_AreaTravelTimeToGoalArea: hundredths of a second, or 0 when there's no way.
+pub fn World.area_travel_time_to_goal_area(mut w: World, area: i32, origin: Option<q.Vec3>, goal_area: i32, travel_flags: i32) -> i32 {
+    if w.area_route_to_goal_area(area, origin, goal_area, travel_flags) is .Some(r) { r.travel_time } else { 0 }
+}
+
+/// AAS_AreaReachabilityToGoalArea: the reachability to take first, or 0.
+pub fn World.area_reachability_to_goal_area(mut w: World, area: i32, origin: Option<q.Vec3>, goal_area: i32, travel_flags: i32) -> i32 {
+    if w.area_route_to_goal_area(area, origin, goal_area, travel_flags) is .Some(r) { r.reach } else { 0 }
+}
+
+/// AAS_PredictRoute: follows the route until something in `stop_event` happens.
+pub fn World.predict_route(mut w: World, m: RouteQuery) -> PredictedRoute {
+    let out = PredictedRoute { end: m.origin, end_area: m.goal_area }
+    let area = m.area
+    let origin = m.origin
+    let i: i32 = 0
+    while area != m.goal_area && (m.max_areas == 0 || i < m.max_areas) && i < w.num_areas {
+        i += 1
+        let number = w.area_reachability_to_goal_area(area, .Some(origin), m.goal_area, m.travel_flags)
+        if number == 0 {
+            out.stop_event = RSE_NOROUTE
+            return out
+        }
+        let r = w.reach(number)
+        let type_flags = travel_flag_for_type(r.travel_type)
+        // Always measured from the start of the route, as in C.
+        let step = w.area_travel_time(m.area, m.origin, r.start) + r.travel_time.to_i32()
+        if has(m.stop_event, RSE_USETRAVELTYPE) {
+            if has(type_flags, m.stop_tfl) {
+                out.ok = true
+                out.stop_event = RSE_USETRAVELTYPE
+                out.end_area = area
+                out.end_contents = w.setting(area).contents
+                out.end_travel_flags = type_flags
+                out.end = r.start
+                return out
+            }
+            if has(w.area_contents_travel_flags(r.area), m.stop_tfl) {
+                out.ok = true
+                out.stop_event = RSE_USETRAVELTYPE
+                out.end_area = r.area
+                out.end_contents = w.setting(r.area).contents
+                out.end_travel_flags = w.area_contents_travel_flags(r.area)
+                out.end = r.end
+                out.time += step
+                return out
+            }
+        }
+        let last = w.routing.pass_first[number.to_u64() + 1]
+        for j in w.routing.pass_first[number.to_u64()]..=last {
+            let test_area = if j == last { r.area } else { w.routing.pass_areas[j.to_u64()] }
+            let contents = w.setting(test_area).contents
+            if has(m.stop_event, RSE_ENTERCONTENTS) && has(contents, m.stop_contents) {
+                out.ok = true
+                out.stop_event = RSE_ENTERCONTENTS
+                out.end_area = test_area
+                out.end_contents = contents
+                out.end = r.end
+                out.time += step
+                return out
+            }
+            if has(m.stop_event, RSE_ENTERAREA) && test_area == m.stop_area {
+                out.ok = true
+                out.stop_event = RSE_ENTERAREA
+                out.end_area = test_area
+                out.end_contents = contents
+                out.end = r.start
+                return out
+            }
+        }
+        out.time += step
+        out.end_area = r.area
+        out.end_contents = w.setting(r.area).contents
+        out.end_travel_flags = type_flags
+        out.end = r.end
+        area = r.area
+        origin = r.end
+        if m.max_time != 0 && out.time > m.max_time { break }
+    }
+    out.ok = area == m.goal_area
+    out
+}
+
+/// AAS_ReachabilityFromNum: all zero when there's no such reachability.
+pub fn World.reachability_from_num(w: World, number: i32) -> Reachability {
+    if w.initialized && number >= 0 && number.to_u64() < w.reachability.len() { w.reach(number) } else { Reachability {} }
+}
+
+/// AAS_NextAreaReachability: the reachability after `number` (0 to start), 0 at the end.
+pub fn World.next_area_reachability(w: World, area: i32, number: i32) -> i32 {
+    if !w.initialized || !w.valid_area(area) { return 0 }
+    let s = w.setting(area)
+    if number == 0 { return s.first_reach }
+    if number < s.first_reach || number + 1 >= s.first_reach + s.num_reach { 0 } else { number + 1 }
+}
+
+/// AAS_NextModelReachability: the next elevator or bobbing platform ride on a mover's model.
+pub fn World.next_model_reachability(w: World, number: i32, model: i32) -> i32 {
+    let first = if number <= 0 { 1 } else { number + 1 }
+    for i in first.to_u64()..w.reachability.len() {
+        let r = w.reachability[i]
+        let kind = r.travel_type & TRAVELTYPE_MASK
+        if kind == TRAVEL_ELEVATOR && r.face == model { return i.to_i32() }
+        if kind == TRAVEL_FUNCBOB && (r.face & 0xFFFF) == model { return i.to_i32() }
+    }
+    0
+}
+
+/// AAS_RandomGoalArea. `random` is the caller's random number from 0 to 1.
+pub fn World.random_goal_area(mut w: World, area: i32, travel_flags: i32, random: f32) -> Option<ReachablePoint> {
+    if w.area_reachability(area) == 0 { return .None }
+    let n = (w.num_areas.to_f32() * random).to_i32()
+    for _ in 0..w.num_areas {
+        if n <= 0 || n >= w.num_areas { n = 1 }
+        if w.area_reachability(n) > 0 && w.area_travel_time_to_goal_area(area, .Some(w.area(area).center), n, travel_flags) > 0 {
+            let start = w.area(n).center
+            if w.area_swim(n) { return .Some(ReachablePoint { area: n, origin: start }) }
+            let end = start
+            end.z -= 300.0
+            let t = w.trace_client_areas(start, end, PRESENCE_CROUCH)
+            if !t.start_solid && t.fraction < 1.0 && w.point_area_num(t.end) == n && w.area_ground_face_area(n) > 300.0 {
+                return .Some(ReachablePoint { area: n, origin: t.end })
+            }
+        }
+        n += 1
+    }
+    .None
+}
+
+/// AAS_AreaVisible: never, as in C.
+pub fn World.area_visible(w: World, from: i32, to: i32) -> bool { false }
+
+/// AAS_NearestHideArea: the quickest area to reach that the enemy can't see, keeping away from the
+/// enemy on the way. 0 when there's none.
+pub fn World.nearest_hide_area(mut w: World, origin: q.Vec3, area: i32, enemy_origin: q.Vec3, enemy_area: i32, travel_flags: i32) -> i32 {
+    if !w.routing.ready || !w.valid_area(area) { return 0 }
+    let times = std.mem.take(mut w.routing.hide_times)
+    let update = std.mem.take(mut w.routing.hide_update)
+    for t in mut times { t = 0 }
+    let bad = ~travel_flags
+    let best: i32 = 0
+    let best_time: u16 = 0
+    update[area.to_u64()] = Update { area, start: origin }
+    let head = area
+    let tail = area
+    while head != NIL {
+        let cur = update[head.to_u64()]
+        update[head.to_u64()].listed = false
+        head = cur.next
+        if head == NIL { tail = NIL }
+        let s = w.setting(cur.area)
+        for i in 0..s.num_reach {
+            let r = w.reach(s.first_reach + i)
+            if has(travel_flag_for_type(r.travel_type), bad) || has(w.area_contents_travel_flags(r.area), bad) { continue }
+            if r.area == enemy_area { continue }
+            let t = short(cur.time.to_i32() + w.area_travel_time(cur.area, cur.start, r.start) + r.travel_time.to_i32())
+            let p = project_point_onto_vector(enemy_origin, cur.start, r.end)
+            let beside = true
+            for j in 0..3 {
+                if (p.at(j) > cur.start.at(j) && p.at(j) > r.end.at(j)) || (p.at(j) < cur.start.at(j) && p.at(j) < r.end.at(j)) { beside = false }
+            }
+            let after = enemy_origin.sub(if beside { p } else { r.end }).length()
+            if after < 40.0 { continue }
+            let before = enemy_origin.sub(cur.start).length()
+            if after < before { t = short((t.to_f32() + (before - after) * 10.0).to_i32()) }
+            if best_time != 0 && t >= best_time { continue }
+            let a = r.area.to_u64()
+            if times[a] != 0 && times[a] <= t { continue }
+            if !w.area_visible(enemy_area, r.area) {
+                best_time = t
+                best = r.area
+            }
+            times[a] = t
+            update[a].area = r.area
+            update[a].time = t
+            update[a].start = r.end
+            if !update[a].listed {
+                update[a].next = NIL
+                update[a].listed = true
+                if tail != NIL { update[tail.to_u64()].next = r.area } else { head = r.area }
+                tail = r.area
+            }
+        }
+    }
+    w.routing.hide_times = move times
+    w.routing.hide_update = move update
+    best
+}
+
+/// midrangearea_t
+@derive(Eq, Copy)
+pub struct MidRange {
+    pub valid: bool = false
+    pub start_time: u16 = 0
+    pub goal_time: u16 = 0
+}
+
+/// AAS_AlternativeRouteGoals: areas about half way that make for a different route. Clears `goals`
+/// first and adds at most `max`.
+pub fn World.alternative_route_goals(mut w: World, start: q.Vec3, start_area: i32, goal_area: i32, travel_flags: i32, max: u64, kind: i32, mut goals: Vec<AltRouteGoal>) {
+    goals.clear()
+    if start_area == 0 || goal_area == 0 { return }
+    let direct = w.area_travel_time_to_goal_area(start_area, .Some(start), goal_area, travel_flags)
+    let mid = std.mem.take(mut w.mid_range)
+    let members = std.mem.take(mut w.mid_members)
+    mid.clear()
+    for _ in 0..w.areas.len() { mid.push(MidRange {}) }
+    for i in 1..w.num_areas {
+        let contents = w.setting(i).contents
+        if !has(kind, ALTROUTEGOAL_ALL)
+            && !(has(kind, ALTROUTEGOAL_CLUSTERPORTALS) && has(contents, AREACONTENTS_CLUSTERPORTAL))
+            && !(has(kind, ALTROUTEGOAL_VIEWPORTALS) && has(contents, AREACONTENTS_VIEWPORTAL)) { continue }
+        if w.area_reachability(i) == 0 { continue }
+        let there = w.area_travel_time_to_goal_area(start_area, .Some(start), i, travel_flags)
+        if there == 0 || there.to_f32() > 1.1 * direct.to_f32() { continue }
+        let onward = w.area_travel_time_to_goal_area(i, .None, goal_area, travel_flags)
+        if onward == 0 || onward.to_f32() > 0.8 * direct.to_f32() { continue }
+        mid[i.to_u64()] = MidRange { valid: true, start_time: short(there), goal_time: short(onward) }
+    }
+    for i in 1..w.num_areas {
+        if !mid[i.to_u64()].valid { continue }
+        w.flood_mid_range(i, mut mid, mut members)
+        let center = q.Vec3.ZERO
+        for a in members { center = center.add(w.area(a).center) }
+        center = scale64(center, 1.0 / members.len().to_f64())
+        let best_dist: f32 = 999999.0
+        let best: i32 = 0
+        for a in members {
+            let dist = center.sub(w.area(a).center).length()
+            if dist < best_dist {
+                best_dist = dist
+                best = a
+            }
+        }
+        let m = mid[best.to_u64()]
+        goals.push(AltRouteGoal {
+            origin: w.area(best).center, area: best, start_travel_time: m.start_time, goal_travel_time: m.goal_time,
+            extra_travel_time: short(m.start_time.to_i32() + m.goal_time.to_i32() - direct),
+        })
+        if goals.len() >= max { break }
+    }
+    w.mid_range = move mid
+    w.mid_members = move members
+}
+
+/// AAS_AltRoutingFloodCluster_r: collects the mid range areas that touch each other, depth first.
+priv fn World.flood_mid_range(w: World, area: i32, mut mid: Vec<MidRange>, mut members: Vec<i32>) {
+    members.clear()
+    // Each entry is an area and the next of its faces to look through.
+    let stack: Vec<(i32, i32)> = [(area, 0)]
+    members.push(area)
+    mid[area.to_u64()].valid = false
+    while !stack.is_empty() {
+        let top = stack.len() - 1
+        let (n, i) = stack[top]
+        let a = w.area(n)
+        if i >= a.num_faces {
+            stack.truncate(top)
+            continue
+        }
+        stack[top] = (n, i + 1)
+        let f = w.face(w.area_face(a, i))
+        let other = if f.front_area == n { f.back_area } else { f.front_area }
+        if other == 0 || !mid[other.to_u64()].valid { continue }
+        members.push(other)
+        mid[other.to_u64()].valid = false
+        stack.push((other, 0))
+    }
+}

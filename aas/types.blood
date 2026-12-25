@@ -1,0 +1,358 @@
+/// The structures of an .aas file and the results the queries return (aasfile.h, be_aas.h).
+namespace aas
+
+/// aas_bbox_t
+@derive(Eq, Copy)
+pub struct BBox {
+    pub presence_type: i32 = 0
+    pub flags: i32 = 0
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+}
+
+/// aas_plane_t. Planes come in pairs: `n ^ 1` is plane `n` facing the other way.
+@derive(Eq, Copy)
+pub struct Plane {
+    pub normal: q.Vec3 = q.Vec3.ZERO
+    pub dist: f32 = 0.0
+    pub kind: i32 = 0
+}
+
+/// aas_edge_t: two vertex numbers.
+@derive(Eq, Copy)
+pub struct Edge {
+    pub v: [i32; 2] = [0, 0]
+}
+
+/// aas_face_t
+@derive(Eq, Copy)
+pub struct Face {
+    pub plane: i32 = 0
+    pub flags: i32 = 0
+    pub num_edges: i32 = 0
+    pub first_edge: i32 = 0
+    pub front_area: i32 = 0
+    pub back_area: i32 = 0
+}
+
+/// aas_area_t
+@derive(Eq, Copy)
+pub struct Area {
+    pub area: i32 = 0
+    pub num_faces: i32 = 0
+    pub first_face: i32 = 0
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+    pub center: q.Vec3 = q.Vec3.ZERO
+}
+
+/// aas_areasettings_t. A negative cluster is a portal number.
+@derive(Eq, Copy)
+pub struct AreaSettings {
+    pub contents: i32 = 0
+    pub flags: i32 = 0
+    pub presence_type: i32 = 0
+    pub cluster: i32 = 0
+    pub cluster_area: i32 = 0
+    pub num_reach: i32 = 0
+    pub first_reach: i32 = 0
+}
+
+/// aas_reachability_t: one way to get from an area to another.
+@derive(Eq, Copy)
+pub struct Reachability {
+    pub area: i32 = 0
+    pub face: i32 = 0
+    pub edge: i32 = 0
+    pub start: q.Vec3 = q.Vec3.ZERO
+    pub end: q.Vec3 = q.Vec3.ZERO
+    pub travel_type: i32 = 0
+    pub travel_time: u16 = 0
+}
+
+/// aas_node_t. A child is a node, a negative area number, or 0 for solid.
+@derive(Eq, Copy)
+pub struct Node {
+    pub plane: i32 = 0
+    pub children: [i32; 2] = [0, 0]
+}
+
+/// aas_portal_t
+@derive(Eq, Copy)
+pub struct Portal {
+    pub area: i32 = 0
+    pub front_cluster: i32 = 0
+    pub back_cluster: i32 = 0
+    pub cluster_area: [i32; 2] = [0, 0]
+}
+
+/// aas_cluster_t
+@derive(Eq, Copy)
+pub struct Cluster {
+    pub num_areas: i32 = 0
+    pub num_reach_areas: i32 = 0
+    pub num_portals: i32 = 0
+    pub first_portal: i32 = 0
+}
+
+/// aas_trace_t: a box swept through the areas.
+@derive(Eq, Copy)
+pub struct Trace {
+    pub start_solid: bool = false
+    pub fraction: f32 = 0.0
+    pub end: q.Vec3 = q.Vec3.ZERO
+    pub ent: i32 = 0
+    /// The last area the trace was in.
+    pub last_area: i32 = 0
+    /// The area that blocked the trace.
+    pub area: i32 = 0
+    pub plane: i32 = 0
+}
+
+/// One area a line passes through and where the line enters it.
+@derive(Eq, Copy)
+pub struct AreaHit {
+    pub area: i32 = 0
+    pub point: q.Vec3 = q.Vec3.ZERO
+}
+
+/// aas_areainfo_t
+@derive(Eq, Copy)
+pub struct AreaInfo {
+    pub contents: i32 = 0
+    pub flags: i32 = 0
+    pub presence_type: i32 = 0
+    pub cluster: i32 = 0
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+    pub center: q.Vec3 = q.Vec3.ZERO
+}
+
+/// bot_entitystate_t: what the server reports for an entity every frame.
+@derive(Eq)
+pub struct EntityState {
+    pub kind: i32 = 0
+    pub flags: i32 = 0
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub angles: q.Vec3 = q.Vec3.ZERO
+    pub old_origin: q.Vec3 = q.Vec3.ZERO
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+    pub ground_ent: i32 = 0
+    pub solid: i32 = 0
+    pub model_index: i32 = 0
+    pub model_index2: i32 = 0
+    pub frame: i32 = 0
+    pub event: i32 = 0
+    pub event_parm: i32 = 0
+    pub powerups: i32 = 0
+    pub weapon: i32 = 0
+    pub legs_anim: i32 = 0
+    pub torso_anim: i32 = 0
+}
+
+/// aas_entityinfo_t
+@derive(Eq)
+pub struct EntityInfo {
+    pub valid: bool = false
+    pub kind: i32 = 0
+    pub flags: i32 = 0
+    pub local_time: f32 = 0.0
+    pub update_time: f32 = 0.0
+    pub number: i32 = 0
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub angles: q.Vec3 = q.Vec3.ZERO
+    pub old_origin: q.Vec3 = q.Vec3.ZERO
+    pub last_vis_origin: q.Vec3 = q.Vec3.ZERO
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+    pub ground_ent: i32 = 0
+    pub solid: i32 = 0
+    pub model_index: i32 = 0
+    pub model_index2: i32 = 0
+    pub frame: i32 = 0
+    pub event: i32 = 0
+    pub event_parm: i32 = 0
+    pub powerups: i32 = 0
+    pub weapon: i32 = 0
+    pub legs_anim: i32 = 0
+    pub torso_anim: i32 = 0
+}
+
+/// The arguments of AAS_PredictClientMovement. `mins` and `maxs` matter only with SE_HITBOUNDINGBOX.
+@derive(Eq)
+pub struct MoveQuery {
+    /// The moving entity, which never blocks itself. -1 ignores every entity.
+    pub ent: i32 = -1
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub presence_type: i32 = PRESENCE_NORMAL
+    pub on_ground: bool = false
+    pub velocity: q.Vec3 = q.Vec3.ZERO
+    pub cmd_move: q.Vec3 = q.Vec3.ZERO
+    pub cmd_frames: i32 = 0
+    pub max_frames: i32 = 0
+    pub frame_time: f32 = 0.1
+    pub stop_event: i32 = 0
+    pub stop_area: i32 = 0
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+    /// Draws the path into `World.debug`.
+    pub visualize: bool = false
+}
+
+/// aas_clientmove_t. `ok` is the C function's return value; when false the rest is zero.
+@derive(Eq)
+pub struct ClientMove {
+    pub ok: bool = false
+    pub end: q.Vec3 = q.Vec3.ZERO
+    pub end_area: i32 = 0
+    pub velocity: q.Vec3 = q.Vec3.ZERO
+    pub trace: Trace = Trace {}
+    pub presence_type: i32 = 0
+    pub stop_event: i32 = 0
+    pub end_contents: i32 = 0
+    pub time: f32 = 0.0
+    pub frames: i32 = 0
+}
+
+/// A route's first step: AAS_AreaRouteToGoalArea's two outputs.
+@derive(Eq, Copy)
+pub struct Route {
+    /// Hundredths of a second.
+    pub travel_time: i32 = 0
+    pub reach: i32 = 0
+}
+
+/// The arguments of AAS_PredictRoute. `max_areas` and `max_time` of 0 mean no limit.
+@derive(Eq, Copy)
+pub struct RouteQuery {
+    pub area: i32 = 0
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub goal_area: i32 = 0
+    pub travel_flags: i32 = TFL_DEFAULT
+    pub max_areas: i32 = 0
+    pub max_time: i32 = 0
+    pub stop_event: i32 = 0
+    pub stop_contents: i32 = 0
+    pub stop_tfl: i32 = 0
+    pub stop_area: i32 = 0
+}
+
+/// aas_predictroute_t. `ok` is the C function's return value.
+@derive(Eq, Copy)
+pub struct PredictedRoute {
+    pub ok: bool = false
+    pub end: q.Vec3 = q.Vec3.ZERO
+    pub end_area: i32 = 0
+    pub stop_event: i32 = 0
+    pub end_contents: i32 = 0
+    pub end_travel_flags: i32 = 0
+    /// Hundredths of a second.
+    pub time: i32 = 0
+}
+
+/// aas_altroutegoal_t
+@derive(Eq, Copy)
+pub struct AltRouteGoal {
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub area: i32 = 0
+    pub start_travel_time: u16 = 0
+    pub goal_travel_time: u16 = 0
+    pub extra_travel_time: u16 = 0
+}
+
+/// A place to stand near something, from AAS_BestReachableArea.
+@derive(Eq, Copy)
+pub struct ReachablePoint {
+    pub area: i32 = 0
+    pub origin: q.Vec3 = q.Vec3.ZERO
+}
+
+/// aas_settings_t. The defaults are the C library variables' defaults; change them before `load_map`.
+@derive(Eq)
+pub struct Settings {
+    pub friction: f32 = 6.0
+    pub stop_speed: f32 = 100.0
+    pub gravity: f32 = 800.0
+    pub water_friction: f32 = 1.0
+    pub water_gravity: f32 = 400.0
+    pub max_velocity: f32 = 320.0
+    pub max_walk_velocity: f32 = 320.0
+    pub max_crouch_velocity: f32 = 100.0
+    pub max_swim_velocity: f32 = 150.0
+    pub walk_accelerate: f32 = 10.0
+    pub air_accelerate: f32 = 1.0
+    pub swim_accelerate: f32 = 4.0
+    pub max_step: f32 = 19.0
+    pub max_steepness: f32 = 0.7
+    pub max_water_jump: f32 = 18.0
+    pub max_barrier: f32 = 33.0
+    pub jump_vel: f32 = 270.0
+    pub fall_delta5: f32 = 40.0
+    pub fall_delta10: f32 = 60.0
+    pub rs_water_jump: f32 = 400.0
+    pub rs_teleport: f32 = 50.0
+    pub rs_barrier_jump: f32 = 100.0
+    pub rs_start_crouch: f32 = 300.0
+    pub rs_start_grapple: f32 = 500.0
+    pub rs_start_walk_off_ledge: f32 = 70.0
+    pub rs_start_jump: f32 = 300.0
+    pub rs_rocket_jump: f32 = 500.0
+    pub rs_bfg_jump: f32 = 500.0
+    pub rs_jump_pad: f32 = 250.0
+    pub rs_air_controlled_jump_pad: f32 = 300.0
+    pub rs_func_bob: f32 = 300.0
+    pub rs_start_elevator: f32 = 50.0
+    pub rs_fall_damage5: f32 = 300.0
+    pub rs_fall_damage10: f32 = 500.0
+    pub rs_max_fall_height: f32 = 0.0
+    pub rs_max_jump_fall_height: f32 = 450.0
+}
+
+/// The library variables the aas code reads, with their C defaults.
+@derive(Eq, Copy)
+pub struct Options {
+    pub max_clients: i32 = 128
+    pub max_entities: i32 = 1024
+    pub max_links: i32 = 6144
+    pub force_clustering: bool = false
+    pub force_reachability: bool = false
+    pub force_write: bool = false
+    pub optimize: bool = false
+    pub grapple_reach: bool = false
+    /// bot_visualizejumppads
+    pub visualize_jump_pads: bool = false
+    /// The memory routing caches may share (com_zoneMegs). The oldest caches are dropped while
+    /// less than 1 MB of it is free.
+    pub zone_bytes: i64 = 50331648
+    /// What everything else uses of `zone_bytes`. The caller keeps this up to date.
+    pub other_bytes: i64 = 0
+}
+
+/// Text the C code would have printed. Drain `World.messages` after loading and each frame.
+@derive(Eq)
+pub struct Message {
+    pub kind: i32 = PRT_MESSAGE
+    pub text: str = ""
+}
+
+/// Why a map's navigation data can't be used. The code is the BLERR_ number the game VM expects.
+@derive(Eq, Copy)
+pub enum LoadError {
+    WrongId
+    WrongVersion { version: i32 }
+    /// The file was made for another version of the map.
+    OutOfDate { checksum: i32 }
+    /// A lump lies outside the file, or an index in it points nowhere.
+    BadLump { lump: i32 }
+}
+
+/// The BLERR_ code for the game VM.
+pub fn LoadError.code(e: LoadError) -> i32 {
+    match e {
+        .WrongId => 5,
+        .WrongVersion { .. } => 6,
+        .OutOfDate { .. } => 6,
+        .BadLump { .. } => 7,
+    }
+}

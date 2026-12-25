@@ -1,0 +1,173 @@
+/// Which entities stand in which areas (be_aas_sample.c).
+namespace aas
+
+/// aas_link_t, with indexes into `Links.heap` for pointers.
+@derive(Eq, Copy)
+pub struct Link {
+    pub ent: i32 = 0
+    pub area: i32 = 0
+    pub next_ent: i32 = NIL
+    pub prev_ent: i32 = NIL
+    pub next_area: i32 = NIL
+    pub prev_area: i32 = NIL
+}
+
+pub struct Links {
+    pub heap: Vec<Link> = []
+    pub free: i32 = NIL
+    /// The first link of each area.
+    pub area_heads: Vec<i32> = []
+}
+
+/// AAS_InitAASLinkHeap and AAS_InitAASLinkedEntities
+pub fn World.init_links(mut w: World) {
+    let n = std.num.max(w.options.max_links, 0)
+    w.links.heap.clear()
+    for i in 0..n.to_u64() {
+        let k = i.to_i32()
+        w.links.heap.push(Link { next_ent: if k + 1 < n { k + 1 } else { NIL }, prev_ent: k - 1 })
+    }
+    w.links.free = if n > 0 { 0 } else { NIL }
+    w.links.area_heads.clear()
+    for _ in 0..w.areas.len() { w.links.area_heads.push(NIL) }
+}
+
+/// AAS_AllocAASLink: NIL when all links are in use.
+priv fn Links.alloc(mut l: Links) -> i32 {
+    let n = l.free
+    if n != NIL {
+        l.free = l.heap[n.to_u64()].next_ent
+        if l.free != NIL { l.heap[l.free.to_u64()].prev_ent = NIL }
+    }
+    n
+}
+
+/// AAS_UnlinkFromAreas: frees an entity's links, starting at its first.
+pub fn World.unlink_from_areas(mut w: World, first: i32) {
+    let at = first
+    while at != NIL {
+        let l = w.links.heap[at.to_u64()]
+        if l.prev_ent != NIL { w.links.heap[l.prev_ent.to_u64()].next_ent = l.next_ent } else { w.links.area_heads[l.area.to_u64()] = l.next_ent }
+        if l.next_ent != NIL { w.links.heap[l.next_ent.to_u64()].prev_ent = l.prev_ent }
+        if w.links.free != NIL { w.links.heap[w.links.free.to_u64()].prev_ent = at }
+        w.links.heap[at.to_u64()] = Link { ent: l.ent, area: l.area, next_ent: w.links.free }
+        w.links.free = at
+        at = l.next_area
+    }
+}
+
+/// AAS_BoxOnPlaneSide2: 1 in front, 2 behind, 3 across.
+priv fn box_on_plane_side(mins: q.Vec3, maxs: q.Vec3, p: Plane) -> i32 {
+    let n = p.normal
+    let far = q.Vec3.new(if n.x < 0.0 { mins.x } else { maxs.x }, if n.y < 0.0 { mins.y } else { maxs.y }, if n.z < 0.0 { mins.z } else { maxs.z })
+    let near = q.Vec3.new(if n.x < 0.0 { maxs.x } else { mins.x }, if n.y < 0.0 { maxs.y } else { mins.y }, if n.z < 0.0 { maxs.z } else { mins.z })
+    let sides: i32 = 0
+    if n.dot(far) - p.dist >= 0.0 { sides = 1 }
+    if n.dot(near) - p.dist < 0.0 { sides = sides | 2 }
+    sides
+}
+
+/// AAS_AASLinkEntity: links an entity into every area its box touches. Returns the first link;
+/// follow `next_area` for the rest.
+pub fn World.aas_link_entity(mut w: World, mins: q.Vec3, maxs: q.Vec3, ent: i32) -> i32 {
+    if !w.loaded { return NIL }
+    let areas: i32 = NIL
+    let stack: [i32; 128] = [0; 128]
+    stack[0] = 1
+    let depth: u64 = 1
+    while depth > 0 {
+        depth -= 1
+        let n = stack[depth]
+        if n < 0 {
+            // Several nodes can lead to one area.
+            let k = w.links.area_heads[(-n).to_u64()]
+            while k != NIL && w.links.heap[k.to_u64()].ent != ent { k = w.links.heap[k.to_u64()].next_ent }
+            if k != NIL { continue }
+            let at = w.links.alloc()
+            if at == NIL { return areas }
+            let head = w.links.area_heads[(-n).to_u64()]
+            w.links.heap[at.to_u64()] = Link { ent, area: -n, next_ent: head, next_area: areas }
+            if areas != NIL { w.links.heap[areas.to_u64()].prev_area = at }
+            areas = at
+            if head != NIL { w.links.heap[head.to_u64()].prev_ent = at }
+            w.links.area_heads[(-n).to_u64()] = at
+            continue
+        }
+        if n == 0 { continue }
+        let node = w.nodes[n.to_u64()]
+        let side = box_on_plane_side(mins, maxs, w.planes[node.plane.to_u64()])
+        if (side & 1) != 0 {
+            stack[depth] = node.children[0]
+            depth += 1
+        }
+        if depth >= 127 { break }
+        if (side & 2) != 0 {
+            stack[depth] = node.children[1]
+            depth += 1
+        }
+        if depth >= 127 { break }
+    }
+    areas
+}
+
+/// AAS_LinkEntityClientBBox: links the areas from which a bot's box would touch the entity.
+pub fn World.link_entity_client_bbox(mut w: World, abs_mins: q.Vec3, abs_maxs: q.Vec3, ent: i32, presence_type: i32) -> i32 {
+    let (mins, maxs) = presence_type_bounding_box(presence_type)
+    w.aas_link_entity(abs_mins.sub(maxs), abs_maxs.sub(mins), ent)
+}
+
+/// AAS_BBoxAreas: the areas a box touches, at most `max`. Clears `out` first.
+pub fn World.bbox_areas(mut w: World, abs_mins: q.Vec3, abs_maxs: q.Vec3, max: u64, mut out: Vec<i32>) {
+    out.clear()
+    let first = w.aas_link_entity(abs_mins, abs_maxs, -1)
+    let at = first
+    while at != NIL {
+        let l = w.links.heap[at.to_u64()]
+        out.push(l.area)
+        if out.len() >= max { break }
+        at = l.next_area
+    }
+    w.unlink_from_areas(first)
+}
+
+/// AAS_BestReachableLinkArea: the first area to stand or swim in, else simply the first.
+pub fn World.best_reachable_link_area(w: World, first: i32) -> i32 {
+    let at = first
+    while at != NIL {
+        let l = w.links.heap[at.to_u64()]
+        if w.area_grounded(l.area) || w.area_swim(l.area) { return l.area }
+        at = l.next_area
+    }
+    if first != NIL { w.links.heap[first.to_u64()].area } else { 0 }
+}
+
+/// AAS_BestReachableArea: the area to walk to for something at `origin` with this box, and the
+/// spot to stand on.
+pub fn World.best_reachable_area(mut w: World, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> ReachablePoint {
+    if !w.loaded { return ReachablePoint { origin } }
+    let start = origin
+    let area = w.point_area_num(start)
+    // Fudge around a little until some area is found.
+    for i in 0..5 { for j in 0..5 { for k in 0..3 { for l in 0..3 {
+        if area == 0 {
+            start = origin
+            start.x += (j * 4).to_f32() * (k.to_f32() - 1.0)
+            start.y += (j * 4).to_f32() * (l.to_f32() - 1.0)
+            start.z += (i * 4).to_f32()
+            area = w.point_area_num(start)
+        }
+    } } } }
+    if area != 0 {
+        let end = start
+        start.z += 0.25
+        end.z -= 50.0
+        let t = w.trace_client_areas(start, end, PRESENCE_CROUCH)
+        if t.start_solid { return ReachablePoint { area, origin: start } }
+        area = w.point_area_num(t.end)
+        if area != 0 { return ReachablePoint { area, origin: t.end } }
+    }
+    let first = w.link_entity_client_bbox(origin.add(mins), origin.add(maxs), -1, PRESENCE_CROUCH)
+    area = w.best_reachable_link_area(first)
+    w.unlink_from_areas(first)
+    ReachablePoint { area, origin }
+}

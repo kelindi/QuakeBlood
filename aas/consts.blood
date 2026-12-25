@@ -1,0 +1,145 @@
+/// Flags and codes shared with the game VM and the bot package (aasfile.h, be_aas.h).
+namespace aas
+
+pub const PRESENCE_NONE: i32 = 1
+pub const PRESENCE_NORMAL: i32 = 2
+pub const PRESENCE_CROUCH: i32 = 4
+
+pub const TRAVEL_INVALID: i32 = 1
+pub const TRAVEL_WALK: i32 = 2
+pub const TRAVEL_CROUCH: i32 = 3
+pub const TRAVEL_BARRIERJUMP: i32 = 4
+pub const TRAVEL_JUMP: i32 = 5
+pub const TRAVEL_LADDER: i32 = 6
+pub const TRAVEL_WALKOFFLEDGE: i32 = 7
+pub const TRAVEL_SWIM: i32 = 8
+pub const TRAVEL_WATERJUMP: i32 = 9
+pub const TRAVEL_TELEPORT: i32 = 10
+pub const TRAVEL_ELEVATOR: i32 = 11
+pub const TRAVEL_ROCKETJUMP: i32 = 12
+pub const TRAVEL_BFGJUMP: i32 = 13
+pub const TRAVEL_GRAPPLEHOOK: i32 = 14
+pub const TRAVEL_DOUBLEJUMP: i32 = 15
+pub const TRAVEL_RAMPJUMP: i32 = 16
+pub const TRAVEL_STRAFEJUMP: i32 = 17
+pub const TRAVEL_JUMPPAD: i32 = 18
+pub const TRAVEL_FUNCBOB: i32 = 19
+pub const TRAVELTYPE_MASK: i32 = 0xFFFFFF
+pub const TRAVELFLAG_NOTTEAM1: i32 = 0x1000000
+pub const TRAVELFLAG_NOTTEAM2: i32 = 0x2000000
+
+pub const FACE_SOLID: i32 = 1
+pub const FACE_LADDER: i32 = 2
+pub const FACE_GROUND: i32 = 4
+pub const FACE_GAP: i32 = 8
+pub const FACE_LIQUID: i32 = 16
+pub const FACE_LIQUIDSURFACE: i32 = 32
+pub const FACE_BRIDGE: i32 = 64
+
+pub const AREACONTENTS_WATER: i32 = 1
+pub const AREACONTENTS_LAVA: i32 = 2
+pub const AREACONTENTS_SLIME: i32 = 4
+pub const AREACONTENTS_CLUSTERPORTAL: i32 = 8
+pub const AREACONTENTS_TELEPORTAL: i32 = 16
+pub const AREACONTENTS_ROUTEPORTAL: i32 = 32
+pub const AREACONTENTS_TELEPORTER: i32 = 64
+pub const AREACONTENTS_JUMPPAD: i32 = 128
+pub const AREACONTENTS_DONOTENTER: i32 = 256
+pub const AREACONTENTS_VIEWPORTAL: i32 = 512
+pub const AREACONTENTS_MOVER: i32 = 1024
+pub const AREACONTENTS_NOTTEAM1: i32 = 2048
+pub const AREACONTENTS_NOTTEAM2: i32 = 4096
+/// The mover's model number sits in the top byte: `(contents >> SHIFT) & MAXMODELNUM`.
+pub const AREACONTENTS_MODELNUMSHIFT: i32 = 24
+pub const AREACONTENTS_MAXMODELNUM: i32 = 0xFF
+
+pub const AREA_GROUNDED: i32 = 1
+pub const AREA_LADDER: i32 = 2
+pub const AREA_LIQUID: i32 = 4
+pub const AREA_DISABLED: i32 = 8
+pub const AREA_BRIDGE: i32 = 16
+/// Set while calculating reachabilities: worth a rocket jump.
+pub const AREA_WEAPONJUMP: i32 = 8192
+
+pub const TFL_INVALID: i32 = 0x1
+pub const TFL_WALK: i32 = 0x2
+pub const TFL_CROUCH: i32 = 0x4
+pub const TFL_BARRIERJUMP: i32 = 0x8
+pub const TFL_JUMP: i32 = 0x10
+pub const TFL_LADDER: i32 = 0x20
+pub const TFL_WALKOFFLEDGE: i32 = 0x80
+pub const TFL_SWIM: i32 = 0x100
+pub const TFL_WATERJUMP: i32 = 0x200
+pub const TFL_TELEPORT: i32 = 0x400
+pub const TFL_ELEVATOR: i32 = 0x800
+pub const TFL_ROCKETJUMP: i32 = 0x1000
+pub const TFL_BFGJUMP: i32 = 0x2000
+pub const TFL_GRAPPLEHOOK: i32 = 0x4000
+pub const TFL_DOUBLEJUMP: i32 = 0x8000
+pub const TFL_RAMPJUMP: i32 = 0x10000
+pub const TFL_STRAFEJUMP: i32 = 0x20000
+pub const TFL_JUMPPAD: i32 = 0x40000
+pub const TFL_AIR: i32 = 0x80000
+pub const TFL_WATER: i32 = 0x100000
+pub const TFL_SLIME: i32 = 0x200000
+pub const TFL_LAVA: i32 = 0x400000
+pub const TFL_DONOTENTER: i32 = 0x800000
+pub const TFL_FUNCBOB: i32 = 0x1000000
+pub const TFL_FLIGHT: i32 = 0x2000000
+pub const TFL_BRIDGE: i32 = 0x4000000
+pub const TFL_NOTTEAM1: i32 = 0x8000000
+pub const TFL_NOTTEAM2: i32 = 0x10000000
+/// WALK, CROUCH, BARRIERJUMP, JUMP, LADDER, WALKOFFLEDGE, SWIM, WATERJUMP, TELEPORT, ELEVATOR,
+/// AIR, WATER, JUMPPAD and FUNCBOB.
+pub const TFL_DEFAULT: i32 = 0x11C0FBE
+
+/// Movement prediction stop events.
+pub const SE_NONE: i32 = 0
+pub const SE_HITGROUND: i32 = 1
+pub const SE_LEAVEGROUND: i32 = 2
+pub const SE_ENTERWATER: i32 = 4
+pub const SE_ENTERSLIME: i32 = 8
+pub const SE_ENTERLAVA: i32 = 16
+pub const SE_HITGROUNDDAMAGE: i32 = 32
+pub const SE_GAP: i32 = 64
+pub const SE_TOUCHJUMPPAD: i32 = 128
+pub const SE_TOUCHTELEPORTER: i32 = 256
+pub const SE_ENTERAREA: i32 = 512
+pub const SE_HITGROUNDAREA: i32 = 1024
+pub const SE_HITBOUNDINGBOX: i32 = 2048
+pub const SE_TOUCHCLUSTERPORTAL: i32 = 4096
+
+pub const ALTROUTEGOAL_ALL: i32 = 1
+pub const ALTROUTEGOAL_CLUSTERPORTALS: i32 = 2
+pub const ALTROUTEGOAL_VIEWPORTALS: i32 = 4
+
+/// Route prediction stop events.
+pub const RSE_NONE: i32 = 0
+pub const RSE_NOROUTE: i32 = 1
+pub const RSE_USETRAVELTYPE: i32 = 2
+pub const RSE_ENTERCONTENTS: i32 = 4
+pub const RSE_ENTERAREA: i32 = 8
+
+pub const SOLID_NOT: i32 = 0
+pub const SOLID_TRIGGER: i32 = 1
+pub const SOLID_BBOX: i32 = 2
+pub const SOLID_BSP: i32 = 3
+
+pub const ET_MOVER: i32 = 4
+pub const ENTITYNUM_WORLD: i32 = 1022
+
+pub const CONTENTS_SOLID: i32 = 1
+pub const CONTENTS_LAVA: i32 = 8
+pub const CONTENTS_SLIME: i32 = 16
+pub const CONTENTS_WATER: i32 = 32
+pub const CONTENTS_PLAYERCLIP: i32 = 0x10000
+pub const SURF_SKY: i32 = 4
+
+/// Message kinds, as the engine's print callback uses them.
+pub const PRT_MESSAGE: i32 = 1
+pub const PRT_WARNING: i32 = 2
+pub const PRT_ERROR: i32 = 3
+pub const PRT_FATAL: i32 = 4
+
+/// The end of a linked list held as indexes.
+pub const NIL: i32 = -1
