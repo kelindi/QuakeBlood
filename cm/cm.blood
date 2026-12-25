@@ -19,21 +19,29 @@ pub const CONTENTS_BODY: i32 = 0x2000000i32
 /// so is the arithmetic it takes part in.
 pub const SURFACE_CLIP_EPSILON: f64 = 0.125
 
-/// The file is not a usable version 46 BSP.
+/// The file is not a usable version 46 BSP. `why` is the text C's Com_Error would show, or the
+/// port's own where C would have read outside the file. C drops to the console for these.
 pub struct BadMap {
     pub why: str
 }
 
-/// A model handle that names no loaded submodel or temporary model.
-@derive(Copy)
+/// A model handle that names no loaded submodel or temporary model; `why` is C's text.
 pub struct BadModel {
     pub handle: i32
+    pub why: str
 }
 
-/// An area or leaf number outside the map, or a portal closed more often than it was opened.
-@derive(Copy)
+/// An area or leaf number outside the map, or a portal closed more often than it was opened;
+/// `why` is C's text.
 pub struct BadArea {
     pub area: i32
+    pub why: str
+}
+
+/// A line C prints while it loads a map: Com_Printf, or Com_DPrintf when `developer`.
+pub struct Message {
+    pub text: str
+    pub developer: bool
 }
 
 /// A plane stored inside whatever uses it. `kind` is C's plane type: 0, 1, 2 for axial x, y, z.
@@ -104,6 +112,10 @@ pub struct Counters {
 
 /// A loaded map with its area portal state (clipMap_t).
 pub struct Map {
+    /// The file this came from, kept only when the server loaded it. See `Map.reusable`.
+    pub name: str = ""
+    /// What C would have printed while loading, newlines included, for the caller to show.
+    pub messages: Vec<Message> = []
     /// Com_BlockChecksum of the whole file, as sent to clients.
     pub checksum: u32 = 0u32
     pub entity_string: Vec<u8> = []
@@ -126,12 +138,14 @@ pub struct Map {
     pub visibility: Vec<u8> = []
     pub vised: bool = false
     pub num_areas: u64 = 0
-    /// cm_noAreas: treat every area as connected.
+    /// cm_noAreas (default 0, cheat): treat every area as connected.
     pub no_areas: bool = false
-    /// cm_noCurves: ignore patches.
+    /// cm_noCurves (default 0, cheat): ignore patches.
     pub no_curves: bool = false
-    /// cm_playerCurveClip: whether point traces hit patches.
+    /// cm_playerCurveClip (default 1, archived, cheat): whether point traces hit patches.
     pub player_curve_clip: bool = true
+    /// r_debugSurfaceUpdate (default 1): whether hits change what `debug_surface` outlines.
+    pub debug_update: bool = true
     pub counters: Counters = Counters {}
     priv area_flood: Vec<i32> = []
     priv area_valid: Vec<u32> = []
@@ -148,11 +162,22 @@ pub struct Map {
     priv crossing: Vec<f32> = []
     priv debug_patch: i32 = -1i32
     priv debug_facet: u32 = 0u32
+    /// The first square bisected by its own border. C keeps the first of the whole session.
     priv debug_block: Option<[q.Vec3; 4]> = .None
 }
 
 /// A map with nothing in it, to hold before the first `Map.load` (CM_ClearMap).
 pub fn Map.empty() -> Map { Map {} }
+
+/// The test CM_LoadMap starts with: a client on the machine that runs the server uses the
+/// server's map, open doors and all, instead of loading it again.
+pub fn Map.reusable(m: Map, name: str, client_load: bool) -> bool { client_load && m.name == name }
+
+/// CM_InlineModel: checks a submodel number and returns it as a handle.
+pub fn Map.inline_model(m: Map, index: i32) -> i32 fails { BadModel } {
+    if index < 0 || index.to_u64() >= m.models.len() { fail BadModel { handle: index, why: "CM_InlineModel: bad number" } }
+    index
+}
 
 /// CM_NumInlineModels
 pub fn Map.num_models(m: Map) -> u64 { m.models.len() }
@@ -160,11 +185,13 @@ pub fn Map.num_models(m: Map) -> u64 { m.models.len() }
 /// CM_ClipHandleToModel, except that C refuses CAPSULE_MODEL here, which makes its own capsule
 /// code unreachable; this accepts it.
 pub fn Map.model(m: Map, handle: i32) -> Model fails { BadModel } {
-    if handle < 0 { fail BadModel { handle } }
+    if handle < 0 { fail BadModel { handle, why: "CM_ClipHandleToModel: bad handle $handle" } }
     let at = handle.to_u64()
     if at < m.models.len() { return m.models[at] }
     if handle == BOX_MODEL || handle == CAPSULE_MODEL { return m.box_model }
-    fail BadModel { handle }
+    if handle < 256 { fail BadModel { handle, why: "CM_ClipHandleToModel: bad handle ${m.models.len()} < $handle < 256" } }
+    // C adds MAX_SUBMODELS to the number it shows
+    fail BadModel { handle, why: "CM_ClipHandleToModel: bad handle ${handle.wrapping_add(256)}" }
 }
 
 /// CM_ModelBounds

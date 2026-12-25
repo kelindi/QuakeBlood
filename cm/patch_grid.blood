@@ -138,11 +138,8 @@ priv fn remove_degenerate_columns(mut g: Grid) {
 }
 
 /// CM_GeneratePatchCollide: builds the collision facets of a curved surface from its control
-/// points, packed as concatenated rows.
+/// points, packed as concatenated rows. `check_patch_size` must have passed the sizes.
 priv fn generate_patch_collide(width: u64, height: u64, points: [q.Vec3]) -> PatchCollide fails { BadMap } {
-    if width <= 2 || height <= 2 { fail BadMap { why: "CM_GeneratePatchFacets: bad parameters" } }
-    if width % 2 == 0 || height % 2 == 0 { fail BadMap { why: "CM_GeneratePatchFacets: even sizes are invalid for quadratic meshes" } }
-    if width > MAX_GRID || height > MAX_GRID { fail BadMap { why: "CM_GeneratePatchFacets: source is > MAX_GRID_SIZE" } }
     let g = Grid { width, height, points: Vec.filled<q.Vec3>(MAX_GRID * MAX_GRID, q.Vec3.ZERO) }
     for i in 0..width {
         for j in 0..height { grid_set(mut g, i, j, points[j * width + i]) }

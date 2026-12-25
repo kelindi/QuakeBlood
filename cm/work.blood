@@ -30,20 +30,10 @@ priv struct Work {
     fraction: f32 = 1.0
     normal: q.Vec3 = q.Vec3.ZERO
     dist: f32 = 0.0
-    kind: u32 = 0u32
-    signbits: u32 = 0u32
+    kind: u8 = 0u8
+    signbits: u8 = 0u8
     surface_flags: i32 = 0i32
     contents: i32 = 0i32
-}
-
-/// A trace plus the two plane fields `q.Trace` has no room for but C's trace_t hands the game.
-@derive(Copy, Eq)
-pub struct Hit {
-    pub trace: q.Trace
-    /// plane.type
-    pub plane_type: u32
-    /// plane.signbits
-    pub plane_signbits: u32
 }
 
 /// How far the box corner nearest the plane sticks out along `normal`: DotProduct of

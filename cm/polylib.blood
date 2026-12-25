@@ -235,12 +235,13 @@ pub fn Winding.chop(mut w: Winding, normal: q.Vec3, dist: f32, epsilon: f32) -> 
 pub fn Winding.validate(w: Winding) fails { BadWinding } {
     let n = w.points.len()
     if n < 3 { fail BadWinding { why: "CheckWinding: $n points" } }
-    if w.area() < 1.0 { fail BadWinding { why: "CheckWinding: too small" } }
+    let area = w.area()
+    if area < 1.0 { fail BadWinding { why: "CheckWinding: ${std.text.fmt_f32_fixed_ties_even(area, 6)} area" } }
     let (face, face_dist) = w.plane()
     for i in 0..n {
         let p1 = w.points[i]
         for j in 0..3 {
-            if p1.at(j) > MAX_MAP_BOUNDS || p1.at(j) < -MAX_MAP_BOUNDS { fail BadWinding { why: "CheckFace: BUGUS_RANGE" } }
+            if p1.at(j) > MAX_MAP_BOUNDS || p1.at(j) < -MAX_MAP_BOUNDS { fail BadWinding { why: "CheckFace: BUGUS_RANGE: ${std.text.fmt_f32_fixed_ties_even(p1.at(j), 6)}" } }
         }
         // check the point is on the face plane
         let d: f32 = p1.dot(face) - face_dist

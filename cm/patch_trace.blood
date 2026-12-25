@@ -62,8 +62,10 @@ priv fn trace_through_patch(mut m: Map, mut w: Work, p: Patch, number: i32) {
         // never clip against the back side
         if missed || clipped_last { continue }
         if span.enter < span.leave && span.enter >= 0.0 && span.enter < w.fraction {
-            m.debug_patch = number
-            m.debug_facet = (i - first).to_u32()
+            if m.debug_update {
+                m.debug_patch = number
+                m.debug_facet = (i - first).to_u32()
+            }
             w.fraction = span.enter
             w.normal = normal
             w.dist = dist
@@ -108,8 +110,10 @@ priv fn trace_point_through_patch(mut m: Map, mut w: Work, p: Patch, number: i32
         } else { true }
         if !inside { continue }
         // we hit this facet
-        m.debug_patch = number
-        m.debug_facet = (i - first).to_u32()
+        if m.debug_update {
+            m.debug_patch = number
+            m.debug_facet = (i - first).to_u32()
+        }
         // calculate intersection with a slight pushoff
         let plane = m.patch_planes[facet.surface]
         let offset = corner_dot(w, plane.signbits, plane.normal)

@@ -21,7 +21,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | part | s_info, s_list, com_soundMegs paging, capture |
 | snd_adpcm, snd_wavelet (and mu-law) | sound | todo | |
 | VoIP (client, server, Opus encode, mixing, targeting) | sound | todo | codec in assets, transport in server/client |
-| cm_* | cm | part | merged and bit-exact; must fill q.Plane kind/signbits; synthetic edge cases in progress |
+| cm_* | cm | done | |
 | vm, vm_interpreted | vm | done | |
 | vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | wip | browser: their job (native-speed game code) is done by translating QVM to WebAssembly |
 | be_aas_* including reach and debug | aas | wip | |

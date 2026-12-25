@@ -59,7 +59,14 @@ priv struct PatchCollide {
     facets: Vec<Facet> = []
     borders: Vec<Border> = []
     mixed: Option<[q.Vec3; 4]> = .None
+    messages: Vec<Message> = []
 }
+
+priv fn say(mut pc: PatchCollide, text: str) { pc.messages.push(Message { text: "$text\n", developer: false }) }
+
+priv fn say_developer(mut pc: PatchCollide, text: str) { pc.messages.push(Message { text: "$text\n", developer: true }) }
+
+priv const TOO_MANY: str = "ERROR: too many bevels"
 
 /// Appends a generated patch to the map's lists. Border and facet plane numbers become absolute.
 priv fn add_patch(mut m: Map, pc: PatchCollide, contents: i32, surface_flags: i32) {
@@ -79,6 +86,7 @@ priv fn add_patch(mut m: Map, pc: PatchCollide, contents: i32, surface_flags: i3
         m.facing.push(false)
         m.crossing.push(0.0)
     }
+    for line in pc.messages { m.messages.push(line.clone()) }
     if m.debug_block.is_none() { m.debug_block = pc.mixed }
 }
 
@@ -170,7 +178,10 @@ priv fn edge_plane(mut pc: PatchCollide, g: Grid, gp: GridPlanes, i: u64, j: u64
     // CM_GridPlane
     let p = tri_plane(gp, i, j, near_tri)
     if p == -1 { p = tri_plane(gp, i, j, 1 - near_tri) }
-    if p == -1 { return -1 }
+    if p == -1 {
+        say(mut pc, "WARNING: CM_GridPlane unresolvable")
+        return -1
+    }
     let (p1, p2, swapped) = if k == 0 {
         (grid_at(g, i, j), grid_at(g, i + 1, j), false)
     } else if k == 1 {
@@ -213,7 +224,10 @@ priv fn set_border_inward(mut f: Draft, mut pc: PatchCollide, g: Grid, i: u64, j
         } else {
             f.borders[k].inward = front && !back
             // bisecting side border: remember the first for the debug view
-            if front && back && pc.mixed.is_none() { pc.mixed = .Some(square) }
+            if front && back {
+                say_developer(mut pc, "WARNING: CM_SetBorderInward: mixed plane sides")
+                if pc.mixed.is_none() { pc.mixed = .Some(square) }
+            }
         }
     }
 }
@@ -272,7 +286,11 @@ priv fn add_facet_bevels(mut f: Draft, mut pc: PatchCollide) fails { BadMap, Bad
             let normal = q.Vec3.ZERO
             normal.set(axis, dir)
             let dist = if dir == 1.0 { hi.at(axis) } else { -lo.at(axis) }
-            if already_has(f, pc, normal, dist) || f.borders.len() >= MAX_BORDERS { continue }
+            if already_has(f, pc, normal, dist) { continue }
+            if f.borders.len() >= MAX_BORDERS {
+                say(mut pc, TOO_MANY)
+                continue
+            }
             let (plane, inward) = find_plane2(mut pc, normal, dist)?
             f.borders.push(Border { plane, inward })
         }
@@ -298,7 +316,11 @@ priv fn add_facet_bevels(mut f: Draft, mut pc: PatchCollide) fails { BadMap, Bad
         }
     }
     // add opposite plane
-    if f.borders.len() < MAX_BORDERS { f.borders.push(Border { plane: f.surface, inward: true }) }
+    if f.borders.len() >= MAX_BORDERS {
+        say(mut pc, TOO_MANY)
+        return
+    }
+    f.borders.push(Border { plane: f.surface, inward: true })
 }
 
 priv fn add_edge_bevel(mut f: Draft, mut pc: PatchCollide, w: Winding, normal: q.Vec3, dist: f32) fails { BadMap, BadWinding } {
@@ -307,14 +329,23 @@ priv fn add_edge_bevel(mut f: Draft, mut pc: PatchCollide, w: Winding, normal: q
         let d: f32 = p.dot(normal) - dist
         if d.to_f64() > 0.1 { return }
     }
-    if already_has(f, pc, normal, dist) || f.borders.len() >= MAX_BORDERS { return }
+    if already_has(f, pc, normal, dist) { return }
+    if f.borders.len() >= MAX_BORDERS {
+        say(mut pc, TOO_MANY)
+        return
+    }
     // the plane stays in the list even if the bevel turns out to be invalid, as in C
     let (plane, inward) = find_plane2(mut pc, normal, dist)?
+    for b in f.borders { if b.plane == plane { say(mut pc, "WARNING: bevel plane already used") } }
     let found = pc.planes[plane.to_u64()]
     let rest = w.clone()
     let normal2 = if inward { found.normal } else { negate(found.normal) }
     let dist2 = if inward { found.dist } else { -found.dist }
-    if rest.chop(normal2, dist2, 0.1)? { f.borders.push(Border { plane, inward }) }
+    if rest.chop(normal2, dist2, 0.1)? {
+        f.borders.push(Border { plane, inward })
+    } else {
+        say_developer(mut pc, "WARNING: CM_AddFacetBevels... invalid bevel")
+    }
 }
 
 /// Finishes a drafted facet and keeps it if it is sound.

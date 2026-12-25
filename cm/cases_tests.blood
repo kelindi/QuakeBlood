@@ -189,7 +189,7 @@ priv fn case_model(mut m: Map, c: Case) -> i32 {
     if c.model < 0 { m.temp_box_model(c.model_mins, c.model_maxs, c.model == -2) } else { c.model }
 }
 
-priv fn run_trace(mut m: Map, c: Case) -> Hit fails { BadModel } {
+priv fn run_trace(mut m: Map, c: Case) -> q.Trace fails { BadModel } {
     let model = case_model(mut m, c)
     if c.transformed {
         m.transformed_box_trace(c.start, c.end, c.mins, c.maxs, model, c.mask, c.origin, c.angles, c.capsule)?
@@ -198,23 +198,26 @@ priv fn run_trace(mut m: Map, c: Case) -> Hit fails { BadModel } {
     }
 }
 
+/// A trace as a game module gets it, over memory that wasn't clear.
+priv fn trace_bytes(t: q.Trace) -> [u8; 56] {
+    let d: [u8; 56] = [0xaau8; 56]
+    t.write(mut d, 0)
+    d
+}
+
 /// Runs case `n`, mixes what it answered into `h` and returns the same words the oracle prints.
 priv fn run_case(mut g: Gen, mut m: Map, mut h: Hash, mut list: [i32], n: u64) -> [u32; 17] fails { BadModel } {
     let c = make_case(mut g, m)
-    let hit = run_trace(mut m, c)?
-    let t = hit.trace
+    let t = trace_bytes(run_trace(mut m, c)?)
     let end_contents = m.point_contents(c.end, 0)?
     let model = case_model(mut m, c)
     let start_contents = m.transformed_point_contents(c.start, model, c.origin, c.angles)?
     let leaf = m.point_leaf(c.start)
-    let words: [u32; 17] = [
-        if t.all_solid { 1 } else { 0 }, if t.start_solid { 1 } else { 0 }, t.fraction.to_bits()
-        t.end.x.to_bits(), t.end.y.to_bits(), t.end.z.to_bits()
-        t.plane.normal.x.to_bits(), t.plane.normal.y.to_bits(), t.plane.normal.z.to_bits()
-        t.plane.dist.to_bits(), hit.plane_type | (hit.plane_signbits << 8)
-        t.surface_flags.to_u32(), t.contents.to_u32(), t.entity.to_u32()
-        end_contents.to_u32(), start_contents.to_u32(), leaf.to_u32()
-    ]
+    let words: [u32; 17] = [0u32; 17]
+    for i in 0..14 { words[i] = q.read_u32(t, i * 4) }
+    words[14] = end_contents.to_u32()
+    words[15] = start_contents.to_u32()
+    words[16] = leaf.to_u32()
     for word in words { mix(mut h, word) }
     if n % 16 == 0 {
         let size: u64 = if below(mut g, 3) == 0 { 4 } else { 256 }
@@ -231,6 +234,31 @@ priv fn run_case(mut g: Gen, mut m: Map, mut h: Hash, mut list: [i32], n: u64) -
     words
 }
 
+priv fn mix_patch(m: Map, mut h: Hash, p: Patch) {
+    mix(mut h, p.planes)
+    mix(mut h, p.facets)
+    for j in 0..3 {
+        mix_f32(mut h, p.mins.at(j))
+        mix_f32(mut h, p.maxs.at(j))
+    }
+    for j in p.first_plane..p.first_plane + p.planes {
+        mix_vec3(mut h, m.patch_planes[j].normal)
+        mix_f32(mut h, m.patch_planes[j].dist)
+        mix(mut h, m.patch_planes[j].signbits)
+    }
+    for j in p.first_facet..p.first_facet + p.facets {
+        let f = m.facets[j]
+        mix(mut h, f.surface - p.first_plane)
+        mix(mut h, f.borders)
+        for k in f.first_border..f.first_border + f.borders {
+            let b = m.borders[k]
+            mix_i32(mut h, b.plane - p.first_plane.to_i32())
+            mix_bool(mut h, b.inward)
+            mix_bool(mut h, b.no_adjust)
+        }
+    }
+}
+
 /// Everything loading built, in the oracle's order.
 priv fn hash_structures(m: Map) -> u64 {
     let h = Hash {}
@@ -242,28 +270,7 @@ priv fn hash_structures(m: Map) -> u64 {
         let p = m.patches[at.to_u64()]
         mix_i32(mut h, p.contents)
         mix_i32(mut h, p.surface_flags)
-        mix(mut h, p.planes)
-        mix(mut h, p.facets)
-        for j in 0..3 {
-            mix_f32(mut h, p.mins.at(j))
-            mix_f32(mut h, p.maxs.at(j))
-        }
-        for j in p.first_plane..p.first_plane + p.planes {
-            mix_vec3(mut h, m.patch_planes[j].normal)
-            mix_f32(mut h, m.patch_planes[j].dist)
-            mix(mut h, m.patch_planes[j].signbits)
-        }
-        for j in p.first_facet..p.first_facet + p.facets {
-            let f = m.facets[j]
-            mix(mut h, f.surface - p.first_plane)
-            mix(mut h, f.borders)
-            for k in f.first_border..f.first_border + f.borders {
-                let b = m.borders[k]
-                mix_i32(mut h, b.plane - p.first_plane.to_i32())
-                mix_bool(mut h, b.inward)
-                mix_bool(mut h, b.no_adjust)
-            }
-        }
+        mix_patch(m, mut h, p)
     }
     for c in m.models {
         for j in 0..3 {
@@ -302,60 +309,21 @@ priv fn mix_areas(m: Map, mut h: Hash) fails { BadArea } {
     mix_bool(mut h, m.areas_connected(-1, 0)?)
 }
 
-/// Opens portals between random areas, then closes them in the same order.
-priv fn hash_areas(mut g: Gen, mut m: Map) -> u64 fails { BadArea } {
+/// Opens `pairs` portals between random areas, then closes them in the same order.
+priv fn hash_areas(mut g: Gen, mut m: Map, pairs: u64) -> u64 fails { BadArea } {
     let h = Hash {}
     mix_areas(m, mut h)?
-    let pairs: Vec<(i32, i32)> = []
-    for i in 0..40 {
+    let doors: Vec<(i32, i32)> = []
+    for i in 0..pairs {
         let a = below(mut g, m.num_areas.to_u32()).to_i32()
         let b = below(mut g, m.num_areas.to_u32()).to_i32()
-        pairs.push((a, b))
+        doors.push((a, b))
         m.adjust_area_portal(a, b, true)?
         mix_areas(m, mut h)?
     }
-    for p in pairs {
+    for p in doors {
         m.adjust_area_portal(p.0, p.1, false)?
         mix_areas(m, mut h)?
     }
     h.h
-}
-
-/// make_patches: swaps every patch in the map for a made-up one near the same place.
-priv fn make_patches(mut g: Gen, mut m: Map) fails { BadMap } {
-    for n in 0..g.patches.len() {
-        let s = g.surfaces + g.patches[n] * SURFACE_BYTES
-        let base = q.read_vec3(g.data, g.verts + q.read_i32(g.data, s + 12).to_u64() * VERT_BYTES)
-        let kind = below(mut g, 4)
-        let width = 3 + 2 * below(mut g, 4).to_u64()
-        let height = 3 + 2 * below(mut g, 3).to_u64()
-        let a = below(mut g, 3).to_u64()
-        let p: Vec<q.Vec3> = []
-        for j in 0..height {
-            for i in 0..width {
-                let o = base
-                o.set(a, o.at(a) + (i * 24).to_f32())
-                let a1 = (a + 1) % 3
-                o.set(a1, o.at(a1) + (j * 24).to_f32())
-                let a2 = (a + 2) % 3
-                if kind != 3 { eighths(mut g, mut o, 256) } else if i == 1 { o.set(a2, o.at(a2) + 40.0) }
-                p.push(o)
-            }
-        }
-        if kind == 1 {
-            for j in 0..height { p[j * width + width - 1] = p[j * width] }
-        }
-        if kind == 2 {
-            for i in 1..width { p[i] = p[0] }
-            for j in 0..height { p[j * width + 2] = p[j * width + 1] }
-        }
-        let old = m.patches[n]
-        add_patch(mut m, generate_patch_collide(width, height, p)?, old.contents, old.surface_flags)
-        let last = m.patches.len() - 1
-        m.patches[n] = m.patches[last]
-        m.patches.truncate(last)
-        m.patch_reach[n] = m.patch_reach[last]
-        m.patch_reach.truncate(last)
-        m.patch_check.truncate(last)
-    }
 }

@@ -4,8 +4,8 @@ namespace cm
 
 test "speed" {
     provide { std.sys.Host } {
-        for name in ["courtyard", "onrail", "warehouse"] {
-            let (data, m) = load_map(name)?
+        for name in ["oa_dm1", "oa_spirit3", "ps37ctf"] {
+            let (data, m) = load_map("pak1-maps", name)?
             let g = gen_for(data)?
             let cases: Vec<Case> = Vec.from_fn<Case>(50000) { _ => make_case(mut g, m) }
             let best: u64 = std.u64.MAX
@@ -14,7 +14,7 @@ test "speed" {
                 h = Hash {}
                 let allocs = std.perf.heap_allocs()
                 let from = std.perf.now_ns()
-                for c in cases { mix_f32(mut h, run_trace(mut m, c)?.trace.fraction) }
+                for c in cases { mix_f32(mut h, run_trace(mut m, c)?.fraction) }
                 best = std.num.min(best, std.perf.now_ns() - from)
                 assert std.perf.heap_allocs() == allocs
             }

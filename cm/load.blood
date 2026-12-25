@@ -33,8 +33,6 @@ priv const SURFACE_BYTES: u64 = 104
 
 priv const VERT_BYTES: u64 = 44
 
-priv const MAX_PATCH_VERTS: u64 = 1024
-
 /// MAX_MAP_AREAS; area bit vectors in snapshots are this long.
 priv const MAX_AREAS: i32 = 256i32
 
@@ -60,7 +58,10 @@ priv fn lump(d: [u8], n: u64) -> Lump fails { BadMap } {
 /// A lump made of records of `size` bytes; returns where it starts and how many it holds.
 priv fn records(d: [u8], n: u64, size: u64) -> (u64, u64) fails { BadMap } {
     let l = lump(d, n)?
-    if l.len % size != 0 { fail BadMap { why: "lump $n has a funny size" } };
+    if l.len % size != 0 {
+        let who = if n == LUMP_SHADERS { "CMod_LoadShaders" } else if n == LUMP_MODELS { "CMod_LoadSubmodels" } else { "MOD_LoadBmodel" }
+        fail BadMap { why: "$who: funny lump size" }
+    };
     (l.at, l.len / size)
 }
 
@@ -69,14 +70,30 @@ priv fn check_run(first: i32, count: i32, total: u64, what: str) fails { BadMap 
     if first < 0 || count < 0 || first.to_u64() + count.to_u64() > total { fail BadMap { why: "$what out of range" } }
 }
 
-/// CM_LoadMap: loads collision and visibility from the bytes of a .bsp file.
-pub fn Map.load(d: [u8]) -> Map fails { BadMap } {
-    if d.len() < HEADER_BYTES { fail BadMap { why: "file shorter than a BSP header" } }
+/// CM_LoadMap: loads collision and visibility from the bytes of a .bsp file; the checksum it hands
+/// back is `checksum`. Pass empty `d` when the file could not be read. The checks run in C's
+/// order, so a file with several faults is refused for the same one. First see `Map.reusable`.
+/// Lines C would have printed before an error are lost with the map.
+pub fn Map.load(name: str, d: [u8], client_load: bool) -> Map fails { BadMap } {
+    if name.is_empty() { fail BadMap { why: "CM_LoadMap: NULL name" } }
+    if d.is_empty() { fail BadMap { why: "Couldn't load $name" } }
+    if d.len() < HEADER_BYTES { fail BadMap { why: "CM_LoadMap: $name is too short" } }
     let version = q.read_i32(d, 4)
-    if version != 46 { fail BadMap { why: "wrong BSP version $version, should be 46" } }
+    if version != 46 { fail BadMap { why: "CM_LoadMap: $name has wrong version number ($version should be 46)" } }
     let m = Map { checksum: block_checksum(d) }
+    m.messages.push(Message { text: "CM_LoadMap( $name, ${if client_load { 1u32 } else { 0u32 }} )\n", developer: true })
+    let (_, shaders) = records(d, LUMP_SHADERS, 72)?
+    if shaders < 1 { fail BadMap { why: "Map with no shaders" } }
     load_leafs(mut m, d)?
+    let (_, leaf_brushes) = records(d, LUMP_LEAFBRUSHES, 4)?
+    let (_, leaf_surfaces) = records(d, LUMP_LEAFSURFACES, 4)?
+    let (_, planes) = records(d, LUMP_PLANES, 16)?
+    if planes < 1 { fail BadMap { why: "Map with no planes" } }
     load_brushes(mut m, d)?
+    for l in m.leafs {
+        check_run(l.first_brush.to_i32(), l.brushes.to_i32(), leaf_brushes, "leaf brushes")?
+        check_run(l.first_surface.to_i32(), l.surfaces.to_i32(), leaf_surfaces, "leaf surfaces")?
+    }
     load_leaf_lists(mut m, d)?
     load_models(mut m, d)?
     load_nodes(mut m, d)?
@@ -88,6 +105,7 @@ pub fn Map.load(d: [u8]) -> Map fails { BadMap } {
     m.brush_check = Vec.filled<u32>(m.brushes.len(), 0)
     m.position_leafs = Vec.filled<i32>(MAX_POSITION_LEAFS, 0)
     flood_area_connections(mut m)
+    if !client_load { m.name = name.clone() }
     m
 }
 
@@ -97,9 +115,10 @@ priv struct Shader {
     contents: i32
 }
 
-priv fn read_shader(d: [u8], n: i32) -> Shader fails { BadMap } {
+/// `who` is the C function that checks this number.
+priv fn read_shader(d: [u8], n: i32, who: str) -> Shader fails { BadMap } {
     let (at, count) = records(d, LUMP_SHADERS, 72)?
-    if n < 0 || n.to_u64() >= count { fail BadMap { why: "bad shader number $n" } }
+    if n < 0 || n.to_u64() >= count { fail BadMap { why: "$who: bad shaderNum: $n" } }
     let s = at + n.to_u64() * 72
     Shader { surface_flags: q.read_i32(d, s + 64), contents: q.read_i32(d, s + 68) }
 }
@@ -107,7 +126,7 @@ priv fn read_shader(d: [u8], n: i32) -> Shader fails { BadMap } {
 /// CMod_LoadLeafs
 priv fn load_leafs(mut m: Map, d: [u8]) fails { BadMap } {
     let (at, count) = records(d, LUMP_LEAFS, 48)?
-    if count < 1 { fail BadMap { why: "map with no leafs" } }
+    if count < 1 { fail BadMap { why: "Map with no leafs" } }
     let areas: i32 = 0
     for i in 0..count {
         let p = at + i * 48
@@ -118,8 +137,7 @@ priv fn load_leafs(mut m: Map, d: [u8]) fails { BadMap } {
         let surfaces = q.read_i32(d, p + 36)
         let first_brush = q.read_i32(d, p + 40)
         let brushes = q.read_i32(d, p + 44)
-        check_run(first_surface, surfaces, lump(d, LUMP_LEAFSURFACES)?.len / 4, "leaf surfaces")?
-        check_run(first_brush, brushes, lump(d, LUMP_LEAFBRUSHES)?.len / 4, "leaf brushes")?
+        if first_surface < 0 || surfaces < 0 || first_brush < 0 || brushes < 0 { fail BadMap { why: "leaf $i has negative counts" } }
         m.leafs.push(Leaf {
             cluster, area
             first_brush: first_brush.to_u32(), brushes: brushes.to_u32()
@@ -144,7 +162,7 @@ priv fn load_brushes(mut m: Map, d: [u8]) fails { BadMap } {
         m.sides.push(Side {
             normal, dist, shader
             kind: plane_kind(normal), signbits: signbits(normal)
-            surface_flags: read_shader(d, shader)?.surface_flags
+            surface_flags: read_shader(d, shader, "CMod_LoadBrushSides")?.surface_flags
         })
     }
     let (at, count) = records(d, LUMP_BRUSHES, 12)?
@@ -152,6 +170,7 @@ priv fn load_brushes(mut m: Map, d: [u8]) fails { BadMap } {
         let p = at + i * 12
         let first = q.read_i32(d, p)
         let n = q.read_i32(d, p + 4)
+        let contents = read_shader(d, q.read_i32(d, p + 8), "CMod_LoadBrushes")?.contents
         check_run(first, n, sides, "brush sides")?
         // the first six sides are always the axial ones (CM_BoundBrush)
         check_run(first, 6, sides, "brush bounds")?
@@ -160,7 +179,7 @@ priv fn load_brushes(mut m: Map, d: [u8]) fails { BadMap } {
         let maxs = q.Vec3.new(m.sides[s + 1].dist, m.sides[s + 3].dist, m.sides[s + 5].dist)
         m.brushes.push(Brush {
             mins, maxs
-            contents: read_shader(d, q.read_i32(d, p + 8))?.contents
+            contents
             first_side: first.to_u32(), sides: n.to_u32()
         })
     }
@@ -193,8 +212,8 @@ priv fn load_leaf_lists(mut m: Map, d: [u8]) fails { BadMap } {
 /// CMod_LoadSubmodels
 priv fn load_models(mut m: Map, d: [u8]) fails { BadMap } {
     let (at, count) = records(d, LUMP_MODELS, 40)?
-    if count < 1 { fail BadMap { why: "map with no models" } }
-    if count > MAX_SUBMODELS { fail BadMap { why: "more than $MAX_SUBMODELS submodels" } }
+    if count < 1 { fail BadMap { why: "Map with no models" } }
+    if count > MAX_SUBMODELS { fail BadMap { why: "MAX_SUBMODELS exceeded" } }
     let (_, surfaces) = records(d, LUMP_SURFACES, SURFACE_BYTES)?
     let one = q.Vec3.new(1.0, 1.0, 1.0)
     for i in 0..count {
@@ -223,7 +242,7 @@ priv fn load_models(mut m: Map, d: [u8]) fails { BadMap } {
 /// CMod_LoadNodes, plus a check that they form a tree so no trace can loop forever.
 priv fn load_nodes(mut m: Map, d: [u8]) fails { BadMap } {
     let (at, count) = records(d, LUMP_NODES, 36)?
-    if count < 1 { fail BadMap { why: "map has no nodes" } }
+    if count < 1 { fail BadMap { why: "Map has no nodes" } }
     for i in 0..count {
         let p = at + i * 36
         let (normal, dist) = read_plane(d, q.read_i32(d, p))?
@@ -278,13 +297,12 @@ priv fn load_patches(mut m: Map, d: [u8]) fails { BadMap } {
             m.surface_patches.push(-1)
             continue
         }
-        let shader = read_shader(d, q.read_i32(d, p))?
         let first = q.read_i32(d, p + 12)
         let width = q.read_i32(d, p + 96)
         let height = q.read_i32(d, p + 100)
-        if width < 1 || height < 1 || width > 1024 || height > 1024 { fail BadMap { why: "bad patch size" } }
+        check_patch_size(width, height)?
         let n = width * height
-        if n.to_u64() > MAX_PATCH_VERTS { fail BadMap { why: "patch has too many points" } }
+        let shader = read_shader(d, q.read_i32(d, p), "CMod_LoadPatches")?
         check_run(first, n, verts, "patch points")?
         points.clear()
         for k in 0..n.to_u64() { points.push(q.read_vec3(d, verts_at + (first.to_u64() + k) * VERT_BYTES)) }
@@ -292,4 +310,14 @@ priv fn load_patches(mut m: Map, d: [u8]) fails { BadMap } {
         m.surface_patches.push(m.patches.len().to_i32())
         add_patch(mut m, made, shader.contents, shader.surface_flags)
     }
+}
+
+/// The size checks of CMod_LoadPatches and CM_GeneratePatchCollide. C multiplies without looking
+/// for overflow, and its text for the first also shows a pointer.
+@overflow(wrap)
+priv fn check_patch_size(width: i32, height: i32) fails { BadMap } {
+    if width * height > 1024 { fail BadMap { why: "ParseMesh: MAX_PATCH_VERTS" } }
+    if width <= 2 || height <= 2 { fail BadMap { why: "CM_GeneratePatchFacets: bad parameters: ($width, $height)" } }
+    if width % 2 == 0 || height % 2 == 0 { fail BadMap { why: "CM_GeneratePatchFacets: even sizes are invalid for quadratic meshes" } }
+    if width > 129 || height > 129 { fail BadMap { why: "CM_GeneratePatchFacets: source is > MAX_GRID_SIZE" } }
 }

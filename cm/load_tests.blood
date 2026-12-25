@@ -14,17 +14,17 @@ priv fn exercise(data: Vec<u8>, mut m: Map, cases: u64) fails { BadModel, BadAre
 
 test "truncated files are refused" {
     provide { std.sys.SystemFs } {
-        let (data, _) = load_map("courtyard")?
+        let (data, _) = load_map("pak1-maps", "oa_ctf2")?
         for i in 0..200 {
             let cut = if i < 150 { i } else { data.len() * (i - 150) / 50 }
-            assert (try Map.load(data[0..cut])).is_err()
+            assert (try Map.load("cut", data[0..cut], false)).is_err()
         }
     }
 }
 
 test "damaged files never trap" {
     provide { std.sys.SystemFs } {
-        let (clean, _) = load_map("courtyard")?
+        let (clean, _) = load_map("pak1-maps", "oa_ctf2")?
         let g = Gen { state: 4242, data: [], surfaces: 0, verts: 0, patches: [] }
         let refused: u64 = 0
         let loaded: u64 = 0
@@ -40,10 +40,10 @@ test "damaged files never trap" {
                 let v: u32 = if kind == 0 { 0xffffffffu32 } else if kind == 1 { 0x7fffffffu32 } else if kind == 2 { 0x80000000u32 } else if kind == 3 { 0x7fc00000u32 } else if kind == 4 { below(mut g, 5000) } else { below(mut g, 0xffffffffu32) }
                 for k in 0..4 { d[p + k] = ((v >> (k * 8).to_u32()) & 255).to_u8() }
             }
-            let r = try Map.load(d)
+            let r = try Map.load("damaged", d, false)
             if r is .Ok(_) {
                 loaded += 1
-                let m = Map.load(d)?
+                let m = Map.load("damaged", d, false)?
                 exercise(d, mut m, 60)?
             } else {
                 refused += 1
@@ -56,7 +56,7 @@ test "damaged files never trap" {
 
 test "bad handles, areas and leafs are errors" {
     provide { std.sys.SystemFs } {
-        let (_, m) = load_map("courtyard")?
+        let (_, m) = load_map("pak1-maps", "oa_ctf2")?
         let o = q.Vec3.ZERO
         assert (try m.box_trace(o, o, o, o, -1, 1, false)).is_err()
         assert (try m.box_trace(o, o, o, o, 200, 1, false)).is_err()
@@ -80,5 +80,5 @@ test "no map loaded" {
     let list: [i32; 4] = [0i32; 4]
     assert m.box_leafs(o, o, mut list).count == 0
     assert m.box_brushes(o, o, mut list) == 0
-    assert m.debug_surface(2.0)?.is_empty()
+    assert m.debug_surface(2.0)?.polys.is_empty()
 }

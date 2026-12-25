@@ -170,13 +170,13 @@ pub fn Map.transformed_point_contents(mut m: Map, p: q.Vec3, model: i32, origin:
 
 /// CM_LeafCluster: -1 for a leaf outside every cluster.
 pub fn Map.leaf_cluster(m: Map, leaf: i32) -> i32 fails { BadArea } {
-    if leaf < 0 || leaf.to_u64() >= m.leafs.len() { fail BadArea { area: leaf } }
+    if leaf < 0 || leaf.to_u64() >= m.leafs.len() { fail BadArea { area: leaf, why: "CM_LeafCluster: bad number" } }
     m.leafs[leaf.to_u64()].cluster
 }
 
 /// CM_LeafArea
 pub fn Map.leaf_area(m: Map, leaf: i32) -> i32 fails { BadArea } {
-    if leaf < 0 || leaf.to_u64() >= m.leafs.len() { fail BadArea { area: leaf } }
+    if leaf < 0 || leaf.to_u64() >= m.leafs.len() { fail BadArea { area: leaf, why: "CM_LeafArea: bad number" } }
     m.leafs[leaf.to_u64()].area
 }
 

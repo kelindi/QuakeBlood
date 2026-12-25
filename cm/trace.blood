@@ -59,8 +59,8 @@ priv fn trace_through_brush(mut m: Map, mut w: Work, b: Brush) {
         w.fraction = if span.enter < 0.0 { 0.0 } else { span.enter }
         w.normal = side.normal
         w.dist = side.dist
-        w.kind = side.kind
-        w.signbits = side.signbits
+        w.kind = side.kind.to_u8()
+        w.signbits = side.signbits.to_u8()
         w.surface_flags = side.surface_flags
         w.contents = b.contents
     }
@@ -182,11 +182,11 @@ priv fn trace_through_tree(mut m: Map, mut w: Work, node: i32, from: f32, p2f: f
 /// CM_Trace. `given` is a capsule already turned to match a rotated model.
 priv fn trace(
     mut m: Map, start: q.Vec3, end: q.Vec3, mins: q.Vec3, maxs: q.Vec3, model: i32, origin: q.Vec3, mask: i32, capsule: bool, given: Option<Sphere>
-) -> Hit fails { BadModel } {
+) -> q.Trace fails { BadModel } {
     let cmod = m.model(model)?
     m.check = m.check.wrapping_add(1)
     m.counters.traces += 1
-    if m.nodes.is_empty() { return Hit { trace: q.Trace { entity: 0 }, plane_type: 0, plane_signbits: 0 } }
+    if m.nodes.is_empty() { return q.Trace { entity: 0 } }
     // adjust so that mins and maxs are always symmetric, which avoids some complications with
     // plane expanding of rotated bmodels
     let offset = mins.add(maxs).scale(0.5)
@@ -204,7 +204,7 @@ priv fn trace(
             test_capsule_in_capsule(mut w, cmod)
         } else {
             replace_box_with_capsule(mut m, mut w, cmod)
-            let leaf = m.box_model.leaf
+            let leaf = m.model(BOX_MODEL)?.leaf
             test_in_leaf(mut m, mut w, leaf)
         }
     } else {
@@ -220,19 +220,16 @@ priv fn trace(
             trace_capsule_through_capsule(mut w, cmod)
         } else {
             replace_box_with_capsule(mut m, mut w, cmod)
-            let leaf = m.box_model.leaf
+            let leaf = m.model(BOX_MODEL)?.leaf
             trace_through_leaf(mut m, mut w, leaf)
         }
     }
-    Hit {
-        trace: q.Trace {
-            all_solid: w.all_solid, start_solid: w.start_solid, fraction: w.fraction
-            // generate the end from the original, unmodified start/end
-            end: if w.fraction == 1.0 { end } else { along(start, end, w.fraction) }
-            plane: q.Plane { normal: w.normal, dist: w.dist }
-            surface_flags: w.surface_flags, contents: w.contents, entity: 0
-        }
-        plane_type: w.kind, plane_signbits: w.signbits
+    q.Trace {
+        all_solid: w.all_solid, start_solid: w.start_solid, fraction: w.fraction
+        // generate the end from the original, unmodified start/end
+        end: if w.fraction == 1.0 { end } else { along(start, end, w.fraction) }
+        plane: q.Plane { normal: w.normal, dist: w.dist, kind: w.kind, signbits: w.signbits }
+        surface_flags: w.surface_flags, contents: w.contents, entity: 0
     }
 }
 
@@ -260,11 +257,12 @@ priv fn set_move_bounds(mut w: Work) {
 }
 
 /// CM_BoxTrace: sweeps a box (or the capsule inside it) from `start` to `end` and reports the
-/// first thing it hits with any of the `mask` contents. Model 0 is the world. `trace.entity` is
-/// 0, as in C; the caller fills it in.
+/// first thing it hits with any of the `mask` contents. Model 0 is the world. `entity` is 0, as in
+/// C; the caller fills it in. The plane's kind is 3, 4 or 5 on the low sides of a temporary box,
+/// and hits on patches and capsules leave kind and signbits alone, so don't derive them.
 pub fn Map.box_trace(
     mut m: Map, start: q.Vec3, end: q.Vec3, mins: q.Vec3, maxs: q.Vec3, model: i32, mask: i32, capsule: bool
-) -> Hit fails { BadModel } {
+) -> q.Trace fails { BadModel } {
     trace(mut m, start, end, mins, maxs, model, q.Vec3.ZERO, mask, capsule, .None)?
 }
 
@@ -272,7 +270,7 @@ pub fn Map.box_trace(
 /// The box itself isn't turned, so for rotated models only capsules and points are exact.
 pub fn Map.transformed_box_trace(
     mut m: Map, start: q.Vec3, end: q.Vec3, mins: q.Vec3, maxs: q.Vec3, model: i32, mask: i32, origin: q.Vec3, angles: q.Vec3, capsule: bool
-) -> Hit fails { BadModel } {
+) -> q.Trace fails { BadModel } {
     let offset = mins.add(maxs).scale(0.5)
     let lo = mins.sub(offset)
     let hi = maxs.sub(offset)
@@ -282,7 +280,7 @@ pub fn Map.transformed_box_trace(
     // rotate start and end into the model's frame of reference
     if model == BOX_MODEL || (angles.x == 0.0 && angles.y == 0.0 && angles.z == 0.0) {
         let hit = trace(mut m, start_l, end_l, lo, hi, model, origin, mask, capsule, .Some(sphere))?
-        hit.trace.end = along(start, end, hit.trace.fraction)
+        hit.end = along(start, end, hit.fraction)
         return hit
     }
     let axes = angle_vectors(angles)
@@ -290,10 +288,10 @@ pub fn Map.transformed_box_trace(
     let t = sphere.offset.z
     sphere.offset = q.Vec3.new(axes.forward.z * t, -left.z * t, axes.up.z * t)
     let hit = trace(mut m, rotate(start_l, axes.forward, left, axes.up), rotate(end_l, axes.forward, left, axes.up), lo, hi, model, origin, mask, capsule, .Some(sphere))?
-    if hit.trace.fraction != 1.0 {
-        // rotate the plane back
-        let n = hit.trace.plane.normal
-        hit.trace.plane.normal = rotate(
+    if hit.fraction != 1.0 {
+        // rotate the plane back. As in C, kind and signbits stay those of the unturned plane
+        let n = hit.plane.normal
+        hit.plane.normal = rotate(
             n
             q.Vec3.new(axes.forward.x, left.x, axes.up.x)
             q.Vec3.new(axes.forward.y, left.y, axes.up.y)
@@ -301,7 +299,7 @@ pub fn Map.transformed_box_trace(
         )
     }
     // the trace's own end could be rotated and have an offset
-    hit.trace.end = along(start, end, hit.trace.fraction)
+    hit.end = along(start, end, hit.fraction)
     hit
 }
 

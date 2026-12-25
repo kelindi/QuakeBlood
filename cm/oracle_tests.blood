@@ -24,144 +24,148 @@ priv fn same_hex(text: str, v: u64) -> bool {
     text[at..text.len()] == word(v)
 }
 
-priv fn load_map(name: str) -> (Vec<u8>, Map) needs { std.sys.Fs } fails { BadMap, std.sys.IoError } {
-    let data = std.sys.Fs.read("${q.GAME_DATA}/maps/$name.bsp")?
-    let m = Map.load(data)?;
+/// A file inside a pk3, by its full name.
+priv fn unzip(pak: [u8], name: str) -> Vec<u8> fails { BadMap } {
+    let end = pak.len() - 22
+    while q.read_u32(pak, end) != 0x06054b50 { end -= 1 }
+    let at = q.read_u32(pak, end + 16).to_u64()
+    for i in 0..q.read_u16(pak, end + 10) {
+        let name_len = q.read_u16(pak, at + 28).to_u64()
+        if pak[at + 46..at + 46 + name_len] == std.bytes.of_str(name).view_of() {
+            let size = q.read_u32(pak, at + 24).to_u64()
+            let packed = q.read_u32(pak, at + 20).to_u64()
+            let local = q.read_u32(pak, at + 42).to_u64()
+            let from = local + 30 + q.read_u16(pak, local + 26).to_u64() + q.read_u16(pak, local + 28).to_u64()
+            if q.read_u16(pak, at + 10) == 0 { return pak[from..from + packed].to_vec() }
+            let out: Vec<u8> = []
+            let options = std.compress.deflate.Options { max_out: size, max_blocks: std.u64.MAX, size_hint: size }
+            let _ = std.compress.deflate.inflate_into(pak[from..from + packed], options, mut out) catch { _ => fail BadMap { why: "cannot unpack $name" } }
+            return out
+        }
+        at += 46 + name_len + q.read_u16(pak, at + 30).to_u64() + q.read_u16(pak, at + 32).to_u64()
+    }
+    fail BadMap { why: "no $name in the pk3" }
+}
+
+priv fn read_pak(pak: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("${q.OPENARENA}/baseoa/$pak.pk3")? }
+
+priv fn load_map(pak: str, name: str) -> (Vec<u8>, Map) needs { std.sys.Fs } fails { BadMap, std.sys.IoError } {
+    let data = unzip(read_pak(pak)?, "maps/$name.bsp")?
+    let m = Map.load("maps/$name.bsp", data, false)?;
     (data, m)
 }
 
-/// Checks one map's part of the fixture: loading, samples, every block of 4096 cases, areas.
-priv fn check_map(name: str) needs { std.sys.Fs, std.test.Asserts } fails { BadMap, BadModel, BadArea, std.sys.IoError, std.Malformed } {
-    let text = std.sys.Fs.read_text(FIXTURE)?
-    let (data, m) = load_map(name)?
-    let g = gen_for(data)?
-    let h = Hash {}
-    let list: Vec<i32> = Vec.filled<i32>(256, 0)
-    let n: u64 = 0
-    let here = false
-    let blocks: u64 = 0
-    let bad: Vec<str> = []
-    let samples: Vec<str> = []
-    for line in text.lines() {
-        let f = line.split(" ")
-        if f[0] == "map" {
-            here = f[1] == name
-            if here {
-                std.test.assert_eq("$name checksum", true, same_hex(f[2], m.checksum.to_u64()))
-                std.test.assert_eq("$name structures", true, same_hex(f[3], hash_structures(m)))
-            }
-        } else if here && f[0] == "case" {
-            samples.push(line.clone())
-        } else if here && f[0] == "block" {
-            h = Hash {}
+priv fn mix_counters(m: Map, mut h: Hash) {
+    mix(mut h, m.counters.traces.to_u32())
+    mix(mut h, m.counters.brush_traces.to_u32())
+    mix(mut h, m.counters.patch_traces.to_u32())
+    mix(mut h, m.counters.point_contents.to_u32())
+    mix(mut h, m.check)
+}
+
+/// Checks `maps` maps of one pk3, from the `from`th on, against the fixture: loading, areas, 30 blocks of 4096 cases, and
+/// the first cases word for word.
+priv fn check_pak(pak: str, from: u64, maps: u64) needs { std.sys.Fs, std.test.Asserts } fails { BadMap, BadModel, BadArea, std.sys.IoError, std.Malformed } {
+    let bytes = read_pak(pak)?
+    let lines = std.sys.Fs.read_text(FIXTURE)?.lines()
+    let bad = ""
+    let seen: u64 = 0
+    for at in 0..lines.len() {
+        if !lines[at].starts_with("map $pak/") { continue }
+        seen += 1
+        if seen <= from || seen > from + maps { continue }
+        let f = lines[at].split(" ")
+        let name = f[1][pak.len() + 1..].clone()
+        let data = unzip(bytes, "maps/$name.bsp")?
+        let m = Map.load(name, data, false)?
+        let g = gen_for(data)?
+        if !same_hex(f[2], m.checksum.to_u64()) { bad.push("$name checksum\n") }
+        if !same_hex(f[3], hash_structures(m)) { bad.push("$name structures\n") }
+        if !same_hex(f[4], hash_areas(mut g, mut m, 12)?) { bad.push("$name areas\n") }
+        let list: Vec<i32> = Vec.filled<i32>(256, 0)
+        let n: u64 = 0
+        assert f.len() == 35
+        for block in 5..f.len() {
+            let h = Hash {}
             for i in 0..4096 {
                 let words = run_case(mut g, mut m, mut h, mut list, n)?
-                if n < samples.len() {
+                if n < 2 {
                     let got = "case"
                     for v in words { got.push(" ${word(v.to_u64())}") }
-                    if got != samples[n] { bad.push("case $n:\n  C     ${samples[n]}\n  Blood $got") }
+                    if got != lines[at + 1 + n] { bad.push("$name case $n:\n  C     ${lines[at + 1 + n]}\n  Blood $got\n") }
                 }
                 n += 1
             }
-            mix(mut h, m.counters.traces.to_u32())
-            mix(mut h, m.counters.brush_traces.to_u32())
-            mix(mut h, m.counters.patch_traces.to_u32())
-            mix(mut h, m.counters.point_contents.to_u32())
-            mix(mut h, m.check)
-            if !same_hex(f[1], h.h) { bad.push("block $blocks") }
-            blocks += 1
-        } else if here && f[0] == "areas" {
-            std.test.assert_eq("$name areas", true, same_hex(f[1], hash_areas(mut g, mut m)?))
+            mix_counters(m, mut h)
+            if !same_hex(f[block], h.h) { bad.push("$name block ${block - 5}\n") }
         }
     }
-    std.test.assert_eq("$name mismatches", std.text.join(bad, "\n"), "")
-    std.test.assert_eq("$name blocks", blocks, 30)
+    expect_text(bad, "")
+    assert seen >= from + maps
 }
 
-test "C oracle: annex" {
-    provide { std.sys.SystemFs } { check_map("annex")? }
+test "C oracle: pak1-maps from 0" {
+    provide { std.sys.SystemFs } { check_pak("pak1-maps", 0, 7)? }
 }
 
-test "C oracle: bedlam" {
-    provide { std.sys.SystemFs } { check_map("bedlam")? }
+test "C oracle: pak1-maps from 7" {
+    provide { std.sys.SystemFs } { check_pak("pak1-maps", 7, 7)? }
 }
 
-test "C oracle: courtyard" {
-    provide { std.sys.SystemFs } { check_map("courtyard")? }
+test "C oracle: pak1-maps from 14" {
+    provide { std.sys.SystemFs } { check_pak("pak1-maps", 14, 7)? }
 }
 
-test "C oracle: factory" {
-    provide { std.sys.SystemFs } { check_map("factory")? }
+test "C oracle: pak1-maps from 21" {
+    provide { std.sys.SystemFs } { check_pak("pak1-maps", 21, 7)? }
 }
 
-test "C oracle: flood" {
-    provide { std.sys.SystemFs } { check_map("flood")? }
+test "C oracle: pak1-maps from 28" {
+    provide { std.sys.SystemFs } { check_pak("pak1-maps", 28, 7)? }
 }
 
-test "C oracle: frostbite" {
-    provide { std.sys.SystemFs } { check_map("frostbite")? }
+test "C oracle: pak1-maps from 35" {
+    provide { std.sys.SystemFs } { check_pak("pak1-maps", 35, 7)? }
 }
 
-test "C oracle: junction" {
-    provide { std.sys.SystemFs } { check_map("junction")? }
+test "C oracle: pak1-maps from 42" {
+    provide { std.sys.SystemFs } { check_pak("pak1-maps", 42, 7)? }
 }
 
-test "C oracle: knox" {
-    provide { std.sys.SystemFs } { check_map("knox")? }
+test "C oracle: pak1-maps from 49" {
+    provide { std.sys.SystemFs } { check_pak("pak1-maps", 49, 1)? }
 }
 
-test "C oracle: lift" {
-    provide { std.sys.SystemFs } { check_map("lift")? }
+test "C oracle: pak6-patch085 from 0" {
+    provide { std.sys.SystemFs } { check_pak("pak6-patch085", 0, 7)? }
 }
 
-test "C oracle: onrail" {
-    provide { std.sys.SystemFs } { check_map("onrail")? }
+test "C oracle: pak6-patch085 from 7" {
+    provide { std.sys.SystemFs } { check_pak("pak6-patch085", 7, 5)? }
 }
 
-test "C oracle: rig" {
-    provide { std.sys.SystemFs } { check_map("rig")? }
+test "C oracle: pak6-patch088 from 0" {
+    provide { std.sys.SystemFs } { check_pak("pak6-patch088", 0, 7)? }
 }
 
-test "C oracle: rooftop" {
-    provide { std.sys.SystemFs } { check_map("rooftop")? }
+test "C oracle: pak6-patch088 from 7" {
+    provide { std.sys.SystemFs } { check_pak("pak6-patch088", 7, 7)? }
 }
 
-test "C oracle: runoff" {
-    provide { std.sys.SystemFs } { check_map("runoff")? }
+test "C oracle: pak6-patch088 from 14" {
+    provide { std.sys.SystemFs } { check_pak("pak6-patch088", 14, 7)? }
 }
 
-test "C oracle: tank" {
-    provide { std.sys.SystemFs } { check_map("tank")? }
+test "C oracle: pak6-patch088 from 21" {
+    provide { std.sys.SystemFs } { check_pak("pak6-patch088", 21, 7)? }
 }
 
-test "C oracle: warehouse" {
-    provide { std.sys.SystemFs } { check_map("warehouse")? }
+test "C oracle: pak6-patch088 from 28" {
+    provide { std.sys.SystemFs } { check_pak("pak6-patch088", 28, 7)? }
 }
 
-test "C oracle: made-up patches" {
-    provide { std.sys.SystemFs } {
-        let (data, m) = load_map("courtyard")?
-        let g = gen_for(data)?
-        let list: Vec<i32> = Vec.filled<i32>(256, 0)
-        let rounds: u64 = 0
-        for line in std.sys.Fs.read_text(FIXTURE)?.lines() {
-            if !line.starts_with("synth ") { continue }
-            make_patches(mut g, mut m)?
-            let h = Hash {}
-            mix(mut h, hash_structures(m).to_u32())
-            for n in 0..4096 { let _ = run_case(mut g, mut m, mut h, mut list, n)? }
-            mix(mut h, m.counters.traces.to_u32())
-            mix(mut h, m.counters.brush_traces.to_u32())
-            mix(mut h, m.counters.patch_traces.to_u32())
-            for poly in m.debug_surface(2.0)? {
-                mix_i32(mut h, poly.color)
-                mix_winding(mut h, poly.points)
-            }
-            std.test.assert_eq("round $rounds", true, same_hex(line[6..line.len()], h.h))
-            rounds += 1
-        }
-        assert rounds == 30
-    }
+test "C oracle: pak6-patch088 from 35" {
+    provide { std.sys.SystemFs } { check_pak("pak6-patch088", 35, 3)? }
 }
 
 test "C oracle: AngleVectors" {
@@ -213,6 +217,17 @@ priv fn random_winding(mut g: Gen, mut h: Hash, n: q.Vec3, d: f32) -> Winding fa
     w
 }
 
+/// CheckWinding: true when it finds nothing, else its complaint is mixed in.
+priv fn mix_check(mut h: Hash, w: Winding) -> bool {
+    let r = try w.validate()
+    if r is .Err(e) {
+        for i in 0..e.why.len() { mix(mut h, e.why.byte(i).to_u32()) }
+        return false
+    }
+    mix(mut h, 0)
+    true
+}
+
 test "C oracle: windings" {
     provide { std.sys.SystemFs } {
         let line = std.sys.Fs.read_text(FIXTURE)?.lines()[1].split(" ")
@@ -243,9 +258,25 @@ test "C oracle: windings" {
                 .On => 2
                 .Cross => 3
             })
-            let ok = (try w.validate()).is_ok()
-            if ok { valid += 1 }
-            mix_bool(mut h, !ok)
+            if mix_check(mut h, w) { valid += 1 }
+            let n = w.points.len()
+            if n > 0 {
+                let bad = w.clone()
+                let j = below(mut g, n.to_u32()).to_u64()
+                let damage = below(mut g, 5)
+                if damage < 2 {
+                    let axis = below(mut g, 3).to_u64()
+                    let moved = if damage == 0 { bad.points[j].at(axis) + eighth(mut g, 16) } else { eighth(mut g, 1 << 21) }
+                    bad.points[j].set(axis, moved)
+                } else if damage == 2 {
+                    bad.points[j] = bad.points[(j + 1) % n]
+                } else if damage == 4 {
+                    bad.points.truncate(2)
+                } else {
+                    bad.points[j] = bad.points[(j + 1) % n].add(bad.points[(j + 2) % n]).scale(0.5)
+                }
+                let _ = mix_check(mut h, bad)
+            }
             mix_winding(mut h, w.reversed().points)
             w.add_to_hull(mut hull, normal)
             mix_winding(mut h, hull.points)

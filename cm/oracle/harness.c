@@ -1,10 +1,12 @@
 // Runs the original C collision code on generated cases and prints what it answered.
 // The Blood side (cm/cases_tests.blood) generates the same cases and must agree bit for bit.
 //
-//   oracle hash   MAP.bsp BLOCKS SAMPLES   fixture text for one map
+//   oracle hash   MAP.bsp BLOCKS SAMPLES NAME  fixture text for one map
 //   oracle dump   MAP.bsp FROM TO          one line per case, to find a mismatch
 //   oracle bench  MAP.bsp CASES ROUNDS     traces per second
-//   oracle synth  MAP.bsp ROUNDS           the map's patches replaced by made-up ones, 4096 cases each
+//   oracle made COUNT                      made-up maps 0 .. COUNT, with every cvar combination
+//   oracle patches SEED COUNT              patch generation alone, up to C's limits
+//   oracle faults                          what C says about damaged maps and bad arguments
 //   oracle windings COUNT                  hash of the polygon code
 //   oracle angles COUNT                    hash of AngleVectors over many angles
 #include "cm_local.h"
@@ -15,22 +17,33 @@
 int CM_PointLeafnum_r( const vec3_t p, int num );
 
 // ---- the few engine services cm_*.c needs ----
-static cvar_t cv_off, cv_on;
+static struct { char name[32]; cvar_t v; } cvars[16];
 cvar_t *Cvar_Get( const char *name, const char *value, int flags ) {
-	static cvar_t size; size.value = 2;
-	cv_on.integer = 1; cv_on.value = 1;
-	if ( !strcmp( name, "cm_debugSize" ) ) return &size;
-	if ( !strcmp( name, "r_debugSurface" ) ) return &cv_on;
-	return atoi( value ) ? &cv_on : &cv_off;
+	int i; for ( i = 0; cvars[i].name[0]; i++ ) if ( !strcmp( cvars[i].name, name ) ) return &cvars[i].v;
+	strcpy( cvars[i].name, name ); cvars[i].v.value = atof( value ); cvars[i].v.integer = atoi( value );
+	if ( !strcmp( name, "r_debugSurface" ) ) cvars[i].v.integer = 1;
+	return &cvars[i].v;
 }
-static jmp_buf caught; static int catching;
+static void set_cvar( const char *name, int value ) { cvar_t *v = Cvar_Get( name, "0", 0 ); v->integer = value; v->value = value; }
+static jmp_buf caught; static int catching; static char error_text[1024];
 void QDECL Com_Error( int code, const char *fmt, ... ) {
-	va_list a; if ( catching ) longjmp( caught, 1 ); va_start( a, fmt ); vfprintf( stderr, fmt, a ); va_end( a ); fputc( '\n', stderr ); exit( 3 );
+	va_list a; va_start( a, fmt ); vsnprintf( error_text, sizeof( error_text ), fmt, a ); va_end( a );
+	if ( strstr( error_text, "bad parameters" ) ) strcpy( strrchr( error_text, ',' ), ")" );	// it ends in a pointer
+	if ( catching ) longjmp( caught, 1 );
+	fprintf( stderr, "%s\n", error_text ); exit( 3 );
 }
-void QDECL Com_Printf( const char *fmt, ... ) {}
-void QDECL Com_DPrintf( const char *fmt, ... ) {}
+// everything printed, hashed: 1 for developer lines, then the text
+static uint64_t said; static int chops;
+static void said_start( void ) { said = 0xcbf29ce484222325ull; }
+static void say( int developer, const char *fmt, va_list a ) {
+	char text[1024], *c; vsnprintf( text, sizeof( text ), fmt, a );
+	if ( !strncmp( text, "winding chopped", 15 ) ) { chops++; return; }
+	said = ( said ^ developer ) * 0x100000001b3ull; for ( c = text; *c; c++ ) said = ( said ^ (byte)*c ) * 0x100000001b3ull;
+}
+void QDECL Com_Printf( const char *fmt, ... ) { va_list a; va_start( a, fmt ); say( 0, fmt, a ); va_end( a ); }
+void QDECL Com_DPrintf( const char *fmt, ... ) { va_list a; va_start( a, fmt ); say( 1, fmt, a ); va_end( a ); }
 // One block, like the real hunk: submodels store their index lists as offsets from cm.leafbrushes.
-static byte hunk[64 << 20] __attribute__(( aligned( 32 ) )); static size_t hunk_used;
+static byte hunk[256 << 20] __attribute__(( aligned( 32 ) )); static size_t hunk_used;
 void *Hunk_Alloc( int size, ha_pref p ) {
 	void *at = hunk + hunk_used; hunk_used += ( (size_t)size + 31 ) & ~(size_t)31;
 	if ( hunk_used > sizeof( hunk ) ) exit( 5 );
@@ -39,9 +52,12 @@ void *Hunk_Alloc( int size, ha_pref p ) {
 void *Z_Malloc( int size ) { return calloc( 1, size ); }
 void Z_Free( void *p ) { free( p ); }
 void BotDrawDebugPolygons( void (*d)(int, int, float *), int v ) {}
-static byte *file_data; static int file_len;
+static byte *file_data; static int file_len, keep_made;
+static void make_map( uint32_t seed ); static long made_result( void **buf );
 long FS_ReadFile( const char *path, void **buf ) {
-	FILE *f = fopen( path, "rb" ); if ( !f ) { *buf = NULL; return -1; }
+	FILE *f;
+	if ( !strncmp( path, "made:", 5 ) ) { if ( !keep_made ) make_map( atoi( path + 5 ) ); return made_result( buf ); }
+	f = fopen( path, "rb" ); if ( !f ) { *buf = NULL; return -1; }
 	fseek( f, 0, SEEK_END ); file_len = ftell( f ); rewind( f );
 	file_data = malloc( file_len ); if ( fread( file_data, 1, file_len, f ) != file_len ) exit( 4 );
 	fclose( f ); *buf = file_data; return file_len;
@@ -146,15 +162,13 @@ static void run_trace( case_t *c, trace_t *t ) {
 	else CM_BoxTrace( t, c->start, c->end, c->mins, c->maxs, m, c->mask, c->capsule );
 }
 
+typedef char trace_is_56_bytes[ sizeof( trace_t ) == 56 ? 1 : -1 ];
 enum { WORDS = 17 };
 static void run_case( int n, uint32_t *w ) {
 	case_t c; trace_t t; int i, m, list[256], last, count, size; vec3_t lo, hi; cbrush_t *bl[256];
 	make_case( &c );
 	run_trace( &c, &t );
-	w[0] = t.allsolid; w[1] = t.startsolid; w[2] = bits( t.fraction );
-	for ( i = 0; i < 3; i++ ) { w[3+i] = bits( t.endpos[i] ); w[6+i] = bits( t.plane.normal[i] ); }
-	w[9] = bits( t.plane.dist ); w[10] = t.plane.type | t.plane.signbits << 8;
-	w[11] = t.surfaceFlags; w[12] = t.contents; w[13] = t.entityNum;
+	memcpy( w, &t, 56 );	// trace_t, byte for byte as a game module gets it
 	w[14] = CM_PointContents( c.end, 0 );
 	m = case_model( &c );
 	w[15] = CM_TransformedPointContents( c.start, m, c.origin, c.angles );
@@ -170,19 +184,22 @@ static void run_case( int n, uint32_t *w ) {
 	}
 }
 
+static void mix_patch( const patchCollide_t *p ) {
+	int j, k; facet_t *f;
+	mix( p->numPlanes ); mix( p->numFacets );
+	for ( j = 0; j < 3; j++ ) { mixf( p->bounds[0][j] ); mixf( p->bounds[1][j] ); }
+	for ( j = 0; j < p->numPlanes; j++ ) { for ( k = 0; k < 4; k++ ) mixf( p->planes[j].plane[k] ); mix( p->planes[j].signbits ); }
+	for ( j = 0; j < p->numFacets; j++ ) {
+		f = &p->facets[j]; mix( f->surfacePlane ); mix( f->numBorders );
+		for ( k = 0; k < f->numBorders; k++ ) { mix( f->borderPlanes[k] ); mix( f->borderInward[k] ); mix( f->borderNoAdjust[k] ); }
+	}
+}
 static uint64_t hash_structures( void ) {
-	int i, j, k; patchCollide_t *p; facet_t *f; byte *b;
+	int i, j; byte *b;
 	hash_start();
 	for ( i = 0; i < cm.numSurfaces; i++ ) {
 		if ( !cm.surfaces[i] ) { mix( 0 ); continue; }
-		p = cm.surfaces[i]->pc;
-		mix( cm.surfaces[i]->contents ); mix( cm.surfaces[i]->surfaceFlags ); mix( p->numPlanes ); mix( p->numFacets );
-		for ( j = 0; j < 3; j++ ) { mixf( p->bounds[0][j] ); mixf( p->bounds[1][j] ); }
-		for ( j = 0; j < p->numPlanes; j++ ) { for ( k = 0; k < 4; k++ ) mixf( p->planes[j].plane[k] ); mix( p->planes[j].signbits ); }
-		for ( j = 0; j < p->numFacets; j++ ) {
-			f = &p->facets[j]; mix( f->surfacePlane ); mix( f->numBorders );
-			for ( k = 0; k < f->numBorders; k++ ) { mix( f->borderPlanes[k] ); mix( f->borderInward[k] ); mix( f->borderNoAdjust[k] ); }
-		}
+		mix( cm.surfaces[i]->contents ); mix( cm.surfaces[i]->surfaceFlags ); mix_patch( cm.surfaces[i]->pc );
 	}
 	for ( i = 0; i < cm.numSubModels; i++ ) { vec3_t a, z; CM_ModelBounds( i, a, z ); for ( j = 0; j < 3; j++ ) { mixf( a[j] ); mixf( z[j] ); } }
 	mix( cm.numEntityChars ); for ( i = 0; i < cm.numEntityChars; i++ ) mix( (byte)cm.entityString[i] );
@@ -202,39 +219,24 @@ static void mix_areas( void ) {
 	mix( CM_AreasConnected( -1, 0 ) );
 }
 // open portals between random area pairs, then close them again in the same order
-static uint64_t hash_areas( void ) {
+static uint64_t hash_areas( int pairs ) {
 	int i, a[40], b[40];
 	hash_start(); mix_areas();
-	for ( i = 0; i < 40; i++ ) { a[i] = below( cm.numAreas ); b[i] = below( cm.numAreas ); CM_AdjustAreaPortalState( a[i], b[i], qtrue ); mix_areas(); }
-	for ( i = 0; i < 40; i++ ) { CM_AdjustAreaPortalState( a[i], b[i], qfalse ); mix_areas(); }
+	for ( i = 0; i < pairs; i++ ) { a[i] = below( cm.numAreas ); b[i] = below( cm.numAreas ); CM_AdjustAreaPortalState( a[i], b[i], qtrue ); mix_areas(); }
+	for ( i = 0; i < pairs; i++ ) { CM_AdjustAreaPortalState( a[i], b[i], qfalse ); mix_areas(); }
 	return h;
-}
-
-// Replace every patch in the map with a made-up one near the same place: bumpy, closed, degenerate or flat.
-static void make_patches( void ) {
-	static vec3_t p[81]; int n, i, j, k, a, width, height, kind; dsurface_t *s; float *base;
-	for ( n = 0; n < npatches; n++ ) {
-		s = &surfs[ patches[n] ]; base = verts[ s->firstVert ].xyz;
-		kind = below( 4 ); width = 3 + 2 * below( 4 ); height = 3 + 2 * below( 3 ); a = below( 3 );
-		for ( j = 0; j < height; j++ ) for ( i = 0; i < width; i++ ) {
-			float *o = p[ j * width + i ];
-			VectorCopy( base, o );
-			o[a] += (float)( i * 24 ); o[( a + 1 ) % 3] += (float)( j * 24 );
-			if ( kind != 3 ) for ( k = 0; k < 3; k++ ) o[k] += eighth( 256 );
-			else if ( i == 1 ) o[( a + 2 ) % 3] += 40;
-		}
-		if ( kind == 1 ) for ( j = 0; j < height; j++ ) VectorCopy( p[ j * width ], p[ j * width + width - 1 ] );
-		if ( kind == 2 ) {
-			for ( i = 1; i < width; i++ ) VectorCopy( p[0], p[i] );
-			for ( j = 0; j < height; j++ ) VectorCopy( p[ j * width + 1 ], p[ j * width + 2 ] );
-		}
-		cm.surfaces[ patches[n] ]->pc = CM_GeneratePatchCollide( width, height, p );
-	}
 }
 
 static void mix_winding( winding_t *w ) {
 	int i, j; mix( w ? w->numpoints : 0 );
 	if ( w ) for ( i = 0; i < w->numpoints; i++ ) for ( j = 0; j < 3; j++ ) mixf( w->p[i][j] );
+}
+static int complaints[8];
+static void mix_check( winding_t *w ) {
+	static const char *texts[7] = { " points", " area", "BUGUS", "off plane", "degenerate", "non-convex", "" }; char *c; int i;
+	catching = 1; if ( setjmp( caught ) == 0 ) { CheckWinding( w ); catching = 0; mix( 0 ); return; }
+	catching = 0; for ( c = error_text; *c; c++ ) mix( (byte)*c );
+	for ( i = 0; !strstr( error_text, texts[i] ); i++ ) {} complaints[i]++;
 }
 static float random_plane( vec3_t n ) {
 	int i; for ( i = 0; i < 3; i++ ) n[i] = eighth( 8 );
@@ -260,7 +262,18 @@ static uint64_t hash_windings( int n ) {
 		WindingBounds( w, a, z ); for ( j = 0; j < 3; j++ ) { mixf( a[j] ); mixf( z[j] ); }
 		if ( w->numpoints > 2 ) { WindingPlane( w, a, &d ); for ( j = 0; j < 3; j++ ) mixf( a[j] ); mixf( d ); }
 		d = random_plane( a ); mix( WindingOnPlaneSide( w, a, d ) );
-		catching = 1; if ( setjmp( caught ) ) mix( 1 ); else { CheckWinding( w ); mix( 0 ); } catching = 0;
+		mix_check( w );
+		if ( w->numpoints ) {
+			winding_t *bad = CopyWinding( w ); int axis; float by; j = below( bad->numpoints );
+			switch ( below( 5 ) ) {
+			case 0: axis = below( 3 ); by = eighth( 16 ); bad->p[j][axis] += by; break;
+			case 1: axis = below( 3 ); by = eighth( 1 << 21 ); bad->p[j][axis] = by; break;
+			case 4: bad->numpoints = 2; break;
+			case 2: VectorCopy( bad->p[( j + 1 ) % bad->numpoints], bad->p[j] ); break;
+			default: VectorAdd( bad->p[( j + 1 ) % bad->numpoints], bad->p[( j + 2 ) % bad->numpoints], bad->p[j] ); VectorScale( bad->p[j], 0.5f, bad->p[j] );
+			}
+			mix_check( bad );
+		}
 		mix_winding( ReverseWinding( w ) );
 		AddWindingToConvexHull( w, &hull, normal ); mix_winding( hull );
 		RemoveColinearPoints( hull ); mix_winding( hull );
@@ -269,16 +282,16 @@ static uint64_t hash_windings( int n ) {
 	return h;
 }
 
-// Before any block was bisected C draws two empty triangles; the port draws none, so skip those.
 static int polys;
 static void mix_poly( int color, int n, float *p ) {
-	int i, any = 0; for ( i = 0; i < n * 3; i++ ) any |= p[i] != 0;
-	if ( color == 2 && !any ) return;
-	polys++; mix( color ); mix( n ); for ( i = 0; i < n * 3; i++ ) mixf( p[i] );
+	int i; polys++; mix( color ); mix( n ); for ( i = 0; i < n * 3; i++ ) mixf( p[i] );
 }
 
 static void open_map( const char *path, int *sum ) {
 	dheader_t *hd; int i, n;
+	extern qboolean debugBlock; extern vec3_t debugBlockPoints[4];
+	debugBlock = qfalse; memset( debugBlockPoints, 0, sizeof( debugBlockPoints ) );	// C only does this at startup
+	hunk_used = 0; memset( hunk, 0, sizeof( hunk ) ); npatches = 0; c_traces = c_brush_traces = c_patch_traces = c_pointcontents = 0;
 	CM_LoadMap( path, qfalse, sum );
 	hd = (dheader_t *)file_data;
 	surfs = (dsurface_t *)( file_data + hd->lumps[LUMP_SURFACES].fileofs ); verts = (drawVert_t *)( file_data + hd->lumps[LUMP_DRAWVERTS].fileofs );
@@ -287,8 +300,11 @@ static void open_map( const char *path, int *sum ) {
 	rs = 0x9E3779B9u ^ (uint32_t)file_len;
 }
 
+#include "made.c"
+static long made_result( void **buf ) { file_data = made_file; file_len = made_len; *buf = made_file; return made_len; }
+
 int main( int argc, char **argv ) {
-	int sum, i, j, k; uint32_t w[WORDS];
+	int sum, i, j, k; uint32_t w[WORDS], first[16][WORDS];
 	if ( !strcmp( argv[1], "angles" ) ) {
 		vec3_t a, f, r, u; int n = atoi( argv[2] );
 		hash_start(); rs = 12345;
@@ -298,37 +314,29 @@ int main( int argc, char **argv ) {
 		}
 		printf( "angles %d %016llx\n", n, (unsigned long long)h ); return 0;
 	}
-	if ( !strcmp( argv[1], "windings" ) ) { printf( "windings %s %016llx\n", argv[2], (unsigned long long)hash_windings( atoi( argv[2] ) ) ); return 0; }
+	if ( !strcmp( argv[1], "windings" ) ) { printf( "windings %s %016llx\n", argv[2], (unsigned long long)hash_windings( atoi( argv[2] ) ) ); for ( i = 0; i < 7; i++ ) fprintf( stderr, "complaint %d %d\n", i, complaints[i] ); return 0; }
+	if ( !strcmp( argv[1], "made" ) ) { for ( i = 0; i < atoi( argv[2] ); i++ ) run_made( i ); fprintf( stderr, "debug polygons %d\n", polys ); return 0; }
+	if ( !strcmp( argv[1], "patches" ) ) { run_patches( atoi( argv[2] ), atoi( argv[3] ) ); return 0; }
+	if ( !strcmp( argv[1], "faults" ) ) { run_faults(); run_errors(); return 0; }
 	open_map( argv[2], &sum );
 	if ( !strcmp( argv[1], "hash" ) ) {
-		int blocks = atoi( argv[3] ), samples = atoi( argv[4] ), hits = 0, solid = 0, patch = 0;
-		const char *name = strrchr( argv[2], '/' ) + 1;
-		printf( "map %.*s %08x %016llx\n", (int)strlen( name ) - 4, name, sum, (unsigned long long)hash_structures() );
+		int blocks = atoi( argv[3] ), samples = atoi( argv[4] ), hits = 0, solid = 0, patch = 0; char *name = argv[5];
+		printf( "map %s %08x %016llx", name, sum, (unsigned long long)hash_structures() ); hash_areas( 12 ); print_hash();
 		for ( i = 0; i < blocks; i++ ) {
 			hash_start();
 			for ( j = 0; j < 4096; j++ ) {
 				k = c_patch_traces;
 				run_case( i * 4096 + j, w );
 				hits += w[2] != 0x3f800000 && w[2]; solid += w[1] != 0; patch += c_patch_traces != k;
-				if ( i == 0 && j < samples ) { printf( "case" ); for ( k = 0; k < WORDS; k++ ) printf( " %x", w[k] ); printf( "\n" ); }
+				if ( i == 0 && j < samples ) { memcpy( first[j], w, sizeof( w ) ); }
 			}
 			mix( c_traces ); mix( c_brush_traces ); mix( c_patch_traces ); mix( c_pointcontents ); mix( cm.checkcount );
-			printf( "block %016llx\n", (unsigned long long)h );
+			print_hash();
 		}
-		printf( "areas %016llx\n", (unsigned long long)hash_areas() );
-		fprintf( stderr, "%-14s cases %d hits %d startsolid %d touched-patch %d brush-tests %d patch-tests %d areas %d submodels %d patches %d\n",
-			name, blocks * 4096, hits, solid, patch, c_brush_traces, c_patch_traces, cm.numAreas, cm.numSubModels, npatches );
-	} else if ( !strcmp( argv[1], "synth" ) ) {
-		int rounds = atoi( argv[3] ), facets = 0;
-		for ( i = 0; i < rounds; i++ ) {
-			uint64_t s; make_patches(); s = hash_structures(); hash_start(); mix( (uint32_t)s );
-			for ( j = 0; j < npatches; j++ ) facets += cm.surfaces[ patches[j] ]->pc->numFacets;
-			for ( j = 0; j < 4096; j++ ) run_case( j, w );
-			mix( c_traces ); mix( c_brush_traces ); mix( c_patch_traces );
-			CM_DrawDebugSurface( mix_poly );
-			printf( "synth %016llx\n", (unsigned long long)h );
-		}
-		fprintf( stderr, "synthetic patches %d facets %d patch-tests %d debug polygons %d\n", rounds * npatches, facets, c_patch_traces, polys );
+		printf( "\n" );
+		for ( j = 0; j < samples; j++ ) { printf( "case" ); for ( k = 0; k < WORDS; k++ ) printf( " %x", first[j][k] ); printf( "\n" ); }
+		fprintf( stderr, "%s cases %d hits %d startsolid %d touched-patch %d brush-tests %d patch-tests %d areas %d submodels %d patches %d vis %d\n",
+			name, blocks * 4096, hits, solid, patch, c_brush_traces, c_patch_traces, cm.numAreas, cm.numSubModels, npatches, cm.vised );
 	} else if ( !strcmp( argv[1], "dump" ) ) {
 		int from = atoi( argv[3] ), to = atoi( argv[4] );
 		for ( i = 0; i < to; i++ ) { run_case( i, w ); if ( i >= from ) { printf( "%d", i ); for ( k = 0; k < WORDS; k++ ) printf( " %x", w[k] ); printf( "\n" ); } }

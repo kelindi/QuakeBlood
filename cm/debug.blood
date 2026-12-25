@@ -21,10 +21,18 @@ priv fn debug_plane(p: PatchPlane, flip: bool, grow: f32, outward: bool) -> (q.V
     (normal, if outward { dist + reach } else { dist - reach })
 }
 
-/// CM_DrawDebugSurface: every face of the last patch a trace hit, with the facet it hit in blue.
+/// What CM_DrawDebugSurface draws. `chopped` counts the faces that came to nothing; C prints
+/// "winding chopped away by border planes" for each.
+pub struct DebugSurface {
+    pub polys: Vec<DebugPoly> = []
+    pub chopped: u64 = 0
+}
+
+/// CM_DrawDebugSurface with r_debugSurface 1 (any other value draws the bots' polygons instead,
+/// which is the caller's business): every face of the last patch a trace hit, with the facet it hit in blue.
 /// `size` is cm_debugSize (2 by default). Empty until a trace hits a patch.
-pub fn Map.debug_surface(m: Map, size: f32) -> Vec<DebugPoly> fails { BadWinding } {
-    let out: Vec<DebugPoly> = []
+pub fn Map.debug_surface(m: Map, size: f32) -> DebugSurface fails { BadWinding } {
+    let out = DebugSurface {}
     if m.debug_patch < 0 { return out }
     let p = m.patches[m.debug_patch.to_u64()]
     for i in 0..p.facets.to_u64() {
@@ -44,13 +52,16 @@ pub fn Map.debug_surface(m: Map, size: f32) -> Vec<DebugPoly> fails { BadWinding
                 left = w.chop(n, d, 0.1)?
                 if !left { break }
             }
-            if left { out.push(DebugPoly { color: if i.to_u32() == m.debug_facet { 4 } else { 1 }, points: w.points.clone() }) }
+            if left {
+                out.polys.push(DebugPoly { color: if i.to_u32() == m.debug_facet { 4 } else { 1 }, points: w.points.clone() })
+            } else {
+                out.chopped += 1
+            }
         }
     }
-    // the first square whose borders were bisected while loading
-    if m.debug_block is .Some(b) {
-        out.push(DebugPoly { color: 2, points: [b[0], b[1], b[2]] })
-        out.push(DebugPoly { color: 2, points: [b[2], b[3], b[0]] })
-    }
+    // the first square whose borders were bisected while loading; C draws it at the origin if none
+    let b = m.debug_block ?? [q.Vec3.ZERO; 4]
+    out.polys.push(DebugPoly { color: 2, points: [b[0], b[1], b[2]] })
+    out.polys.push(DebugPoly { color: 2, points: [b[2], b[3], b[0]] })
     out
 }

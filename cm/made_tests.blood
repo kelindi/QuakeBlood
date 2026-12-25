@@ -1,0 +1,565 @@
+/// Made-up maps, capsules, far-away traces, patches, damaged files and bad arguments: the Blood
+/// half of oracle/made.c, draw for draw.
+namespace cm
+
+priv fn seeded(state: u32) -> Gen { Gen { state, data: [], surfaces: 0, verts: 0, patches: [] } }
+
+/// A map being made: its lumps as words, and what its parts need to know of each other.
+priv struct Maker {
+    g: Gen
+    lumps: Vec<Vec<u32>> = []
+    grid: bool = false
+    brushes: u32 = 0u32
+    surfaces: u32 = 0u32
+    areas: u32 = 0u32
+    clusters: u32 = 0u32
+    lo: Vec<q.Vec3> = []
+    hi: Vec<q.Vec3> = []
+}
+
+priv fn put(mut k: Maker, l: u64, v: u32) { k.lumps[l].push(v) }
+
+priv fn put_vec3(mut k: Maker, l: u64, v: q.Vec3) {
+    put(mut k, l, v.x.to_bits())
+    put(mut k, l, v.y.to_bits())
+    put(mut k, l, v.z.to_bits())
+}
+
+priv fn put_plane(mut k: Maker, n: q.Vec3, d: f32) -> u32 {
+    put_vec3(mut k, LUMP_PLANES, n)
+    put(mut k, LUMP_PLANES, d.to_bits());
+    (k.lumps[LUMP_PLANES].len() / 4 - 1).to_u32()
+}
+
+priv fn put_side(mut k: Maker, n: q.Vec3, d: f32, shaders: u32) {
+    let plane = put_plane(mut k, n, d)
+    put(mut k, LUMP_BRUSHSIDES, plane)
+    let shader = below(mut k.g, shaders)
+    put(mut k, LUMP_BRUSHSIDES, shader)
+}
+
+priv fn coord(mut k: Maker) -> f32 {
+    if k.grid { (below(mut k.g, 17).to_i32() - 8).to_f32() * 64.0 } else { span_draw(mut k.g, -512.0, 512.0) }
+}
+
+priv fn some_normal(mut g: Gen) -> q.Vec3 {
+    let n = q.Vec3.ZERO
+    eighths(mut g, mut n, 8)
+    if normalize(mut n) == 0.0 { n.z = 1.0 }
+    n
+}
+
+priv fn one_in_ten_none(mut g: Gen, n: u32) -> u32 { if below(mut g, 10) == 0 { 0xffffffffu32 } else { below(mut g, n) } }
+
+priv fn make_leaf(mut k: Maker, lo: q.Vec3, hi: q.Vec3) -> u32 {
+    let at = (k.lumps[LUMP_LEAFS].len() / 12).to_u32()
+    let clusters = k.clusters
+    let areas = k.areas
+    let cluster = one_in_ten_none(mut k.g, clusters)
+    put(mut k, LUMP_LEAFS, cluster)
+    let area = if at == 0 { areas - 1 } else { one_in_ten_none(mut k.g, areas) }
+    put(mut k, LUMP_LEAFS, area)
+    for i in 0..6 { put(mut k, LUMP_LEAFS, 0) }
+    let first = k.lumps[LUMP_LEAFSURFACES].len().to_u32()
+    for i in 0..k.surfaces { if below(mut k.g, 3) != 0 { put(mut k, LUMP_LEAFSURFACES, i) } }
+    put(mut k, LUMP_LEAFS, first)
+    let surfaces = k.lumps[LUMP_LEAFSURFACES].len().to_u32() - first
+    put(mut k, LUMP_LEAFS, surfaces)
+    first = k.lumps[LUMP_LEAFBRUSHES].len().to_u32()
+    for i in 0..k.brushes {
+        let a = k.lo[i]
+        let b = k.hi[i]
+        if lo.x <= b.x && lo.y <= b.y && lo.z <= b.z && hi.x >= a.x && hi.y >= a.y && hi.z >= a.z { put(mut k, LUMP_LEAFBRUSHES, i) }
+    }
+    put(mut k, LUMP_LEAFS, first)
+    let brushes = k.lumps[LUMP_LEAFBRUSHES].len().to_u32() - first
+    put(mut k, LUMP_LEAFS, brushes)
+    0xffffffffu32 - at
+}
+
+priv fn make_node(mut k: Maker, depth: u32, root: bool, lo: q.Vec3, hi: q.Vec3) -> u32 {
+    if !root && (depth == 0 || below(mut k.g, 8) == 0) { return make_leaf(mut k, lo, hi) }
+    let at = k.lumps[LUMP_NODES].len()
+    for i in 0..9 { put(mut k, LUMP_NODES, 0) }
+    let lo2 = lo
+    let hi2 = hi
+    let n = q.Vec3.ZERO
+    let d: f32 = 0.0
+    if !k.grid && below(mut k.g, 4) == 0 {
+        n = some_normal(mut k.g)
+        d = span_draw(mut k.g, -256.0, 256.0)
+    } else {
+        let axis = below(mut k.g, 3).to_u64()
+        n.set(axis, 1.0)
+        d = coord(mut k)
+        if d > lo2.at(axis) { lo2.set(axis, d) }
+        if d < hi2.at(axis) { hi2.set(axis, d) }
+    }
+    k.lumps[LUMP_NODES][at] = put_plane(mut k, n, d)
+    k.lumps[LUMP_NODES][at + 1] = make_node(mut k, depth - 1, false, lo2, hi)
+    k.lumps[LUMP_NODES][at + 2] = make_node(mut k, depth - 1, false, lo, hi2);
+    (at / 9).to_u32()
+}
+
+priv const CONTENTS: [u32; 8] = [1u32, 0x10000u32, 0x2000000u32, 0x20u32, 8u32, 0x10001u32, 0x20000u32, 0u32]
+
+priv fn make_brush(mut k: Maker, shaders: u32) {
+    let lo = q.Vec3.ZERO
+    let hi = q.Vec3.ZERO
+    for a in 0..3 {
+        let c = coord(mut k)
+        let half_size = if k.grid { (16 + below(mut k.g, 8) * 16).to_f32() } else { span_draw(mut k.g, 1.0, 128.0) }
+        lo.set(a, c - half_size)
+        hi.set(a, c + half_size)
+    }
+    k.lo.push(lo)
+    k.hi.push(hi)
+    let first = (k.lumps[LUMP_BRUSHSIDES].len() / 2).to_u32()
+    for a in 0..3 {
+        let n = q.Vec3.ZERO
+        n.set(a, -1.0)
+        put_side(mut k, n, -lo.at(a), shaders)
+        n.set(a, 1.0)
+        put_side(mut k, n, hi.at(a), shaders)
+    }
+    let extra = below(mut k.g, 5)
+    let mid = lo.add(hi).scale(0.5)
+    for i in 0..extra {
+        let n = some_normal(mut k.g)
+        let s = span_draw(mut k.g, 0.0, 64.0)
+        put_side(mut k, n, mid.dot(n) + s, shaders)
+    }
+    put(mut k, LUMP_BRUSHES, first)
+    let sides = if below(mut k.g, 32) == 0 { 0u32 } else { 6 + extra }
+    put(mut k, LUMP_BRUSHES, sides)
+    let shader = below(mut k.g, shaders)
+    put(mut k, LUMP_BRUSHES, shader)
+}
+
+priv fn copy_point(mut verts: Vec<u32>, from: u64, to: u64) { for c in 0..3 { verts[to * 11 + c] = verts[from * 11 + c] } }
+
+priv fn make_surface(mut k: Maker, shaders: u32) {
+    let kind_of = if below(mut k.g, 2) != 0 { 2u32 } else { 1 + 2 * below(mut k.g, 2) }
+    let width: u64 = 0
+    let height: u64 = 0
+    let first = k.lumps[LUMP_DRAWVERTS].len() / 11
+    if kind_of == 2 {
+        let base = q.Vec3.ZERO
+        for a in 0..3 { base.set(a, coord(mut k)) }
+        let kind = below(mut k.g, 4)
+        width = 3 + 2 * below(mut k.g, 4).to_u64()
+        height = 3 + 2 * below(mut k.g, 3).to_u64()
+        let a = below(mut k.g, 3).to_u64()
+        for j in 0..height {
+            for i in 0..width {
+                let v = base
+                v.set(a, v.at(a) + (i * 24).to_f32())
+                v.set((a + 1) % 3, v.at((a + 1) % 3) + (j * 24).to_f32())
+                if kind != 3 { eighths(mut k.g, mut v, 256) } else if i == 1 { v.set((a + 2) % 3, v.at((a + 2) % 3) + 40.0) }
+                put_vec3(mut k, LUMP_DRAWVERTS, v)
+                for c in 0..8 { put(mut k, LUMP_DRAWVERTS, 0) }
+            }
+        }
+        if kind == 1 { for j in 0..height { copy_point(mut k.lumps[LUMP_DRAWVERTS], first + j * width, first + j * width + width - 1) } }
+        if kind == 2 { for i in 1..width { copy_point(mut k.lumps[LUMP_DRAWVERTS], first, first + i) } }
+    }
+    let shader = below(mut k.g, shaders)
+    for v in [shader, 0xffffffffu32, kind_of, first.to_u32(), (width * height).to_u32()] { put(mut k, LUMP_SURFACES, v) }
+    for i in 0..19 { put(mut k, LUMP_SURFACES, 0) }
+    put(mut k, LUMP_SURFACES, width.to_u32())
+    put(mut k, LUMP_SURFACES, height.to_u32())
+}
+
+@overflow(wrap)
+priv fn seed_state(seed: u32) -> u32 { seed * 2_654_435_761u32 + 1 }
+
+priv fn make_map(seed: u32) -> Vec<u8> {
+    let k = Maker { g: seeded(seed_state(seed)), grid: seed & 1 != 0 }
+    for i in 0..17 { k.lumps.push([]) }
+    put(mut k, LUMP_ENTITIES, 0x0a7d0a7b)
+    put(mut k, LUMP_ENTITIES, 0)
+    let shaders = 1 + below(mut k.g, 6)
+    for i in 0..shaders {
+        for j in 0..16 { put(mut k, LUMP_SHADERS, 0) }
+        let flags = 1u32 << below(mut k.g, 20)
+        put(mut k, LUMP_SHADERS, flags)
+        let contents = CONTENTS[below(mut k.g, 8)]
+        put(mut k, LUMP_SHADERS, contents)
+    }
+    k.brushes = 8 + below(mut k.g, 56)
+    for i in 0..k.brushes { make_brush(mut k, shaders) }
+    k.surfaces = 4 + below(mut k.g, 6)
+    for i in 0..k.surfaces { make_surface(mut k, shaders) }
+    let models = if seed % 5 == 4 { 256u32 } else { 1 + below(mut k.g, 5) }
+    let lo = q.Vec3.new(-512.0, -512.0, -512.0)
+    let hi = q.Vec3.new(512.0, 512.0, 512.0)
+    put_vec3(mut k, LUMP_MODELS, lo)
+    put_vec3(mut k, LUMP_MODELS, hi)
+    for i in 0..4 { put(mut k, LUMP_MODELS, 0) }
+    for i in 1..models {
+        let brushes = k.brushes
+        let surfaces = k.surfaces
+        let first = below(mut k.g, brushes)
+        let n = std.num.min(1 + below(mut k.g, 3), brushes - first)
+        let a = k.lo[first]
+        let b = k.hi[first]
+        put_vec3(mut k, LUMP_MODELS, a)
+        put_vec3(mut k, LUMP_MODELS, b)
+        let from = below(mut k.g, surfaces)
+        let c = std.num.min(below(mut k.g, 3), surfaces - from)
+        for v in [from, c, first, n] { put(mut k, LUMP_MODELS, v) }
+    }
+    k.areas = if seed % 8 == 3 { 256u32 } else { 1 + below(mut k.g, 6) }
+    k.clusters = 1 + below(mut k.g, 20)
+    let depth = 2 + below(mut k.g, 5)
+    let _ = make_node(mut k, depth, true, lo, hi)
+    if seed % 3 != 0 {
+        let clusters = k.clusters
+        put(mut k, LUMP_VISIBILITY, clusters)
+        put(mut k, LUMP_VISIBILITY, 8)
+        for i in 0..clusters * 2 {
+            let _ = below(mut k.g, 1)
+            let bits = k.g.state
+            put(mut k, LUMP_VISIBILITY, bits)
+        }
+    }
+    let out: Vec<u8> = []
+    out.push_u32_le(0x50534249)
+    out.push_u32_le(46)
+    let at: u32 = 144
+    for l in k.lumps {
+        let size = l.len().to_u32() * 4
+        out.push_u32_le(at)
+        out.push_u32_le(size)
+        at += size
+    }
+    for l in k.lumps { for v in l { out.push_u32_le(v) } }
+    for i in 0..8192 { out.push_u32_le(0) }
+    out
+}
+
+priv fn mix_hit(mut h: Hash, t: q.Trace) {
+    let d = trace_bytes(t)
+    for i in 0..14 { mix(mut h, q.read_u32(d, i * 4)) }
+}
+
+/// Capsules and boxes against a temporary capsule, from every side and from inside.
+priv fn capsule_case(mut g: Gen, mut m: Map, mut h: Hash) fails { BadModel } {
+    let c = Case { model: -2, mask: -1 }
+    let r = (1 + below(mut g, 32)).to_f32()
+    c.model_mins = q.Vec3.new(-r, -r, -draw_f32(mut g, 60))
+    c.model_maxs = q.Vec3.new(r, r, draw_f32(mut g, 60))
+    r = draw_f32(mut g, 24)
+    c.mins = q.Vec3.new(-r, -r, -draw_f32(mut g, 40))
+    c.maxs = q.Vec3.new(r, r, draw_f32(mut g, 40))
+    c.capsule = below(mut g, 4) != 0
+    c.transformed = below(mut g, 2) != 0
+    if c.transformed {
+        eighths(mut g, mut c.origin, 4096)
+        let k = below(mut g, 3)
+        if k == 1 { c.angles.y = eighth(mut g, 2880) } else if k == 2 { for i in 0..3 { c.angles.set(i, span_draw(mut g, -360.0, 360.0)) } }
+    }
+    c.start = c.origin
+    eighths(mut g, mut c.start, 640)
+    c.end = c.start
+    let k = below(mut g, 5)
+    if k == 1 {
+        c.end = c.origin
+    } else if k == 2 {
+        c.end.z += eighth(mut g, 1600)
+    } else if k > 2 {
+        c.end = c.origin
+        eighths(mut g, mut c.end, 640)
+    }
+    mix_hit(mut h, run_trace(mut m, c)?)
+}
+
+/// Two balls that end just as far apart as still counts as a touch.
+priv fn kiss_case(mut g: Gen, mut m: Map, mut h: Hash) fails { BadModel } {
+    let a = span_draw(mut g, 1.0, 40.0)
+    let b = span_draw(mut g, 1.0, 40.0)
+    let c = Case { model: -2, mask: -1, capsule: true }
+    c.model_mins = q.Vec3.new(-a, -a, -a)
+    c.model_maxs = q.Vec3.new(a, a, a)
+    c.mins = q.Vec3.new(-b, -b, -b)
+    c.maxs = q.Vec3.new(b, b, b)
+    let i = below(mut g, 3).to_u64()
+    let sum = a + b
+    let end = sum + 0.125
+    let start = end + (1 + below(mut g, 100)).to_f32()
+    let side: f32 = if below(mut g, 2) != 0 { -1.0 } else { 1.0 }
+    c.end.set(i, end * side)
+    c.start.set(i, start * side)
+    mix_hit(mut h, run_trace(mut m, c)?)
+}
+
+/// Millions of units out floats are so coarse that where C works in double shows.
+priv fn far_case(mut g: Gen, mut m: Map, mut h: Hash) fails { BadModel } {
+    let c = Case { mask: -1 }
+    if below(mut g, 2) != 0 {
+        c.mins = q.Vec3.new(-15.0, -15.0, -24.0)
+        c.maxs = q.Vec3.new(15.0, 15.0, 32.0)
+    }
+    c.capsule = below(mut g, 4) == 0
+    c.end = anchor(mut g, m)
+    c.start = c.end
+    let i = below(mut g, 3).to_u64()
+    c.start.set(i, c.start.at(i) + eighth(mut g, 1 << 26))
+    if below(mut g, 2) != 0 {
+        i = below(mut g, 3).to_u64()
+        c.start.set(i, c.start.at(i) + eighth(mut g, 1 << 26))
+    }
+    if below(mut g, 4) == 0 {
+        let from = c.end
+        c.end = c.start
+        c.start = from
+    }
+    mix_hit(mut h, run_trace(mut m, c)?)
+}
+
+priv fn hash_messages(lines: [Message]) -> u64 {
+    let h = Hash {}
+    for line in lines { mix_message(mut h, line) }
+    h.h
+}
+
+priv fn mix_message(mut h: Hash, line: Message) {
+    mix_bool(mut h, line.developer)
+    for i in 0..line.text.len() { mix(mut h, line.text.byte(i).to_u32()) }
+}
+
+/// The numbers after "made SEED" on the oracle's line.
+priv fn made_line(seed: u32) -> Vec<u64> fails { BadMap, BadModel, BadArea, BadWinding } {
+    let data = make_map(seed)
+    let m = Map.load("made:$seed", data, false)?
+    let g = gen_for(data)?
+    let out: Vec<u64> = [m.checksum.to_u64(), hash_messages(m.messages), hash_structures(m)]
+    let list: Vec<i32> = Vec.filled<i32>(256, 0)
+    for v in 0..5 {
+        m.no_curves = v == 1 || v == 3
+        m.player_curve_clip = v != 2 && v != 3
+        m.debug_update = v != 4
+        let h = Hash {}
+        let cases: u64 = if v == 0 { 1024 } else { 512 }
+        for n in 0..cases { let _ = run_case(mut g, mut m, mut h, mut list, n)? }
+        mix_counters(m, mut h)
+        let shown = m.debug_surface(if v == 1 { 0.0 } else { 2.0 })?
+        for p in shown.polys {
+            mix_i32(mut h, p.color)
+            mix_winding(mut h, p.points)
+        }
+        mix(mut h, shown.chopped.to_u32())
+        out.push(h.h)
+    }
+    let h = Hash {}
+    for i in 0..1024 {
+        capsule_case(mut g, mut m, mut h)?
+        kiss_case(mut g, mut m, mut h)?
+    }
+    out.push(h.h)
+    h = Hash {}
+    for i in 0..1024 { far_case(mut g, mut m, mut h)? }
+    mix(mut h, m.counters.brush_traces.to_u32())
+    mix(mut h, m.counters.patch_traces.to_u32())
+    out.push(h.h)
+    out.push(hash_areas(mut g, mut m, 6)?)
+    m.no_areas = true
+    h = Hash {}
+    mix_areas(m, mut h)?
+    out.push(h.h)
+    out
+}
+
+priv const MADE_PARTS: [str; 12] = ["checksum", "messages", "structures", "traces", "cm_noCurves", "cm_playerCurveClip 0", "both", "r_debugSurfaceUpdate 0", "capsules", "far away", "areas", "cm_noAreas"]
+
+test "C oracle: made-up maps" {
+    provide { std.sys.SystemFs } {
+        let bad = ""
+        let seen: u64 = 0
+        for line in std.sys.Fs.read_text(FIXTURE)?.lines() {
+            if !line.starts_with("made ") { continue }
+            let f = line.split(" ")
+            let got = made_line(std.num.parse_u64(f[1])?.to_u32())?
+            assert got.len() + 2 == f.len()
+            for i in 0..got.len() { if !same_hex(f[i + 2], got[i]) { bad.push("map ${f[1]} ${MADE_PARTS[i]}\n") } }
+            seen += 1
+        }
+        expect_text(bad, "")
+        assert seen >= 100
+    }
+}
+
+/// Fails showing what differs; assert_eq only shows its label.
+priv fn expect_text(got: str, want: str) needs { std.test.Asserts } { if got != want { std.test.fail_msg("got:\n$got\nwant:\n$want") } }
+
+/// Patches of every size and roughness, up to C's limits, against the lines for one seed.
+priv fn check_patches(seed: u32) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let count: u64 = 0
+    let want: Vec<str> = []
+    for line in std.sys.Fs.read_text(FIXTURE)?.lines() {
+        if line.starts_with("patches $seed ") { count = std.num.parse_u64(line.split(" ")[2])? }
+        if line.starts_with("patches $seed ") || line.starts_with("patch-error $seed ") { want.push(line.clone()) }
+    }
+    let g = seeded(seed)
+    let h = Hash {}
+    let said = Hash {}
+    let seen: std.OrderedMap<str, u64> = std.OrderedMap.new()
+    for n in 0..count {
+        let w = 3 + 2 * below(mut g, 16)
+        let height = 3 + 2 * below(mut g, 16)
+        if w * height > 1024 { height = 3 }
+        let odd = below(mut g, 24)
+        if odd == 0 {
+            w = 131
+            height = 3
+        } else if odd == 1 {
+            w = 4
+        } else if odd == 2 {
+            w = 2
+            height = 2
+        }
+        let step = (8u32 << below(mut g, 6)).to_f32()
+        let times = below(mut g, 4)
+        let bulge = (times * below(mut g, 400)).to_f32()
+        let rough: i32 = if below(mut g, 3) == 0 { 0 } else { (1u32 << below(mut g, 13)).to_i32() }
+        let p: Vec<q.Vec3> = []
+        let lean = q.Vec3.ZERO
+        let thin = q.Vec3.ZERO
+        if odd == 5 {
+            for k in 0..3 {
+                lean.set(k, eighth(mut g, 256))
+                thin.set(k, eighth(mut g, 8) * 0.05)
+            }
+        }
+        for j in 0..height {
+            for i in 0..w {
+                let o = q.Vec3.new(i.to_f32() * step, j.to_f32() * step, if i & 1 != 0 { bulge } else { 0.0 })
+                if rough != 0 { eighths(mut g, mut o, rough) }
+                if odd == 3 {
+                    // all on one line
+                    o.y = 0.0
+                    o.z = 0.0
+                }
+                // one corner squeezed
+                if odd == 4 && j < 3 && i > 0 && i < 3 { o = p[(j * w).to_u64()] }
+                // slivers
+                if odd == 5 { o = lean.scale(i.to_f32()).add(lean.scale(0.5).add(thin).scale(j.to_f32())) }
+                p.push(o)
+            }
+        }
+        let m = Map {}
+        let r = try make_patch(mut m, w, height, p, mut said)
+        if r is .Err(e) {
+            let BadMap { why } = e
+            seen.insert(why.clone(), (seen.get_cloned(why) ?? 0) + 1)
+            mix(mut h, 1)
+        } else {
+            mix(mut h, 0)
+            mix_patch(m, mut h, m.patches[0])
+        }
+    }
+    let got = "patches $seed $count ${padded(h.h)} ${padded(said.h)}"
+    seen.for_each() { why, n => got.push("\npatch-error $seed $n $why") }
+    assert count > 0
+    expect_text(got, std.text.join(want, "\n"))
+}
+
+test "C oracle: patches 1" {
+    provide { std.sys.SystemFs } { check_patches(1)? }
+}
+
+test "C oracle: patches 2" {
+    provide { std.sys.SystemFs } { check_patches(2)? }
+}
+
+test "C oracle: patches 3" {
+    provide { std.sys.SystemFs } { check_patches(3)? }
+}
+
+test "C oracle: patches 4" {
+    provide { std.sys.SystemFs } { check_patches(4)? }
+}
+
+test "C oracle: patches 5" {
+    provide { std.sys.SystemFs } { check_patches(5)? }
+}
+
+test "C oracle: patches 6" {
+    provide { std.sys.SystemFs } { check_patches(6)? }
+}
+
+priv fn padded(v: u64) -> str {
+    let s = word(v)
+    while s.len() < 16 { s = "0$s" }
+    s
+}
+
+priv fn make_patch(mut m: Map, width: u32, height: u32, p: [q.Vec3], mut said: Hash) fails { BadMap } {
+    check_patch_size(width.to_i32(), height.to_i32())?
+    let made = generate_patch_collide(width.to_u64(), height.to_u64(), p)?
+    for line in made.messages { mix_message(mut said, line) }
+    add_patch(mut m, made, 0, 0)
+}
+
+priv fn set_word(mut d: Vec<u8>, at: u64, v: i32) { for k in 0..4 { d[at + k] = ((v.to_u32() >> (k * 8).to_u32()) & 255).to_u8() } }
+
+/// Loads made-up map 6 with the damage a "fault" line describes.
+priv fn load_fault(a: i64, b: i64, c: i64) -> Map fails { BadMap } {
+    let d = make_map(6)
+    if a == -2 {
+        let at = q.read_i32(d, 8 + LUMP_SURFACES * 8).to_u64()
+        while q.read_i32(d, at + 8) != 2 { at += SURFACE_BYTES }
+        set_word(mut d, at + 96, b.to_i32())
+        set_word(mut d, at + 100, c.to_i32())
+    } else {
+        let at = if a < 0 { 0u64 } else { q.read_i32(d, 8 + a.to_u64() * 8).to_u64() }
+        set_word(mut d, at + b.to_u64(), c.to_i32())
+    }
+    Map.load("made:6", d, false)?
+}
+
+priv fn call_with(mut m: Map, what: str, a: i32, b: i32) fails { BadModel, BadArea } {
+    match what {
+        "handle" => { let _ = m.model(a)? }
+        "inline" => { let _ = m.inline_model(a)? }
+        "cluster" => { let _ = m.leaf_cluster(a)? }
+        "area" => { let _ = m.leaf_area(a)? }
+        "open" => { m.adjust_area_portal(a, b, true)? }
+        "close" => { m.adjust_area_portal(a, b, false)? }
+        _ => { let _ = m.areas_connected(a, b)? }
+    }
+}
+
+test "C oracle: every error message" {
+    provide { std.sys.SystemFs } {
+        let m = Map.load("made:6", make_map(6), false)?
+        let got = ""
+        let want = ""
+        let lines: u64 = 0
+        for line in std.sys.Fs.read_text(FIXTURE)?.lines() {
+            if !line.starts_with("fault ") && !line.starts_with("error ") { continue }
+            let bar = line.find("|")?
+            let head = line[..bar].clone()
+            let f = head.split(" ")
+            let said = "ok"
+            if f[0] == "fault" {
+                let r = try load_fault(std.num.parse_i64(f[1])?, std.num.parse_i64(f[2])?, std.num.parse_i64(f[3])?)
+                if r is .Err(e) { said = e.why.clone() }
+            } else {
+                let a = std.num.parse_i64(f[2])?.to_i32()
+                let b = std.num.parse_i64(f[3])?.to_i32()
+                call_with(mut m, f[1], a, b) catch {
+                    BadModel { why, .. } => { said = why }
+                    BadArea { why, .. } => { said = why }
+                }
+            }
+            if line[bar + 1..] != said {
+                got.push("$head|$said\n")
+                want.push("$line\n")
+            }
+            lines += 1
+        }
+        expect_text(got, want)
+        assert lines > 50
+    }
+}
