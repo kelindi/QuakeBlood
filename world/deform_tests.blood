@@ -1,0 +1,73 @@
+/// World surfaces whose shader bends them. Which side does the bending depends on the time, so these
+/// tests change the time between views and between entities.
+namespace world
+
+/// A map in which every surface has the shader `body`.
+fn bent_map(mut files: Paks, c: Config, body: str) -> (Renderer, Painter) fails { BadMap } {
+    let p = sample_painter(mut files, c, render.Settings {})
+    let script = "test/bend\n{\n$body\n{\nmap $$whiteimage\n}\n}\n"
+    p.registry.add_script("scripts/bend.shader", std.bytes.of_str(script))
+    let r = Renderer.new(c)
+    r.load_world("oa_dm1", files.read_file("maps/oa_dm1.bsp") ?? [], mut files, mut p)?
+    for s in r.world.surfaces {
+        let name = p.registry.shaders[s.shader.to_u64()].name.clone()
+        assert p.registry.remap(name, "test/bend", "")
+    }
+    (move r, move p)
+}
+
+test "the bending of world surfaces is judged at their own time" {
+    provide { std.sys.Host } {
+        let files = sample_paks()?
+        let (r, p) = bent_map(mut files, Config {}, "deformVertexes wave 100 sin 0 3 0 0.2")?
+        let (origin, yaw) = r.world.starts()[0]
+        let door: u32 = 0
+        for n in 1..r.world.models.len() {
+            if r.world.models[n].surface_count > 0 { door = r.register_model("*$n", mut files, mut p) }
+        }
+        assert door != 0
+        let middle = r.model_bounds(door).mins.add(r.model_bounds(door).maxs).scale(0.5)
+        let before_camera = origin.add(q.Vec3.new(0.0, 0.0, 26.0)).ma(100.0, facing_axis(yaw, 5.0).forward).sub(middle)
+        let f = render.Frame {}
+        let world_only: u64 = 0
+        // 1 and 2 seconds fit a float exactly; 1.016 does not, nor does 1 less a door's 0.016
+        for (time, with_door, exact) in [(1000i32, false, true), (1016, false, false), (2000, false, true), (1000, true, true), (1016, true, false), (1000, true, true)] {
+            f.clear()
+            p.begin_frame(mut f, .Center)
+            r.begin_frame()
+            r.clear_scene()
+            if with_door { r.add_entity(RefEntity { model: door, origin: before_camera, shader_time: 0.016 }) }
+            r.render_scene(RefDef { width: 640, height: 480, origin: origin.add(q.Vec3.new(0.0, 0.0, 26.0)), axis: facing_axis(yaw, 5.0), time }, mut p, mut f)?
+            p.end_frame(mut f)
+            check_frame(r, p, f)
+            let fixed: u64 = 0
+            for d in f.draws { if d.mesh == WORLD_MESH { fixed += 1 } }
+            std.sys.Stdio.eprintln("$time $with_door: ${f.draws.len()} draws, $fixed of the static mesh, ${f.vertices.len()} vertices")
+            assert (fixed > 0) == exact
+            // the door is copied while the world is not
+            if time == 1000 && !with_door { world_only = f.vertices.len() }
+            if time == 1000 && with_door { assert f.vertices.len() > world_only }
+        }
+    }
+}
+
+test "shadow views write the strings of their own scene" {
+    provide { std.sys.Host } {
+        let files = sample_paks()?
+        let (r, p) = bent_map(mut files, Config { force_sun: 1, sunlight_mode: 1 }, "deformVertexes text0")?
+        let (origin, yaw) = r.world.starts()[0]
+        let f = render.Frame {}
+        let counts: Vec<u64> = []
+        for text in ["LONGER", "A", "A"] {
+            f.clear()
+            p.begin_frame(mut f, .Center)
+            r.begin_frame()
+            r.clear_scene()
+            r.render_scene(RefDef { width: 640, height: 480, origin: origin.add(q.Vec3.new(0.0, 0.0, 26.0)), axis: facing_axis(yaw, 5.0), time: 1000, text: [text.clone()] }, mut p, mut f)?
+            p.end_frame(mut f)
+            counts.push(f.vertices.len())
+        }
+        std.sys.Stdio.eprintln("vertices: ${counts[0]} ${counts[1]} ${counts[2]}")
+        assert counts[0] > counts[1] && counts[1] == counts[2]
+    }
+}

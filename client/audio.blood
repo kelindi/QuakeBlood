@@ -53,7 +53,7 @@ fn Client.load_sound(mut c: Client, sfx: i32) fails { q.ComError } {
 }
 
 /// The file of a sound is missing or damaged: it becomes the default sound.
-pub fn Client.no_sound(mut c: Client, sfx: i32) fails { q.ComError } {
+fn Client.no_sound(mut c: Client, sfx: i32) fails { q.ComError } {
     c.sound.supply_missing(sfx) catch { sound.NoDefaultSound { .. } => fail fatal_error("Can't load default sound effect ${c.sound.name_of(sfx)}") }
     c.take_sound_log()
 }

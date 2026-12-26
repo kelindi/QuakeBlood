@@ -17,7 +17,7 @@ impl Materials for Recorder {
     fn register(mut m: Self, name: [u8], lightmap: i32, real_lightmap: i32, mip: bool) -> u32 { m.p.register(name, lightmap, real_lightmap, mip) }
     fn info(m: Self, shader: u32) -> ShaderInfo { m.p.info(shader) }
     fn remap(mut m: Self, from: [u8], to: [u8], time_offset: str) { m.p.remap(from, to, time_offset) }
-    fn needs_vertices(m: Self, shader: u32) -> bool { m.p.needs_vertices(shader) }
+    fn needs_vertices(mut m: Self, shader: u32, shader_time: f32) -> bool { m.p.needs_vertices(shader, shader_time) }
     fn stencil_shadow(m: Self) -> u32 { m.p.stencil_shadow() }
     fn projection_shadow(m: Self) -> u32 { m.p.projection_shadow() }
     fn begin_world(mut m: Self) { m.p.begin_world() }

@@ -180,7 +180,13 @@ impl Materials for Painter {
         let _ = m.registry.remap(text_of(from), text_of(to), time_offset)
     }
 
-    fn needs_vertices(m: Self, shader: u32) -> bool { m.registry.needs_vertices(shader, m.context) }
+    fn needs_vertices(mut m: Self, shader: u32, shader_time: f32) -> bool {
+        let begun = m.context.time
+        m.context.time = m.context.view_time - shader_time.to_f64()
+        let needs = m.registry.needs_vertices(shader, m.context)
+        m.context.time = begun
+        needs
+    }
 
     fn stencil_shadow(m: Self) -> u32 { m.stencil }
 

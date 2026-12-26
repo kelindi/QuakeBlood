@@ -32,7 +32,7 @@ impl Materials for TestMaterials {
     }
     fn info(m: Self, shader: u32) -> ShaderInfo { m.infos[shader.to_u64()] }
     fn remap(mut m: Self, from: [u8], to: [u8], time_offset: str) {}
-    fn needs_vertices(m: Self, shader: u32) -> bool { m.infos[shader.to_u64()].needs_vertices }
+    fn needs_vertices(mut m: Self, shader: u32, shader_time: f32) -> bool { m.infos[shader.to_u64()].needs_vertices }
     fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, dlights: [Dlight], shadows: [PlayerShadow]) -> Rounds {
         m.views.push(state.clone())
         for i in frame.matrices.len() - 16..frame.matrices.len() { m.matrices.push(frame.matrices[i]) }

@@ -119,6 +119,7 @@ priv fn Renderer.emit_surfs<M: Materials>(mut r: Renderer, first: u64, world_mat
     let seen_entity: u32 = 0xffffffff
     let matrix = world_matrix
     let flags: u32 = 0
+    let shader_time: f32 = 0.0
     r.begun = 0xffffffff
     for i in first..r.surfs.len() {
         let d = r.surfs[i]
@@ -131,7 +132,9 @@ priv fn Renderer.emit_surfs<M: Materials>(mut r: Renderer, first: u64, world_mat
             seen_entity = entity
             matrix = world_matrix
             flags = 0
+            shader_time = 0.0
             if entity != WORLD_ENTITY {
+                shader_time = r.scene.entities[r.scene.first_entity + entity.to_u64()].e.shader_time
                 let (e_kind, e_fx) = r.entity_look(entity)
                 if e_kind == EntityKind.Model || r.view.eye != Eye.Center { matrix = r.entity_matrix(entity, mut out) }
                 if (e_fx & RF_DEPTHHACK) != 0 { flags = render.DRAW_DEPTH_HACK }
@@ -146,7 +149,7 @@ priv fn Renderer.emit_surfs<M: Materials>(mut r: Renderer, first: u64, world_mat
             r.draw_special(special, d, Batch { shader: d.shader, matrix, entity, draw_flags: flags }, mut m, mut out)
             continue
         }
-        let mesh = if d.kind == .World && !info.is_sky && !m.needs_vertices(d.shader) { WORLD_MESH } else { 0u32 }
+        let mesh = if d.kind == .World && !info.is_sky && !m.needs_vertices(d.shader, shader_time) { WORLD_MESH } else { 0u32 }
         if !same || open.batch.mesh != mesh {
             r.flush(open, mut m, mut out)
             open = Open {

@@ -231,8 +231,9 @@ pub trait Materials {
     /// R_RemapShader
     fn remap(mut m: Self, from: [u8], to: [u8], time_offset: str)
     /// True when this shader bends geometry here instead of on the graphics card, so that world
-    /// surfaces must be copied to the dynamic buffers for it.
-    fn needs_vertices(m: Self, shader: u32) -> bool
+    /// surfaces must be copied to the dynamic buffers for it. The time decides that among other things,
+    /// and the question comes before the entity's begin_entity, so its shader_time is given (0 for the world).
+    fn needs_vertices(mut m: Self, shader: u32, shader_time: f32) -> bool
     /// The material of stencil shadow volumes (tr.shadowShader).
     fn stencil_shadow(m: Self) -> u32
     /// The material that flattens a model onto its shadow plane (tr.projectionShadowShader).
@@ -247,7 +248,8 @@ pub trait Materials {
     fn probe_found(m: Self, probe: u32) -> bool
     /// What the sky shaders registered since begin_world said.
     fn sky_light(m: Self) -> SkyLight
-    /// Scene values for the main view that follows and for end_scene.
+    /// Scene values for the views that follow and for end_scene. Comes again when the sun's shadow
+    /// maps are drawn, since the main view needs their matrices.
     fn begin_scene(mut m: Self, scene: SceneState)
     /// The main view is done: post-process it (R_AddPostProcessCmd). Only for world scenes.
     fn end_scene(mut m: Self, mut frame: render.Frame)

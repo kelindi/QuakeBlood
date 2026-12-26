@@ -31,9 +31,6 @@ pub struct Config {
     pub held_videos: Vec<str> = []
     /// What to call this game to master servers that only know its old protocol.
     pub legacy_master_name: str = ""
-    /// The host has an Opus codec of its own and wants Request.EncodeVoice and DecodeVoice. Otherwise the
-    /// client encodes and decodes voice itself.
-    pub voice: bool = false
     /// Shown in the console's corner.
     pub version: str = "Blood"
     /// The settings file, below the game folder, and the console's history.
@@ -69,8 +66,6 @@ pub enum Request {
     Resolve(str)
     /// Fetch a file by HTTP and answer with Client.fetched.
     Fetch { url: str, name: str }
-    /// No longer sent: the client decodes every sound itself. A host may drop its answer.
-    DecodeSound { sfx: i32, name: str, data: Vec<u8> }
     /// The game folder changed: mount its archives, then call Client.files_changed.
     GameChanged(str)
     /// vid_restart: make the screen anew with the r_ settings, and set the size with Client.resize.
@@ -81,14 +76,6 @@ pub enum Request {
     /// is in Client.cgame or Client.ui, and file is what it was loaded from. The host compiles it, then calls
     /// use_compiled on it; it may take its time. The module made for the program before this one can go then.
     Compile { module: vm.Module, file: Vec<u8> }
-    /// These three are no longer sent either: the client reads every kind of music itself.
-    OpenMusic { stream: u32, name: str, data: Vec<u8> }
-    ReadMusic { stream: u32, bytes: u32 }
-    CloseMusic(u32)
-    /// With Config.voice only: encode voice with Opus and answer with Client.voice_encoded.
-    EncodeVoice(sound.ToEncode)
-    /// With Config.voice only: decode voice and answer with Client.voice_decoded.
-    DecodeVoice(sound.ToDecode)
     /// Answer with Client.graphics_info.
     GraphicsInfo
 }

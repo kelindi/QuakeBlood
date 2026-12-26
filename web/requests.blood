@@ -10,15 +10,11 @@ pub fn Game.answer_requests(mut g: Game) needs { Page, Programs, vm.Native, asse
             .RestartVideo => Page.say(SAY_VIDEO, "")
             .Compile { module, file } => g.compile(module, file)
             .Fetch { url, name } => Page.ask(ASK_FETCH, 0, name, url)
-            // the client decodes all sound itself
-            .DecodeSound { .. } | .OpenMusic { .. } | .ReadMusic { .. } | .CloseMusic(_) => {}
             .GameChanged(folder) => Page.ask(ASK_GAME, 0, folder, "")
             // only a client without a server beside it asks
             .Network(_) => {}
             .Capture => g.shots.video = true
             .GraphicsInfo => g.gfx_info()
-            // only for hosts with a codec of their own (client.Config.voice)
-            .EncodeVoice(_) | .DecodeVoice(_) => {}
         }
     }
 }

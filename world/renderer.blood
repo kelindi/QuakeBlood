@@ -194,12 +194,15 @@ pub fn Renderer.render_scene<M: Materials>(mut r: Renderer, refdef: RefDef, mut 
     if !r.has_world && !no_world { fail NoWorld {} }
     r.begin_scene(refdef)
     let s = r.scene_light()
+    m.begin_scene(s)
     if !no_world {
         if r.lights.len() > 0 && r.config.dlight_mode >= 2 { r.render_light_cubes(mut m, mut out) }
         if r.config.shadows == 4 { r.render_player_shadows(mut m, mut out) }
-        if r.config.sunlight_mode != 0 && (r.config.force_sun != 0 || r.sky_light.shadows) { r.render_sun_shadows(mut s, mut m, mut out) }
+        if r.config.sunlight_mode != 0 && (r.config.force_sun != 0 || r.sky_light.shadows) {
+            r.render_sun_shadows(mut s, mut m, mut out)
+            m.begin_scene(s)
+        }
     }
-    m.begin_scene(s)
     r.render_view(View {
         origin: refdef.origin
         axis: refdef.axis

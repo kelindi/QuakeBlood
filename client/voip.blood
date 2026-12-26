@@ -1,8 +1,6 @@
 /// Voice chat: sound.Voip does the work, and assets the Opus. While sound.is_capturing() the host passes
 /// the microphone to sound.push_capture; that is only when the player holds the
-/// +voiprecord key or has set cl_voipUseVAD. With Config.voice the host has a codec of its own: it encodes
-/// what Request.EncodeVoice holds and answers with voice_encoded, and decodes Request.DecodeVoice and
-/// answers with voice_decoded.
+/// +voiprecord key or has set cl_voipUseVAD.
 namespace client
 
 /// One player's voice: every speaker has a decoder.
@@ -23,7 +21,6 @@ struct Voices {
 const LOST_SAMPLES: u64 = 2880
 
 fn Client.encode_voice(mut c: Client, move v: sound.ToEncode) {
-    if c.config.voice { return c.requests.push(.EncodeVoice(move v)) }
     if c.voices.encoder.is_empty() { c.voices.encoder.push(assets.new_voice_encoder()) }
     if v.reset { c.voices.encoder[0].reset() }
     c.voices.packet.clear()
@@ -32,7 +29,6 @@ fn Client.encode_voice(mut c: Client, move v: sound.ToEncode) {
 }
 
 fn Client.decode_voice(mut c: Client, move v: sound.ToDecode) {
-    if c.config.voice { return c.requests.push(.DecodeVoice(move v)) }
     let at: u64 = 0
     while at < c.voices.speakers.len() && c.voices.speakers[at].number != v.sender { at += 1 }
     if at == c.voices.speakers.len() { c.voices.speakers.push(Speaker { number: v.sender, decoder: assets.new_voice_decoder() }) }
@@ -82,12 +78,6 @@ fn Client.take_voice_output(mut c: Client) fails { q.ComError } {
     let list = std.mem.take(mut c.conn.voip.commands)
     for line in list { c.add_reliable_command(line, false)? }
 }
-
-/// The host's encoder made this packet; empty if it failed.
-pub fn Client.voice_encoded(mut c: Client, data: [u8]) { if c.config.voice { c.conn.voip.encoded(data) } }
-
-/// The host's decoder made this of a Request.DecodeVoice, with its sender and flags.
-pub fn Client.voice_decoded(mut c: Client, sender: i32, flags: u32, pcm: [i16]) { if c.config.voice { c.conn.voip.play(mut c.sound, sender, flags, pcm) } }
 
 /// The voice part of CL_WritePacket.
 fn Client.write_voice(mut c: Client, mut msg: q.Msg) {
