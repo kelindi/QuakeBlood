@@ -131,13 +131,13 @@ pub fn Tables.wave(t: Tables, w: Wave, time: f64) -> f32 { t.wave_at(w, w.phase,
 /// EvalWaveFormClamped and RB_CalcWaveAlphaSingle
 pub fn Tables.wave_alpha(t: Tables, w: Wave, time: f64) -> f32 { clamp01(t.wave(w, time)) }
 
-/// RB_CalcWaveColorSingle. identityLight is 1 in this build.
-pub fn Tables.wave_color(t: Tables, w: Wave, time: f64) -> f32 {
+/// RB_CalcWaveColorSingle. Noise is not scaled by `identity_light` (tr.identityLight), as in C.
+pub fn Tables.wave_color(t: Tables, w: Wave, time: f64, identity_light: f32) -> f32 {
     if w.func == .Noise {
         let n = t.noise4(0.0, 0.0, 0.0, (time + w.phase.to_f64()) * w.frequency.to_f64())
         return clamp01(w.base + n * w.amplitude)
     }
-    clamp01(t.wave(w, time))
+    clamp01(t.wave(w, time) * identity_light)
 }
 
 priv fn clamp01(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }

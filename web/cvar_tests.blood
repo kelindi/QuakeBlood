@@ -1,0 +1,23 @@
+/// The renderer's variables start out as the settings the packages take for stock.
+namespace web
+
+test "stock variables give stock settings" {
+    let v = q.Cvars.new()
+    register_render_cvars(mut v)?
+    assert render_settings(v) == render.Settings {}
+    let c = world_config(v, render.Gpu {}, 480)
+    let d = world.Config {}
+    assert c.lod_curve_error == d.lod_curve_error && c.subdivisions == d.subdivisions && c.shadows == d.shadows
+    assert c.cascade_near == d.cascade_near && c.cascade_far == d.cascade_far && c.max_texture_size == d.max_texture_size
+    assert c.force_tone_map_levels == d.force_tone_map_levels && c.ambient_scale == d.ambient_scale
+    assert c.rail_core_width == d.rail_core_width && c.z_proj == d.z_proj && c.merge_lightmaps && c.face_plane_cull
+}
+
+test "ranges hold" {
+    let v = q.Cvars.new()
+    register_render_cvars(mut v)?
+    v.set("r_greyscale", "7")?
+    v.set("r_znear", "-3")?
+    assert render_settings(v).greyscale == 1.0
+    assert render_settings(v).z_near == 0.001
+}

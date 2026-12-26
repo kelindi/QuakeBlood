@@ -1,0 +1,38 @@
+/// What the page does for the engine. Every function returns at once and never calls back into the engine.
+/// web/js/engine.js and web/js/video.js supply them.
+namespace web
+
+pub extern service Page {
+    /// Hands over a piece of text or data; "what" is one of the SAY_ numbers.
+    fn say(what: u32, text: [u8]) = "js_say"
+    /// Rows of pixels for an image, top row first: 4 bytes a pixel, or 8 with UPLOAD_HALF.
+    fn upload(image: u32, width: u32, height: u32, flags: u32, pixels: [u8]) = "js_upload"
+    /// The image's file could not be used: show the default one.
+    fn image_failed(image: u32) = "js_image_failed"
+    /// Geometry that stays on the graphics card.
+    fn mesh(number: u32, vertices: [render.Vertex], indices: [u32]) = "js_mesh"
+    /// The planes of a render.Frame. The page reads them after the engine has returned, so they must stay
+    /// where they are until the next call.
+    fn frame(vertices: [render.Vertex], indices: [u32], passes: [render.Pass], draws: [render.Draw], matrices: [f32], uniforms: [u32], views: [render.ViewRect]) = "js_frame"
+}
+
+/// Console output.
+pub const SAY_PRINT: u32 = 0u32
+/// An error that stops the engine.
+pub const SAY_FATAL: u32 = 1u32
+/// The name of a GLSL program, and its #define lines.
+pub const SAY_PROGRAM: u32 = 2u32
+pub const SAY_DEFINES: u32 = 3u32
+/// Targets.images and Targets.buffers, as 32-bit words.
+pub const SAY_TARGET_IMAGES: u32 = 4u32
+pub const SAY_TARGET_BUFFERS: u32 = 5u32
+/// The maps there are, one to a line.
+pub const SAY_MAPS: u32 = 6u32
+/// The answer to qb_get.
+pub const SAY_VALUE: u32 = 7u32
+
+pub const UPLOAD_MIPMAP: u32 = 1u32
+pub const UPLOAD_CLAMP: u32 = 2u32
+pub const UPLOAD_HALF: u32 = 4u32
+
+pub fn print(text: str) needs { Page } { Page.say(SAY_PRINT, text) }

@@ -72,7 +72,10 @@ priv fn check_waves(mut r: Reader, t: Tables) {
     for _ in 0..1000u64 {
         let time = r.time()
         let w = r.wave()
-        assert t.wave_color(w, time) == r.f()
+        let color = r.f()
+        assert t.wave_color(w, time, 1.0) == color
+        let half = t.wave_color(w, time, 0.5)
+        if w.func == .Noise { assert half == color } else if color < 1.0 { assert half == color * 0.5 }
         let alpha = r.f()
         if w.func != .Noise { assert t.wave_alpha(w, time) == alpha }
     }
@@ -145,7 +148,7 @@ priv fn check_colors(mut r: Reader, t: Tables) {
             }
             let overbright = (1i32 << r.i()).to_f32()
             if multiplies(r.i().to_u32()) { overbright = 1.0 }
-            let p = stage_colors(t, st, rgba, time, overbright)
+            let p = stage_colors(t, st, rgba, time, overbright, 1.0)
             for k in 0..4u64 { assert p.base[k] == r.f() }
             for k in 0..4u64 { assert p.vert[k] == r.f() }
         }

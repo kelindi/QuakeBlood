@@ -23,7 +23,7 @@ priv fn multiplies(state: u32) -> bool {
 
 /// ComputeShaderColors. "rgba" is the entity's colour; "overbright" is 1 << tr.overbrightBits, or 1 for
 /// 2D pictures and for stages that multiply.
-pub fn stage_colors(tables: Tables, st: Stage, rgba: [u8; 4], time: f64, overbright: f32) -> StageColors {
+pub fn stage_colors(tables: Tables, st: Stage, rgba: [u8; 4], time: f64, overbright: f32, identity_light: f32) -> StageColors {
     let out = StageColors {}
     match st.rgb_gen {
         .ExactVertex | .ExactVertexLit => {
@@ -36,7 +36,7 @@ pub fn stage_colors(tables: Tables, st: Stage, rgba: [u8; 4], time: f64, overbri
         }
         .Const => { out.base = bytes_to_unit(st.constant) }
         .OneMinusVertex => set_rgb(mut out.vert, -1.0)
-        .Waveform => set_rgb(mut out.base, tables.wave_color(st.rgb_wave, time))
+        .Waveform => set_rgb(mut out.base, tables.wave_color(st.rgb_wave, time, identity_light))
         .Entity => { out.base = bytes_to_unit(rgba) }
         .OneMinusEntity => {
             let e = bytes_to_unit(rgba)
@@ -243,7 +243,7 @@ priv fn add_stage(r: Registry, mut f: Frame, sh: Shader, st: Stage, c: Context, 
     set_vec3(mut f, U_LOCAL_VIEW_ORIGIN, c.local_view)
     set_int(mut f, U_ALPHA_TEST, alpha_test_number(st.state))
     let overbright: f32 = if c.is_2d || multiplies(st.state) { 1.0 } else { (1i32 << r.settings.overbright()).to_f32() }
-    let k = stage_colors(r.tables, st, c.rgba, a.time, overbright)
+    let k = stage_colors(r.tables, st, c.rgba, a.time, overbright, r.settings.identity_light())
     set_many(mut f, U_BASE_COLOR, k.base)
     set_many(mut f, U_VERT_COLOR, k.vert)
     if a.deform.kind != .None { set_deform(mut f, a) }

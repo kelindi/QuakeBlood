@@ -1,0 +1,151 @@
+/// The renderer's state, and handing it to the page.
+namespace web
+
+/// The game's files as the scene code asks for them.
+pub struct GameFiles { pub fs: assets.Vfs }
+
+impl world.Files for GameFiles {
+    fn read_file(mut f: Self, name: str) -> Option<Vec<u8>> { (try f.fs.read_file(name)).ok() ?? Option.None }
+}
+
+pub struct Video {
+    pub scene: world.Renderer
+    pub painter: world.Painter
+    pub frame: render.Frame = render.Frame {}
+    pub pics: render.Draw2D = render.Draw2D {}
+    pub gpu: render.Gpu = render.Gpu {}
+    /// Targets.version as the page knows it.
+    priv said_version: u32 = 0u32
+    /// How many of the registry's warnings have been printed.
+    priv warned: u64 = 0u64
+}
+
+pub fn Video.new() -> Video {
+    Video { scene: world.Renderer.new(world.Config {}), painter: world.Painter.new(render.Registry.new()) }
+}
+
+/// R_Init: forgets every map, model, material and image, reads the game's scripts, and makes the targets for a
+/// canvas of this size.
+pub fn Video.start(mut v: Video, vars: q.Cvars, mut files: GameFiles, gpu: render.Gpu, width: u32, height: u32) {
+    let config = world_config(vars, gpu, height)
+    let settings = render_settings(vars)
+    config.share(mut settings)
+    let registry = render.Registry.new_with(settings)
+    registry.images.max_size = gpu.max_size
+    // ScanAndLoadShaderFiles
+    for name in files.fs.list_files("scripts", ".shader") {
+        let path = "scripts/$name"
+        if world.Files.read_file(mut files, path) is .Some(text) { registry.add_script(path, text.clone()) }
+    }
+    for name in files.fs.all_names() { registry.images.add_file(name) }
+    registry.load_external()
+    v.gpu = gpu
+    v.scene = world.Renderer.new(config)
+    v.painter = world.Painter.new(move registry)
+    v.painter.resize(gpu, width, height)
+    v.warned = 0
+}
+
+/// The canvas has another size.
+pub fn Video.resize(mut v: Video, width: u32, height: u32) {
+    v.scene.config.screen_height = height.to_i32()
+    v.painter.resize(v.gpu, width, height)
+}
+
+/// RE_LoadWorldMap, for a name such as "maps/q3dm1.bsp".
+pub fn Video.load_map(mut v: Video, name: str, mut files: GameFiles) needs { Page } fails { q.ComError } {
+    let data: Vec<u8> = []
+    if world.Files.read_file(mut files, name) is .Some(found) { data = found.clone() }
+    if data.len() == 0 { fail q.ComError { message: "RE_LoadWorldMap: $name not found" } }
+    v.scene.load_world(name, data, mut files, mut v.painter) catch { world.BadMap { reason } => fail q.ComError { message: "$name: $reason" } }
+    Page.mesh(world.WORLD_MESH, v.scene.world.mesh.vertices, v.scene.world.mesh.indices)
+}
+
+/// Reads and uploads up to "count" pictures that materials have asked for, and hands over all finished
+/// ones. Says how many are still wanted.
+pub fn Video.load_pictures(mut v: Video, mut files: GameFiles, count: u32) -> u32 needs { Page } {
+    let done: u64 = 0
+    let total = v.painter.registry.images.wanted.len()
+    while done < total && done < count.to_u64() {
+        let id = v.painter.registry.images.wanted[done]
+        done += 1
+        v.load_picture(mut files, id)
+    }
+    // new ones may have joined at the end
+    let rest: Vec<u32> = []
+    for i in done..v.painter.registry.images.wanted.len() { rest.push(v.painter.registry.images.wanted[i]) }
+    v.painter.registry.images.wanted = move rest
+    v.send_uploads()
+    v.painter.registry.images.wanted.len().to_u32()
+}
+
+priv fn Video.load_picture(mut v: Video, mut files: GameFiles, id: u32) needs { Page } {
+    let path = v.painter.registry.images.list[id.to_u64()].path.clone()
+    let why = "not found"
+    let found: Option<assets.LoadedPicture> = files.fs.load_picture(path) catch {
+        assets.BadPicture { why: reason } => { why = reason
+            Option.None }
+        assets.BadPak { why: reason, .. } => { why = reason
+            Option.None }
+        other => { why = "$other"
+            Option.None }
+    }
+    if move found is .Some(loaded) {
+        let picture = move loaded.picture
+        let accepted = try v.painter.registry.images.accept(id, picture.width, picture.height, move picture.pixels)
+        if accepted.is_ok() { return }
+        why = "has a bad size"
+    }
+    print("Picture $path: $why\n")
+    v.painter.registry.images.reject(id)
+    Page.image_failed(id)
+}
+
+/// The page lost its WebGL context and has a new one.
+pub fn Video.resend(mut v: Video) needs { Page } {
+    v.said_version = 0
+    v.say_targets()
+    v.painter.registry.images.restore()
+    v.send_uploads()
+    if v.scene.world.mesh.indices.len() > 0 { Page.mesh(world.WORLD_MESH, v.scene.world.mesh.vertices, v.scene.world.mesh.indices) }
+}
+
+/// Finished pixels for the page, such as lightmaps and cinematics.
+pub fn Video.send_uploads(mut v: Video) needs { Page } {
+    for u in v.painter.registry.images.uploads {
+        let flags: u32 = 0
+        if u.mipmap { flags |= UPLOAD_MIPMAP }
+        if u.clamp { flags |= UPLOAD_CLAMP }
+        if u.format == .Rgba16f { flags |= UPLOAD_HALF }
+        Page.upload(u.image, u.width, u.height, flags, u.pixels)
+    }
+    v.painter.registry.images.uploads.clear()
+}
+
+/// Prints what the materials complained about since the last call.
+pub fn Video.print_warnings(mut v: Video) needs { Page } {
+    for i in v.warned..v.painter.registry.warnings.len() { print("${v.painter.registry.warnings[i]}\n") }
+    v.warned = v.painter.registry.warnings.len()
+}
+
+/// Hands the finished frame to the page.
+pub fn Video.send_frame(mut v: Video) needs { Page } {
+    v.say_targets()
+    v.send_uploads()
+    let f = v.frame
+    Page.frame(f.vertices, f.indices, f.passes, f.draws, f.matrices, f.uniforms, f.views)
+}
+
+/// Tells the page about the render targets, if they have changed.
+pub fn Video.say_targets(mut v: Video) needs { Page } {
+    if v.said_version == v.painter.targets.version { return }
+    v.said_version = v.painter.targets.version
+    let words: Vec<u8> = []
+    for t in v.painter.targets.images { for x in [t.image, t.format, t.width, t.height, t.flags, t.fill] { words.push_u32_le(x) } }
+    Page.say(SAY_TARGET_IMAGES, words)
+    words.clear()
+    for t in v.painter.targets.buffers {
+        for x in [t.color, t.depth, t.color_format, t.depth_format, t.width, t.height, t.samples, t.flags] { words.push_u32_le(x) }
+    }
+    Page.say(SAY_TARGET_BUFFERS, words)
+}

@@ -1,0 +1,97 @@
+/// The map viewer: one map, its doors and platforms where they start, and a camera that flies through walls.
+namespace web
+
+pub struct Viewer {
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    /// Pitch, yaw and roll in degrees.
+    pub angles: q.Vec3 = q.Vec3.ZERO
+    /// Brush models that entities of the map stand for, and where.
+    priv parts: Vec<(u32, q.Vec3)> = []
+}
+
+/// Loads a map and stands the camera at one of its start points.
+pub fn Viewer.open(mut w: Viewer, mut v: Video, mut files: GameFiles, map: str) needs { Page } fails { q.ComError } {
+    v.load_map("maps/$map.bsp", mut files)?
+    w.parts.clear()
+    let placed = false
+    let class: Vec<u8> = []
+    let model: Vec<u8> = []
+    let origin = q.Vec3.ZERO
+    let yaw: f32 = 0.0
+    while v.scene.entity_token() is .Some(key) {
+        if key.view_of().eq(b"{") {
+            class = []
+            model = []
+            origin = q.Vec3.ZERO
+            yaw = 0.0
+            continue
+        }
+        if key.view_of().eq(b"}") {
+            if !placed && class.view_of().starts_with(b"info_player_deathmatch") {
+                placed = true
+                w.origin = origin.add(q.Vec3.new(0.0, 0.0, 35.0))
+                w.angles = q.Vec3.new(0.0, yaw, 0.0)
+            }
+            if model.len() > 1 && model[0] == '*' && !class.view_of().starts_with(b"trigger_") {
+                let handle = v.scene.register_model(q.text(model), mut files, mut v.painter)
+                if handle != 0 { w.parts.push((handle, origin)) }
+            }
+            continue
+        }
+        let value = v.scene.entity_token() ?? break
+        if key.view_of().eq(b"classname") { class = value.clone() }
+        if key.view_of().eq(b"model") { model = value.clone() }
+        if key.view_of().eq(b"angle") { yaw = q.atof(value).to_f32() }
+        if key.view_of().eq(b"origin") {
+            let words = q.Tokens {}
+            for i in 0..3u64 { origin.set(i, q.atof(words.next(value, true) ?? []).to_f32()) }
+        }
+    }
+    if !placed {
+        let b = v.scene.world.models[0].bounds
+        w.origin = b.mins.add(b.maxs).scale(0.5)
+    }
+}
+
+/// Turns the camera by degrees and moves it by map units along its own axes.
+pub fn Viewer.fly(mut w: Viewer, pitch: f32, yaw: f32, ahead: f32, right: f32, up: f32) {
+    w.angles = q.Vec3.new(q.clamp(-89.0, 89.0, w.angles.x + pitch), q.angle_normalize_360(w.angles.y + yaw), 0.0)
+    let d = q.angle_vectors(w.angles)
+    w.origin = w.origin.ma(ahead, d.forward).ma(right, d.right)
+    w.origin.z += up
+}
+
+/// Draws the map as it looks at this moment. The field of view is 90 degrees across, as cg_fov has it.
+pub fn Viewer.draw(w: Viewer, mut v: Video, time: i32) needs { Page } fails { q.ComError } {
+    let (width, height) = (v.painter.targets.width, v.painter.targets.height)
+    v.frame.clear()
+    v.painter.begin_frame(mut v.frame, .Center)
+    v.scene.begin_frame()
+    v.scene.clear_scene()
+    for (model, origin) in w.parts { let _ = v.scene.add_entity(world.RefEntity { model, origin, old_origin: origin }) }
+    let a = q.angles_to_axis(w.angles)
+    let fov_y = q.rad_to_deg(std.f32.atan2(height.to_f32(), width.to_f32())) * 2.0
+    let view = world.RefDef {
+        width: width.to_i32(), height: height.to_i32(), fov_x: 90.0, fov_y, origin: w.origin
+        axis: world.Axis { forward: a.forward, left: a.left, up: a.up }, time
+    }
+    v.scene.render_scene(view, mut v.painter, mut v.frame) catch { world.NoWorld { .. } => fail q.ComError { message: "no map is loaded" } }
+    v.painter.end_frame(mut v.frame)
+    v.send_frame()
+}
+
+/// Draws the map's reflection probes (r_cubeMapping). False when it has none.
+pub fn Video.draw_probes(mut v: Video) -> bool needs { Page } {
+    if v.scene.world.cubemaps.len() == 0 { return false }
+    v.frame.clear()
+    if (try v.scene.render_probes(mut v.painter, mut v.frame)).is_err() { return false }
+    v.send_frame()
+    true
+}
+
+/// The name of every map in the game's files, without folder and extension.
+pub fn map_names(fs: assets.Vfs) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in fs.list_files("maps", ".bsp") { out.push(assets.strip_extension(name)) }
+    out
+}

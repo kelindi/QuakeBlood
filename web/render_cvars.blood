@@ -1,0 +1,317 @@
+/// The renderer's console variables (R_Register in tr_init.c), and the settings the render and world
+/// packages make of them.
+namespace web
+
+/// Name, default and flags. Those that choose among graphics drivers or window systems are kept so that
+/// configs and menus find them, though a browser has nothing for them to choose.
+const RENDER_VARS: [(str, str, u32); 158] = [
+    ("r_allowExtensions", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_compressed_textures", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_multitexture", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_compiled_vertex_array", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_texture_env_add", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_framebuffer_object", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_texture_float", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_framebuffer_multisample", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_arb_seamless_cube_map", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_arb_vertex_array_object", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_direct_state_access", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_texture_filter_anisotropic", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_max_anisotropy", "2", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_picmip", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_roundImagesDown", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_colorMipLevels", "0", q.CVAR_LATCH),
+    ("r_detailtextures", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_texturebits", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_colorbits", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_stencilbits", "8", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_depthbits", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ext_multisample", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_overBrightBits", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ignorehwgamma", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_mode", "-2", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_fullscreen", "1", q.CVAR_ARCHIVE),
+    ("r_noborder", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_customwidth", "1600", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_customheight", "1024", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_customPixelAspect", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_simpleMipMaps", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_vertexLight", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_uifullscreen", "0", 0),
+    ("r_subdivisions", "4", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_stereoEnabled", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_greyscale", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_externalGLSL", "0", q.CVAR_LATCH),
+    ("r_hdr", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_floatLightmap", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_postProcess", "1", q.CVAR_ARCHIVE),
+    ("r_toneMap", "1", q.CVAR_ARCHIVE),
+    ("r_forceToneMap", "0", q.CVAR_CHEAT),
+    ("r_forceToneMapMin", "-8.0", q.CVAR_CHEAT),
+    ("r_forceToneMapAvg", "-2.0", q.CVAR_CHEAT),
+    ("r_forceToneMapMax", "0.0", q.CVAR_CHEAT),
+    ("r_autoExposure", "1", q.CVAR_ARCHIVE),
+    ("r_forceAutoExposure", "0", q.CVAR_CHEAT),
+    ("r_forceAutoExposureMin", "-2.0", q.CVAR_CHEAT),
+    ("r_forceAutoExposureMax", "2.0", q.CVAR_CHEAT),
+    ("r_cameraExposure", "1", q.CVAR_CHEAT),
+    ("r_depthPrepass", "1", q.CVAR_ARCHIVE),
+    ("r_ssao", "0", q.CVAR_LATCH | q.CVAR_ARCHIVE),
+    ("r_normalMapping", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_specularMapping", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_deluxeMapping", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_parallaxMapping", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_parallaxMapOffset", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_parallaxMapShadows", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_cubeMapping", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_cubemapSize", "128", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_deluxeSpecular", "0.3", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_pbr", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_baseNormalX", "1.0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_baseNormalY", "1.0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_baseParallax", "0.05", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_baseSpecular", "0.04", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_baseGloss", "0.3", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_glossType", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_dlightMode", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_pshadowDist", "128", q.CVAR_ARCHIVE),
+    ("r_mergeLightmaps", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_imageUpsample", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_imageUpsampleMaxSize", "1024", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_imageUpsampleType", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_genNormalMaps", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_forceSun", "0", q.CVAR_CHEAT),
+    ("r_forceSunLightScale", "1.0", q.CVAR_CHEAT),
+    ("r_forceSunAmbientScale", "0.5", q.CVAR_CHEAT),
+    ("r_drawSunRays", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_sunlightMode", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_sunShadows", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_shadowFilter", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_shadowBlur", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_shadowMapSize", "1024", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_shadowCascadeZNear", "8", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_shadowCascadeZFar", "1024", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_shadowCascadeZBias", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_ignoreDstAlpha", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_displayRefresh", "0", q.CVAR_LATCH),
+    ("r_fullbright", "0", q.CVAR_LATCH | q.CVAR_CHEAT),
+    ("r_mapOverBrightBits", "2", q.CVAR_LATCH),
+    ("r_intensity", "1", q.CVAR_LATCH),
+    ("r_singleShader", "0", q.CVAR_CHEAT | q.CVAR_LATCH),
+    ("r_lodCurveError", "250", q.CVAR_ARCHIVE | q.CVAR_CHEAT),
+    ("r_lodbias", "0", q.CVAR_ARCHIVE),
+    ("r_flares", "0", q.CVAR_ARCHIVE),
+    ("r_znear", "4", q.CVAR_CHEAT),
+    ("r_zproj", "64", q.CVAR_ARCHIVE),
+    ("r_stereoSeparation", "64", q.CVAR_ARCHIVE),
+    ("r_ignoreGLErrors", "1", q.CVAR_ARCHIVE),
+    ("r_fastsky", "0", q.CVAR_ARCHIVE),
+    ("r_inGameVideo", "1", q.CVAR_ARCHIVE),
+    ("r_drawSun", "0", q.CVAR_ARCHIVE),
+    ("r_dynamiclight", "1", q.CVAR_ARCHIVE),
+    ("r_dlightBacks", "1", q.CVAR_ARCHIVE),
+    ("r_finish", "0", q.CVAR_ARCHIVE),
+    ("r_textureMode", "GL_LINEAR_MIPMAP_LINEAR", q.CVAR_ARCHIVE),
+    ("r_swapInterval", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_gamma", "1", q.CVAR_ARCHIVE),
+    ("r_facePlaneCull", "1", q.CVAR_ARCHIVE),
+    ("r_railWidth", "16", q.CVAR_ARCHIVE),
+    ("r_railCoreWidth", "6", q.CVAR_ARCHIVE),
+    ("r_railSegmentLength", "32", q.CVAR_ARCHIVE),
+    ("r_ambientScale", "0.6", q.CVAR_CHEAT),
+    ("r_directedScale", "1", q.CVAR_CHEAT),
+    ("r_anaglyphMode", "0", q.CVAR_ARCHIVE),
+    ("r_showImages", "0", q.CVAR_TEMP),
+    ("r_debuglight", "0", q.CVAR_TEMP),
+    ("r_debugSort", "0", q.CVAR_CHEAT),
+    ("r_printShaders", "0", 0),
+    ("r_saveFontData", "0", 0),
+    ("r_nocurves", "0", q.CVAR_CHEAT),
+    ("r_drawworld", "1", q.CVAR_CHEAT),
+    ("r_lightmap", "0", 0),
+    ("r_portalOnly", "0", q.CVAR_CHEAT),
+    ("r_flareSize", "40", q.CVAR_CHEAT),
+    ("r_flareFade", "7", q.CVAR_CHEAT),
+    ("r_flareCoeff", "150", q.CVAR_CHEAT),
+    ("r_skipBackEnd", "0", q.CVAR_CHEAT),
+    ("r_measureOverdraw", "0", q.CVAR_CHEAT),
+    ("r_lodscale", "5", q.CVAR_CHEAT),
+    ("r_norefresh", "0", q.CVAR_CHEAT),
+    ("r_drawentities", "1", q.CVAR_CHEAT),
+    ("r_ignore", "1", q.CVAR_CHEAT),
+    ("r_nocull", "0", q.CVAR_CHEAT),
+    ("r_novis", "0", q.CVAR_CHEAT),
+    ("r_showcluster", "0", q.CVAR_CHEAT),
+    ("r_speeds", "0", q.CVAR_CHEAT),
+    ("r_verbose", "0", q.CVAR_CHEAT),
+    ("r_logFile", "0", q.CVAR_CHEAT),
+    ("r_debugSurface", "0", q.CVAR_CHEAT),
+    ("r_nobind", "0", q.CVAR_CHEAT),
+    ("r_showtris", "0", q.CVAR_CHEAT),
+    ("r_showsky", "0", q.CVAR_CHEAT),
+    ("r_shownormals", "0", q.CVAR_CHEAT),
+    ("r_clear", "0", q.CVAR_CHEAT),
+    ("r_offsetfactor", "-1", q.CVAR_CHEAT),
+    ("r_offsetunits", "-2", q.CVAR_CHEAT),
+    ("r_drawBuffer", "GL_BACK", q.CVAR_CHEAT),
+    ("r_lockpvs", "0", q.CVAR_CHEAT),
+    ("r_noportals", "0", q.CVAR_CHEAT),
+    ("cg_shadows", "1", 0),
+    ("r_marksOnTriangleMeshes", "0", q.CVAR_ARCHIVE),
+    ("r_vaoCache", "0", q.CVAR_ARCHIVE),
+    ("r_aviMotionJpegQuality", "90", q.CVAR_ARCHIVE),
+    ("r_screenshotJpegQuality", "90", q.CVAR_ARCHIVE),
+    ("r_maxpolys", "600", 0),
+    ("r_maxpolyverts", "3000", 0),
+]
+
+/// R_Register
+pub fn register_render_cvars(mut v: q.Cvars) fails { q.ComError } {
+    for (name, value, flags) in RENDER_VARS { let _ = v.get(name, value, flags)? }
+    range(mut v, "r_picmip", 0.0, 16.0, true)?
+    range(mut v, "r_ext_multisample", 0.0, 4.0, true)?
+    range(mut v, "r_greyscale", 0.0, 1.0, false)?
+    range(mut v, "r_displayRefresh", 0.0, 200.0, true)?
+    range(mut v, "r_znear", 0.001, 200.0, false)?
+}
+
+priv fn range(mut v: q.Cvars, name: str, min: f32, max: f32, integral: bool) fails { q.ComError } {
+    if v.find(name) is .Some(handle) { v.check_range(handle, min, max, integral)? }
+}
+
+priv fn on(v: q.Cvars, name: str) -> bool { v.integer(name) != 0 }
+
+/// A count or size that must not be negative.
+priv fn size(v: q.Cvars, name: str) -> u32 { std.num.max(v.integer(name), 0i32).to_u32() }
+
+/// What the render package follows. Changes to latched variables show up here only after vid_restart.
+pub fn render_settings(v: q.Cvars) -> render.Settings {
+    render.Settings {
+        vertex_light: on(v, "r_vertexLight")
+        detail_textures: on(v, "r_detailtextures")
+        ignore_dst_alpha: on(v, "r_ignoreDstAlpha")
+        picmip: size(v, "r_picmip")
+        round_images_down: on(v, "r_roundImagesDown")
+        gen_normal_maps: on(v, "r_genNormalMaps")
+        gamma: v.value("r_gamma")
+        intensity: v.value("r_intensity")
+        over_bright_bits: v.integer("r_overBrightBits")
+        map_over_bright_bits: v.integer("r_mapOverBrightBits")
+        normal_mapping: on(v, "r_normalMapping")
+        specular_mapping: on(v, "r_specularMapping")
+        deluxe_mapping: on(v, "r_deluxeMapping")
+        deluxe_specular: v.value("r_deluxeSpecular")
+        parallax_mapping: v.integer("r_parallaxMapping")
+        parallax_map_offset: v.value("r_parallaxMapOffset")
+        parallax_map_shadows: on(v, "r_parallaxMapShadows")
+        pbr: on(v, "r_pbr")
+        base_normal_x: v.value("r_baseNormalX")
+        base_normal_y: v.value("r_baseNormalY")
+        base_parallax: v.value("r_baseParallax")
+        base_specular: v.value("r_baseSpecular")
+        base_gloss: v.value("r_baseGloss")
+        gloss_type: v.integer("r_glossType")
+        cube_mapping: v.integer("r_cubeMapping")
+        cubemap_size: size(v, "r_cubemapSize")
+        dlight_mode: v.integer("r_dlightMode")
+        shadows: v.integer("cg_shadows")
+        sunlight_mode: v.integer("r_sunlightMode")
+        sun_shadows: on(v, "r_sunShadows")
+        shadow_filter: v.integer("r_shadowFilter")
+        shadow_blur: on(v, "r_shadowBlur")
+        shadow_map_size: size(v, "r_shadowMapSize")
+        shadow_cascade_z_far: v.value("r_shadowCascadeZFar")
+        hdr: on(v, "r_hdr")
+        samples: size(v, "r_ext_framebuffer_multisample")
+        ssao: on(v, "r_ssao")
+        draw_sun_rays: on(v, "r_drawSunRays")
+        depth_prepass: on(v, "r_depthPrepass")
+        post_process: on(v, "r_postProcess")
+        tone_map: on(v, "r_toneMap")
+        force_tone_map: on(v, "r_forceToneMap")
+        auto_exposure: on(v, "r_autoExposure")
+        force_auto_exposure: on(v, "r_forceAutoExposure")
+        forced_tone: [v.value("r_forceToneMapMin"), v.value("r_forceToneMapAvg"), v.value("r_forceToneMapMax")]
+        forced_exposure: [v.value("r_forceAutoExposureMin"), v.value("r_forceAutoExposureMax")]
+        camera_exposure: v.value("r_cameraExposure")
+        greyscale: v.value("r_greyscale")
+        fast_sky: on(v, "r_fastsky")
+        draw_sun: on(v, "r_drawSun")
+        flares: on(v, "r_flares")
+        flare_size: v.value("r_flareSize")
+        flare_fade: v.value("r_flareFade")
+        flare_coeff: v.value("r_flareCoeff")
+        anaglyph: v.integer("r_anaglyphMode")
+        z_near: v.value("r_znear")
+        lightmap: v.integer("r_lightmap")
+        show_tris: on(v, "r_showtris")
+        show_normals: on(v, "r_shownormals")
+        debug_sort: v.integer("r_debugSort")
+        measure_overdraw: on(v, "r_measureOverdraw")
+        show_images: v.integer("r_showImages")
+        clear: on(v, "r_clear")
+    }
+}
+
+/// What the world package follows, for a canvas this high.
+pub fn world_config(v: q.Cvars, gpu: render.Gpu, screen_height: u32) -> world.Config {
+    world.Config {
+        over_bright_bits: v.integer("r_overBrightBits")
+        map_over_bright_bits: v.integer("r_mapOverBrightBits")
+        hdr: on(v, "r_hdr")
+        flares: on(v, "r_flares")
+        vertex_light: on(v, "r_vertexLight")
+        max_texture_size: gpu.max_size.to_u64()
+        subdivisions: v.value("r_subdivisions")
+        lod_curve_error: v.value("r_lodCurveError")
+        lod_bias: v.integer("r_lodbias")
+        lod_scale: v.value("r_lodscale")
+        z_near: v.value("r_znear")
+        z_proj: v.value("r_zproj")
+        rail_width: v.integer("r_railWidth")
+        rail_core_width: v.integer("r_railCoreWidth")
+        rail_segment_length: v.integer("r_railSegmentLength")
+        ambient_scale: v.value("r_ambientScale")
+        directed_scale: v.value("r_directedScale")
+        no_cull: on(v, "r_nocull")
+        no_portals: on(v, "r_noportals")
+        portal_only: on(v, "r_portalOnly")
+        no_curves: on(v, "r_nocurves")
+        fast_sky: on(v, "r_fastsky")
+        show_sky: on(v, "r_showsky")
+        no_refresh: on(v, "r_norefresh")
+        lock_pvs: on(v, "r_lockpvs")
+        no_vis: on(v, "r_novis")
+        show_cluster: on(v, "r_showcluster")
+        debug_light: on(v, "r_debuglight")
+        single_shader: on(v, "r_singleShader")
+        full_bright: on(v, "r_fullbright")
+        lightmap: v.integer("r_lightmap")
+        merge_lightmaps: on(v, "r_mergeLightmaps")
+        shadows: v.integer("cg_shadows")
+        shadow_distance: v.value("r_pshadowDist")
+        dlight_mode: v.integer("r_dlightMode")
+        depth_prepass: on(v, "r_depthPrepass")
+        sunlight_mode: v.integer("r_sunlightMode")
+        force_sun: v.integer("r_forceSun")
+        force_sun_light_scale: v.value("r_forceSunLightScale")
+        force_sun_ambient_scale: v.value("r_forceSunAmbientScale")
+        shadow_map_size: v.integer("r_shadowMapSize")
+        cascade_near: v.value("r_shadowCascadeZNear")
+        cascade_far: v.value("r_shadowCascadeZFar")
+        cascade_bias: v.value("r_shadowCascadeZBias")
+        force_auto_exposure: on(v, "r_forceAutoExposure")
+        force_auto_exposure_range: [v.value("r_forceAutoExposureMin"), v.value("r_forceAutoExposureMax")]
+        force_tone_map: on(v, "r_forceToneMap")
+        force_tone_map_levels: [v.value("r_forceToneMapMin"), v.value("r_forceToneMapAvg"), v.value("r_forceToneMapMax")]
+        cube_mapping: on(v, "r_cubeMapping")
+        cubemap_size: v.integer("r_cubemapSize")
+        stereo_separation: v.value("r_stereoSeparation")
+        face_plane_cull: on(v, "r_facePlaneCull")
+        dynamic_light: on(v, "r_dynamiclight")
+        draw_entities: on(v, "r_drawentities")
+        draw_world: on(v, "r_drawworld")
+        marks_on_triangle_meshes: on(v, "r_marksOnTriangleMeshes")
+        screen_height: screen_height.to_i32()
+    }
+}

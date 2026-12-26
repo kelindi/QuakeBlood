@@ -701,6 +701,12 @@ export function createBackend(canvas, hooks = {}) {
       return true;
     },
     isLost: () => lost,
+    // Makes every target these settings have, reporting any the browser refuses. Gives their number.
+    checkTargets() {
+      let made = 0;
+      buffers.forEach((spec, number) => { if (number && spec[4]) { framebuffer(number); made++; } });
+      return made;
+    },
   };
   start();
   return back;

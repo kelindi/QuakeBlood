@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map viewer</title>
+<link rel="stylesheet" href="page.css">
+<canvas id="canvas" tabindex="0"></canvas>
+<div id="bar">
+  <label>Map <select id="map" disabled></select></label>
+  <span id="numbers"></span>
+  <span class="hint">Click to look around, Esc to let go. W A S D to fly, E and Q for up and down, Shift for fast.</span>
+</div>
+<div id="loading"><p id="state">Loading</p><progress id="progress" max="1"></progress></div>
+<pre id="problems" hidden></pre>
+<script type="module" src="js/viewer.js"></script>
+</html>
