@@ -122,8 +122,6 @@ pub fn WebSockets.close(mut w: WebSockets) needs { std.sys.Net } {
     w.peers.clear()
 }
 
-pub fn WebSockets.count(w: WebSockets) -> u64 { w.peers.len() }
-
 pub fn WebSockets.watch(w: WebSockets, mut fds: Vec<Watch>) {
     if w.listener >= 0 { fds.push(Watch { fd: w.listener, events: POLL_IN, revents: 0 }) }
     for p in w.peers { fds.push(Watch { fd: p.fd, events: if p.output.len() > 0 { POLL_IN | POLL_OUT } else { POLL_IN }, revents: 0 }) }
@@ -196,7 +194,7 @@ pub fn WebSockets.poll(mut w: WebSockets, now: i64, mut packets: Vec<(q.NetAdr, 
             },
             .Err(e) => { if e.kind != .WouldBlock { p.closing = true } },
         }
-        if !p.ready { greet(mut p, w.origins, now, mut w.log) }
+        if !p.ready { greet(mut p, w.origins, now) }
         if p.ready { take_frames(mut p, now, mut packets) }
         if now > p.deadline { p.closing = true }
         write_out(mut p)
@@ -211,7 +209,7 @@ pub fn WebSockets.poll(mut w: WebSockets, now: i64, mut packets: Vec<(q.NetAdr, 
 }
 
 /// The request that opens the connection.
-priv fn greet(mut p: Peer, origins: str, now: i64, mut log: str) {
+priv fn greet(mut p: Peer, origins: str, now: i64) {
     match read_request(p.input) {
         .Incomplete => {},
         .Refused(status) => {
@@ -228,7 +226,6 @@ priv fn greet(mut p: Peer, origins: str, now: i64, mut log: str) {
             p.input.consume(r.size)
             p.ready = true
             p.deadline = now + FIRST_PACKET_MSEC
-            log.push("Browser connection from ${p.real.to_text_with_port()}, known as ${p.adr.to_text_with_port()}\n")
         },
     }
 }

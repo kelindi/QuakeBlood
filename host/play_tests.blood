@@ -1,0 +1,59 @@
+namespace host
+
+/// A server on 127.0.0.1 with OpenArena's files and a temporary home folder.
+priv fn open_host(home: str, settings: str) -> Host needs { std.sys.Host, Native, std.Unsafe, vm.Native } fails { assets.FsError, q.ComError } {
+    let line = "+set dedicated 1 +set sv_pure 0 +set bot_minplayers 0 +set net_ip 127.0.0.1 +set net_enabled 9 $settings +map oa_dm1"
+    let disk = Disk.new(Folders { base: q.OPENARENA, config: home.clone(), data: home.clone(), state: home.clone() })
+    let fs = assets.Vfs.new("baseoa")?
+    disk.add_game(mut fs, "baseoa")
+    let s = server.Server.new(server.Settings { dedicated: 1, base_game: "baseoa", standalone: true, masters: ["", "", "", "", ""] }, move fs)?
+    let h = Host.new(move s, move disk)
+    h.declare()
+    h.add_commands()
+    h.s.init(line)
+    h.declare()
+    h.answer_notes()
+    h
+}
+
+test "players over UDP and WebSocket share a match" {
+    provide { std.sys.Host, Native, std.Unsafe, server.Interpreted } {
+        let dir = std.test.TempDir.with_prefix("quake-ded")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let h = open_host(dir.path(), "+set net_port 28571 +set net_wsPort 28572 +addbot sarge 3")?
+        let port = h.s.vars.integer("net_port").to_u16()
+        let probes: Vec<Probe> = []
+        for k in 0i32..4 {
+            let web = k >= 2
+            let p = Probe.start(.Ip { ip: [127, 0, 0, 1], port: if web { 28572 } else { port } }, web, 100 + k)?
+            p.name = "player$k"
+            probes.push(move p)
+        }
+        let start = h.clock()
+        let next: i64 = 0
+        while h.clock() - start < 4000 {
+            h.turn(-1)
+            let now = h.clock() - start
+            if now < next { continue }
+            next = now + 30
+            for p in mut probes { p.turn(now)? }
+        }
+        assert h.s.player_names().len() >= 4
+        for p in mut probes {
+            assert p.fault == "" && p.stage == .Playing && p.snapshots > 30 && p.deltas > 30 && p.travelled > 100.0
+            p.leave()?
+        }
+        // a player who has left keeps the place for two seconds (CS_ZOMBIE)
+        let left = h.clock()
+        while h.s.player_names().len() > 1 && h.clock() - left < 5000 { h.turn(-1) }
+        assert h.s.player_names().len() <= 1
+        for p in mut probes { p.close() }
+        for _ in 0..20 { h.turn(-1) }
+        let watched: Vec<Watch> = []
+        h.web.watch(mut watched)
+        // only the listener is left
+        assert watched.len() == 1
+        h.finish(0)
+        assert std.sys.Fs.exists("${dir.path()}/baseoa/q3config_server.cfg")?
+    }
+}

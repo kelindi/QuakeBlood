@@ -96,10 +96,14 @@ pub fn Disk.add_game(mut d: Disk, mut fs: assets.Vfs, game: str) needs { std.sys
                     continue
                 }
             }
-            try { fs.mount_pak(game, name, move bytes)? } catch {
-                assets.BadPak { why, .. } => d.log.push("WARNING: $folder/$name is not a usable pk3: $why\n"),
-                assets.FsError.AlreadyMounted { .. } => d.log.push("$folder/$name is hidden by the file of that name in the home folder\n"),
-                _ => d.log.push("WARNING: can't use $folder/$name\n"),
+            let mounted = try {
+                try { fs.mount_pak(game, name, move bytes)? } catch {
+                    assets.BadPak { why, .. } => d.log.push("WARNING: $folder/$name is not a usable pk3: $why\n"),
+                    _ => ?,
+                }
+            }
+            if mounted is .Err(e) {
+                if e is .AlreadyMounted { .. } { d.log.push("$folder/$name is hidden by the file of that name in the home folder\n") } else { d.log.push("WARNING: can't use $folder/$name: $e\n") }
             }
         }
         d.log.push("$folder (${names.len()} pk3 files)\n")
@@ -218,7 +222,7 @@ priv fn Disk.store(mut d: Disk, fs: assets.Vfs, path: str, removed: bool) needs 
         std.sys.Fs.write_all(fd, data.view_of()[from..])?
     } else {
         create_folders(std.path.parent(full) ?? ".")?
-        std.sys.Fs.write(full, data.clone())?
+        std.sys.Fs.write(full, data)?
     }
     d.saved.insert(full.clone(), Saved { size: data.len(), hash })
     let stat = std.sys.Fs.stat(full)?
@@ -230,7 +234,9 @@ priv fn Disk.store(mut d: Disk, fs: assets.Vfs, path: str, removed: bool) needs 
 pub fn create_folders(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if path.len() == 0 || std.sys.Fs.exists(path)? { return }
     if (try std.path.parent(path)) is .Ok(up) && up != path { create_folders(up)? }
-    try { std.sys.Fs.create_dir_mode(path, 0x1e8)? } catch { std.sys.IoError { kind, .. } if kind == .Exists => {}, _ => ? }
+    let made = try std.sys.Fs.create_dir_mode(path, 0x1e8)
+    // another program may have made it just now
+    if made is .Err(e) && e.kind != .Exists { fail e }
 }
 
 /// The bytes of an archive a player downloads. Only archives that are mounted can be asked for.

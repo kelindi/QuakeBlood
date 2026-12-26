@@ -120,6 +120,7 @@ pub const FRAME_CLOSE: u8 = 8
 pub const FRAME_PING: u8 = 9
 pub const FRAME_PONG: u8 = 10
 
+@derive(Copy)
 pub enum Received {
     /// Nothing whole is left.
     Nothing

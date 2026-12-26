@@ -187,7 +187,11 @@ pub fn Sockets.join(mut s: Sockets, net: q.Net, interface: [u8]) needs { std.sys
     let .Ip6 { ip, .. } = net.multicast else { return }
     let index = if interface.len() > 0 { interface_index(q.text(interface)) } else { 0 }
     let own = s.bound6 is .Some(.Ip6 { ip: at, .. }) && at[0] != 0xff && at != [0u8; 16]
-    if own && s.bound6 is .Some(at) { s.group = (try open_udp(net.multicast.with_port(at.port()))).ok() ?? CLOSED }
+    if own && s.bound6 is .Some(at) {
+        // groups of one computer or one link are only found with their interface
+        let scope: u32 = if (ip[1] & 15) <= 2 { index } else { 0 }
+        s.group = (try open_udp(.Ip6 { ip, port: at.port(), scope })).ok() ?? CLOSED
+    }
     let fd = if s.group >= 0 { s.group } else { s.ip6 }
     if index != 0 && (try set_group_interface(fd, index)) is .Err(e) {
         s.log.push("NET_JoinMulticast6: Couldn't set scope on multicast socket: ${e.message()}\n")

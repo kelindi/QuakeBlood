@@ -176,7 +176,8 @@ pub fn Probe.turn(mut p: Probe, now: i64) needs { std.sys.Net } fails { q.ComErr
     }
     if p.stage == .Connecting && now >= p.next_ask {
         p.next_ask = now + 1000
-        let guid = "0123456789ABCDEF0123456789ABCD${10 + p.qport % 90}"
+        // the game turns a second player with the same guid away
+        let guid = "0123456789ABCDEF0123456789A${10000 + p.qport}"
         let info = "\\name\\${p.name}\\rate\\25000\\snaps\\20\\model\\sarge\\cl_guid\\$guid\\protocol\\71\\qport\\${p.qport}\\challenge\\${p.challenge}"
         p.net.out_of_band_data(.Client, p.server, "connect \"$info\"")
     }
@@ -390,7 +391,7 @@ pub fn run_probe(args: [str]) -> u8 needs { std.sys.Host, Native } fails { std.s
         return 2
     }
     let probes: Vec<Probe> = []
-    let port = 1000 + (std.sys.Process.pid() % 60000).to_i32()
+    let port = 1000 + (random_seed() % 50000).to_i32()
     for k in 0..count {
         let p = Probe.start(server, web, port + k)?
         p.name = if count == 1 { name.clone() } else { "$name$k" }

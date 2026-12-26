@@ -44,7 +44,7 @@ pub fn main() -> u8 {
 priv fn run() -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, std.tasks.Tasks } {
     let args = std.os.args()
     if args.len() == 1 && (args[0] == "--version" || args[0] == "-v") {
-        let _ = try std.sys.Stdio.write_out("$VERSION dedicated server\n")
+        let _ = try std.sys.Stdio.write_out("$VERSION ${system_name()}-${processor_name()} dedicated server\n")
         return 0
     }
     if args.len() > 0 && args[0] == "--probe" { return probe(args.view_of()[1..]) }
@@ -54,22 +54,23 @@ priv fn run() -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.
     let base_game = startup_value(line, "com_basegame") ?? "baseq3"
     let disk = Disk.new(Folders.choose(line, surroundings()))
     std.sys.Stdio.eprintln("----- FS_Startup -----")
+    let made = try assets.Vfs.new(base_game)
+    if made is .Err(e) {
+        std.sys.Stdio.eprintln("can't use the game folder $base_game: $e")
+        return 3
+    }
+    let .Ok(fs) = move made else { return 3 }
     let s = try {
-        let fs = assets.Vfs.new(base_game)?
         for game in [base_game.clone(), startup_value(line, "fs_basegame") ?? "", startup_value(line, "fs_game") ?? ""] { disk.add_game(mut fs, game) }
         std.sys.Stdio.eprintln("${disk.log}\n----------------------")
         disk.log.clear()
         let settings = server.Settings {
-            dedicated: 1, base_game: base_game.clone(), standalone: is_standalone(fs, base_game), version: VERSION, product: PRODUCT, seed: random_seed(),
+            dedicated: 1, base_game: base_game.clone(), standalone: is_standalone(fs, base_game), version: "$VERSION ${system_name()}-${processor_name()}", product: PRODUCT, seed: random_seed(),
         }
         server.Server.new(move settings, move fs)?
     } catch {
         q.ComError { message, .. } => {
             std.sys.Stdio.eprintln(message)
-            return 3
-        },
-        _ => {
-            std.sys.Stdio.eprintln("can't use the game folder $base_game")
             return 3
         },
     }

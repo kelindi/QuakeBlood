@@ -158,25 +158,32 @@ priv fn Host.check_terminal(mut h: Host, now: i64) needs { Native, std.sys.Stdio
 
 // ---- starting and changing folders ----
 
+/// ARCH_STRING. Blood has no word for the processor; the loader that every x86-64 Linux has tells them apart.
+pub fn processor_name() -> str needs { std.sys.Fs } {
+    let intel = std.os.target() is .Linux && ((try std.sys.Fs.exists("/lib64/ld-linux-x86-64.so.2")).ok() ?? false)
+    if intel { "x86_64" } else { "arm64" }
+}
+
+/// OS_STRING
+pub fn system_name() -> str { if std.os.target() is .MacOs { "macosx" } else { "linux" } }
+
 /// The variables and commands that belong to the program and not to the game: Sys_Init and part of FS_Startup.
 pub fn Host.declare(mut h: Host) needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     let fixed = q.CVAR_INIT | q.CVAR_PROTECTED
     let f = h.disk.folders.clone()
     let user = std.sys.Env.var("USER") ?? "player"
-    let system = if std.os.target() is .MacOs { "macosx" } else { "linux" }
-    // Blood has no word for the processor; the loader every x86-64 Linux has tells them apart
-    let intel = std.os.target() is .Linux && ((try std.sys.Fs.exists("/lib64/ld-linux-x86-64.so.2")).ok() ?? false)
-    let processor = if intel { "x86_64" } else { "arm64" }
+    let system = system_name()
+    let processor = processor_name()
     let done = try {
         for (name, value) in [("fs_basepath", f.base), ("fs_homeconfigpath", f.config), ("fs_homedatapath", f.data), ("fs_homestatepath", f.state)] {
             h.s.vars.get(name, value, fixed)?
         }
+        h.s.vars.get("fs_homepath", "", fixed)?
         h.s.vars.get("com_ansiColor", "0", q.CVAR_ARCHIVE)?
         h.s.vars.get("arch", "$system $processor", 0)?
         h.s.vars.set("arch", "$system $processor")?
         h.s.vars.get("username", user, 0)?
         h.s.vars.set("username", user)?
-        declare_web_settings(mut h.s.vars)?
     }
     if done is .Err(e) { h.print("${e.message}\n") }
 }
@@ -223,7 +230,7 @@ priv fn Host.open_pipe_file(mut h: Host, game: str, name: str) needs { std.sys.H
 }
 
 /// FS_Which_f
-priv fn Host.which(mut h: Host, line: [u8]) needs { std.sys.Fs, std.sys.Stdio } {
+priv fn Host.which(mut h: Host, line: [u8]) needs { std.sys.Stdio } {
     let args = q.Args.new()
     args.tokenize(line)
     let name = q.text(args.argv(1))
@@ -232,12 +239,12 @@ priv fn Host.which(mut h: Host, line: [u8]) needs { std.sys.Fs, std.sys.Stdio } 
         h.print("Usage: which <file>\n")
         return
     }
-    if h.s.fs.pak_checksum_of(name) is .Some(sum) {
-        for p in h.s.fs.paks {
-            if p.checksum != sum { continue }
-            h.print("File \"$name\" found in \"${p.game}/${p.name}.pk3\"\n")
-            return
-        }
+    // the last archive wins
+    for i in 0..h.s.fs.paks.len() {
+        let p = h.s.fs.paks[h.s.fs.paks.len() - 1 - i]
+        if p.find(name).is_none() { continue }
+        h.print("File \"$name\" found in \"${p.game}/${p.name}.pk3\"\n")
+        return
     }
     if h.s.fs.exists(name) { h.print("File \"$name\" found outside the pk3 files\n") } else { h.print("File not found: \"$name\"\n") }
 }
@@ -245,7 +252,7 @@ priv fn Host.which(mut h: Host, line: [u8]) needs { std.sys.Fs, std.sys.Stdio } 
 // ---- the network ----
 
 /// NET_Config's work with sockets.
-priv fn Host.change_network(mut h: Host, change: q.NetChange) needs { std.sys.Host, Native, std.Unsafe, vm.Native } {
+priv fn Host.change_network(mut h: Host, change: q.NetChange) needs { std.sys.Host, Native, std.Unsafe } {
     if change.stop {
         h.sockets.close()
         h.web.close()

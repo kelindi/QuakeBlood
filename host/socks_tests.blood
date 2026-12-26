@@ -1,0 +1,19 @@
+namespace host
+
+test "signing in to a proxy" {
+    let log: Vec<u8> = []
+    let s = Socks.new("me", "word", 0x1234)
+    assert s.greeting().view_of().eq([5u8, 2, 2, 0])
+    assert s.answer([5, 2], mut log) is .Send(login) && login.view_of().eq(b"\x01\x02me\x04word")
+    assert s.answer([1, 0], mut log) is .Send(ask) && ask.view_of().eq([5u8, 3, 0, 1, 0, 0, 0, 0, 0x12, 0x34])
+    assert s.answer([5, 0, 0, 1, 127, 0, 0, 1, 1, 2], mut log) is .Ready(adr) && adr == .Ip { ip: [127, 0, 0, 1], port: 258 }
+    let refused = Socks.new("", "", 1)
+    assert refused.answer([5, 255], mut log) is .Failed && log.len() > 0
+}
+
+test "names are looked up as asked" {
+    provide { std.sys.Host } {
+        assert resolve_name("localhost", .Ip, 3) is .Some(.Ip { ip, .. }) && ip == [127u8, 0, 0, 1]
+        assert resolve_name("no such name", .Any, 3) is .None
+    }
+}

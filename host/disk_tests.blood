@@ -51,6 +51,17 @@ test "home files hide installed ones, and changes go home only" {
     }
 }
 
+test "only mounted archives are given to players" {
+    provide { std.sys.Host } {
+        let d = Disk.new(Folders { base: q.OPENARENA, config: "/nowhere", data: "/nowhere", state: "/nowhere" })
+        let fs = assets.Vfs.new("baseoa")?
+        assert d.read_archive(fs, "baseoa/pak6-misc.pk3") is .None
+        fs.mount_pak("baseoa", "pak6-misc.pk3", std.sys.Fs.read("${q.OPENARENA}/baseoa/pak6-misc.pk3")?)?
+        assert d.read_archive(fs, "baseoa/pak6-misc.pk3") is .Some(bytes) && bytes.len() > 1000
+        assert d.read_archive(fs, "../baseoa/pak6-misc.pk3") is .None && d.read_archive(fs, "baseoa/default.cfg") is .None
+    }
+}
+
 test "the pid file" {
     provide { std.sys.Host } {
         let dir = std.test.TempDir.with_prefix("quake-ded")?
