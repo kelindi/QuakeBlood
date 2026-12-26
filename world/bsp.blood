@@ -142,6 +142,7 @@ pub fn World.load<F: Files, M: Materials>(name: str, data: [u8], config: Config,
     w.atlas = made.atlas
     w.lightmaps = std.mem.take(mut made.pages)
     w.deluxe_maps = std.mem.take(mut made.deluxe)
+    m.set_lightmaps(w.atlas, w.lightmaps, w.deluxe_maps)
     w.load_planes(lump(data, LUMP_PLANES, 16)?)
     w.load_fogs(lump(data, LUMP_FOGS, 72)?, lump(data, LUMP_BRUSHES, 12)?, lump(data, LUMP_BRUSHSIDES, 8)?, mut m)?
     let verts = lump(data, LUMP_DRAWVERTS, DRAW_VERT_BYTES)?
@@ -217,7 +218,7 @@ priv fn World.load_entities<M: Materials>(mut w: World, text: [u8], config: Conf
                 }
             }
             if split == value.len() { break }
-            if !vertex_only || config.vertex_light { m.remap(value.view_of()[0..split], value.view_of()[split + 1..], 0.0) }
+            if !vertex_only || config.vertex_light { m.remap(value.view_of()[0..split], value.view_of()[split + 1..], "0") }
         } else if same_word(key, b"gridsize") {
             let words = q.Tokens {}
             for axis in 0..3 {

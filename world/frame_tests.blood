@@ -12,6 +12,7 @@ fn busy_scene(mut r: Renderer, mut m: TestMaterials, mut out: render.Frame, mode
     m.views.clear()
     m.matrices.clear()
     m.emitted.clear()
+    m.specials.clear()
     m.scenes.clear()
     r.begin_frame()
     r.clear_scene()
@@ -84,8 +85,8 @@ test "a missing model shows three coloured lines" {
     r.add_entity(RefEntity { model: 0, origin: q.Vec3.new(50.0, 0.0, 0.0), renderfx: RF_THIRD_PERSON })
     let out = render.Frame {}
     r.render_scene(RefDef { width: 64, height: 64, flags: RDF_NOWORLDMODEL }, mut m, mut out)?
-    assert m.emitted.len() == 1
-    assert m.emitted[0].special == .Axis
+    assert m.emitted.len() == 0
+    assert m.specials.len() == 1 && m.specials[0] == .Axis
     assert out.indices.len() == 6
     for i in 0..3 {
         let (from, to) = (out.vertices[i * 2], out.vertices[i * 2 + 1])

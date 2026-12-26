@@ -1,0 +1,347 @@
+/// Joins the scene side to the `render` package: a Painter turns this package's batches into
+/// passes with real materials, and sets up the targets every view draws into.
+namespace world
+
+/// Everything the material side of the renderer holds. Load scripts and image names into
+/// `registry` and call its load_external first; then size the targets with `resize`.
+///
+/// A frame goes: Painter.begin_frame, Renderer.begin_frame, scenes and 2D pictures in any order
+/// (render.Draw2D works on `registry` and `targets`), then Painter.end_frame.
+pub struct Painter {
+    pub registry: render.Registry
+    pub targets: render.Targets
+    /// The state of the last view and entity.
+    pub context: render.Context = render.Context {}
+    view: render.View = render.View {}
+    gpu: render.Gpu = render.Gpu {}
+    stencil: u32 = 0u32
+}
+
+/// The material settings that must agree with the scene's; every other field stays.
+pub fn Config.share(c: Config, mut s: render.Settings) {
+    s.over_bright_bits = c.over_bright_bits
+    s.map_over_bright_bits = c.map_over_bright_bits
+    s.vertex_light = c.vertex_light
+    s.hdr = c.hdr
+    s.fast_sky = c.fast_sky
+    s.lightmap = c.lightmap
+    s.shadows = c.shadows
+    s.sunlight_mode = c.sunlight_mode
+    s.dlight_mode = c.dlight_mode
+    s.depth_prepass = c.depth_prepass
+    s.shadow_map_size = c.shadow_map_size.to_u32()
+    s.shadow_cascade_z_far = c.cascade_far
+    s.cube_mapping = if !c.cube_mapping { 0 } else if s.cube_mapping == 0 { 1 } else { s.cube_mapping }
+    s.cubemap_size = c.cubemap_size.to_u32()
+    s.force_tone_map = c.force_tone_map
+    s.forced_tone = c.force_tone_map_levels
+    s.force_auto_exposure = c.force_auto_exposure
+    s.forced_exposure = c.force_auto_exposure_range
+    s.flares = c.flares
+    s.z_near = c.z_near
+}
+
+/// Takes a registry whose settings already went through Config.share.
+pub fn Painter.new(move registry: render.Registry) -> Painter {
+    let stencil = registry.find_by_name("<stencil shadow>")
+    Painter { registry: move registry, targets: render.Targets.new(), stencil }
+}
+
+/// Makes the render targets for a canvas of this size; again after it changes. The map's
+/// reflection probes must then be drawn again (Renderer.render_probes).
+pub fn Painter.resize(mut m: Painter, gpu: render.Gpu, width: u32, height: u32) {
+    m.gpu = gpu
+    m.targets.build(mut m.registry.images, m.registry.settings, gpu, width, height)
+    for i in 0..m.context.cubemaps.len() { m.context.cubemaps[i].image = m.targets.add_cubemap(mut m.registry.images, i.to_u32()) }
+}
+
+/// RE_BeginFrame: call once, or for each eye of an anaglyph picture.
+pub fn Painter.begin_frame(mut m: Painter, mut frame: render.Frame, eye: Eye) {
+    m.targets.begin_frame(mut frame, m.registry.settings, match eye {
+        .Center => render.Stereo.Center
+        .Left => render.Stereo.Left
+        .Right => render.Stereo.Right
+    })
+}
+
+/// RE_EndFrame: puts the finished picture on the canvas.
+pub fn Painter.end_frame(mut m: Painter, mut frame: render.Frame) { m.targets.end_frame(mut frame, m.registry) }
+
+@inline
+priv fn rows(a: Axis) -> [q.Vec3; 3] { [a.forward, a.left, a.up] }
+
+/// A share of 65535 as a half float, rounded to the nearest one.
+fn half_float(x: u16) -> u16 {
+    if x == 0 { return 0 }
+    let bits = (x.to_f32() / 65535.0).to_bits()
+    let power = (bits >> 23).to_i32() - 112
+    let part = bits & 0x7fffff
+    if power <= 0 {
+        // Too small for a normal half float.
+        let shift = (14 - power).to_u32()
+        return (((part | 0x800000) + (1u32 << (shift - 1))) >> shift).to_u16()
+    }
+    (((power.to_u32() << 23) + part + 0x1000) >> 13).to_u16()
+}
+
+/// Uploads one kind of lightmap page; returns the image numbers.
+priv fn Painter.upload_pages(mut m: Painter, pages: [LightmapPage], name: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..pages.len() {
+        let (w, h) = (pages[i].width.to_u32(), pages[i].height.to_u32())
+        let title = "*$name$i"
+        let flags = render.IMGFLAG_NOLIGHTSCALE | render.IMGFLAG_CLAMPTOEDGE
+        let made = if pages[i].rgba16.len() > 0 {
+            let bytes = std.bytes.Bytes.with_capacity(pages[i].rgba16.len() * 2)
+            for x in pages[i].rgba16 { bytes.push_u16_le(half_float(x)) }
+            m.registry.images.create_half_float(title, w, h, std.bytes.Bytes.into_vec(move bytes), flags) catch { render.BadPixels { .. } => m.registry.images.white }
+        } else {
+            m.registry.images.create(title, w, h, pages[i].rgba.clone(), flags) catch { render.BadPixels { .. } => m.registry.images.white }
+        }
+        out.push(made)
+    }
+    out
+}
+
+fn text_of(name: [u8]) -> str { std.text.from_utf8_slice(name) ?? "" }
+
+/// Where a view's pixels go; .None when its target does not exist.
+priv fn Painter.target_of(m: Painter, s: ViewState) -> Option<u32> {
+    let t = match s.purpose {
+        .Scene => render.TARGET_RENDER
+        // None of the C programs read the light cubes that r_dlightMode 2 draws.
+        .LightCube => return .None
+        .PlayerShadow => render.TARGET_PSHADOW + s.target
+        .SunShadow => render.TARGET_SUN_SHADOW + s.target
+        .Probe => render.TARGET_CUBE
+    }
+    if m.targets.has(t) { .Some(t) } else { .None }
+}
+
+impl Materials for Painter {
+    fn register(mut m: Self, name: [u8], lightmap: i32, real_lightmap: i32, mip: bool) -> u32 {
+        m.registry.find_shader_in(text_of(name), lightmap, mip, real_lightmap)
+    }
+
+    /// Sorting and culling go by the shader itself, the sky by what a remap put in its place.
+    fn info(m: Self, shader: u32) -> ShaderInfo {
+        let at = if shader.to_u64() < m.registry.shaders.len() { shader.to_u64() } else { 0u64 }
+        let shown = m.registry.effective(shader).to_u64()
+        let out = ShaderInfo {
+            sort: m.registry.shaders[at].sort
+            order: m.registry.shaders[at].sorted_index
+            cull: match m.registry.shaders[at].cull {
+                .Front => CULL_FRONT_SIDED
+                .Back => CULL_BACK_SIDED
+                .TwoSided => CULL_TWO_SIDED
+            }
+            surface_flags: m.registry.shaders[at].surface_flags
+            content_flags: m.registry.shaders[at].content_flags
+            is_default: m.registry.shaders[at].is_default
+            is_sky: m.registry.shaders[shown].is_sky
+            portal_range: m.registry.shaders[at].portal_range
+            entity_mergable: m.registry.shaders[at].entity_mergable
+            fog_color: m.registry.shaders[at].fog_color
+            fog_depth: m.registry.shaders[at].fog_depth
+        }
+        if out.is_sky {
+            let first = m.registry.shaders[shown].sky.outer[0]
+            out.cloud_height = m.registry.shaders[shown].sky.cloud_height
+            out.sky_box = first != render.NO_IMAGE && first != m.registry.images.default_image
+            out.sky_stages = m.registry.shaders[shown].stages.len().to_u32()
+        }
+        out
+    }
+
+    fn remap(mut m: Self, from: [u8], to: [u8], time_offset: str) {
+        // An unknown name is no error in C either.
+        let _ = m.registry.remap(text_of(from), text_of(to), time_offset)
+    }
+
+    fn needs_vertices(m: Self, shader: u32) -> bool { m.registry.needs_vertices(shader, m.context) }
+
+    fn stencil_shadow(m: Self) -> u32 { m.stencil }
+
+    fn projection_shadow(m: Self) -> u32 { m.registry.projection_shadow }
+
+    fn begin_world(mut m: Self) {
+        m.registry.new_map()
+        // Not a number until a sky shader sets it, because the map's own setting comes second.
+        m.registry.exposure_limits[0] = std.f32.NAN
+        m.targets.clear_flares()
+    }
+
+    fn set_lightmaps(mut m: Self, atlas: Atlas, pages: [LightmapPage], deluxe: [LightmapPage]) {
+        m.registry.lightmaps = m.upload_pages(pages, "lightmap")
+        m.registry.deluxemaps = m.upload_pages(deluxe, "deluxemap")
+        m.registry.settings.lightmap_cols = atlas.cols.to_i32()
+        m.registry.settings.lightmap_rows = atlas.rows.to_i32()
+    }
+
+    fn sky_light(m: Self) -> SkyLight {
+        let r = m.registry
+        let limits = r.exposure_limits
+        let set = limits[0] == limits[0]
+        SkyLight {
+            direction: .Some(r.sun_direction)
+            light: r.sun_light
+            shadows: r.sun_shadows
+            shadow_scale: r.sun_shadow_scale
+            auto_exposure: if set { .Some(limits) } else { .None }
+            tone_levels: .Some(r.tone_levels)
+        }
+    }
+
+    fn finish_world(mut m: Self, w: World) {
+        if m.registry.exposure_limits[0] != m.registry.exposure_limits[0] { m.registry.exposure_limits = [-2.0, 2.0] }
+        m.context.fogs.clear()
+        for f in w.fogs {
+            m.context.fogs.push(render.Fog { color: f.color, tc_scale: f.tc_scale, has_surface: f.has_surface, normal: f.surface.normal, dist: f.surface.dist })
+        }
+        m.context.cubemaps.clear()
+        for i in 0..w.cubemaps.len() {
+            let image = m.targets.add_cubemap(mut m.registry.images, i.to_u32())
+            m.context.cubemaps.push(render.Cubemap { image, origin: w.cubemaps[i].origin, parallax_radius: w.cubemaps[i].radius })
+        }
+    }
+
+    fn begin_scene(mut m: Self, scene: SceneState) {
+        let d = scene.sun_direction
+        m.context.sun_dir = [d.x, d.y, d.z, 0.0]
+        m.context.sun_color = scene.sun_color
+        m.context.sun_ambient = scene.sun_ambient
+        m.context.sun_shadow_image = m.targets.screen_shadow_image
+        if scene.text.len() > 0 { m.context.text = scene.text.clone() } else { m.context.text.clear() }
+        m.view.sun_shadow_mvp = scene.sun_matrix
+        m.view.sun_direction = d
+        m.view.blur = scene.blur
+        m.view.auto_exposure = scene.auto_exposure
+        m.view.tone = scene.tone_levels
+    }
+
+    fn end_scene(mut m: Self, mut frame: render.Frame) { m.targets.post_process(mut frame, m.registry, m.view) }
+
+    fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, dlights: [Dlight], shadows: [PlayerShadow]) -> Rounds {
+        let .Some(target) = m.target_of(state) else { return Rounds.None }
+        let flags: u32 = 0
+        if state.shadow_map { flags |= render.VPF_SHADOWMAP }
+        if state.depth_shadow { flags |= render.VPF_DEPTHSHADOW }
+        if state.depth_clamp { flags |= render.VPF_DEPTHCLAMP }
+        if state.orthographic { flags |= render.VPF_ORTHOGRAPHIC }
+        if state.sunlight { flags |= render.VPF_USESUNLIGHT }
+        if state.no_cubemaps { flags |= render.VPF_NOCUBEMAPS }
+        let axis = rows(state.axis)
+        let p = state.viewport
+        m.view.viewport = render.Box { x: p.x, y: p.y, w: p.width, h: p.height }
+        m.view.target = target
+        m.view.cube_image = if state.purpose == Purpose.Probe { m.context.cubemaps[state.target.to_u64()].image } else { render.NO_IMAGE }
+        m.view.cube_side = state.side
+        m.view.flags = flags
+        m.view.no_world = state.no_world
+        m.view.hyperspace = state.hyperspace
+        m.view.is_mirror = state.mirror
+        m.view.is_portal = state.portal
+        m.view.scene = state.scene
+        m.view.time = state.time
+        m.view.fov_x = state.fov_x
+        m.view.fov_y = state.fov_y
+        m.view.z_far = state.z_far
+        m.view.origin = state.origin
+        m.view.axis = axis
+        m.view.projection = state.projection
+        m.view.world = state.world
+        m.context.view_time = state.time.to_f64() * 0.001
+        m.context.view_origin = state.origin
+        m.context.view_axis = axis
+        m.context.is_mirror = state.mirror
+        m.context.view_flags = flags
+        m.context.to_cubemap = target == render.TARGET_CUBE
+        m.context.z_far = state.z_far
+        m.context.dlights.clear()
+        for l in dlights { m.context.dlights.push(render.Dlight { origin: l.origin, color: l.color, radius: l.radius, additive: l.additive }) }
+        m.context.pshadows.clear()
+        m.context.pshadow_images.clear()
+        for i in 0..std.num.min(shadows.len(), m.targets.pshadow_images.len()) {
+            m.context.pshadows.push(render.PShadow {
+                light_origin: shadows[i].light_origin
+                light_radius: shadows[i].light_radius
+                light_axis: rows(shadows[i].light_axis)
+                view_radius: shadows[i].radius
+            })
+            m.context.pshadow_images.push(m.targets.pshadow_images[i])
+        }
+        m.targets.begin_view(mut frame, m.registry, m.view)
+        m.context.depth_fill = m.view.wants_depth_pass(m.registry.settings)
+        if m.view.is_shadow() { return Rounds.Depth }
+        if m.context.depth_fill { Rounds.DepthThenColor } else { Rounds.Color }
+    }
+
+    fn end_depth(mut m: Self, mut frame: render.Frame) {
+        m.targets.end_depth_pass(mut frame, m.registry.settings, m.view)
+        m.context.depth_fill = false
+    }
+
+    fn end_view(mut m: Self, mut frame: render.Frame, sky_drawn: bool) { m.targets.end_view(mut frame, m.registry, mut m.context, m.view, sky_drawn) }
+
+    fn begin_entity(mut m: Self, entity: EntityState) {
+        if entity.number == WORLD_ENTITY {
+            m.context.set_world(m.context.matrix, m.context.view_time)
+            return
+        }
+        let e = entity.entity
+        m.context.time = m.context.view_time - e.shader_time.to_f64()
+        for i in 0..4 { m.context.rgba[i] = ((e.rgba >> (i * 8).to_u32()) & 255).to_u8() }
+        m.context.shader_st = [e.tex_s, e.tex_t]
+        m.context.origin = entity.origin
+        m.context.axis = rows(entity.axis)
+        m.context.scaled_axis = e.non_normalized
+        m.context.mirrored = entity.mirrored
+        m.context.shadow_plane = e.shadow_plane
+        m.context.local_view = entity.view_origin
+        m.context.ambient = entity.ambient
+        m.context.directed = entity.directed
+        m.context.light_dir = entity.light_dir
+        m.context.world_light_dir = entity.world_light_dir
+        m.context.is_world = false
+        m.context.is_2d = false
+    }
+
+    fn add_flare(mut m: Self, surface: u32, fog: u32, point: q.Vec3, color: q.Vec3, normal: q.Vec3) {
+        m.targets.add_flare(m.view, surface.to_u64(), fog, point, color, normal)
+    }
+
+    fn emit(mut m: Self, mut frame: render.Frame, batch: Batch, ranges: [IndexRange]) {
+        m.context.matrix = batch.matrix
+        m.context.depth_hack = (batch.draw_flags & render.DRAW_DEPTH_HACK) != 0
+        let s = render.Surface { shader: batch.shader, fog: batch.fog, dlights: batch.dlight_bits, pshadows: batch.shadow_bits, cubemap: batch.cubemap, entity: batch.entity }
+        let first_draw = frame.draws.len()
+        if batch.mesh == 0 {
+            m.registry.finish_dynamic(mut frame, m.context, s, batch.first_vertex.to_u64(), ranges[0].first.to_u64())
+        } else {
+            for r in ranges { m.registry.draw_mesh(mut frame, m.context, s, render.MeshRange { mesh: batch.mesh, first_index: r.first, index_count: r.count }, [], []) }
+        }
+        if batch.sky_in_front {
+            for i in first_draw..frame.draws.len() { frame.draws[i].flags = (frame.draws[i].flags & ~render.DRAW_SKY) | render.DRAW_NEAREST }
+        }
+    }
+
+    fn emit_special(mut m: Self, mut frame: render.Frame, batch: Batch, kind: Special, verts: [render.Vertex], indices: [u32]) {
+        m.context.matrix = batch.matrix
+        let white = m.registry.images.white
+        match kind {
+            .SkySide => {
+                let shown = m.registry.effective(batch.shader).to_u64()
+                let image = m.registry.shaders[shown].sky.outer[batch.sky_side.to_u64()]
+                if image == render.NO_IMAGE { image = m.registry.images.default_image }
+                frame.draw_image(m.context, image, 0, CULL_TWO_SIDED, if batch.sky_in_front { render.DRAW_NEAREST } else { render.DRAW_SKY }, verts, indices)
+            }
+            .Beam => frame.draw_tinted(m.context, white, render.GLS_SRCBLEND_ONE | render.GLS_DSTBLEND_ONE, CULL_TWO_SIDED, batch.draw_flags, [1.0f32, 0.0, 0.0, 1.0], verts, indices)
+            .Axis => for i in 0..3 {
+                let color: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+                color[i] = 1.0
+                frame.draw_tinted(m.context, white, render.GLS_DEFAULT, CULL_TWO_SIDED, batch.draw_flags | render.DRAW_LINES, color, verts[i * 2..i * 2 + 2], [0u32, 1])
+            }
+            .None => {}
+        }
+    }
+}

@@ -1,0 +1,190 @@
+/// The Painter with a real game's scripts, lists of pictures, maps and models.
+namespace world
+
+/// A Painter as a client makes it: scripts in listing order, every picture's name, 640 by 480.
+fn sample_painter(mut files: Paks, c: Config, base: render.Settings) -> Painter {
+    let settings = base
+    c.share(mut settings)
+    let registry = render.Registry.new_with(settings)
+    for name in files.fs.list_files("scripts", ".shader") { registry.add_script("scripts/$name", files.read_file("scripts/$name") ?? []) }
+    // One listing stops at 4096 names, as in C.
+    for ext in ["jpg", "tga", "png"] {
+        for folder in ["[a-l]", "[m-m]", "[n-s]", "[t-t]", "[u-z]"] {
+            let names = files.fs.list_matching("$folder*.$ext")
+            assert names.len() < 4000
+            for name in names { registry.images.add_file(name) }
+        }
+    }
+    registry.load_external()
+    let p = Painter.new(move registry)
+    p.resize(render.Gpu {}, 640, 480)
+    p
+}
+
+/// Every number in the frame stays inside the buffer it points into.
+fn check_frame(r: Renderer, p: Painter, f: render.Frame) {
+    for d in f.draws {
+        let count = if d.mesh == 0 { f.indices.len() } else { r.world.mesh.indices.len() }
+        assert d.index_count > 0
+        assert d.first_index.to_u64() + d.index_count.to_u64() <= count
+        assert d.pass_count > 0
+        assert d.first_pass.to_u64() + d.pass_count.to_u64() <= f.passes.len()
+        assert d.matrix.to_u64() * 16 + 16 <= f.matrices.len()
+        assert d.view.to_u64() < f.views.len()
+    }
+    for i in f.indices { assert i.to_u64() < f.vertices.len() }
+    for s in f.passes {
+        assert s.uniforms.to_u64() + s.uniform_words.to_u64() <= f.uniforms.len()
+        for image in [s.image, s.lightmap, s.normal, s.deluxe, s.specular, s.shadow, s.cube] { assert image == render.NO_IMAGE || image.to_u64() < p.registry.images.list.len() }
+    }
+}
+
+/// One frame with a player, effects and perhaps a light in front of a start point.
+fn painted_frame(mut r: Renderer, mut p: Painter, mut f: render.Frame, stage: Stage, time: i32) fails { NoWorld } {
+    f.clear()
+    p.begin_frame(mut f, .Center)
+    r.begin_frame()
+    r.clear_scene()
+    stage.add_to(mut r)
+    r.render_scene(stage.view(time), mut p, mut f)?
+    p.end_frame(mut f)
+}
+
+/// Who and what stands before the camera in the test pictures.
+@derive(Copy)
+struct Stage {
+    origin: q.Vec3
+    yaw: f32
+    legs: u32
+    torso: u32
+    head: u32
+    gun: u32
+    disc: u32
+    core: u32
+    light: bool = false
+    /// RF_* bits for the player.
+    looks: i32 = 0i32
+}
+
+fn Stage.new<M: Materials>(mut r: Renderer, mut files: Paks, mut m: M) -> Stage {
+    let (origin, yaw) = r.world.starts()[0]
+    Stage {
+        origin
+        yaw
+        legs: r.register_model("models/players/sarge/lower.md3", mut files, mut m)
+        torso: r.register_model("models/players/sarge/upper.md3", mut files, mut m)
+        head: r.register_model("models/players/sarge/head.md3", mut files, mut m)
+        gun: r.register_model("models/weapons2/shotgun/shotgun.md3", mut files, mut m)
+        disc: m.register(b"railDisc", LIGHTMAP_NONE, LIGHTMAP_NONE, true)
+        core: m.register(b"railCore", LIGHTMAP_NONE, LIGHTMAP_NONE, true)
+    }
+}
+
+fn Stage.view(s: Stage, time: i32) -> RefDef { RefDef { width: 640, height: 480, origin: s.origin.add(q.Vec3.new(0.0, 0.0, 26.0)), axis: facing_axis(s.yaw, 5.0), time } }
+
+fn Stage.add_to(s: Stage, mut r: Renderer) {
+    let axis = facing_axis(s.yaw, 5.0)
+    let origin = s.origin
+    let lower = RefEntity { model: s.legs, origin: origin.ma(90.0, facing_axis(s.yaw, 0.0).forward).ma(20.0, axis.left), axis: facing_axis(s.yaw + 150.0, 0.0), frame: 112, old_frame: 113, backlerp: 0.5, renderfx: s.looks, shadow_plane: origin.z - 24.0 }
+    let upper = r.attach(lower, s.torso, b"tag_torso")
+    upper.renderfx = s.looks
+    upper.shadow_plane = lower.shadow_plane
+    upper.frame = 151
+    upper.old_frame = 151
+    r.add_entity(lower)
+    r.add_entity(upper)
+    r.add_entity(r.attach(upper, s.head, b"tag_head"))
+    r.add_entity(r.attach(upper, s.gun, b"tag_weapon"))
+    let rail = RefEntity { kind: .RailRings, custom_shader: s.disc, old_origin: origin.ma(60.0, axis.forward).ma(-20.0, axis.left), origin: origin.ma(260.0, axis.forward).ma(-60.0, axis.left), rgba: 0xff40ff40u32 }
+    r.add_entity(rail)
+    rail.kind = .RailCore
+    rail.custom_shader = s.core
+    rail.rgba = 0xff4040ff
+    r.add_entity(rail)
+    r.add_entity(RefEntity { origin: origin.ma(70.0, axis.forward).ma(45.0, axis.left), axis: test_axis(1, 1) })
+    if !s.light { return }
+    let _ = r.add_light(origin.ma(80.0, axis.forward), 250.0, q.Vec3.new(1.0, 0.6, 0.3), false)
+}
+
+/// Deathmatch start points: origin and yaw.
+fn World.starts(mut w: World) -> Vec<(q.Vec3, f32)> {
+    let out: Vec<(q.Vec3, f32)> = []
+    let origin = q.Vec3.ZERO
+    let yaw: f32 = 0.0
+    let start = false
+    while w.entity_token() is .Some(key) {
+        if key.len() == 0 { break }
+        if key[0] == '{' {
+            start = false
+            yaw = 0.0
+            continue
+        }
+        if key[0] == '}' {
+            if start { out.push((origin, yaw)) }
+            continue
+        }
+        let value = w.entity_token() ?? []
+        if key.view_of().eq(b"classname") && value.view_of().starts_with(b"info_player") { start = true }
+        if key.view_of().eq(b"angle") { yaw = parse_float(value) }
+        if key.view_of().eq(b"origin") {
+            let words = q.Tokens {}
+            for i in 0..3 { origin.set(i, parse_float(words.next(value, true) ?? [])) }
+        }
+    }
+    w.parse = q.Tokens {}
+    out
+}
+
+fn facing_axis(yaw: f32, pitch: f32) -> Axis {
+    let (y, p) = (yaw.to_f64() * std.f64.PI / 180.0, pitch.to_f64() * std.f64.PI / 180.0)
+    let (sy, cy, sp, cp) = (std.f64.sin(y).to_f32(), std.f64.cos(y).to_f32(), std.f64.sin(p).to_f32(), std.f64.cos(p).to_f32())
+    Axis { forward: q.Vec3.new(cp * cy, cp * sy, -sp), left: q.Vec3.new(-sy, cy, 0.0), up: q.Vec3.new(sp * cy, sp * sy, cp) }
+}
+
+/// Hangs one model on another's tag, as cgame's CG_PositionRotatedEntityOnTag does.
+fn Renderer.attach(mut r: Renderer, parent: RefEntity, model: u32, tag: [u8]) -> RefEntity {
+    let at = r.lerp_tag(parent.model, parent.old_frame, parent.frame, 1.0 - parent.backlerp, tag) ?? Tag {}
+    RefEntity { model, origin: parent.origin.add(parent.axis.world(at.origin)), axis: multiply3(at.axis, parent.axis) }
+}
+
+test "the painter fills whole frames without allocating" {
+    provide { std.sys.Host } {
+        let files = sample_paks()?
+        for n in 0..7u32 {
+            let (name, config) = match n {
+                0 => ("stock", Config {})
+                1 => ("volume shadows, no hdr", Config { shadows: 2, hdr: false })
+                2 => ("projection shadows", Config { shadows: 3 })
+                3 => ("player shadow maps", Config { shadows: 4 })
+                4 => ("sun shadows and flares", Config { force_sun: 1, sunlight_mode: 1, flares: true })
+                5 => ("probes and light cubes", Config { cube_mapping: true, dlight_mode: 2 })
+                _ => ("vertex light, fast sky", Config { vertex_light: true, fast_sky: true })
+            }
+            let p = sample_painter(mut files, config, render.Settings {})
+            let r = Renderer.new(config)
+            r.load_world("oa_dm1", files.read_file("maps/oa_dm1.bsp") ?? [], mut files, mut p)?
+            let stage = Stage.new(mut r, mut files, mut p)
+            stage.light = true
+            stage.looks = RF_SHADOW_PLANE
+            let f = render.Frame {}
+            if r.world.cubemaps.len() > 0 {
+                r.render_probes(mut p, mut f)?
+                check_frame(r, p, f)
+                std.sys.Stdio.eprintln("probes: ${r.world.cubemaps.len()}, ${f.draws.len()} draws, ${f.views.len()} steps")
+            }
+            for i in 0..5i32 { painted_frame(mut r, mut p, mut f, stage, 1000 + i * 16)? }
+            check_frame(r, p, f)
+            let targets: u32 = 0
+            for v in f.views { if v.target < 32 { targets |= 1u32 << v.target } }
+            let before = std.perf.heap_allocs()
+            painted_frame(mut r, mut p, mut f, stage, 1100)?
+            let used = std.perf.heap_allocs() - before
+            let began = std.perf.now_ns()
+            for i in 0..200i32 { painted_frame(mut r, mut p, mut f, stage, 1200 + i * 16)? }
+            let micros = (std.perf.now_ns() - began).to_f64() / 200000.0
+            std.sys.Stdio.eprintln("$name: $used allocations, $micros us, ${r.stats.views} views, ${r.stats.batches} batches, ${f.draws.len()} draws, ${f.passes.len()} passes, ${f.views.len()} steps, targets $targets, ${f.uniforms.len()} uniform words, ${f.vertices.len()} verts, ${p.registry.warnings.len()} warnings")
+            if n == 0 { for w in p.registry.warnings { std.sys.Stdio.eprintln("  $w") } }
+            assert used == 0
+        }
+    }
+}

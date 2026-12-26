@@ -6,8 +6,6 @@ pub const WORLD_MESH: u32 = 1u32
 
 pub struct StaticMesh {
     pub vertices: Vec<render.Vertex> = []
-    /// One for each vertex.
-    pub directions: Vec<Directions> = []
     pub indices: Vec<u32> = []
     /// Drawable surfaces of model 0 in the order they lie in the mesh.
     pub world_order: Vec<u32> = []
@@ -46,10 +44,7 @@ fn build_static_mesh<M: Materials>(mut w: World, m: M) {
         if kind == SurfaceKind.Skip || kind == SurfaceKind.Flare { continue }
         w.surfaces[at].first_vertex = mesh.vertices.len().to_u32()
         w.surfaces[at].first_index = mesh.indices.len().to_u32()
-        for v in w.surfaces[at].verts {
-            mesh.vertices.push(v.output())
-            mesh.directions.push(Directions { tangent: v.tangent, light: v.light_dir })
-        }
+        for v in w.surfaces[at].verts { mesh.vertices.push(v.output()) }
         let base = w.surfaces[at].first_vertex
         for n in w.surfaces[at].indexes { mesh.indices.push(base + n) }
     }

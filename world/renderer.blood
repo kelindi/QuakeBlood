@@ -54,8 +54,14 @@ pub struct Renderer {
     pub surfs: Vec<DrawSurf> = []
     sorting: Vec<DrawSurf> = []
     ranges: Vec<IndexRange> = []
-    /// One for each vertex of the frame being filled.
-    directions: Vec<Directions> = []
+    /// How many scenes this frame has had (tr.frameSceneNum).
+    scene_number: u32 = 0u32
+    /// The entity the material system knows about, while a view is emitted.
+    begun: u32 = 0xffffffffu32
+    /// Geometry of beams and axis lines.
+    scratch: render.Frame = render.Frame {}
+    /// The view being emitted has drawn a sky.
+    sky_drawn: bool = false
     /// Tests look at the sorted surfaces after a scene.
     keep_surfs: bool = false
     seen: Vec<SeenView> = []
@@ -94,6 +100,7 @@ pub fn Renderer.load_world<F: Files, M: Materials>(mut r: Renderer, name: str, d
     r.world = move w
     r.has_world = true
     r.area_mask = [0u8; 32]
+    m.finish_world(r.world)
 }
 
 priv fn default_sun() -> q.Vec3 { normalized(q.Vec3.new(0.45, 0.3, 0.9)) }
@@ -109,7 +116,10 @@ pub fn Renderer.register_skin<F: Files, M: Materials>(mut r: Renderer, name: str
 }
 
 /// RE_BeginFrame's scene half (R_InitNextFrame): empties every scene list.
-pub fn Renderer.begin_frame(mut r: Renderer) { r.scene.next_frame() }
+pub fn Renderer.begin_frame(mut r: Renderer) {
+    r.scene.next_frame()
+    r.scene_number = 0
+}
 
 /// RE_ClearScene
 pub fn Renderer.clear_scene(mut r: Renderer) { r.scene.clear() }
@@ -160,6 +170,7 @@ pub struct NoWorld {}
 /// RE_BeginScene, apart from the sun.
 fn Renderer.begin_scene(mut r: Renderer, refdef: RefDef) {
     r.refdef = refdef.clone()
+    r.scene_number += 1
     r.areas_changed = false
     if !r.no_world() {
         r.areas_changed = r.area_mask != refdef.area_mask

@@ -184,13 +184,13 @@ fn Md3.shader(m: Md3, n: u64, skin: i32) -> u32 {
 }
 
 /// Appends surface `n` between two frames; see Md3Surface.draw.
-pub fn Md3.draw(m: Md3, n: u64, mut out: render.Frame, mut sides: Vec<Directions>, sines: [f32], frame: u64, old_frame: u64, backlerp: f32) {
-    m.surfaces[n].draw(mut out, mut sides, sines, frame, old_frame, backlerp)
+pub fn Md3.draw(m: Md3, n: u64, mut out: render.Frame, sines: [f32], frame: u64, old_frame: u64, backlerp: f32) {
+    m.surfaces[n].draw(mut out, sines, frame, old_frame, backlerp)
 }
 
 /// LerpMeshVertexes and RB_SurfaceMesh: appends the surface between two frames to the
-/// dynamic buffers, and its tangents to `sides`. The caller guarantees both frames exist.
-pub fn Md3Surface.draw(s: Md3Surface, mut out: render.Frame, mut sides: Vec<Directions>, sines: [f32], frame: u64, old_frame: u64, backlerp: f32) {
+/// dynamic buffers. The caller guarantees both frames exist.
+pub fn Md3Surface.draw(s: Md3Surface, mut out: render.Frame, sines: [f32], frame: u64, old_frame: u64, backlerp: f32) {
     let base = out.vertices.len().to_u32()
     let new_at = frame * s.vert_count
     let old_at = old_frame * s.vert_count
@@ -208,8 +208,7 @@ pub fn Md3Surface.draw(s: Md3Surface, mut out: render.Frame, mut sides: Vec<Dire
             let old = s.tangents[old_at + i]
             for n in 0..3 { tangent[n] = (tangent[n].to_f32() * front + old[n].to_f32() * backlerp).to_i16() }
         }
-        out.vertices.push(render.Vertex { xyz, normal, s: s.st[i * 2], t: s.st[i * 2 + 1], lm_s: 0.0, lm_t: 0.0, rgba: 0xffffffffu32 })
-        sides.push(Directions { tangent })
+        out.vertices.push(render.Vertex { xyz, normal, s: s.st[i * 2], t: s.st[i * 2 + 1], lm_s: 0.0, lm_t: 0.0, rgba: 0xffffffffu32, tangent })
     }
     for i in s.indexes { out.indices.push(base + i) }
 }

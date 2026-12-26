@@ -448,7 +448,7 @@ test "effects and sky match the C renderer" {
             sky.draw(Batch {}, ShaderInfo { is_sky: true, sky_box: true, sky_stages: 1, cloud_height: height }, v, mut m, mut out)
             for i in 0..out.draws.len() {
                 let d = out.draws[i]
-                check_geometry(mut x, out, d.first_index.to_u64(), d.index_count.to_u64(), if m.emitted[i].sky_side < 0 { "clouds" } else { "draw" }, true, false, "sky $height $i")
+                check_geometry(mut x, out, d.first_index.to_u64(), d.index_count.to_u64(), if i >= m.specials.len() { "clouds" } else { "draw" }, true, false, "sky $height $i")
             }
         }
         x.check("effect lines used", "${x.at}", "${x.lines.len()}", "all")

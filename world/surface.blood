@@ -26,25 +26,8 @@ pub fn Vert.rgba(v: Vert) -> u32 {
     out
 }
 
-/// The directions normal mapping needs, beside a render.Vertex of the same number.
-@derive(Copy, Eq)
-pub struct Directions {
-    /// Where s grows; the last number is 1 or -1 for which way t grows. 32767 is 1.
-    pub tangent: [i16; 4] = [0i16; 4]
-    /// Towards the light that made the vertex colour or lightmap (world surfaces only).
-    pub light: [i16; 4] = [0i16; 4]
-}
-
-/// Makes `list` exactly `count` long: vertices that came without directions get zeros.
-fn match_length(mut list: Vec<Directions>, count: u64) {
-    if list.len() > count { list.truncate(count) }
-    if count <= list.len() { return }
-    list.reserve(count - list.len())
-    while list.len() < count { list.push(Directions {}) }
-}
-
 pub fn Vert.output(v: Vert) -> render.Vertex {
-    render.Vertex { xyz: v.xyz, normal: v.normal, s: v.s, t: v.t, lm_s: v.lm_s, lm_t: v.lm_t, rgba: v.rgba() }
+    render.Vertex { xyz: v.xyz, normal: v.normal, s: v.s, t: v.t, lm_s: v.lm_s, lm_t: v.lm_t, rgba: v.rgba(), tangent: v.tangent, light: v.light_dir }
 }
 
 @derive(Copy, Eq)

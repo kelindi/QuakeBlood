@@ -288,7 +288,7 @@ fn Expected.check_packed(mut x: Expected, what: str, got: [i16; 4], words: [str]
 }
 
 /// One drawn model surface: a "skin" line and a "vert" line for each vertex.
-fn check_skin(mut x: Expected, out: render.Frame, sides: [Directions], near: f32, colored: bool, place: str) {
+fn check_skin(mut x: Expected, out: render.Frame, near: f32, colored: bool, place: str) {
     let h = FNV
     for i in out.indices { h = mix(h, i) }
     let words = x.words("skin")
@@ -306,7 +306,7 @@ fn check_skin(mut x: Expected, out: render.Frame, sides: [Directions], near: f32
             let c = v.rgba
             x.check("skin colours", hex((c << 24) | ((c & 0xff00) << 8) | ((c >> 8) & 0xff00) | (c >> 24)), words[13], place)
         }
-        if !place.contains(".mdr") { x.check_packed("skin tangents", sides[i].tangent, words, 9, 4, place) }
+        if !place.contains(".mdr") { x.check_packed("skin tangents", out.vertices[i].tangent, words, 9, 4, place) }
     }
 }
 
@@ -344,17 +344,15 @@ test "skeletal models match the C renderer" {
                     let parts: u64 = if n < 2 { 2 } else { 3 }
                     for s in 0..parts {
                         let out = render.Frame {}
-                        let sides: Vec<Directions> = []
                         let list = r.models.get(model)
                         if n < 2 {
                             r.skinner.pose_bones(list.mdr, poses[k][0].to_u64(), poses[k][1].to_u64(), 0.3)
                             r.skinner.draw_bones(list.mdr.surfaces(lod)[s], mut out)
-                            match_length(mut sides, out.vertices.len())
                         } else {
                             r.skinner.pose_model(list.iqm, poses[k][0], poses[k][1], 0.3)
-                            r.skinner.draw(list.iqm, s, mut out, mut sides)
+                            r.skinner.draw(list.iqm, s, mut out)
                         }
-                        check_skin(mut x, out, sides, near, n >= 2, "$name pose $k lod $lod surface $s")
+                        check_skin(mut x, out, near, n >= 2, "$name pose $k lod $lod surface $s")
                     }
                 }
             }
@@ -366,9 +364,8 @@ test "skeletal models match the C renderer" {
                 let frame: u64 = if n == 0 { 82 + k } else { 0 }
                 for s in 0..r.models.get(model).mesh(0).surfaces.len() {
                     let out = render.Frame {}
-                    let sides: Vec<Directions> = []
-                    r.models.get(model).mesh(0).surfaces[s].draw(mut out, mut sides, r.sines, frame, if n == 0 { 83 } else { 0 }, 0.3)
-                    check_skin(mut x, out, sides, 0.0, false, "$name frame $frame surface $s")
+                    r.models.get(model).mesh(0).surfaces[s].draw(mut out, r.sines, frame, if n == 0 { 83 } else { 0 }, 0.3)
+                    check_skin(mut x, out, 0.0, false, "$name frame $frame surface $s")
                 }
             }
         }

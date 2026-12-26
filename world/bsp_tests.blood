@@ -10,6 +10,7 @@ struct TestMaterials {
     /// The projection and model-view product each view starts with.
     matrices: Vec<f32> = []
     emitted: Vec<Batch> = []
+    specials: Vec<Special> = []
     /// What sky_light answers, and the scenes begun.
     sky: SkyLight = SkyLight {}
     stencil: u32 = 0u32
@@ -30,11 +31,12 @@ impl Materials for TestMaterials {
         handle
     }
     fn info(m: Self, shader: u32) -> ShaderInfo { m.infos[shader.to_u64()] }
-    fn remap(mut m: Self, from: [u8], to: [u8], time_offset: f32) {}
-    fn needs_vertices(m: Self, shader: u32, fog: u32, dlight_bits: u32) -> bool { m.infos[shader.to_u64()].needs_vertices }
-    fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, fogs: [Fog], dlights: [Dlight], shadows: [PlayerShadow]) {
+    fn remap(mut m: Self, from: [u8], to: [u8], time_offset: str) {}
+    fn needs_vertices(m: Self, shader: u32) -> bool { m.infos[shader.to_u64()].needs_vertices }
+    fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, dlights: [Dlight], shadows: [PlayerShadow]) -> Rounds {
         m.views.push(state.clone())
         for i in frame.matrices.len() - 16..frame.matrices.len() { m.matrices.push(frame.matrices[i]) }
+        Rounds.Color
     }
     fn stencil_shadow(m: Self) -> u32 { m.stencil }
     fn projection_shadow(m: Self) -> u32 { m.projection }
@@ -42,12 +44,21 @@ impl Materials for TestMaterials {
     fn sky_light(m: Self) -> SkyLight { m.sky }
     fn begin_scene(mut m: Self, scene: SceneState) { m.scenes.push(scene.clone()) }
     fn end_scene(mut m: Self, mut frame: render.Frame) {}
-    fn end_view(mut m: Self, mut frame: render.Frame) {}
+    fn end_view(mut m: Self, mut frame: render.Frame, sky_drawn: bool) {}
+    fn end_depth(mut m: Self, mut frame: render.Frame) {}
+    fn set_lightmaps(mut m: Self, atlas: Atlas, pages: [LightmapPage], deluxe: [LightmapPage]) {}
+    fn finish_world(mut m: Self, w: World) {}
     fn begin_entity(mut m: Self, entity: EntityState) {}
     fn add_flare(mut m: Self, surface: u32, fog: u32, point: q.Vec3, color: q.Vec3, normal: q.Vec3) { m.flares += 1 }
-    fn emit(mut m: Self, mut frame: render.Frame, batch: Batch, directions: [Directions], ranges: [IndexRange]) {
+    fn emit_special(mut m: Self, mut frame: render.Frame, batch: Batch, kind: Special, verts: [render.Vertex], indices: [u32]) {
+        m.specials.push(kind)
+        let (first_index, base) = (frame.indices.len().to_u32(), frame.vertices.len().to_u32())
+        for v in verts { frame.vertices.push(v) }
+        for i in indices { frame.indices.push(base + i) }
+        frame.draws.push(render.Draw { first_index, index_count: indices.len().to_u32(), matrix: batch.matrix, flags: batch.draw_flags })
+    }
+    fn emit(mut m: Self, mut frame: render.Frame, batch: Batch, ranges: [IndexRange]) {
         m.emitted.push(batch)
-        if (batch.draw_flags & render.DRAW_SKY) == 0 && batch.mesh == 0 { assert directions.len() == batch.vertex_count.to_u64() }
         let pass = frame.passes.len().to_u32()
         frame.passes.push(render.Pass {})
         for r in ranges {

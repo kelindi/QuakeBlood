@@ -136,6 +136,19 @@ pub fn Renderer.render_cubemap_side<M: Materials>(mut r: Renderer, probe: u32, s
     r.scene.clear()
 }
 
+/// R_RenderMissingCubemaps: every side of every probe, in one frame of its own. Call it after
+/// load_world and after the targets are made again.
+pub fn Renderer.render_probes<M: Materials>(mut r: Renderer, mut m: M, mut out: render.Frame) fails { NoWorld } {
+    for probe in 0..r.world.cubemaps.len().to_u32() {
+        for side in 0u32..6u32 {
+            r.begin_frame()
+            r.clear_scene()
+            r.render_cubemap_side(probe, side, mut m, mut out)?
+        }
+    }
+    r.begin_frame()
+}
+
 /// True when a probe stands outside the light grid or inside a wall, which C warns about.
 pub fn Renderer.probe_in_wall(r: Renderer, probe: u32) -> bool {
     let .Some(s) = r.world.light_at(r.world.cubemaps[probe.to_u64()].origin, r.sines, r.config) else { return true }

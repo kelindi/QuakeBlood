@@ -75,9 +75,9 @@ priv fn cofactors(b: [f32; 12], n: q.Vec3) -> q.Vec3 {
         (b[1] * b[6] - b[2] * b[5]) * n.x + (b[2] * b[4] - b[0] * b[6]) * n.y + (b[0] * b[5] - b[1] * b[4]) * n.z)
 }
 
-/// RB_IQMSurfaceAnim: appends a skinned surface to the dynamic buffers, and its tangents to `sides`. Without a pose the
+/// RB_IQMSurfaceAnim: appends a skinned surface to the dynamic buffers. Without a pose the
 /// bind-pose mesh is drawn as it is.
-pub fn Skinner.draw(mut k: Skinner, m: Iqm, surface: u64, mut out: render.Frame, mut sides: Vec<Directions>) {
+pub fn Skinner.draw(mut k: Skinner, m: Iqm, surface: u64, mut out: render.Frame) {
     let s = m.surfaces[surface]
     let posed = k.pose.len() > 0 && m.influence_of.len() > 0
     k.blend.clear()
@@ -112,8 +112,8 @@ pub fn Skinner.draw(mut k: Skinner, m: Iqm, surface: u64, mut out: render.Frame,
             n = cofactors(b, n)
             along = cofactors(b, along)
         }
-        sides.push(Directions { tangent: [pack_unit(along.x), pack_unit(along.y), pack_unit(along.z), pack_unit(t[3])] })
         out.vertices.push(render.Vertex {
+            tangent: [pack_unit(along.x), pack_unit(along.y), pack_unit(along.z), pack_unit(t[3])]
             xyz: p
             normal: n
             s: m.st[v * 2]

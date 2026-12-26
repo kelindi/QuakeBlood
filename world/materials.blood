@@ -80,6 +80,8 @@ pub struct EntityState {
     pub ambient: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     pub directed: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     pub light_dir: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// The same direction in the world.
+    pub world_light_dir: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     /// The viewer in entity space (or.viewOrigin).
     pub view_origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     /// Entity rotation and origin in the world (identity for world geometry).
@@ -89,14 +91,27 @@ pub struct EntityState {
     pub mirrored: bool = false
 }
 
-/// Entity geometry that ignores its shader.
+/// Geometry that ignores its shader's stages.
 @derive(Copy, Eq)
 pub enum Special {
     None
+    /// DrawSkySide: outer sky box image number `Batch.sky_side`.
+    SkySide
     /// RB_SurfaceBeam: plain red, added to what is behind.
     Beam
     /// RB_SurfaceAxis: index pairs are lines, three pixels wide, in their vertex colours, opaque.
     Axis
+}
+
+/// Which rounds over a view's surfaces its target needs (RB_DrawSurfs).
+@derive(Copy, Eq)
+pub enum Rounds {
+    /// Nothing reads this view.
+    None
+    Color
+    /// Opaque surfaces only, for their depth.
+    Depth
+    DepthThenColor
 }
 
 /// What the sky shaders of a map say about its light (tr.sunLight and friends).
@@ -127,6 +142,8 @@ pub struct SceneState {
     /// Linear, not powers.
     pub tone_levels: [f32; 3] = [0.00390625, 0.25, 1.0]
     pub blur: f32 = 0.0
+    /// refdef.text, for deformVertexes text0 to text7.
+    pub text: Vec<str> = []
 }
 
 /// One view: its place on the screen and its constants for shader stages.
@@ -142,8 +159,18 @@ pub struct ViewState {
     pub depth_clamp: bool = false
     pub sunlight: bool = false
     pub no_cubemaps: bool = false
+    /// VPF_ORTHOGRAPHIC
+    pub orthographic: bool = false
+    /// RDF_NOWORLDMODEL
+    pub no_world: bool = false
+    /// tr.frameSceneNum
+    pub scene: u32 = 0u32
+    pub fov_x: f32 = 90.0
+    pub fov_y: f32 = 90.0
     pub z_far: f32 = 0.0
     pub projection: [f32; 16] = IDENTITY
+    /// World to eye.
+    pub world: [f32; 16] = IDENTITY
     pub portal_plane: q.Plane = q.Plane {}
     /// Every view starts by clearing depth inside this rectangle.
     pub viewport: Viewport = Viewport {}
@@ -151,8 +178,8 @@ pub struct ViewState {
     pub clear_color: bool = false
     /// RDF_HYPERSPACE: the screen is a flat grey made from the time.
     pub hyperspace: bool = false
-    /// refdef.floatTime, in seconds, before the entity's shader_time is taken off.
-    pub time: f64 = 0.0
+    /// refdef.time in milliseconds, before the entity's shader_time is taken off.
+    pub time: i32 = 0i32
     pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     pub axis: Axis = Axis {}
     /// Winding is reversed: swap front and back culling.
@@ -176,11 +203,12 @@ pub struct Batch {
     pub fog: u32 = 0u32
     /// Bit n: dlight n touches this batch.
     pub dlight_bits: u32 = 0u32
+    /// WORLD_ENTITY or the entity's number in the scene.
+    pub entity: u32 = 1023u32
     /// render.DRAW_DEPTH_HACK and render.DRAW_SKY as they apply.
     pub draw_flags: u32 = 0u32
-    /// 0..5: draw with that outer sky box image instead of the shader's stages.
-    pub sky_side: i32 = -1i32
-    pub special: Special = Special.None
+    /// Which outer sky box image, for Special.SkySide.
+    pub sky_side: u32 = 0u32
     /// Bit n: player shadow n may fall on this batch.
     pub shadow_bits: u32 = 0u32
     /// One more than the reflection probe's number; 0 for none.
@@ -201,32 +229,42 @@ pub trait Materials {
     /// Facts about a registered shader, after any remap.
     fn info(m: Self, shader: u32) -> ShaderInfo
     /// R_RemapShader
-    fn remap(mut m: Self, from: [u8], to: [u8], time_offset: f32)
-    /// True when stages for this shader must read vertices, given fog and dynamic lights.
-    fn needs_vertices(m: Self, shader: u32, fog: u32, dlight_bits: u32) -> bool
+    fn remap(mut m: Self, from: [u8], to: [u8], time_offset: str)
+    /// True when this shader bends geometry here instead of on the graphics card, so that world
+    /// surfaces must be copied to the dynamic buffers for it.
+    fn needs_vertices(m: Self, shader: u32) -> bool
     /// The material of stencil shadow volumes (tr.shadowShader).
     fn stencil_shadow(m: Self) -> u32
     /// The material that flattens a model onto its shadow plane (tr.projectionShadowShader).
     fn projection_shadow(m: Self) -> u32
     /// A map is about to load: forget the last map's sky light.
     fn begin_world(mut m: Self)
+    /// The new map's lightmaps, before any of its surfaces' shaders are registered.
+    fn set_lightmaps(mut m: Self, atlas: Atlas, pages: [LightmapPage], deluxe: [LightmapPage])
+    /// The new map is in place: its fogs and reflection probes will be drawn from now on.
+    fn finish_world(mut m: Self, w: World)
     /// What the sky shaders registered since begin_world said.
     fn sky_light(m: Self) -> SkyLight
     /// Scene values for the main view that follows and for end_scene.
     fn begin_scene(mut m: Self, scene: SceneState)
     /// The main view is done: post-process it (R_AddPostProcessCmd). Only for world scenes.
     fn end_scene(mut m: Self, mut frame: render.Frame)
-    /// A new view starts; everything emitted from now on belongs to it.
-    fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, fogs: [Fog], dlights: [Dlight], shadows: [PlayerShadow])
+    /// A new view starts; everything emitted from now on belongs to it. Returns how often to go
+    /// through its surfaces; end_depth separates two rounds, and end_view follows unless it is None.
+    fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, dlights: [Dlight], shadows: [PlayerShadow]) -> Rounds
+    /// The opaque surfaces of the view have been drawn for depth.
+    fn end_depth(mut m: Self, mut frame: render.Frame)
     /// The last batch of the view is out (stencil shadow darkening, sun rays, flares).
-    fn end_view(mut m: Self, mut frame: render.Frame)
+    fn end_view(mut m: Self, mut frame: render.Frame, sky_drawn: bool)
     /// The batches that follow belong to this entity, or to the world.
     fn begin_entity(mut m: Self, entity: EntityState)
     /// RB_AddFlare: a point that glows when nothing hides it. `surface` tells flares apart from
     /// frame to frame. Called during the view the flare is seen in, when r_flares is on.
     fn add_flare(mut m: Self, surface: u32, fog: u32, point: q.Vec3, color: q.Vec3, normal: q.Vec3)
     /// Turns geometry already in place into passes and draws. May edit the batch's own
-    /// dynamic vertices (deforms) and may append vertices, passes and draws. `directions` goes
-    /// with the batch's vertices, or with the whole static mesh; it is empty for skies.
-    fn emit(mut m: Self, mut frame: render.Frame, batch: Batch, directions: [Directions], ranges: [IndexRange])
+    /// dynamic vertices (deforms) and may append vertices, passes and draws. A dynamic batch's
+    /// geometry is the end of the frame's buffers.
+    fn emit(mut m: Self, mut frame: render.Frame, batch: Batch, ranges: [IndexRange])
+    /// Draws `verts` and `indices`, which count from the start of `verts`, without shader stages.
+    fn emit_special(mut m: Self, mut frame: render.Frame, batch: Batch, kind: Special, verts: [render.Vertex], indices: [u32])
 }

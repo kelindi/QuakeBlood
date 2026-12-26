@@ -37,6 +37,7 @@ fn Renderer.entity_state(r: Renderer, number: u32) -> EntityState {
         ambient: s.light.ambient
         directed: s.light.directed
         light_dir: s.e.axis.local(s.light.dir)
+        world_light_dir: s.light.dir
         view_origin: space.view_origin
         axis: space.axis
         origin: space.origin
@@ -55,6 +56,7 @@ fn push_matrix(mut out: render.Frame, model_view: [f32; 16], projection: [f32; 1
 struct Open {
     batch: Batch = Batch {}
     info: ShaderInfo = ShaderInfo {}
+    /// The entity of the last surface that joined; RB_EndSurface draws with that one's settings.
     entity: u32 = WORLD_ENTITY
     /// The "dynamically lit" and "shadowed" bits.
     lit: u32 = 0u32
@@ -62,9 +64,7 @@ struct Open {
     first_index: u32 = 0u32
 }
 
-/// RB_RenderDrawSurfList for the surfaces from `first` on. A batch ends when the shader, fog or
-/// lighting changes, or the entity does and the shader is not entityMergable. World geometry
-/// draws from the static mesh unless its shader has to see the vertices.
+/// RB_DrawSurfs for the surfaces from `first` on.
 priv fn Renderer.emit_view<M: Materials>(mut r: Renderer, first: u64, mut m: M, mut out: render.Frame) {
     let v = r.view
     if r.keep_surfs { r.seen.push(SeenView { view: v.clone(), first, last: r.surfs.len(), leafs: r.stats.leafs }) }
@@ -80,75 +80,100 @@ priv fn Renderer.emit_view<M: Materials>(mut r: Renderer, first: u64, mut m: M, 
         depth_clamp: v.depth_clamp
         sunlight: v.sunlight
         no_cubemaps: v.no_cubemaps
+        orthographic: v.orthographic
+        no_world: r.no_world()
+        scene: r.scene_number
+        fov_x: v.fov_x
+        fov_y: v.fov_y
         z_far: v.z_far
         projection: v.projection
+        world: v.world.matrix
         portal_plane: v.portal_plane
         viewport: v.viewport
         clear_color: r.config.fast_sky && !r.no_world()
         hyperspace: (r.refdef.flags & RDF_HYPERSPACE) != 0
-        time: r.refdef.time.to_f64() * 0.001
+        time: r.refdef.time
         origin: v.origin
         axis: v.axis
         mirror: v.mirror
         portal: v.portal
         identity_light: r.config.identity_light()
     }
+    r.sky_drawn = false
     let world_matrix = push_matrix(mut out, v.world.matrix, v.projection)
-    m.begin_view(mut out, state, r.world.fogs, r.lights, r.shadows)
+    let rounds = m.begin_view(mut out, state, r.lights, r.shadows)
+    if rounds == Rounds.None { return }
+    if rounds != Rounds.Color {
+        r.emit_surfs(first, world_matrix, true, mut m, mut out)
+        m.end_depth(mut out)
+    }
+    if rounds != Rounds.Depth { r.emit_surfs(first, world_matrix, false, mut m, mut out) }
+    m.end_view(mut out, r.sky_drawn)
+}
+
+/// RB_RenderDrawSurfList for the surfaces from `first` on. A batch ends when the shader, fog or
+/// lighting changes, or the entity does and the shader is not entityMergable. World geometry
+/// draws from the static mesh unless its shader has to see the vertices.
+priv fn Renderer.emit_surfs<M: Materials>(mut r: Renderer, first: u64, world_matrix: u32, depth: bool, mut m: M, mut out: render.Frame) {
     let open = Open {}
-    let begun: u32 = 0xffffffff
     let seen_entity: u32 = 0xffffffff
     let matrix = world_matrix
     let flags: u32 = 0
+    r.begun = 0xffffffff
     for i in first..r.surfs.len() {
         let d = r.surfs[i]
         let entity = d.entity()
+        let lit = d.sort & 3
+        let known = open.live && open.batch.shader == d.shader
+        let info = if known { open.info } else { m.info(d.shader) }
+        if depth && info.sort != SORT_OPAQUE && info.sort != SORT_PORTAL { continue }
         if entity != seen_entity {
             seen_entity = entity
             matrix = world_matrix
             flags = 0
             if entity != WORLD_ENTITY {
-                let e = r.scene.entities[r.scene.first_entity + entity.to_u64()].e
-                if e.kind == EntityKind.Model { matrix = push_matrix(mut out, v.rotate_for_entity(e).matrix, v.projection) }
-                if (e.renderfx & RF_DEPTHHACK) != 0 { flags = render.DRAW_DEPTH_HACK }
+                let (e_kind, e_fx) = r.entity_look(entity)
+                if e_kind == EntityKind.Model || r.view.eye != Eye.Center { matrix = r.entity_matrix(entity, mut out) }
+                if (e_fx & RF_DEPTHHACK) != 0 { flags = render.DRAW_DEPTH_HACK }
             }
         }
-        let lit = d.sort & 3
-        let same = open.live && open.batch.shader == d.shader && open.batch.fog == d.fog() && open.lit == lit && open.batch.cubemap == d.cubemap && open.batch.draw_flags == flags && (open.entity == entity || open.info.entity_mergable && open.batch.matrix == matrix)
-        let info = if same { open.info } else { m.info(d.shader) }
-        let mesh = if d.kind == .World && !info.is_sky && !m.needs_vertices(d.shader, d.fog(), d.dlight_bits) { WORLD_MESH } else { 0u32 }
-        let special = if d.kind == .Axis { Special.Axis } else if d.kind == .Effect && r.scene.entities[r.scene.first_entity + entity.to_u64()].e.kind == .Beam { Special.Beam } else { Special.None }
-        if !same || open.batch.mesh != mesh || special != Special.None || open.batch.special != Special.None {
+        let same = known && open.batch.fog == d.fog() && open.lit == lit && open.batch.cubemap == d.cubemap && open.batch.draw_flags == flags && (open.entity == entity || open.info.entity_mergable && open.batch.matrix == matrix)
+        let special = if d.kind == .Axis { Special.Axis } else if d.kind == .Effect && r.entity_look(entity).0 == .Beam { Special.Beam } else { Special.None }
+        if special != Special.None {
             r.flush(open, mut m, mut out)
-            if begun != entity {
-                begun = entity
-                m.begin_entity(r.entity_state(entity))
-            }
+            open = Open {}
+            r.begin_entity(entity, mut m)
+            r.draw_special(special, d, Batch { shader: d.shader, matrix, entity, draw_flags: flags }, mut m, mut out)
+            continue
+        }
+        let mesh = if d.kind == .World && !info.is_sky && !m.needs_vertices(d.shader) { WORLD_MESH } else { 0u32 }
+        if !same || open.batch.mesh != mesh {
+            r.flush(open, mut m, mut out)
             open = Open {
                 batch: Batch {
                     shader: d.shader
                     mesh
                     matrix
+                    entity
                     fog: d.fog()
                     draw_flags: flags
-                    special
                     cubemap: d.cubemap
                     first_vertex: out.vertices.len().to_u32()
                 }
                 info
-                entity
                 lit
                 live: true
                 first_index: out.indices.len().to_u32()
             }
             if info.is_sky { r.sky.clear() }
         }
+        open.entity = entity
         open.batch.dlight_bits |= d.dlight_bits
         open.batch.shadow_bits |= d.shadow_bits
         if d.kind == .World && r.world.surfaces[d.index.to_u64()].kind == SurfaceKind.Flare {
             // RB_SurfaceFlare
             let s = r.world.surfaces[d.index.to_u64()]
-            if r.config.flares { m.add_flare(d.index, d.fog(), s.flare_origin, s.flare_color, s.flare_normal) }
+            if r.config.flares && !depth { m.add_flare(d.index, d.fog(), s.flare_origin, s.flare_color, s.flare_normal) }
         } else if d.kind == .World {
             let range = r.world_range(d)
             if info.is_sky {
@@ -163,7 +188,45 @@ priv fn Renderer.emit_view<M: Materials>(mut r: Renderer, first: u64, mut m: M, 
         }
     }
     r.flush(open, mut m, mut out)
-    m.end_view(mut out)
+}
+
+@inline
+priv fn Renderer.entity_look(r: Renderer, entity: u32) -> (EntityKind, i32) {
+    let at = r.scene.first_entity + entity.to_u64()
+    (r.scene.entities[at].e.kind, r.scene.entities[at].e.renderfx)
+}
+
+/// The entity's matrix in this view. First-person models look the same to both eyes: their
+/// projection has the near plane, not r_zproj, for the distance where the eyes' pictures meet.
+priv fn Renderer.entity_matrix(mut r: Renderer, entity: u32, mut out: render.Frame) -> u32 {
+    let e = r.scene.entities[r.scene.first_entity + entity.to_u64()].e
+    let projection = r.view.projection
+    if r.view.eye != Eye.Center && (e.renderfx & (RF_DEPTHHACK | RF_CROSSHAIR)) == RF_DEPTHHACK {
+        let near = r.view.clone()
+        near.setup_projection(r.config.z_near, r.config.stereo_separation)
+        for i in [0u64, 1, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15] { projection[i] = near.projection[i] }
+    }
+    push_matrix(mut out, r.view.rotate_for_entity(e).matrix, projection)
+}
+
+priv fn Renderer.begin_entity<M: Materials>(mut r: Renderer, entity: u32, mut m: M) {
+    if r.begun == entity { return }
+    r.begun = entity
+    m.begin_entity(r.entity_state(entity))
+}
+
+/// RB_SurfaceBeam and RB_SurfaceAxis, which draw at once.
+priv fn Renderer.draw_special<M: Materials>(mut r: Renderer, kind: Special, d: DrawSurf, batch: Batch, mut m: M, mut out: render.Frame) {
+    r.scratch.vertices.clear()
+    r.scratch.indices.clear()
+    if kind == Special.Beam {
+        push_beam(mut r.scratch, r.scene.entities[r.scene.first_entity + d.entity().to_u64()].e)
+    } else {
+        push_axis(mut r.scratch)
+    }
+    if r.scratch.indices.len() == 0 { return }
+    r.stats.batches += 1
+    m.emit_special(mut out, batch, kind, r.scratch.vertices, r.scratch.indices)
 }
 
 /// The world surface's indices at the detail this view needs (RB_SurfaceGrid's LodErrorForVolume).
@@ -196,19 +259,14 @@ priv fn Renderer.add_sky(mut r: Renderer, range: IndexRange) {
 
 /// RB_SurfaceVertsAndIndexes: copies a world surface to the dynamic buffers.
 fn Renderer.copy_range(mut r: Renderer, range: IndexRange, surface: u64, mut out: render.Frame) {
-    match_length(mut r.directions, out.vertices.len())
     let from = r.world.surfaces[surface].first_vertex
     let base = out.vertices.len().to_u32()
-    for i in from.to_u64()..from.to_u64() + r.world.surfaces[surface].verts.len() {
-        out.vertices.push(r.world.mesh.vertices[i])
-        r.directions.push(r.world.mesh.directions[i])
-    }
+    for i in from.to_u64()..from.to_u64() + r.world.surfaces[surface].verts.len() { out.vertices.push(r.world.mesh.vertices[i]) }
     for i in range.first.to_u64()..(range.first + range.count).to_u64() { out.indices.push(base + (r.world.mesh.indices[i] - from)) }
 }
 
 /// rb_surfaceTable: appends a surface's geometry to the dynamic buffers.
 fn Renderer.tessellate(mut r: Renderer, d: DrawSurf, mut out: render.Frame) {
-    match_length(mut r.directions, out.vertices.len())
     match d.kind {
         .World => r.copy_range(r.world_range(d), d.index.to_u64(), mut out)
         .Poly => {
@@ -228,7 +286,7 @@ fn Renderer.tessellate(mut r: Renderer, d: DrawSurf, mut out: render.Frame) {
             let e = r.scene.entities[r.scene.first_entity + d.entity().to_u64()].e
             let mesh = r.models.get(e.model).mesh(d.lod.to_u64())
             let frames = mesh.frames.len()
-            mesh.draw(d.index.to_u64(), mut out, mut r.directions, r.sines, clamp_frame(e.frame, frames), clamp_frame(e.old_frame, frames), e.backlerp)
+            mesh.draw(d.index.to_u64(), mut out, r.sines, clamp_frame(e.frame, frames), clamp_frame(e.old_frame, frames), e.backlerp)
         }
         .Skeletal => {
             let e = r.scene.entities[r.scene.first_entity + d.entity().to_u64()].e
@@ -236,7 +294,7 @@ fn Renderer.tessellate(mut r: Renderer, d: DrawSurf, mut out: render.Frame) {
                 r.posed = d.entity()
                 r.skinner.pose_model(r.models.get(e.model).iqm, e.frame, e.old_frame, if e.frame == e.old_frame { 0.0 } else { e.backlerp })
             }
-            r.skinner.draw(r.models.get(e.model).iqm, d.index.to_u64(), mut out, mut r.directions)
+            r.skinner.draw(r.models.get(e.model).iqm, d.index.to_u64(), mut out)
         }
         .Bones => {
             let e = r.scene.entities[r.scene.first_entity + d.entity().to_u64()].e
@@ -246,12 +304,11 @@ fn Renderer.tessellate(mut r: Renderer, d: DrawSurf, mut out: render.Frame) {
             }
             r.skinner.draw_bones(r.models.get(e.model).mdr.surfaces(d.lod.to_u64())[d.index.to_u64()], mut out)
         }
-        .Axis => push_axis(mut out)
+        .Axis => {}
         .Effect => {
             let e = r.scene.entities[r.scene.first_entity + d.entity().to_u64()].e
             match e.kind {
                 .Sprite => push_sprite(mut out, e, r.view)
-                .Beam => push_beam(mut out, e)
                 .RailCore => push_rail_core(mut out, e, r.view.origin, r.config.rail_core_width)
                 .RailRings => push_rail_rings(mut out, e, r.config.rail_width, r.config.rail_segment_length)
                 .Lightning => push_lightning(mut out, e, r.view.origin)
@@ -266,8 +323,10 @@ priv fn Renderer.flush<M: Materials>(mut r: Renderer, open: Open, mut m: M, mut 
     if !open.live { return }
     if open.info.is_sky {
         if !r.config.fast_sky {
+            r.begin_entity(open.entity, mut m)
             r.sky.draw(Batch { sky_in_front: r.config.show_sky, ..open.batch }, open.info, r.view, mut m, mut out)
             r.stats.batches += 1
+            r.sky_drawn = true
         }
         return
     }
@@ -280,9 +339,8 @@ priv fn Renderer.flush<M: Materials>(mut r: Renderer, open: Open, mut m: M, mut 
     }
     if r.ranges.len() > 0 {
         r.stats.batches += 1
-        match_length(mut r.directions, out.vertices.len())
-        let sides = if batch.mesh == 0 { r.directions.view_of()[batch.first_vertex.to_u64()..] } else { r.world.mesh.directions.view_of() }
-        m.emit(mut out, batch, sides, r.ranges)
+        r.begin_entity(open.entity, mut m)
+        m.emit(mut out, batch, r.ranges)
     }
     r.ranges.clear()
 }

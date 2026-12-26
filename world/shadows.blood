@@ -219,6 +219,7 @@ fn Renderer.scene_light(r: Renderer) -> SceneState {
     }
     let levels = if c.force_tone_map { c.force_tone_map_levels } else { sky.tone_levels ?? [-8.0f32, -2.0, 0.0] }
     for i in 0..3 { s.tone_levels[i] = std.f64.pow(2.0, levels[i].to_f64()).to_f32() }
+    if r.refdef.text.len() > 0 { s.text = r.refdef.text.clone() }
     if (r.refdef.flags & RDF_EXTRA) != 0 {
         s.blur = r.refdef.blur
         if (r.refdef.flags & RDF_SUNLIGHT) != 0 {

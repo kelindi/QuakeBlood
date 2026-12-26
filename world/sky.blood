@@ -12,6 +12,8 @@ pub struct Sky {
     cloud_height: f32 = -1.0
     /// s and t for 6 sides of 9 by 9 points.
     clouds: Vec<f32> = []
+    /// One side of the outer box.
+    box_side: render.Frame = render.Frame {}
 }
 
 /// ClearSkyBox
@@ -27,7 +29,7 @@ priv const VEC_TO_ST: [[i32; 3]; 6] = [[-2, 3, 1], [2, 3, -1], [1, 3, 2], [-1, 3
 priv const ST_TO_VEC: [[i32; 3]; 6] = [[3, -1, 2], [-3, 1, 2], [1, 3, 2], [-1, -3, 2], [-2, -1, 3], [2, -1, -3]]
 priv const SKY_CLIP: [[f32; 3]; 6] = [[1.0, 1.0, 0.0], [1.0, -1.0, 0.0], [0.0, -1.0, 1.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]]
 /// Which outer box image each side shows (sky_texorder).
-priv const IMAGE_ORDER: [i32; 6] = [0, 2, 1, 3, 4, 5]
+priv const IMAGE_ORDER: [u32; 6] = [0, 2, 1, 3, 4, 5]
 
 /// AddSkyPolygon: a piece that lies on one side of the cube widens that side's visible area.
 priv fn Sky.widen(mut s: Sky, points: [q.Vec3; 12], count: u64) {
@@ -195,20 +197,20 @@ priv fn Sky.push_side(k: Sky, side: u64, area: [i32; 4], clouds: bool, eye: q.Ve
 fn Sky.draw<M: Materials>(mut k: Sky, batch: Batch, info: ShaderInfo, v: View, mut m: M, mut out: render.Frame) {
     let one = Batch { mesh: 0, draw_flags: render.DRAW_SKY, ..batch }
     if info.sky_box {
+        let side_geometry = std.mem.replace(mut k.box_side, render.Frame {})
         for side in 0..6 {
             if k.area(side) is .Some(area) {
                 one.sky_side = IMAGE_ORDER[side]
-                one.first_vertex = out.vertices.len().to_u32()
-                let first = out.indices.len().to_u32()
-                k.push_side(side, area, false, v.origin, v.z_far, mut out)
-                one.vertex_count = out.vertices.len().to_u32() - one.first_vertex
-                m.emit(mut out, one, [], [IndexRange { first, count: out.indices.len().to_u32() - first }])
+                side_geometry.vertices.clear()
+                side_geometry.indices.clear()
+                k.push_side(side, area, false, v.origin, v.z_far, mut side_geometry)
+                m.emit_special(mut out, one, Special.SkySide, side_geometry.vertices, side_geometry.indices)
             }
         }
+        k.box_side = move side_geometry
     }
     if info.sky_stages == 0 || info.cloud_height == 0.0 { return }
     k.set_cloud_height(info.cloud_height)
-    one.sky_side = -1
     one.first_vertex = out.vertices.len().to_u32()
     let first = out.indices.len().to_u32()
     // The underside has no clouds.
@@ -217,5 +219,5 @@ fn Sky.draw<M: Materials>(mut k: Sky, batch: Batch, info: ShaderInfo, v: View, m
     }
     let count = out.indices.len().to_u32() - first
     one.vertex_count = out.vertices.len().to_u32() - one.first_vertex
-    if count > 0 { m.emit(mut out, one, [], [IndexRange { first, count }]) }
+    if count > 0 { m.emit(mut out, one, [IndexRange { first, count }]) }
 }

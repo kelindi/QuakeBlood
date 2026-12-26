@@ -76,6 +76,8 @@ pub struct RefDef {
     /// Milliseconds.
     pub time: i32 = 0i32
     pub flags: i32 = 0i32
+    /// Lines for deformVertexes text0 to text7; empty when there are none.
+    pub text: Vec<str> = []
     /// One bit per area; a set bit hides that area.
     pub area_mask: [u8; 32] = [0u8; 32]
     /// refdefex_t, read only when flags has RDF_EXTRA.
@@ -149,8 +151,7 @@ pub fn RefEntity.read(d: [u8], at: u64) -> RefEntity fails { BadRecord } {
     }
 }
 
-/// Reads one refdef_t from game memory, and the refdefex_t after it when RDF_EXTRA is set. The
-/// unused text field is skipped.
+/// Reads one refdef_t from game memory, and the refdefex_t after it when RDF_EXTRA is set.
 pub fn RefDef.read(d: [u8], at: u64) -> RefDef fails { BadRecord } {
     if at > d.len() || d.len() - at < REF_DEF_BYTES { fail BadRecord { what: "refdef_t" } }
     let mask: [u8; 32] = [0u8; 32]
@@ -167,6 +168,14 @@ pub fn RefDef.read(d: [u8], at: u64) -> RefDef fails { BadRecord } {
         time: q.read_i32(d, at + 72)
         flags: q.read_i32(d, at + 76)
         area_mask: mask
+    }
+    for i in 0..8 {
+        let line = at + 112 + i * 32
+        if d[line] == 0 { continue }
+        if def.text.len() == 0 { def.text = ["", "", "", "", "", "", "", ""] }
+        let end = line
+        while end < line + 32 && d[end] != 0 { end += 1 }
+        def.text[i] = std.text.from_utf8_slice(d[line..end]) ?? ""
     }
     if (def.flags & RDF_EXTRA) != 0 {
         let extra = at + REF_DEF_BYTES
