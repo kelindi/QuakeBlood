@@ -1,0 +1,118 @@
+/// Copying between targets: tr_fbo.c.
+namespace render
+
+/// A rectangle in pixels from the bottom left. A negative size flips.
+@derive(Copy, Eq)
+pub struct Box {
+    pub x: i32 = 0i32
+    pub y: i32 = 0i32
+    pub w: i32 = 0i32
+    pub h: i32 = 0i32
+}
+
+/// The options of FBO_BlitFromTexture; .None and the defaults mean what NULL means there.
+@derive(Copy, Eq)
+priv struct Blit {
+    /// Left, bottom, right and top texture coordinates.
+    pub corners: Option<[f32; 4]> = .None
+    pub tex_scale: f32 = 1.0
+    pub to: Option<Box> = .None
+    pub program: u32 = PROGRAM_TEXTURE_COLOR
+    pub defines: u32 = 0u32
+    pub color: [f32; 4] = [1.0f32; 4]
+    pub state: u32 = 0u32
+    pub levels: u32 = NO_IMAGE
+    /// refdef.autoExposureMinMax and toneMinAvgMaxLinear
+    pub exposure: [f32; 2] = [0.0f32; 2]
+    pub tone: [f32; 3] = [0.0f32; 3]
+}
+
+/// Starts a step in a target, keeping the channels that an anaglyph picture must keep.
+priv fn step(mut f: Frame, t: Targets, v: ViewRect) { f.add_view(ViewRect { flags: v.flags | t.keep, ..v }) }
+
+/// Starts a step that covers a whole target.
+priv fn whole_step(mut f: Frame, t: Targets, target: u32, flags: u32) {
+    let (width, height) = size_of(t, target)
+    step(mut f, t, ViewRect { width, height, target, flags })
+}
+
+/// Mat4Ortho, column-major.
+priv fn ortho(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32) -> [f32; 16] {
+    [
+        2.0 / (right - left), 0.0, 0.0, 0.0,
+        0.0, 2.0 / (top - bottom), 0.0, 0.0,
+        0.0, 0.0, 2.0 / (far - near), 0.0,
+        -(right + left) / (right - left), -(top + bottom) / (top - bottom), -(far + near) / (far - near), 1.0,
+    ]
+}
+
+/// RB_InstantQuad2: four corners with their texture coordinates, drawn with one finished pass.
+priv fn instant_quad(mut f: Frame, matrix: u32, corners: [q.Vec3; 4], st: [f32; 4], move p: Pass, flags: u32) {
+    let base = f.vertices.len().to_u32()
+    let first_index = f.indices.len().to_u32()
+    for i in 0..4u64 {
+        let s = if i == 0 || i == 3 { st[0] } else { st[2] }
+        let t = if i < 2 { st[1] } else { st[3] }
+        f.vertices.push(Vertex { xyz: corners[i], s, t })
+    }
+    for i in [0u32, 1, 2, 0, 2, 3] { f.indices.push(base + i) }
+    let first_pass = f.passes.len().to_u32()
+    add_pass(mut f, move p)
+    f.draws.push(Draw { first_index, index_count: 6, first_pass, pass_count: 1, matrix, cull: 2, flags, view: current_view(f) })
+    f.last = Batch {}
+}
+
+/// FBO_BlitFromTexture. "size" is the image's.
+priv fn blit_image(mut f: Frame, t: Targets, image: u32, size: (f32, f32), target: u32, b: Blit) {
+    let (width, height) = size_of(t, target)
+    whole_step(mut f, t, target, 0)
+    let matrix = f.add_matrix(ortho(0.0, width, height, 0.0, 0.0, 1.0))
+    // left, top, right, bottom of the picture, counted from the top
+    let at = [0.0f32, height, width, 0.0]
+    if b.to is .Some(r) {
+        let h = height.to_i32()
+        at = [r.x.to_f32(), (h - r.y - r.h).to_f32(), (r.x + r.w).to_f32(), (h - r.y).to_f32()]
+    }
+    let corners = [q.Vec3.new(at[0], at[1], 0.0), q.Vec3.new(at[2], at[1], 0.0), q.Vec3.new(at[2], at[3], 0.0), q.Vec3.new(at[0], at[3], 0.0)]
+    let p = start_pass(f, b.program, b.defines, b.state)
+    p.image = image
+    p.lightmap = b.levels
+    set_many(mut f, U_COLOR, b.color)
+    if b.program != PROGRAM_TEXTURE_COLOR {
+        let (w, h) = size
+        set_vec2(mut f, U_INV_TEX_RES, b.tex_scale / w, b.tex_scale / h)
+        set_many(mut f, U_AUTO_EXPOSURE_MIN_MAX, b.exposure)
+        set_many(mut f, U_TONE_MIN_AVG_MAX_LINEAR, b.tone)
+    }
+    instant_quad(mut f, matrix, corners, b.corners ?? [0.0, 1.0, 1.0, 0.0], p, 0)
+}
+
+/// FBO_Blit: draws one target's picture into another, optionally through a program or with blending.
+priv fn blit(mut f: Frame, t: Targets, from: u32, part: Option<Box>, to: u32, b: Blit) {
+    let (w, h) = size_of(t, from)
+    let corners = [0.0f32, 0.0, 1.0, 1.0]
+    if part is .Some(r) { corners = [r.x.to_f32() / w, (r.y + r.h).to_f32() / h, (r.x + r.w).to_f32() / w, r.y.to_f32() / h] }
+    blit_image(mut f, t, picture(t, from), (w, h), to, Blit { corners: .Some(corners), state: b.state | GLS_DEPTHTEST_DISABLE, ..b })
+}
+
+/// FBO_FastBlit. "what" is made of VIEW_COPY_* bits.
+priv fn copy(mut f: Frame, t: Targets, from: u32, part: Option<Box>, to: u32, into: Option<Box>, what: u32) {
+    let (sw, sh) = size_of(t, from)
+    let (dw, dh) = size_of(t, to)
+    let a = part ?? Box { w: sw.to_i32(), h: sh.to_i32() }
+    let b = into ?? Box { w: dw.to_i32(), h: dh.to_i32() }
+    // a copy ignores the colour mask
+    f.add_view(ViewRect {
+        x: b.x.to_f32()
+        y: b.y.to_f32()
+        width: b.w.to_f32()
+        height: b.h.to_f32()
+        flags: what
+        target: to
+        source: from
+        source_x: a.x.to_f32()
+        source_y: a.y.to_f32()
+        source_width: a.w.to_f32()
+        source_height: a.h.to_f32()
+    })
+}

@@ -1,0 +1,6 @@
+/// The native dedicated server: files, clock, sockets and terminal around server.Server (sys_main.c, sys_unix.c, con_tty.c).
+namespace host
+
+pub struct Host {
+    pub quit: bool = false
+}

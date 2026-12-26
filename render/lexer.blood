@@ -1,0 +1,89 @@
+/// Reading words and numbers out of a script, the way COM_ParseExt and atof do.
+namespace render
+
+pub struct Lexer {
+    pub text: Vec<u8> = []
+    pub tokens: q.Tokens = q.Tokens {}
+}
+
+/// The next word, or "" at the end of the text. With "cross_lines" false, "" also means the line ended,
+/// and as in the engine the cursor has then moved on to the next line.
+pub fn Lexer.word(mut lx: Lexer, cross_lines: bool) -> str {
+    let found = lx.tokens.next(lx.text, cross_lines)
+    let .Some(bytes) = found else {
+        while lx.tokens.at < lx.text.len() && lx.text[lx.tokens.at] <= 32 && lx.text[lx.tokens.at] != 0 {
+            if lx.text[lx.tokens.at] == '\n' { lx.tokens.line += 1 }
+            lx.tokens.at += 1
+        }
+        return ""
+    }
+    for i in 0..bytes.len() { if bytes[i] >= 128 { bytes[i] = '?' } }
+    bytes.to_str() ?? ""
+}
+
+/// The next word on this line, in lower case, for comparing with keywords.
+pub fn Lexer.keyword(mut lx: Lexer) -> str { std.text.lower(lx.word(false)) }
+
+/// The next number on this line; .None if the line is over.
+pub fn Lexer.number(mut lx: Lexer) -> Option<f32> {
+    let w = lx.word(false)
+    if w.len() == 0 { .None } else { .Some(atof(w).to_f32()) }
+}
+
+pub fn Lexer.skip_line(mut lx: Lexer) { lx.tokens.skip_line(lx.text) }
+
+/// SkipBracedSection: true if the braces balance.
+pub fn Lexer.skip_braces(mut lx: Lexer, open: i64) -> bool {
+    let depth = open
+    while true {
+        let w = lx.word(true)
+        if w == "{" { depth += 1 }
+        if w == "}" { depth -= 1 }
+        if depth == 0 { return true }
+        if w.len() == 0 && lx.at_end() { return false }
+    }
+    false
+}
+
+priv fn Lexer.at_end(lx: Lexer) -> bool { lx.tokens.at >= lx.text.len() || lx.text[lx.tokens.at] == 0 }
+
+/// atof: the number a text starts with, ignoring what follows, and 0 if there is none.
+pub fn atof(s: str) -> f64 {
+    let n = s.len()
+    let i: u64 = 0
+    while i < n && s.byte(i) <= 32 { i += 1 }
+    let clean = ""
+    if i < n && (s.byte(i) == '-' || s.byte(i) == '+') {
+        if s.byte(i) == '-' { clean.push("-") }
+        i += 1
+    }
+    let whole = digits(s, i)
+    let end = i + whole
+    clean.push(if whole == 0 { "0" } else { s[i..end] })
+    let part: u64 = 0
+    if end < n && s.byte(end) == '.' {
+        part = digits(s, end + 1)
+        if part > 0 {
+            clean.push(".")
+            clean.push(s[end + 1..end + 1 + part])
+        }
+        end = end + 1 + part
+    }
+    if whole + part == 0 { return 0.0 }
+    if end < n && (s.byte(end) == 'e' || s.byte(end) == 'E') {
+        let sign = end + 1 < n && (s.byte(end + 1) == '-' || s.byte(end + 1) == '+')
+        let from = if sign { end + 2 } else { end + 1 }
+        let count = digits(s, from)
+        if count > 0 {
+            clean.push(if sign && s.byte(end + 1) == '-' { "e-" } else { "e" })
+            clean.push(s[from..from + count])
+        }
+    }
+    std.num.parse_f64(clean) ?? 0.0
+}
+
+priv fn digits(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+    i - from
+}

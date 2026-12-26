@@ -1,0 +1,16 @@
+/// The registry against a real game's scripts.
+namespace render
+
+test "every real shader script parses with no unknown keywords" {
+    provide { std.sys.SystemFs } {
+        let r = game_registry(Settings {})?
+        let names = r.script_names()
+        assert names.len() > 1900
+        for n in names { r.find_shader(n, LIGHTMAP_2D, true) }
+        let unknown: Vec<str> = []
+        for w in r.warnings { if w.contains("unknown") || w.contains("invalid") || w.contains("Ignoring") { unknown.push(w.clone()) } }
+        // two shaders give a known keyword a value the C engine warns about as well
+        assert std.text.join(unknown, "; ")
+            == "unknown blend mode 'gl_one_minus_dst_color' in shader 'menuback_blueino'; invalid cull parm 'front' in shader 'models/players/ayumi/bodytrans'"
+    }
+}

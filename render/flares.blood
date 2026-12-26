@@ -1,0 +1,199 @@
+/// Lens flares: tr_flares.c. The engine reads one depth value back per flare. A browser cannot, so each
+/// flare asks an occlusion query about one pixel at its own depth, and the answer comes a frame or two late.
+namespace render
+
+/// A light that may show a flare.
+priv struct Flare {
+    /// Which surface or light it is; the caller's number.
+    pub key: u64 = 0u64
+    pub scene: u32 = 0u32
+    pub is_portal: bool = false
+    pub added_frame: i32 = 0i32
+    pub fog: u32 = 0u32
+    pub fade_time: i32 = 0i32
+    pub visible: bool = false
+    pub intensity: f32 = 0.0
+    pub x: i32 = 0i32
+    pub y: i32 = 0i32
+    pub eye_z: f32 = 0.0
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub color: q.Vec3 = q.Vec3.ZERO
+    /// The query that waits for an answer, 0 for none, and the last answer if there was one.
+    pub query: u32 = 0u32
+    pub seen: Option<bool> = .None
+}
+
+pub struct Flares {
+    priv list: Vec<Flare> = []
+}
+
+pub const MAX_FLARES: u64 = 256u64
+
+/// RB_AddFlare: call during a view for each flare surface, and for each dynamic light (without a normal).
+/// "key" must be the same for the same light in every frame. "origin" is in the world.
+pub fn Targets.add_flare(mut t: Targets, v: View, key: u64, fog: u32, origin: q.Vec3, color: q.Vec3, normal: q.Vec3) {
+    let d: f32 = 1.0
+    if normal != q.Vec3.ZERO {
+        // fade the intensity of the flare down as the light surface turns away from the viewer
+        d = v.origin.sub(origin).normalize_fast().dot(normal)
+        // only show the flare from the front
+        if d < 0.0 { return }
+    }
+    let clip = to_clip(v, origin)
+    for i in 0..3u64 { if clip[i] >= clip[3] || clip[i] <= -clip[3] { return } }
+    let x = (0.5 * (1.0 + clip[0] / clip[3]) * v.viewport.w.to_f32() + 0.5).to_i32()
+    let y = (0.5 * (1.0 + clip[1] / clip[3]) * v.viewport.h.to_f32() + 0.5).to_i32()
+    if x < 0 || x >= v.viewport.w || y < 0 || y >= v.viewport.h { return }
+    let at = t.flares.list.len()
+    for i in 0..t.flares.list.len() {
+        let f = t.flares.list[i]
+        if f.key == key && f.scene == v.scene && f.is_portal == v.is_portal { at = i }
+    }
+    if at == t.flares.list.len() {
+        if at >= MAX_FLARES { return }
+        t.flares.list.push(Flare { key, scene: v.scene, is_portal: v.is_portal, added_frame: -1 })
+    }
+    let f = t.flares.list[at]
+    if f.added_frame != t.frame - 1 {
+        f.visible = false
+        f.fade_time = v.time - 2000
+    }
+    f.added_frame = t.frame
+    f.fog = fog
+    f.origin = origin
+    f.color = color.scale(d)
+    f.x = v.viewport.x + x
+    f.y = v.viewport.y + y
+    f.eye_z = to_eye(v, origin)[2]
+    t.flares.list[at] = f
+}
+
+/// The browser's answer to an occlusion query: whether any pixel passed.
+pub fn Targets.query_result(mut t: Targets, query: u32, seen: bool) {
+    if query == 0 { return }
+    if query == t.sun_query {
+        t.sun_query = 0
+        t.sun_seen = seen
+        return
+    }
+    for i in 0..t.flares.list.len() {
+        if t.flares.list[i].query == query {
+            t.flares.list[i].query = 0
+            t.flares.list[i].seen = .Some(seen)
+        }
+    }
+}
+
+/// R_ClearFlares, for a new map. Also right after a lost context, when answers will never come.
+pub fn Targets.clear_flares(mut t: Targets) {
+    t.flares.list.clear()
+    t.sun_query = 0
+    t.sun_seen = true
+}
+
+/// RB_TestFlare without the reading: how bright the flare is after fading in or out.
+priv fn fade(mut f: Flare, time: i32, speed: f32) {
+    let seen = f.seen ?? false
+    if seen != f.visible {
+        f.visible = seen
+        f.fade_time = time - 1
+    }
+    let k = (time - f.fade_time).to_f32() / 1000.0 * speed
+    f.intensity = std.f32.clamp(if seen { k } else { 1.0 - k }, 0.0, 1.0)
+}
+
+/// RB_RenderFlares
+priv fn draw_flares(mut t: Targets, mut f: Frame, r: Registry, mut c: Context, v: View) {
+    let o = r.settings
+    let b = v.viewport
+    // lights that have not been added for a frame are gone
+    let kept: u64 = 0
+    for i in 0..t.flares.list.len() {
+        let l = t.flares.list[i]
+        if l.added_frame < t.frame - 1 { continue }
+        t.flares.list[kept] = l
+        kept += 1
+    }
+    while t.flares.list.len() > kept { t.flares.list.pop() ?? Flare {} }
+    let matrix = f.add_matrix(ortho(b.x.to_f32(), (b.x + b.w).to_f32(), b.y.to_f32(), (b.y + b.h).to_f32(), -99999.0, 99999.0))
+    let any = false
+    for i in 0..kept {
+        let l = t.flares.list[i]
+        if l.scene != v.scene || l.is_portal != v.is_portal { continue }
+        if l.added_frame == t.frame && l.query == 0 {
+            l.query = t.next_query
+            t.next_query += 1
+            ask_flare(mut f, t, r.images.white, v, l)
+            any = true
+        }
+        fade(mut l, v.time, o.flare_fade)
+        t.flares.list[i] = l
+    }
+    if any { view_step(mut f, t, v, VIEW_QUERY_END) }
+    c.set_world(matrix, v.time.to_f64() * 0.001)
+    c.is_2d = true
+    c.is_world = false
+    for i in 0..kept {
+        let l = t.flares.list[i]
+        if l.scene == v.scene && l.is_portal == v.is_portal && l.intensity > 0.0 { draw_flare(mut f, r, c, v, l) }
+    }
+}
+
+/// One invisible pixel where the flare is, just in front of its own depth.
+priv fn ask_flare(mut f: Frame, t: Targets, white: u32, v: View, l: Flare) {
+    view_step(mut f, t, v, VIEW_KEEP_COLOR | VIEW_QUERY_BEGIN)
+    let last = f.views.len() - 1
+    f.views[last].source = l.query
+    let clip = to_clip(v, l.origin)
+    // ~256 / 2^24, so that near-equal depths count as visible
+    let z = clip[2] / clip[3] - 2.0 * 0.00001
+    let b = v.viewport
+    let x = (l.x - b.x).to_f32()
+    let y = (l.y - b.y).to_f32()
+    let w = 2.0 / b.w.to_f32()
+    let h = 2.0 / b.h.to_f32()
+    let x1 = x * w - 1.0
+    let y1 = y * h - 1.0
+    let identity = [0.0f32; 16]
+    for i in 0..4u64 { identity[i * 5] = 1.0 }
+    let matrix = f.add_matrix(identity)
+    let corners = [q.Vec3.new(x1, y1 + h, z), q.Vec3.new(x1 + w, y1 + h, z), q.Vec3.new(x1 + w, y1, z), q.Vec3.new(x1, y1, z)]
+    let p = start_pass(f, PROGRAM_TEXTURE_COLOR, 0, 0)
+    set_many(mut f, U_COLOR, [1.0f32; 4])
+    p.image = white
+    instant_quad(mut f, matrix, corners, [0.0, 1.0, 1.0, 0.0], p, 0)
+}
+
+/// RB_RenderFlare
+priv fn draw_flare(mut f: Frame, r: Registry, c: Context, v: View, l: Flare) {
+    let o = r.settings
+    let distance: f32 = if l.eye_z > -1.0 { 1.0 } else { -l.eye_z }
+    // calculate the flare size..
+    let size = v.viewport.w.to_f32() * (o.flare_size / 640.0 + 8.0 / distance)
+    // the coefficient is a whole number in the engine; 0 means the stock one
+    let coeff: f32 = if o.flare_coeff == 0.0 { 150.0 } else { o.flare_coeff.trunc() }
+    let factor = (distance.to_f64() + size.to_f64() * std.f64.sqrt(coeff.to_f64())).to_f32()
+    let intensity = coeff * size * size / (factor * factor)
+    let color = l.color.scale(l.intensity * intensity)
+    let fog: f32 = 255.0
+    if l.fog > 0 && l.fog.to_u64() < c.fogs.len() {
+        let world = Context { view_origin: v.origin, view_axis: v.axis, local_view: v.origin }
+        let (s, t) = c.fogs[l.fog.to_u64()].vectors(world).image_st(l.origin)
+        fog = (255.0 * (1.0 - r.tables.fog_factor(s, t))).trunc()
+        if fog < 1.0 { return }
+    }
+    let rgba = flare_byte(color.x, fog) | (flare_byte(color.y, fog) << 8u32) | (flare_byte(color.z, fog) << 16u32) | 0xff000000u32
+    let first_vertex = f.vertices.len()
+    let first_index = f.indices.len()
+    let base = first_vertex.to_u32()
+    for i in [0u32, 1, 2, 0, 2, 3] { f.indices.push(base + i) }
+    let x = l.x.to_f32()
+    let y = l.y.to_f32()
+    f.vertices.push(Vertex { xyz: q.Vec3.new(x - size, y - size, 0.0), rgba })
+    f.vertices.push(Vertex { xyz: q.Vec3.new(x - size, y + size, 0.0), t: 1.0, rgba })
+    f.vertices.push(Vertex { xyz: q.Vec3.new(x + size, y + size, 0.0), s: 1.0, t: 1.0, rgba })
+    f.vertices.push(Vertex { xyz: q.Vec3.new(x + size, y - size, 0.0), s: 1.0, rgba })
+    r.finish_dynamic(mut f, c, Surface { shader: r.flare }, first_vertex, first_index)
+}
+
+priv fn flare_byte(x: f32, fog: f32) -> u32 { std.f32.clamp(x * fog, 0.0, 255.0).to_u32() }

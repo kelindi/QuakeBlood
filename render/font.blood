@@ -1,0 +1,87 @@
+/// Fonts made ahead of time by the engine's font tool (RE_RegisterFont of tr_font.c).
+namespace render
+
+/// glyphInfo_t
+pub struct Glyph {
+    pub height: i32 = 0i32
+    pub top: i32 = 0i32
+    pub bottom: i32 = 0i32
+    pub pitch: i32 = 0i32
+    pub x_skip: i32 = 0i32
+    pub image_width: i32 = 0i32
+    pub image_height: i32 = 0i32
+    pub s: f32 = 0.0
+    pub t: f32 = 0.0
+    pub s2: f32 = 0.0
+    pub t2: f32 = 0.0
+    /// Handle to the shader with the glyph.
+    pub shader: u32 = 0u32
+    pub shader_name: str = ""
+}
+
+/// fontInfo_t
+pub struct Font {
+    /// The file it came from.
+    pub name: str = ""
+    pub glyph_scale: f32 = 0.0
+    pub glyphs: Vec<Glyph> = []
+}
+
+const GLYPH_BYTES: u64 = 80
+const FONT_BYTES: u64 = 20548
+const MAX_FONTS: u64 = 6
+
+@derive(Copy, Eq)
+pub enum FontError {
+    /// The file is not a fontInfo_t.
+    BadFile
+    TooMany
+}
+
+/// The file to read for a size; 0 and less mean 12.
+pub fn font_file(point_size: i32) -> str {
+    let size = if point_size <= 0 { 12 } else { point_size }
+    "fonts/fontImage_$size.dat"
+}
+
+/// RE_RegisterFont: the font's place in Registry.fonts. "data" is the contents of font_file(point_size).
+/// The engine's other path draws glyphs from a TrueType file, and only when it is built with FreeType
+/// (BUILD_FREETYPE, off by default); it is not here.
+pub fn Registry.register_font(mut r: Registry, point_size: i32, data: Vec<u8>) -> u32 fails { FontError } {
+    let name = font_file(point_size)
+    for i in 0..r.fonts.len() { if r.fonts[i].name == name { return i.to_u32() } }
+    if r.fonts.len() >= MAX_FONTS { fail .TooMany }
+    if data.len() != FONT_BYTES { fail .BadFile }
+    let font = Font { name, glyph_scale: q.read_f32(data, 256 * GLYPH_BYTES) }
+    for i in 0..256u64 {
+        let at = i * GLYPH_BYTES
+        let g = Glyph {
+            height: q.read_i32(data, at)
+            top: q.read_i32(data, at + 4)
+            bottom: q.read_i32(data, at + 8)
+            pitch: q.read_i32(data, at + 12)
+            x_skip: q.read_i32(data, at + 16)
+            image_width: q.read_i32(data, at + 20)
+            image_height: q.read_i32(data, at + 24)
+            s: q.read_f32(data, at + 28)
+            t: q.read_f32(data, at + 32)
+            s2: q.read_f32(data, at + 36)
+            t2: q.read_f32(data, at + 40)
+            shader_name: fixed_text(data, at + 48, 32)
+        }
+        // the engine registers every glyph but the last (GLYPH_START to GLYPH_END)
+        if i < 255 { g.shader = r.register_shader_no_mip(g.shader_name) }
+        font.glyphs.push(move g)
+    }
+    r.fonts.push(move font)
+    r.fonts.len().to_u32() - 1
+}
+
+priv fn fixed_text(data: Vec<u8>, at: u64, size: u64) -> str {
+    let out: Vec<u8> = []
+    for i in at..at + size {
+        if data[i] == 0 { break }
+        out.push(if data[i] >= 128 { '?' } else { data[i] })
+    }
+    out.to_str() ?? ""
+}

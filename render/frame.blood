@@ -1,0 +1,207 @@
+/// Whole frames: RE_BeginFrame, RB_SwapBuffers and the commands that look at finished pictures.
+namespace render
+
+/// RE_BeginFrame. For anaglyph pictures call it for the left eye and again, without clearing the Frame, for
+/// the right one; otherwise once with .Center.
+pub fn Targets.begin_frame(mut t: Targets, mut f: Frame, o: Settings, eye: Stereo) {
+    t.frame += 1
+    t.keep = 0
+    if o.anaglyph != t.anaglyph {
+        t.anaglyph = o.anaglyph
+        whole_step(mut f, t, TARGET_RENDER, VIEW_CLEAR_COLOR | VIEW_WHOLE_TARGET)
+        if t.has(TARGET_RESOLVE) { whole_step(mut f, t, TARGET_RESOLVE, VIEW_CLEAR_COLOR | VIEW_WHOLE_TARGET) }
+    }
+    if o.anaglyph != 0 {
+        if eye == .Right { whole_step(mut f, t, TARGET_RENDER, VIEW_CLEAR_DEPTH | VIEW_WHOLE_TARGET) }
+        t.keep = eye_mask(eye, o.anaglyph)
+    }
+    if o.clear {
+        whole_step(mut f, t, TARGET_RENDER, VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH | VIEW_WHOLE_TARGET)
+        let last = f.views.len() - 1
+        f.views[last].red = 1.0
+        f.views[last].blue = 0.5
+    }
+    if o.measure_overdraw { whole_step(mut f, t, TARGET_RENDER, VIEW_CLEAR_STENCIL | VIEW_WHOLE_TARGET) }
+}
+
+/// R_SetColorMode: the channels an eye leaves alone.
+priv fn eye_mask(eye: Stereo, mode: i32) -> u32 {
+    if eye == .Center { return 0 }
+    let left = (eye == .Left) != (mode > 4)
+    match (if mode > 4 { mode - 4 } else { mode }) {
+        4 => if left { VIEW_KEEP_RED | VIEW_KEEP_BLUE } else { VIEW_KEEP_GREEN }
+        2 => if left { VIEW_KEEP_GREEN | VIEW_KEEP_BLUE } else { VIEW_KEEP_RED | VIEW_KEEP_GREEN }
+        3 => if left { VIEW_KEEP_GREEN | VIEW_KEEP_BLUE } else { VIEW_KEEP_RED | VIEW_KEEP_BLUE }
+        _ => if left { VIEW_KEEP_GREEN | VIEW_KEEP_BLUE } else { VIEW_KEEP_RED }
+    }
+}
+
+/// RB_SwapBuffers and RB_PresentToScreen: puts the finished picture on the canvas.
+pub fn Targets.end_frame(mut t: Targets, mut f: Frame, r: Registry) {
+    let o = r.settings
+    t.keep = 0
+    if o.show_images != 0 { t.draw_images(mut f, r) }
+    if o.measure_overdraw && o.shadows != 2 {
+        for i in 0..f.draws.len() {
+            if f.views[f.draws[i].view.to_u64()].target == TARGET_RENDER { f.draws[i].flags |= DRAW_COUNT_PIXELS }
+        }
+    }
+    let from = readable(t)
+    if from != TARGET_RENDER { copy(mut f, t, TARGET_RENDER, .None, from, .None, VIEW_COPY_COLOR) }
+    let grey = std.f32.clamp(o.greyscale, 0.0, 1.0)
+    if grey <= 0.0 {
+        copy(mut f, t, from, .None, TARGET_CANVAS, .None, VIEW_COPY_COLOR)
+        return
+    }
+    // RB_DrawGreyscale
+    let (w, h) = size_of(t, TARGET_CANVAS)
+    whole_step(mut f, t, TARGET_CANVAS, 0)
+    let matrix = f.add_matrix(ortho(0.0, w, h, 0.0, 0.0, 1.0))
+    let p = start_pass(f, PROGRAM_GREYSCALE, 0, GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO)
+    p.image = picture(t, from)
+    set_float(mut f, U_GREYSCALE, grey)
+    let corners = [q.Vec3.ZERO, q.Vec3.new(w, 0.0, 0.0), q.Vec3.new(w, h, 0.0), q.Vec3.new(0.0, h, 0.0)]
+    instant_quad(mut f, matrix, corners, [0.0, 1.0, 1.0, 0.0], p, 0)
+}
+
+/// RB_ShowImages: every image in a grid, for r_showImages.
+priv fn Targets.draw_images(t: Targets, mut f: Frame, r: Registry) {
+    let (width, height) = size_of(t, TARGET_CANVAS)
+    whole_step(mut f, t, TARGET_RENDER, VIEW_CLEAR_COLOR)
+    let matrix = f.add_matrix(ortho(0.0, width, height, 0.0, 0.0, 1.0))
+    for i in 0..r.images.list.len() {
+        let im = r.images.list[i]
+        if im.target { continue }
+        let w = (t.width / 20).to_f32()
+        let h = (t.height / 15).to_f32()
+        let x = (i % 20).to_f32() * w
+        let y = (i / 20).to_f32() * h
+        if r.settings.show_images == 2 {
+            w *= im.width.to_f32() / 512.0
+            h *= im.height.to_f32() / 512.0
+        }
+        let p = start_pass(f, PROGRAM_TEXTURE_COLOR, 0, GLS_DEPTHTEST_DISABLE)
+        p.image = i.to_u32()
+        set_many(mut f, U_COLOR, [1.0f32; 4])
+        let corners = [q.Vec3.new(x, y, 0.0), q.Vec3.new(x + w, y, 0.0), q.Vec3.new(x + w, y + h, 0.0), q.Vec3.new(x, y + h, 0.0)]
+        instant_quad(mut f, matrix, corners, [0.0, 0.0, 1.0, 1.0], p, 0)
+    }
+}
+
+/// Asks for a rectangle of the canvas after end_frame. The pixels come back with "id": RGBA, bottom row
+/// first. For screenshots, level shots and video.
+pub fn Targets.read_canvas(t: Targets, mut f: Frame, id: u32, box: Box) { read(mut f, TARGET_CANVAS, 0, id, box) }
+
+/// RB_ExportCubemaps: asks for the six sides of a cubemap, numbered from "id".
+pub fn Targets.read_cubemap(t: Targets, mut f: Frame, id: u32, image: u32) {
+    let (w, h) = size_of(t, TARGET_CUBE)
+    for side in 0..6u32 { read(mut f, TARGET_CUBE, image * 8 + side, id + side, Box { w: w.to_i32(), h: h.to_i32() }) }
+}
+
+priv fn read(mut f: Frame, target: u32, face: u32, id: u32, b: Box) {
+    f.add_view(ViewRect { x: b.x.to_f32(), y: b.y.to_f32(), width: b.w.to_f32(), height: b.h.to_f32(), flags: VIEW_READ, target, face, source: id })
+}
+
+/// r_measureOverdraw: call after end_frame. A browser cannot read the stencil buffer, so this turns the
+/// counts into a picture, one bit at a time, and asks for that. Give the pixels to overdraw_sum.
+pub fn Targets.read_overdraw(t: Targets, mut f: Frame, white: u32, id: u32) {
+    let (w, h) = size_of(t, TARGET_RENDER)
+    whole_step(mut f, t, TARGET_RENDER, VIEW_CLEAR_COLOR)
+    let matrix = f.add_matrix(ortho(0.0, 1.0, 1.0, 0.0, 0.0, 1.0))
+    let corners = [q.Vec3.ZERO, q.Vec3.new(1.0, 0.0, 0.0), q.Vec3.new(1.0, 1.0, 0.0), q.Vec3.new(0.0, 1.0, 0.0)]
+    for bit in 0..8u32 {
+        let p = start_pass(f, PROGRAM_TEXTURE_COLOR, 0, GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE)
+        p.image = white
+        set_many(mut f, U_COLOR, grey((1u32 << bit).to_f32() / 255.0, 1.0))
+        instant_quad(mut f, matrix, corners, [0.0, 0.0, 1.0, 1.0], p, DRAW_STENCIL_TEST | ((1u32 << bit) << 16u32))
+    }
+    let from = readable(t)
+    if from != TARGET_RENDER { copy(mut f, t, TARGET_RENDER, .None, from, .None, VIEW_COPY_COLOR) }
+    copy(mut f, t, from, .None, TARGET_SCRATCH, .None, VIEW_COPY_COLOR)
+    read(mut f, TARGET_SCRATCH, 0, id, Box { w: w.to_i32(), h: h.to_i32() })
+}
+
+/// backEnd.pc.c_overDraw: how many pixels were drawn in all, from read_overdraw's picture.
+pub fn overdraw_sum(pixels: [u8]) -> u64 {
+    let sum: u64 = 0
+    let i: u64 = 0
+    while i < pixels.len() {
+        sum += pixels[i].to_u64()
+        i += 4
+    }
+    sum
+}
+
+/// RB_TakeScreenshot: a TGA file from a read picture.
+pub fn screenshot_tga(pixels: [u8], width: u32, height: u32) -> Vec<u8> fails { BadPixels } {
+    if !right_size(width, height, pixels.len()) { fail BadPixels {} }
+    let out = tga_header(width, height)
+    let i: u64 = 0
+    while i < pixels.len() {
+        out.push(pixels[i + 2])
+        out.push(pixels[i + 1])
+        out.push(pixels[i])
+        i += 4
+    }
+    out
+}
+
+/// uncompressed, 24 bits a pixel
+priv fn tga_header(width: u32, height: u32) -> Vec<u8> {
+    let out: Vec<u8> = std.Vec.filled(18, 0u8)
+    out[2] = 2
+    out[12] = (width & 255).to_u8()
+    out[13] = ((width >> 8) & 255).to_u8()
+    out[14] = (height & 255).to_u8()
+    out[15] = ((height >> 8) & 255).to_u8()
+    out[16] = 24
+    out
+}
+
+/// R_LevelShot: a picture shrunk to a 128 by 128 TGA file, for levelshots/.
+pub fn level_shot(pixels: [u8], width: u32, height: u32) -> Vec<u8> fails { BadPixels } {
+    if !right_size(width, height, pixels.len()) { fail BadPixels {} }
+    let out = tga_header(128, 128)
+    let xs = width.to_f32() / 512.0
+    let ys = height.to_f32() / 384.0
+    for y in 0..128u64 {
+        for x in 0..128u64 {
+            let sum = [0u32; 3]
+            for yy in 0..3u64 {
+                for xx in 0..4u64 {
+                    let row = ((y * 3 + yy).to_f32() * ys).to_u64()
+                    let col = ((x * 4 + xx).to_f32() * xs).to_u64()
+                    let at = (row * width.to_u64() + col) * 4
+                    for k in 0..3u64 { sum[k] += pixels[at + k].to_u32() }
+                }
+            }
+            for k in [2u64, 1, 0] { out.push((sum[k] / 12).to_u8()) }
+        }
+    }
+    out
+}
+
+/// R_SaveDDS for a cubemap: six square sides, each as read_cubemap brings it.
+pub fn cubemap_dds(sides: [u8], size: u32) -> Vec<u8> fails { BadPixels } {
+    if !right_size(size, size * 6, sides.len()) { fail BadPixels {} }
+    let words = [0u32; 32]
+    words[0] = 0x20534444
+    words[1] = 0x7c
+    words[2] = 0x1007
+    words[3] = size
+    words[4] = size
+    words[19] = 0x20
+    // colour and alpha, 32 bits
+    words[20] = 0x41
+    words[22] = 32
+    words[23] = 0xff
+    words[24] = 0xff00
+    words[25] = 0xff0000
+    words[26] = 0xff000000
+    words[27] = 0x1008
+    words[28] = 0xfe00
+    let out: Vec<u8> = []
+    for w in words { for shift in [0u32, 8, 16, 24] { out.push(((w >> shift) & 255).to_u8()) } }
+    for b in sides { out.push(b) }
+    out
+}

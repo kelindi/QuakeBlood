@@ -1,0 +1,284 @@
+/// The shader registry: script loading, lookup by name, implicit shaders and remapping (tr_shader.c).
+namespace render
+
+/// Where a shader's text starts, just after its name.
+@derive(Copy, Eq)
+priv struct Place {
+    pub script: u64
+    pub at: u64
+}
+
+pub struct Registry {
+    pub settings: Settings = Settings {}
+    pub tables: Tables
+    pub images: Images
+    pub shaders: Vec<Shader> = []
+    /// Handles in drawing order; Shader.sorted_index is the place in here.
+    pub sorted: Vec<u32> = []
+    /// The images behind $lightmap, one per lightmap index. Fill before registering a map's shaders.
+    pub lightmaps: Vec<u32> = []
+    /// Light directions for each lightmap, if the map has them (tr.worldDeluxeMapping).
+    pub deluxemaps: Vec<u32> = []
+    /// Cinematics that videoMap stages want; number i draws from images.scratch[i].
+    pub videos: Vec<str> = []
+    pub skins: Vec<Skin> = []
+    pub fonts: Vec<Font> = []
+    /// What the engine would have printed about bad scripts.
+    pub warnings: Vec<str> = []
+    /// From the last sky shader with a q3map_sun line.
+    pub sun_light: q.Vec3 = q.Vec3.ZERO
+    pub sun_direction: q.Vec3 = q.Vec3.ZERO
+    /// A q3gl2_sun line asked for shadows, and how bright they are (tr.sunShadows, tr.sunShadowScale).
+    pub sun_shadows: bool = false
+    pub sun_shadow_scale: f32 = 0.5
+    /// tr.toneMinAvgMaxLevel and tr.autoExposureMinMax. Set these three back with new_map.
+    pub tone_levels: [f32; 3] = [-8.0f32, -2.0f32, 0.0f32]
+    pub exposure_limits: [f32; 2] = [-2.0f32, 2.0f32]
+    /// Shaders the renderer itself uses; load_external finds them. 0 until then.
+    pub projection_shadow: u32 = 0u32
+    pub flare: u32 = 0u32
+    pub sun: u32 = 0u32
+    pub sun_flare: u32 = 0u32
+    priv scripts: Vec<Vec<u8>> = []
+    priv places: Map<str, Place> = Map.new()
+    priv by_name: Map<str, Vec<u32>> = Map.new()
+}
+
+/// CreateInternalShaders: a registry whose shader 0 is the default one.
+pub fn Registry.new() -> Registry { Registry.new_with(Settings {}) }
+
+/// The same with settings other than the stock ones.
+pub fn Registry.new_with(settings: Settings) -> Registry {
+    let tables = Tables.new()
+    let images = Images.new_with(tables, settings)
+    let r = Registry { settings, tables, images }
+    let w = new_work(r.settings, "<default>", LIGHTMAP_NONE, LIGHTMAP_NONE)
+    w.stages[0].active = true
+    w.stages[0].bundle.anim.images[0] = r.images.default_image
+    w.stages[0].state = GLS_DEFAULT
+    finish_shader(mut r, mut w)
+    let shadow = new_work(r.settings, "<stencil shadow>", LIGHTMAP_NONE, LIGHTMAP_NONE)
+    shadow.stages[0].active = true
+    shadow.stages[0].bundle.anim.images[0] = r.images.default_image
+    shadow.stages[0].state = GLS_DEFAULT
+    shadow.sh.sort = SORT_STENCIL_SHADOW
+    finish_shader(mut r, mut shadow)
+    r
+}
+
+/// One script file for ScanAndLoadShaderFiles. Add them in the order the file system lists them; a later
+/// file's shaders win over an earlier one's. (Where scripts/x.mtr exists the engine reads it instead of
+/// scripts/x.shader.) False if the file is malformed, in which case none of it is used.
+pub fn Registry.add_script(mut r: Registry, file: str, move text: Vec<u8>) -> bool {
+    // COM_Compress takes a lone carriage return for the end of a line
+    for i in 0..text.len() { if text[i] == '\r' && (i + 1 == text.len() || text[i + 1] != '\n') { text[i] = '\n' } }
+    let lx = Lexer { text: move text }
+    let script = r.scripts.len()
+    let names: Vec<str> = []
+    let starts: Vec<u64> = []
+    while true {
+        let name = lx.word(true)
+        if name.len() == 0 { break }
+        names.push(std.text.lower(name))
+        starts.push(lx.tokens.at)
+        let line = lx.tokens.line
+        let brace = lx.word(true)
+        if brace != "{" || !lx.skip_braces(1) {
+            r.warnings.push("Ignoring shader file $file. Shader '$name' on line $line is missing a brace")
+            return false
+        }
+    }
+    let seen: Set<str> = Set.new()
+    for i in 0..names.len() {
+        if seen.insert(names[i].clone()) { r.places.insert(names[i].clone(), Place { script, at: starts[i] }) }
+    }
+    r.scripts.push(std.mem.take(mut lx.text))
+    true
+}
+
+/// True if a script defines this name.
+pub fn Registry.has_script(r: Registry, name: str) -> bool { r.places.contains(std.text.lower(strip_extension(name))) }
+
+/// Every name the scripts define, in lower case.
+pub fn Registry.script_names(r: Registry) -> Vec<str> { r.places.keys_view().to_vec() }
+
+/// The image $lightmap stands for.
+priv fn lightmap_image(r: Registry, index: i32) -> u32 {
+    if index < 0 || index.to_u64() >= r.lightmaps.len() { r.images.white } else { r.lightmaps[index.to_u64()] }
+}
+
+priv fn deluxe_image(r: Registry, index: i32) -> u32 {
+    if index < 0 || index.to_u64() >= r.deluxemaps.len() { r.images.white } else { r.deluxemaps[index.to_u64()] }
+}
+
+/// R_FindShader: the shader for a name as seen on a surface with the given lightmap. Never fails; look at
+/// is_default to see whether anything was found. "mip" is false for menu art.
+pub fn Registry.find_shader(mut r: Registry, name: str, lightmap: i32, mip: bool) -> u32 {
+    r.find_shader_in(name, lightmap, mip, lightmap)
+}
+
+/// R_FindShaderEx, for maps whose lightmaps are merged: "real_lightmap" is the number in the BSP.
+pub fn Registry.find_shader_in(mut r: Registry, name: str, lightmap: i32, mip: bool, real_lightmap: i32) -> u32 {
+    if name.len() == 0 { return 0 }
+    let index = lightmap
+    if index >= r.lightmaps.len().to_i32() || index < LIGHTMAP_2D { index = LIGHTMAP_BY_VERTEX }
+    let stripped = strip_extension(name)
+    if r.known(stripped, index) is .Some(id) { return id }
+    let w = new_work(r.settings, stripped, index, real_lightmap)
+    if r.places.lookup(std.text.lower(stripped)) is .Some(place) {
+        let lx = Lexer { text: std.mem.take(mut r.scripts[place.script]) }
+        lx.tokens.at = place.at
+        if !parse_shader(mut r, mut w, mut lx) { w.sh.is_default = true }
+        r.scripts[place.script] = std.mem.take(mut lx.text)
+        return finish_shader(mut r, mut w)
+    }
+    // if not defined in the in-memory shader descriptions, look for a single supported image file
+    let flags = if mip { IMGFLAG_MIPMAP | IMGFLAG_PICMIP } else { IMGFLAG_CLAMPTOEDGE }
+    if mip && r.settings.gen_normal_maps { flags |= IMGFLAG_GENNORMALMAP }
+    let image = r.images.find(name, flags)
+    if image == NO_IMAGE {
+        warn(mut r, w, "couldn't find image file")
+        w.sh.is_default = true
+        return finish_shader(mut r, mut w)
+    }
+    r.implicit_stages(mut w, image)
+    finish_shader(mut r, mut w)
+}
+
+priv fn Registry.known(r: Registry, name: str, lightmap: i32) -> Option<u32> {
+    let .Some(ids) = r.by_name.get_view(std.text.lower(name)) else { return .None }
+    let i = ids.len()
+    while i > 0 {
+        i -= 1
+        let id = ids[i].to_u64()
+        // a default shader was not found under any lightmap, so it stands for all of them
+        if r.shaders[id].lightmap == lightmap || r.shaders[id].is_default { return .Some(ids[i]) }
+    }
+    .None
+}
+
+/// The stages an image gets when no script mentions it.
+priv fn Registry.implicit_stages(r: Registry, mut w: Work, image: u32) {
+    w.stages[0].active = true
+    w.stages[0].state = GLS_DEFAULT
+    w.stages[0].bundle.anim.images[0] = image
+    match w.sh.lightmap {
+        LIGHTMAP_NONE => { w.stages[0].rgb_gen = .LightingDiffuse }
+        LIGHTMAP_BY_VERTEX => {
+            w.stages[0].rgb_gen = .ExactVertex
+            w.stages[0].alpha_gen = .Skip
+        }
+        LIGHTMAP_2D => {
+            w.stages[0].rgb_gen = .Vertex
+            w.stages[0].alpha_gen = .Vertex
+            w.stages[0].state = GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA
+        }
+        _ => {
+            // two passes: light (or full bright), then the texture over it
+            let full_bright = w.sh.lightmap == LIGHTMAP_WHITEIMAGE
+            w.stages[0].bundle.anim.images[0] = if full_bright { r.images.white } else { lightmap_image(r, w.sh.lightmap) }
+            w.stages[0].bundle.is_lightmap = !full_bright
+            w.stages[0].rgb_gen = if full_bright { .IdentityLighting } else { .Identity }
+            w.stages[1].active = true
+            w.stages[1].bundle.anim.images[0] = image
+            w.stages[1].rgb_gen = .Identity
+            w.stages[1].state = GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO
+        }
+    }
+}
+
+/// RE_RegisterShaderFromImage: an implicit shader over an image made in code.
+pub fn Registry.shader_from_image(mut r: Registry, name: str, lightmap: i32, image: u32) -> u32 {
+    let index = if lightmap >= r.lightmaps.len().to_i32() { LIGHTMAP_WHITEIMAGE } else { lightmap }
+    if r.known(name, index) is .Some(id) { return id }
+    let w = new_work(r.settings, name, index, index)
+    r.implicit_stages(mut w, image)
+    finish_shader(mut r, mut w)
+}
+
+/// RE_RegisterShaderLightMap: 0 if there is nothing under this name.
+pub fn Registry.register_lightmapped(mut r: Registry, name: str, lightmap: i32) -> u32 { r.register_with(name, lightmap, true) }
+
+/// RE_RegisterShader: for entities, marks and effects.
+pub fn Registry.register_shader(mut r: Registry, name: str) -> u32 { r.register_with(name, LIGHTMAP_2D, true) }
+
+/// RE_RegisterShaderNoMip: for menus and the HUD.
+pub fn Registry.register_shader_no_mip(mut r: Registry, name: str) -> u32 { r.register_with(name, LIGHTMAP_2D, false) }
+
+priv fn Registry.register_with(mut r: Registry, name: str, lightmap: i32, mip: bool) -> u32 {
+    if name.len() >= MAX_QPATH {
+        r.warnings.push("Shader name exceeds MAX_QPATH: $name")
+        return 0
+    }
+    let id = r.find_shader(name, lightmap, mip)
+    if r.shaders[id.to_u64()].is_default { 0 } else { id }
+}
+
+/// R_GetShaderByHandle: a handle that is safe to use; bad ones become the default shader.
+pub fn Registry.checked(r: Registry, handle: i32) -> u32 {
+    if handle < 0 || handle.to_u64() >= r.shaders.len() { 0 } else { handle.to_u32() }
+}
+
+/// R_FindShaderByName: the newest shader of that name under any lightmap, or the default one.
+pub fn Registry.find_by_name(r: Registry, name: str) -> u32 {
+    let .Some(ids) = r.by_name.get_view(std.text.lower(strip_extension(name))) else { return 0 }
+    if ids.len() == 0 { 0 } else { ids[ids.len() - 1] }
+}
+
+/// R_RemapShader: from now on every surface with the first shader is drawn with the second. "time_offset"
+/// is the text from the game's config string; empty leaves the offset alone. False if either is missing.
+pub fn Registry.remap(mut r: Registry, from: str, to: str, time_offset: str) -> bool {
+    let old = r.find_by_name(from)
+    if old == 0 { old = r.register_lightmapped(from, 0) }
+    if old == 0 {
+        r.warnings.push("R_RemapShader: shader $from not found")
+        return false
+    }
+    let new = r.find_by_name(to)
+    if new == 0 { new = r.register_lightmapped(to, 0) }
+    if new == 0 {
+        r.warnings.push("R_RemapShader: new shader $to not found")
+        return false
+    }
+    // remap all the shaders with the given name; even though they might have different lightmaps
+    let ids = r.by_name.lookup(std.text.lower(strip_extension(from))) ?? []
+    for id in ids { r.shaders[id.to_u64()].remapped = if id == new { .None } else { .Some(new) } }
+    if time_offset.len() > 0 { r.shaders[new.to_u64()].time_offset = atof(time_offset) }
+    true
+}
+
+/// CreateExternalShaders: call after adding all scripts and image files.
+pub fn Registry.load_external(mut r: Registry) {
+    r.projection_shadow = r.find_shader("projectionShadow", LIGHTMAP_NONE, true)
+    r.flare = r.find_shader("flareShader", LIGHTMAP_NONE, true)
+    let flare = r.flare.to_u64()
+    let image = r.images.dlight
+    if !r.shaders[flare].is_default {
+        // draw_flares works out the fog's effect itself
+        for i in 0..r.shaders[flare].stages.len() {
+            r.shaders[flare].stages[i].fog_adjust = .None
+            r.shaders[flare].stages[i].state |= GLS_DEPTHTEST_DISABLE
+        }
+        if r.shaders[flare].stages.len() > 0 && r.shaders[flare].stages[0].bundle.anim.images[0] != NO_IMAGE {
+            image = r.shaders[flare].stages[0].bundle.anim.images[0]
+        }
+    }
+    r.sun = r.find_shader("sun", LIGHTMAP_NONE, true)
+    r.sun_flare = r.find_shader("gfx/2d/sunflare", LIGHTMAP_NONE, true)
+    if r.shaders[r.sun_flare.to_u64()].is_default {
+        let w = new_work(r.settings, "gfx/2d/sunflare", LIGHTMAP_NONE, LIGHTMAP_NONE)
+        w.stages[0].active = true
+        w.stages[0].bundle.anim.images[0] = image
+        w.stages[0].state = GLS_DEFAULT
+        r.sun_flare = finish_shader(mut r, mut w)
+    }
+}
+
+/// The part of RE_LoadWorldMap that forgets the last map's sun and exposure.
+pub fn Registry.new_map(mut r: Registry) {
+    r.sun_direction = q.Vec3.new(0.45, 0.3, 0.9).normalize().dir
+    r.sun_shadows = false
+    r.sun_shadow_scale = 0.5
+    r.tone_levels = [-8.0f32, -2.0f32, 0.0f32]
+    r.exposure_limits = [-2.0f32, 2.0f32]
+}

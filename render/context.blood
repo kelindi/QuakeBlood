@@ -1,0 +1,138 @@
+/// What the caller knows about the thing being drawn: the entity, the view and the lights.
+namespace render
+
+/// dlight_t
+@derive(Copy, Eq)
+pub struct Dlight {
+    /// In world space.
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    /// 0 to 1 per channel.
+    pub color: q.Vec3 = q.Vec3.ZERO
+    pub radius: f32 = 0.0
+    pub additive: bool = false
+}
+
+/// pshadow_t: a blob shadow drawn from a picture of the entity seen from its light (cg_shadows 4).
+@derive(Copy, Eq)
+pub struct PShadow {
+    pub light_origin: q.Vec3 = q.Vec3.ZERO
+    pub light_radius: f32 = 0.0
+    /// Forward, left and up of the camera that made the picture.
+    pub light_axis: [q.Vec3; 3] = [q.Vec3.ZERO; 3]
+    pub view_radius: f32 = 1.0
+}
+
+/// cubemap_t: the surroundings of one place, for reflections (r_cubeMapping).
+@derive(Copy, Eq)
+pub struct Cubemap {
+    pub image: u32 = NO_IMAGE
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub parallax_radius: f32 = 1000.0
+}
+
+/// VPF_*: what kind of view this is.
+pub const VPF_NOVIEWMODEL: u32 = 0x1u32
+pub const VPF_SHADOWMAP: u32 = 0x2u32
+pub const VPF_DEPTHSHADOW: u32 = 0x4u32
+pub const VPF_DEPTHCLAMP: u32 = 0x8u32
+pub const VPF_ORTHOGRAPHIC: u32 = 0x10u32
+pub const VPF_USESUNLIGHT: u32 = 0x20u32
+pub const VPF_FARPLANEFRUSTUM: u32 = 0x40u32
+pub const VPF_NOCUBEMAPS: u32 = 0x80u32
+
+/// Fill the view part once per view and the entity part once per entity, then call draw_surface or
+/// draw_mesh for each surface. The defaults describe the world itself: identity axis, origin 0.
+pub struct Context {
+    /// Index of the entity's model-view-projection matrix (Frame.add_matrix).
+    pub matrix: u32 = 0u32
+    /// Seconds: the view's time less the entity's shaderTime.
+    pub time: f64 = 0.0
+    /// Seconds: the view's own time. Only bulges in materials with several deforms use it.
+    pub view_time: f64 = 0.0
+    /// The entity's shaderRGBA.
+    pub rgba: [u8; 4] = [255u8; 4]
+    /// The entity's shaderTexCoord, for tcMod entityTranslate.
+    pub shader_st: [f32; 2] = [0.0f32; 2]
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    /// The entity's axes in world space. World axes for the world and for sprites, beams and other
+    /// geometry already in world space.
+    pub axis: [q.Vec3; 3] = [q.Vec3 { x: 1.0 }, q.Vec3 { y: 1.0 }, q.Vec3 { z: 1.0 }]
+    /// The entity's axes are scaled (refEntity_t.nonNormalizedAxes).
+    pub scaled_axis: bool = false
+    /// The entity's axes are left-handed, so its triangles wind the other way.
+    pub mirrored: bool = false
+    /// refEntity_t.shadowPlane, for deformVertexes projectionShadow.
+    pub shadow_plane: f32 = 0.0
+    /// The camera in the entity's space (orientationr_t.viewOrigin).
+    pub local_view: q.Vec3 = q.Vec3.ZERO
+    /// Light on the entity, 0 to 255 per channel, and the direction towards it in the entity's space.
+    pub ambient: q.Vec3 = q.Vec3.ZERO
+    pub directed: q.Vec3 = q.Vec3.ZERO
+    pub light_dir: q.Vec3 = q.Vec3.ZERO
+    /// The same direction in the world.
+    pub world_light_dir: q.Vec3 = q.Vec3.ZERO
+    /// Drawing the world itself, not an entity or 2D pictures.
+    pub is_world: bool = true
+    /// Drawing 2D pictures.
+    pub is_2d: bool = false
+    /// RF_DEPTHHACK: a held weapon, drawn into the front of the depth range.
+    pub depth_hack: bool = false
+
+    pub view_origin: q.Vec3 = q.Vec3.ZERO
+    /// Forward, left, up.
+    pub view_axis: [q.Vec3; 3] = [q.Vec3 { x: 1.0 }, q.Vec3 { y: 1.0 }, q.Vec3 { z: 1.0 }]
+    /// The view is a reflection.
+    pub is_mirror: bool = false
+    /// VPF_* bits.
+    pub view_flags: u32 = 0u32
+    /// Only depth is wanted: the first of two passes over opaque surfaces, or a view for sun shadows.
+    pub depth_fill: bool = false
+    /// The view is one side of a cubemap.
+    pub to_cubemap: bool = false
+    /// The far plane, which shadow maps measure distance by.
+    pub z_far: f32 = 2048.0
+    /// refdef.sunDir, sunCol and sunAmbCol, used with VPF_USESUNLIGHT.
+    pub sun_dir: [f32; 4] = [0.0f32; 4]
+    pub sun_color: q.Vec3 = q.Vec3.ZERO
+    pub sun_ambient: q.Vec3 = q.Vec3.ZERO
+    /// The image with the sun's shadows on the screen (Targets.screen_shadow_image).
+    pub sun_shadow_image: u32 = NO_IMAGE
+    /// The world's fogs; surfaces refer to them by index and index 0 means no fog.
+    pub fogs: Vec<Fog> = []
+    /// The view's lights; bit n of a surface's dlight bits is lights[n].
+    pub dlights: Vec<Dlight> = []
+    /// The view's entity shadows; bit n of a surface's pshadow bits is pshadows[n].
+    pub pshadows: Vec<PShadow> = []
+    /// Their pictures (Targets.pshadow_images).
+    pub pshadow_images: Vec<u32> = []
+    /// The world's cubemaps; surfaces refer to number n as n + 1.
+    pub cubemaps: Vec<Cubemap> = []
+    /// The view's strings for deformVertexes text0..text7.
+    pub text: Vec<str> = []
+}
+
+/// Sets the entity part back to the world's: identity axis at the origin, white, unlit.
+pub fn Context.set_world(mut c: Context, matrix: u32, time: f64) {
+    c.matrix = matrix
+    c.time = time
+    c.rgba = [255u8; 4]
+    c.shader_st = [0.0f32; 2]
+    c.origin = q.Vec3.ZERO
+    c.axis = [q.Vec3 { x: 1.0 }, q.Vec3 { y: 1.0 }, q.Vec3 { z: 1.0 }]
+    c.scaled_axis = false
+    c.mirrored = false
+    c.shadow_plane = 0.0
+    c.local_view = c.view_origin
+    c.ambient = q.Vec3.ZERO
+    c.directed = q.Vec3.ZERO
+    c.light_dir = q.Vec3.ZERO
+    c.world_light_dir = q.Vec3.ZERO
+    c.is_world = true
+    c.is_2d = false
+    c.depth_hack = false
+}
+
+/// A direction turned from world space into the entity's space (GlobalVectorToLocal).
+pub fn Context.to_local(c: Context, v: q.Vec3) -> q.Vec3 {
+    q.Vec3 { x: v.dot(c.axis[0]), y: v.dot(c.axis[1]), z: v.dot(c.axis[2]) }
+}

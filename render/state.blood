@@ -1,0 +1,77 @@
+/// The GLS_* state bits and the engine's limits.
+namespace render
+
+pub const GLS_SRCBLEND_ZERO: u32 = 0x1u32
+pub const GLS_SRCBLEND_ONE: u32 = 0x2u32
+pub const GLS_SRCBLEND_DST_COLOR: u32 = 0x3u32
+pub const GLS_SRCBLEND_ONE_MINUS_DST_COLOR: u32 = 0x4u32
+pub const GLS_SRCBLEND_SRC_ALPHA: u32 = 0x5u32
+pub const GLS_SRCBLEND_ONE_MINUS_SRC_ALPHA: u32 = 0x6u32
+pub const GLS_SRCBLEND_DST_ALPHA: u32 = 0x7u32
+pub const GLS_SRCBLEND_ONE_MINUS_DST_ALPHA: u32 = 0x8u32
+pub const GLS_SRCBLEND_ALPHA_SATURATE: u32 = 0x9u32
+pub const GLS_SRCBLEND_BITS: u32 = 0xfu32
+
+pub const GLS_DSTBLEND_ZERO: u32 = 0x10u32
+pub const GLS_DSTBLEND_ONE: u32 = 0x20u32
+pub const GLS_DSTBLEND_SRC_COLOR: u32 = 0x30u32
+pub const GLS_DSTBLEND_ONE_MINUS_SRC_COLOR: u32 = 0x40u32
+pub const GLS_DSTBLEND_SRC_ALPHA: u32 = 0x50u32
+pub const GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA: u32 = 0x60u32
+pub const GLS_DSTBLEND_DST_ALPHA: u32 = 0x70u32
+pub const GLS_DSTBLEND_ONE_MINUS_DST_ALPHA: u32 = 0x80u32
+pub const GLS_DSTBLEND_BITS: u32 = 0xf0u32
+pub const GLS_BLEND_BITS: u32 = 0xffu32
+
+pub const GLS_DEPTHMASK_TRUE: u32 = 0x100u32
+/// An addition to the stock bits, for the "blendeq reversesubtract" keyword: what is behind, minus this stage.
+pub const GLS_BLENDEQ_REVSUBTRACT: u32 = 0x200u32
+
+/// Draw triangles as lines.
+pub const GLS_POLYMODE_LINE: u32 = 0x1000u32
+
+pub const GLS_DEPTHTEST_DISABLE: u32 = 0x10000u32
+pub const GLS_DEPTHFUNC_EQUAL: u32 = 0x20000u32
+pub const GLS_DEPTHFUNC_GREATER: u32 = 0x40000u32
+
+pub const GLS_ATEST_GT_0: u32 = 0x10000000u32
+pub const GLS_ATEST_LT_80: u32 = 0x20000000u32
+pub const GLS_ATEST_GE_80: u32 = 0x40000000u32
+pub const GLS_ATEST_BITS: u32 = 0x70000000u32
+
+pub const GLS_DEFAULT: u32 = GLS_DEPTHMASK_TRUE
+
+pub const MAX_SHADER_STAGES: u64 = 8
+pub const MAX_SHADER_DEFORMS: u64 = 3
+pub const MAX_TEXMODS: u64 = 4
+pub const MAX_IMAGE_ANIMATIONS: u64 = 8
+pub const MAX_SHADERS: u64 = 16384
+/// Names must be shorter than this.
+pub const MAX_QPATH: u64 = 64
+
+pub const LIGHTMAP_NONE: i32 = -1i32
+pub const LIGHTMAP_WHITEIMAGE: i32 = -2i32
+pub const LIGHTMAP_BY_VERTEX: i32 = -3i32
+pub const LIGHTMAP_2D: i32 = -4i32
+
+pub const SURF_SKY: i32 = 0x4i32
+pub const SURF_NODLIGHT: i32 = 0x20000i32
+pub const CONTENTS_FOG: i32 = 64i32
+
+/// shaderSort_t. A shader's sort is a float; scripts may use values in between.
+pub const SORT_PORTAL: f32 = 1.0
+pub const SORT_ENVIRONMENT: f32 = 2.0
+pub const SORT_OPAQUE: f32 = 3.0
+pub const SORT_DECAL: f32 = 4.0
+pub const SORT_SEE_THROUGH: f32 = 5.0
+pub const SORT_BANNER: f32 = 6.0
+pub const SORT_FOG: f32 = 7.0
+pub const SORT_UNDERWATER: f32 = 8.0
+pub const SORT_BLEND0: f32 = 9.0
+pub const SORT_BLEND1: f32 = 10.0
+pub const SORT_BLEND2: f32 = 11.0
+pub const SORT_BLEND3: f32 = 12.0
+pub const SORT_BLEND6: f32 = 13.0
+pub const SORT_STENCIL_SHADOW: f32 = 14.0
+pub const SORT_ALMOST_NEAREST: f32 = 15.0
+pub const SORT_NEAREST: f32 = 16.0

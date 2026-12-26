@@ -2,6 +2,6 @@ Package {
     name: "web"
     caps: []
     test_caps: [.Fs, .Env, .Stdio, .Clock]
-    deps: [Dep { name: "q" }, Dep { name: "assets" }, Dep { name: "vm" }, Dep { name: "cm" }, Dep { name: "aas" }, Dep { name: "bot" }, Dep { name: "render" }, Dep { name: "world" }, Dep { name: "sound" }]
+    deps: [Dep { name: "q" }, Dep { name: "assets" }, Dep { name: "vm" }, Dep { name: "cm" }, Dep { name: "aas" }, Dep { name: "bot" }, Dep { name: "render" }, Dep { name: "world" }, Dep { name: "sound" }, Dep { name: "server" }, Dep { name: "client" }]
     ffi: Ffi { symbols: ["js_*", "qb_*"], common: Link { ld_flags: ["--allow-undefined"] } }
 }

@@ -1,0 +1,86 @@
+/// Stencil shadows (cg_shadows 2): tr_shadows.c of the older renderer. The newer one has this code switched
+/// off, so with its stock behaviour cg_shadows 2 shows nothing; here the setting works.
+namespace render
+
+/// More edges than this on one vertex are ignored.
+const MAX_EDGE_DEFS: u64 = 32u64
+
+/// RB_ShadowTessEnd: counts the sides of a model's shadow volume into the stencil buffer. The vertices and
+/// indices are the frame's own, from the given places on; the volume replaces them.
+priv fn shadow_volume(mut f: Frame, white: u32, c: Context, run: Run) {
+    let from = run.first_vertex
+    let count = run.vertex_count
+    // project vertexes away from light direction
+    for i in 0..count {
+        let v = f.vertices[from + i]
+        f.vertices.push(Vertex { xyz: v.xyz.ma(-512.0, c.light_dir), ..v })
+    }
+    let far = from + count
+    f.edge_counts.clear()
+    f.edges.clear()
+    for _ in 0..count { f.edge_counts.push(0) }
+    for _ in 0..count * MAX_EDGE_DEFS { f.edges.push(0) }
+    // decide which triangles face the light
+    let base = from.to_u32()
+    for i in 0..run.index_count / 3 {
+        let at = run.first_index + i * 3
+        let i1 = f.indices[at] - base
+        let i2 = f.indices[at + 1] - base
+        let i3 = f.indices[at + 2] - base
+        let v1 = f.vertices[from + i1.to_u64()].xyz
+        let d1 = f.vertices[from + i2.to_u64()].xyz.sub(v1)
+        let d2 = f.vertices[from + i3.to_u64()].xyz.sub(v1)
+        let facing: u32 = if d1.cross(d2).dot(c.light_dir) > 0.0 { 1 } else { 0 }
+        add_edge(mut f, i1, i2, facing)
+        add_edge(mut f, i2, i3, facing)
+        add_edge(mut f, i3, i1, facing)
+    }
+    // an edge is part of the outline if no lit triangle shares it: R_RenderShadowEdges
+    let first_index = f.indices.len()
+    for i in 0..count {
+        for j in 0..f.edge_counts[i].to_u64() {
+            let e = f.edges[i * MAX_EDGE_DEFS + j]
+            if (e & 1) == 0 { continue }
+            let other = (e >> 1).to_u64()
+            let shared = false
+            for k in 0..f.edge_counts[other].to_u64() {
+                if f.edges[other * MAX_EDGE_DEFS + k] == ((i.to_u32() << 1u32) | 1) { shared = true }
+            }
+            if shared { continue }
+            let a = (from + i).to_u32()
+            let b = (far + i).to_u32()
+            let d = (from + other).to_u32()
+            let g = (far + other).to_u32()
+            for x in [a, b, d, d, b, g] { f.indices.push(x) }
+        }
+    }
+    let index_count = (f.indices.len() - first_index).to_u32()
+    if index_count == 0 { return }
+    let first_pass = f.passes.len().to_u32()
+    plain_pass(mut f, white, GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO, [0.2, 0.2, 0.2, 1.0])
+    let d = Draw { first_index: first_index.to_u32(), index_count, first_pass, pass_count: 1, matrix: c.matrix, view: current_view(f) }
+    let flip = c.is_mirror != c.mirrored
+    let hack: u32 = if c.depth_hack { DRAW_DEPTH_HACK } else { 0 }
+    f.draws.push(Draw { cull: cull_code(.Back, flip), flags: DRAW_STENCIL_UP | hack, ..d })
+    f.draws.push(Draw { cull: cull_code(.Front, flip), flags: DRAW_STENCIL_DOWN | hack, ..d })
+    f.last = Batch {}
+}
+
+/// R_AddEdgeDef
+priv fn add_edge(mut f: Frame, from: u32, to: u32, facing: u32) {
+    let i = from.to_u64()
+    let n = f.edge_counts[i].to_u64()
+    if n == MAX_EDGE_DEFS { return }
+    f.edges[i * MAX_EDGE_DEFS + n] = (to << 1u32) | facing
+    f.edge_counts[i] += 1
+}
+
+/// RB_ShadowFinish: darken everything that is not in light, at the end of a view.
+priv fn darken_shadows(mut f: Frame, r: Registry, v: View) {
+    let matrix = f.add_matrix(v.projection)
+    let p = start_pass(f, PROGRAM_TEXTURE_COLOR, 0, GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO)
+    set_many(mut f, U_COLOR, [0.6, 0.6, 0.6, 1.0])
+    p.image = r.images.white
+    let corners = [q.Vec3.new(-100.0, 100.0, -10.0), q.Vec3.new(100.0, 100.0, -10.0), q.Vec3.new(100.0, -100.0, -10.0), q.Vec3.new(-100.0, -100.0, -10.0)]
+    instant_quad(mut f, matrix, corners, [0.0, 1.0, 1.0, 0.0], p, DRAW_STENCIL_TEST)
+}

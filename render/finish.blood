@@ -1,0 +1,352 @@
+/// From parsed stages to something drawable: FinishShader and the passes it runs.
+namespace render
+
+/// Blend bits that multiply what is behind, which is how a lightmap is applied.
+priv fn is_filter(state: u32) -> bool {
+    let blend = state & GLS_BLEND_BITS
+    blend == (GLS_DSTBLEND_SRC_COLOR | GLS_SRCBLEND_ZERO) || blend == (GLS_DSTBLEND_ZERO | GLS_SRCBLEND_DST_COLOR)
+}
+
+/// FinishShader: settles sort order and fog behaviour, folds stages together and stores the shader.
+/// Returns its handle.
+priv fn finish_shader(mut r: Registry, mut w: Work) -> u32 {
+    if w.sh.is_sky { w.sh.sort = SORT_ENVIRONMENT }
+    if w.sh.polygon_offset && w.sh.sort == 0.0 { w.sh.sort = SORT_DECAL }
+    let stage: u64 = 0
+    while stage < MAX_SHADER_STAGES && w.stages[stage].active {
+        if w.stages[stage].bundle.anim.images[0] == NO_IMAGE {
+            warn(mut r, w, "a stage has no image")
+            w.stages[stage].active = false
+            stage += 1
+            continue
+        }
+        if w.stages[stage].detail && !r.settings.detail_textures {
+            remove_stage(mut w.stages, stage)
+            continue
+        }
+        finish_tc_gen(mut w.stages[stage])
+        let state = w.stages[stage].state
+        if (state & GLS_BLEND_BITS) != 0 && (w.stages[0].state & GLS_BLEND_BITS) != 0 {
+            w.stages[stage].fog_adjust = fog_adjust(state)
+            // don't screw with sort order if this is a portal or environment
+            if w.sh.sort == 0.0 {
+                // see through item, like a grill or grate
+                w.sh.sort = if (state & GLS_DEPTHMASK_TRUE) != 0 { SORT_SEE_THROUGH } else { SORT_BLEND0 }
+            }
+        }
+        stage += 1
+    }
+    // there are times when you will need to manually apply a sort to opaque alpha tested shaders
+    // that have later blend passes
+    if w.sh.sort == 0.0 { w.sh.sort = SORT_OPAQUE }
+    if stage > 1 && r.settings.vertex_light { vertex_lighting_collapse(mut w) }
+    r.fix_fat_lightmap(mut w)
+    let count = r.collapse(mut w)
+    if count == 0 && !w.sh.is_sky { w.sh.sort = SORT_FOG }
+    r.store(mut w, count)
+}
+
+priv fn finish_tc_gen(mut st: Stage) {
+    if st.bundle.tc_gen == .Bad { st.bundle.tc_gen = if st.bundle.is_lightmap { .Lightmap } else { .Texture } }
+}
+
+/// Ditches a detail stage and closes the gap.
+priv fn remove_stage(mut stages: Vec<Stage>, at: u64) {
+    let i = at
+    while i + 1 < MAX_SHADER_STAGES && stages[i + 1].active {
+        let next = stages[i + 1]
+        stages[i] = next
+        i += 1
+    }
+    stages[i] = Stage {}
+}
+
+/// Which part of a translucent stage fades in fog, by its blend.
+priv fn fog_adjust(state: u32) -> FogAdjust {
+    match state & GLS_BLEND_BITS {
+        0x22 => .Rgb
+        0x41 => .Rgb
+        0x65 => .Alpha
+        0x62 => .Rgba
+        _ => .None
+    }
+}
+
+/// VertexLightingCollapse: one pass that looks most like the whole.
+priv fn vertex_lighting_collapse(mut w: Work) {
+    if w.sh.sort == SORT_OPAQUE {
+        let best: u64 = 0
+        let best_rank: i32 = -999999
+        for i in 0..MAX_SHADER_STAGES {
+            if !w.stages[i].active { break }
+            let rank: i32 = 0
+            if w.stages[i].bundle.is_lightmap { rank -= 100 }
+            if w.stages[i].bundle.tc_gen != .Texture { rank -= 5 }
+            if w.stages[i].bundle.mod_count > 0 { rank -= 5 }
+            if w.stages[i].rgb_gen != .Identity && w.stages[i].rgb_gen != .IdentityLighting { rank -= 3 }
+            if rank > best_rank {
+                best_rank = rank
+                best = i
+            }
+        }
+        let bundle = w.stages[best].bundle
+        w.stages[0].bundle = bundle
+        w.stages[0].state = (w.stages[0].state & ~GLS_BLEND_BITS) | GLS_DEPTHMASK_TRUE
+        w.stages[0].rgb_gen = if w.sh.lightmap == LIGHTMAP_NONE { .LightingDiffuse } else { .ExactVertex }
+        w.stages[0].alpha_gen = .Skip
+    } else {
+        // don't use a lightmap (tesla coils)
+        if w.stages[0].bundle.is_lightmap {
+            let second = w.stages[1]
+            w.stages[0] = second
+        }
+        // if we were in a cross-fade cgen, hack it to normal
+        let a = w.stages[0].rgb_gen
+        let b = w.stages[1].rgb_gen
+        if a == .OneMinusEntity || b == .OneMinusEntity { w.stages[0].rgb_gen = .IdentityLighting }
+        if a == .Waveform && b == .Waveform {
+            let f = w.stages[0].rgb_wave.func
+            let g = w.stages[1].rgb_wave.func
+            if (f == .Sawtooth && g == .InverseSawtooth) || (f == .InverseSawtooth && g == .Sawtooth) {
+                w.stages[0].rgb_gen = .IdentityLighting
+            }
+        }
+    }
+    for i in 1..MAX_SHADER_STAGES {
+        if !w.stages[i].active { break }
+        w.stages[i] = Stage {}
+    }
+}
+
+/// FixFatLightmapTexCoords: tcMods on lightmap coordinates, when lightmaps share one big image.
+priv fn Registry.fix_fat_lightmap(mut r: Registry, mut w: Work) {
+    let cols = r.settings.lightmap_cols
+    let rows = r.settings.lightmap_rows
+    if cols <= 0 || rows <= 0 || w.sh.lightmap < 0 { return }
+    let piece = w.real_lightmap % (cols * rows)
+    let col = (piece % cols).to_f32()
+    let row = (piece / cols).to_f32()
+    let fc = cols.to_f32()
+    let fr = rows.to_f32()
+    for i in 0..MAX_SHADER_STAGES {
+        if !w.stages[i].active { break }
+        let b = w.stages[i].bundle
+        let n = b.mod_count
+        if b.is_lightmap && b.tc_gen == .Lightmap {
+            for k in 0..n {
+                if b.mods[k].kind == .Transform {
+                    b.mods[k].t0 /= fc
+                    b.mods[k].t1 /= fr
+                }
+            }
+        } else if (b.is_lightmap && b.tc_gen == .Environment) || (!b.is_lightmap && b.tc_gen == .Lightmap) {
+            if n == MAX_TEXMODS {
+                warn(mut r, w, "too many tcMods to fit the lightmap in")
+            } else if b.is_lightmap {
+                b.mods[n] = TexMod { kind: .Transform, m00: 1.0 / fc, m11: 1.0 / fr, t0: col / fc, t1: row / fr }
+                b.mod_count += 1
+            } else {
+                for k in 0..n {
+                    let moved = b.mods[n - 1 - k]
+                    b.mods[n - k] = moved
+                }
+                b.mods[0] = TexMod { kind: .Transform, m00: fc, m11: fr, t0: -col, t1: -row }
+                b.mod_count += 1
+            }
+        }
+        w.stages[i].bundle = b
+    }
+}
+
+/// CollapseStagesToGLSL: draws a texture and its lightmap in one pass where the result is the same, and
+/// decides which program each stage uses. Returns how many stages are left, packed to the front.
+priv fn Registry.collapse(mut r: Registry, mut w: Work) -> u64 {
+    if w.sh.deforms.len() == 0 {
+        swap_lightmap_first(mut w.stages)
+        if can_collapse(w.stages) { collapse_all(mut r, mut w) }
+    }
+    // normal and specular maps are never drawn by themselves
+    for i in 0..MAX_SHADER_STAGES { if w.stages[i].kind != .Color { w.stages[i].active = false } }
+
+    let count: u64 = 0
+    for i in 0..MAX_SHADER_STAGES {
+        if !w.stages[i].active { continue }
+        if i != count {
+            let st = w.stages[i]
+            w.stages[count] = st
+            w.stages[i].active = false
+        }
+        count += 1
+    }
+    if w.sh.deforms.len() > 0 { return count }
+
+    for i in 0..count {
+        let st = w.stages[i]
+        if st.fog_adjust != .None { continue }
+        // convert any remaining lightmap stages to a lighting pass with a white texture
+        if r.settings.sunlight_mode != 0 && st.bundle.tc_gen == .Lightmap && ((st.state & GLS_BLEND_BITS) == 0 || is_filter(st.state)) {
+            st.lit = true
+            st.light_defines = LIGHT_LIGHTMAP
+            st.lightmap = st.bundle.anim
+            st.has_lightmap = st.bundle.is_lightmap
+            st.bundle.anim.images[0] = r.images.white
+            st.bundle.is_lightmap = false
+            st.bundle.tc_gen = .Texture
+        }
+        // convert any remaining lightingdiffuse stages to a lighting pass
+        if st.rgb_gen == .LightingDiffuse {
+            st.lit = true
+            st.light_defines = LIGHT_VECTOR
+            if st.bundle.tc_gen != .Texture || st.bundle.mod_count != 0 { st.light_defines |= LIGHT_TCGEN_TCMOD }
+        }
+        w.stages[i] = st
+    }
+    count
+}
+
+/// If the first two stages are lightmap and then texture, puts the texture first.
+priv fn swap_lightmap_first(mut stages: Vec<Stage>) {
+    if !(stages[0].active && stages[0].bundle.tc_gen == .Lightmap && stages[1].active) { return }
+    if !is_filter(stages[1].state) { return }
+    let first = stages[0]
+    let second = stages[1]
+    let state0 = first.state
+    first.state = second.state
+    second.state = state0
+    stages[0] = second
+    stages[1] = first
+}
+
+priv fn can_collapse(stages: Vec<Stage>) -> bool {
+    for i in 0..MAX_SHADER_STAGES {
+        let st = stages[i]
+        if !st.active { continue }
+        if st.fog_adjust != .None { return false }
+        if st.bundle.tc_gen == .Lightmap && !is_filter(st.state) { return false }
+        if st.bundle.tc_gen == .Bad { return false }
+        if st.alpha_gen == .LightingSpecular || st.alpha_gen == .Portal { return false }
+    }
+    true
+}
+
+priv fn collapse_all(mut r: Registry, mut w: Work) {
+    let stages = std.mem.replace(mut w.stages, [])
+    r.collapse_lightmaps(w, mut stages)
+    w.stages = move stages
+}
+
+priv fn Registry.collapse_lightmaps(mut r: Registry, w: Work, mut stages: Vec<Stage>) {
+    let used_lightmap = false
+    for i in 0..MAX_SHADER_STAGES {
+        let st = stages[i]
+        // skip normal, specular and lightmap stages
+        if !st.active || st.kind != .Color || st.bundle.tc_gen == .Lightmap { continue }
+        let lightmap: Option<u64> = .None
+        let normal: Option<u64> = .None
+        let specular: Option<u64> = .None
+        for j in i + 1..MAX_SHADER_STAGES {
+            if !stages[j].active { continue }
+            match stages[j].kind {
+                .Normal | .NormalParallax => { if normal.is_none() { normal = .Some(j) } }
+                .Specular => { if specular.is_none() { specular = .Some(j) } }
+                .Color => {
+                    if stages[j].bundle.tc_gen == .Lightmap && (!used_lightmap || !is_filter(st.state)) {
+                        lightmap = .Some(j)
+                        used_lightmap = true
+                    }
+                }
+            }
+        }
+        st.lit = true
+        st.light_defines = 0
+        if lightmap is .Some(j) {
+            st.light_defines = LIGHT_LIGHTMAP
+            st.lightmap = stages[j].bundle.anim
+            st.has_lightmap = stages[j].bundle.is_lightmap
+            if r.settings.deluxe_mapping && r.deluxemaps.len() > 0 && w.sh.lightmap >= 0 {
+                st.deluxe = stages[j].bundle.anim
+                st.deluxe.images[0] = deluxe_image(r, w.sh.lightmap)
+            }
+        } else if st.rgb_gen == .LightingDiffuse {
+            st.light_defines = LIGHT_VECTOR
+        } else if st.rgb_gen == .VertexLit || st.rgb_gen == .ExactVertexLit { st.light_defines = LIGHT_VERTEX }
+        if r.settings.normal_mapping {
+            if normal is .Some(j) {
+                st.normal = stages[j].bundle.anim
+                st.normal_scale = stages[j].normal_scale
+                if stages[j].kind == .NormalParallax { st.light_defines |= LIGHT_PARALLAX }
+            } else if st.light_defines != 0 { r.find_normal_map(mut st) }
+        }
+        if r.settings.specular_mapping {
+            if specular is .Some(j) {
+                st.specular = stages[j].bundle.anim
+                st.specular_scale = stages[j].specular_scale
+            } else if (st.light_defines & LIGHT_TYPE_MASK) != 0 { r.find_specular_map(mut st) }
+        }
+        if st.bundle.tc_gen != .Texture || st.bundle.mod_count > 0 { st.light_defines |= LIGHT_TCGEN_TCMOD }
+        stages[i] = st
+    }
+    // deactivate lightmap stages
+    for i in 0..MAX_SHADER_STAGES { if stages[i].bundle.tc_gen == .Lightmap { stages[i].active = false } }
+}
+
+/// A map made for a stage's picture, named after it: same folder, same name, one more ending.
+priv fn Registry.companion(mut r: Registry, st: Stage, ending: str) -> u32 {
+    let id = st.bundle.anim.images[0].to_u64()
+    if id >= r.images.list.len() { return NO_IMAGE }
+    let name = "${strip_extension(r.images.list[id].name)}$ending"
+    let normals = if ending == "_s" { 0 } else { IMGFLAG_NORMALS }
+    r.images.find(name, (r.images.list[id].flags & ~IMGFLAG_GENNORMALMAP) | IMGFLAG_NOLIGHTSCALE | normals)
+}
+
+/// picture_nh holds normals and height, picture_n only normals.
+priv fn Registry.find_normal_map(mut r: Registry, mut st: Stage) {
+    let map = r.companion(st, "_nh")
+    let parallax = map != NO_IMAGE
+    if !parallax { map = r.companion(st, "_n") }
+    if map == NO_IMAGE { return }
+    st.normal = Anim { speed: st.bundle.anim.speed }
+    st.normal.images[0] = map
+    st.normal_scale = base_normal_scale(r.settings)
+    if parallax && r.settings.parallax_mapping != 0 { st.light_defines |= LIGHT_PARALLAX }
+}
+
+priv fn Registry.find_specular_map(mut r: Registry, mut st: Stage) {
+    let map = r.companion(st, "_s")
+    if map == NO_IMAGE { return }
+    st.specular = Anim { speed: st.bundle.anim.speed }
+    st.specular.images[0] = map
+    st.specular_scale = [1.0f32; 4]
+}
+
+/// GeneratePermanentShader and SortNewShader
+priv fn Registry.store(mut r: Registry, mut w: Work, count: u64) -> u32 {
+    if r.shaders.len() == MAX_SHADERS {
+        warn(mut r, w, "MAX_SHADERS hit")
+        return 0
+    }
+    if w.sh.sort <= SORT_OPAQUE { w.sh.fog_pass = .Equal } else if (w.sh.content_flags & CONTENTS_FOG) != 0 {
+        w.sh.fog_pass = .LessEqual
+    }
+    for i in 0..count { w.sh.stages.push(w.stages[i]) }
+    let id = r.shaders.len().to_u32()
+    w.sh.index = id
+    let at = r.sorted.len()
+    while at > 0 && r.shaders[r.sorted[at - 1].to_u64()].sort > w.sh.sort { at -= 1 }
+    r.sorted.push(id)
+    let i = r.sorted.len() - 1
+    while i > at {
+        let moved = r.sorted[i - 1]
+        r.sorted[i] = moved
+        r.shaders[moved.to_u64()].sorted_index += 1
+        i -= 1
+    }
+    r.sorted[at] = id
+    w.sh.sorted_index = at.to_u32()
+    r.shaders.push(std.mem.replace(mut w.sh, Shader {}))
+    let key = std.text.lower(r.shaders[id.to_u64()].name)
+    let ids = r.by_name.remove(key) ?? []
+    ids.push(id)
+    r.by_name.insert(key, move ids)
+    id
+}

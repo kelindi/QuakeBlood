@@ -1,0 +1,304 @@
+/// Turning a material and some geometry into draws and passes: tr_shade.c.
+///
+/// draw_surface (geometry made this frame) and draw_mesh (geometry already uploaded) are the two ways in.
+/// Surfaces that follow each other with the same material and the same Context values share one draw
+/// where possible, as the engine's tess buffer does.
+namespace render
+
+/// What two surfaces must have in common to share passes.
+@derive(Copy, Eq)
+pub struct Batch {
+    pub live: bool = false
+    pub shader: u32 = 0u32
+    pub entity: u32 = 0u32
+    pub matrix: u32 = 0u32
+    pub mesh: u32 = 0u32
+    pub fog: u32 = 0u32
+    pub dlights: u32 = 0u32
+    pub pshadows: u32 = 0u32
+    pub cubemap: u32 = 0u32
+    pub depth_hack: bool = false
+    pub depth_fill: bool = false
+}
+
+/// Per-surface facts that the BSP and the scene code know.
+@derive(Copy, Eq)
+pub struct Surface {
+    /// The shader's handle.
+    pub shader: u32 = 0u32
+    /// Index into Context.fogs; 0 for none.
+    pub fog: u32 = 0u32
+    /// Bit n set: Context.dlights[n] reaches the surface.
+    pub dlights: u32 = 0u32
+    /// Bit n set: Context.pshadows[n] may fall on the surface.
+    pub pshadows: u32 = 0u32
+    /// 1 more than an index into Context.cubemaps; 0 for no reflections.
+    pub cubemap: u32 = 0u32
+    /// Anything that differs between entities. Surfaces with different values are never merged, unless
+    /// the shader is entityMergable.
+    pub entity: u32 = 0u32
+}
+
+/// A run of an uploaded mesh.
+@derive(Copy, Eq)
+pub struct MeshRange {
+    pub mesh: u32 = 0u32
+    pub first_index: u32 = 0u32
+    pub index_count: u32 = 0u32
+}
+
+/// The shader that really draws for a handle, after remapping.
+pub fn Registry.effective(r: Registry, handle: u32) -> u32 {
+    if handle.to_u64() >= r.shaders.len() { return 0 }
+    r.shaders[handle.to_u64()].remapped ?? handle
+}
+
+/// The time a shader's animations are at (RB_BeginSurface).
+pub fn Shader.time(sh: Shader, now: f64) -> f64 {
+    let t = now - sh.time_offset
+    if sh.clamp_time != 0.0 && t >= sh.clamp_time { sh.clamp_time } else { t }
+}
+
+/// Draws geometry made for this frame. "indices" count from the start of "verts".
+pub fn Registry.draw_surface(r: Registry, mut f: Frame, c: Context, s: Surface, verts: [Vertex], indices: [u32]) {
+    if indices.len() == 0 || verts.len() == 0 { return }
+    let first_vertex = f.vertices.len()
+    let first_index = f.indices.len()
+    for v in verts { f.vertices.push(v) }
+    let base = first_vertex.to_u32()
+    for i in indices { f.indices.push(base + i) }
+    r.finish_dynamic(mut f, c, s, first_vertex, first_index)
+}
+
+/// Draws whatever the caller has appended to the frame's own vertices and indices since they were
+/// "first_vertex" and "first_index" long; the indices must already count from the start of the frame.
+/// This saves a copy over draw_surface.
+pub fn Registry.finish_dynamic(r: Registry, mut f: Frame, c: Context, s: Surface, first_vertex: u64, first_index: u64) {
+    let handle = r.effective(s.shader)
+    let sh = r.shaders[handle.to_u64()]
+    let run = Run {
+        first_vertex
+        vertex_count: f.vertices.len() - first_vertex
+        first_index
+        index_count: f.indices.len() - first_index
+    }
+    if sh.sort == SORT_STENCIL_SHADOW {
+        if r.settings.shadows == 2 && !c.depth_fill { shadow_volume(mut f, r.images.white, c, run) }
+        return
+    }
+    if sh.deforms.len() > 0 && sh.gpu_deform(c).is_none() { run = f.deform(r.tables, sh, c, run, sh.time(c.time)) }
+    let range = MeshRange { mesh: 0, first_index: run.first_index.to_u32(), index_count: run.index_count.to_u32() }
+    r.emit(mut f, c, s, handle, range)
+}
+
+/// True if draw_mesh will need the mesh's own vertices for this material: it bends them on the CPU.
+pub fn Registry.needs_vertices(r: Registry, handle: u32, c: Context) -> bool {
+    let sh = r.shaders[r.effective(handle).to_u64()]
+    r.settings.show_normals || sh.sort == SORT_STENCIL_SHADOW || (sh.deforms.len() > 0 && sh.gpu_deform(c).is_none())
+}
+
+/// Draws part of an uploaded mesh. Animated materials need nothing more; materials that bend geometry
+/// are drawn from a copy, so when needs_vertices says so "verts" and "indices" must be the mesh's own data
+/// as it was uploaded. Otherwise they are not looked at.
+pub fn Registry.draw_mesh(r: Registry, mut f: Frame, c: Context, s: Surface, range: MeshRange, verts: [Vertex], indices: [u32]) {
+    if range.index_count == 0 { return }
+    let handle = r.effective(s.shader)
+    if !r.needs_vertices(handle, c) {
+        r.emit(mut f, c, s, handle, range)
+        return
+    }
+    let from = range.first_index.to_u64()
+    let until = from + range.index_count.to_u64()
+    let low = std.u32.MAX
+    let high: u32 = 0
+    for i in from..until {
+        low = std.num.min(low, indices[i])
+        high = std.num.max(high, indices[i])
+    }
+    let first_vertex = f.vertices.len()
+    let first_index = f.indices.len()
+    for i in low.to_u64()..high.to_u64() + 1 { f.vertices.push(verts[i]) }
+    let base = first_vertex.to_u32()
+    for i in from..until { f.indices.push(base + (indices[i] - low)) }
+    r.finish_dynamic(mut f, c, s, first_vertex, first_index)
+}
+
+/// Draws geometry with one plain image and no material: sky box sides, cinematics.
+pub fn Frame.draw_image(mut f: Frame, c: Context, image: u32, state: u32, cull: u32, flags: u32, verts: [Vertex], indices: [u32]) {
+    f.draw_tinted(c, image, state, cull, flags, [1.0f32; 4], verts, indices)
+}
+
+/// The same with a colour to multiply by. DrawSkySide passes tr.identityLight times the overbright factor.
+pub fn Frame.draw_tinted(mut f: Frame, c: Context, image: u32, state: u32, cull: u32, flags: u32, color: [f32; 4], verts: [Vertex], indices: [u32]) {
+    let base = f.vertices.len().to_u32()
+    let first_index = f.indices.len().to_u32()
+    for v in verts { f.vertices.push(v) }
+    for i in indices { f.indices.push(base + i) }
+    let first_pass = f.passes.len().to_u32()
+    plain_pass(mut f, image, state, color)
+    f.draws.push(Draw {
+        first_index
+        index_count: indices.len().to_u32()
+        first_pass
+        pass_count: 1
+        matrix: c.matrix
+        cull
+        flags
+        view: current_view(f)
+    })
+    f.last = Batch {}
+}
+
+/// The step that draws belong to now.
+priv fn current_view(f: Frame) -> u32 { if f.views.len() == 0 { 0 } else { f.views.len().to_u32() - 1 } }
+
+/// Whether a surface takes part in a view for depth only (RB_RenderDrawSurfList).
+pub fn Registry.in_depth_fill(r: Registry, handle: u32) -> bool {
+    let sort = r.shaders[r.effective(handle).to_u64()].sort
+    sort == SORT_OPAQUE || sort == SORT_PORTAL
+}
+
+/// RB_EndSurface and RB_StageIteratorGeneric
+priv fn Registry.emit(r: Registry, mut f: Frame, c: Context, s: Surface, handle: u32, range: MeshRange) {
+    if range.index_count == 0 { return }
+    let sh = r.shaders[handle.to_u64()]
+    if r.settings.debug_sort != 0 && r.settings.debug_sort.to_f32() < sh.sort { return }
+    if c.depth_fill && sh.sort != SORT_OPAQUE && sh.sort != SORT_PORTAL { return }
+    let key = Batch {
+        live: true
+        shader: handle
+        entity: if sh.entity_mergable { 0 } else { s.entity }
+        matrix: c.matrix
+        mesh: range.mesh
+        fog: s.fog
+        dlights: s.dlights
+        pshadows: s.pshadows
+        cubemap: s.cubemap
+        depth_hack: c.depth_hack
+        depth_fill: c.depth_fill
+    }
+    if f.last == key && f.draws.len() > 0 {
+        let at = f.draws.len() - 1
+        let d = f.draws[at]
+        if d.first_index + d.index_count == range.first_index {
+            f.draws[at].index_count += range.index_count
+        } else {
+            f.draws.push(Draw { first_index: range.first_index, index_count: range.index_count, ..d })
+        }
+        return
+    }
+    let first_pass = f.passes.len().to_u32()
+    r.add_passes(mut f, sh, c, s)
+    let d = Draw {
+        mesh: range.mesh
+        first_index: range.first_index
+        index_count: range.index_count
+        first_pass
+        pass_count: f.passes.len().to_u32() - first_pass
+        matrix: c.matrix
+        cull: cull_code(sh.cull, (c.is_mirror != c.mirrored) != ((c.view_flags & VPF_DEPTHSHADOW) != 0))
+        flags: draw_flags(sh, c)
+        view: current_view(f)
+    }
+    if d.pass_count > 0 { f.draws.push(d) }
+    f.last = key
+    if c.depth_fill || (!r.settings.show_tris && !r.settings.show_normals) { return }
+    // these go between surfaces, so nothing can join this draw any more
+    f.last = Batch {}
+    if r.settings.show_tris { f.show_tris(r.images.white, d) }
+    if r.settings.show_normals && !sh.is_sky && sh.deforms.len() == 0 && range.mesh == 0 { f.show_normals(r.images.white, d) }
+}
+
+/// DrawTris: the triangles' edges, in front of everything.
+priv fn Frame.show_tris(mut f: Frame, white: u32, d: Draw) {
+    let first_pass = f.passes.len().to_u32()
+    plain_pass(mut f, white, GLS_POLYMODE_LINE | GLS_DEPTHMASK_TRUE, [1.0f32; 4])
+    f.draws.push(Draw { first_pass, pass_count: 1, flags: (d.flags & ~DRAW_SKY) | DRAW_NEAREST, ..d })
+}
+
+/// DrawNormals: a line of 6 units from every vertex.
+priv fn Frame.show_normals(mut f: Frame, white: u32, d: Draw) {
+    let low = std.u32.MAX
+    let high: u32 = 0
+    for i in d.first_index.to_u64()..(d.first_index + d.index_count).to_u64() {
+        low = std.num.min(low, f.indices[i])
+        high = std.num.max(high, f.indices[i])
+    }
+    let first_index = f.indices.len().to_u32()
+    for i in low..high + 1 {
+        let v = f.vertices[i.to_u64()]
+        let at = f.vertices.len().to_u32()
+        f.vertices.push(v)
+        f.vertices.push(Vertex { xyz: v.xyz.ma(6.0, v.normal), ..v })
+        f.indices.push(at)
+        f.indices.push(at + 1)
+    }
+    let first_pass = f.passes.len().to_u32()
+    plain_pass(mut f, white, 0, [1.0f32; 4])
+    f.draws.push(Draw {
+        first_index
+        index_count: (high - low + 1) * 2
+        first_pass
+        pass_count: 1
+        cull: 2
+        flags: (d.flags & DRAW_DEPTH_HACK) | DRAW_LINES
+        ..d
+    })
+}
+
+priv fn cull_code(cull: Cull, flip: bool) -> u32 {
+    match cull {
+        .Front => if flip { 1 } else { 0 }
+        .Back => if flip { 0 } else { 1 }
+        .TwoSided => 2
+    }
+}
+
+priv fn draw_flags(sh: Shader, c: Context) -> u32 {
+    let flags: u32 = 0
+    if c.depth_hack { flags |= DRAW_DEPTH_HACK }
+    if sh.polygon_offset { flags |= DRAW_POLYGON_OFFSET }
+    if sh.is_sky { flags |= DRAW_SKY }
+    flags
+}
+
+/// The stages, then entity shadows, dynamic lights and fog.
+priv fn Registry.add_passes(r: Registry, mut f: Frame, sh: Shader, c: Context, s: Surface) {
+    let a = Shared { time: sh.time(c.time), deform: sh.gpu_deform(c) ?? Deform {} }
+    if s.fog > 0 && s.fog.to_u64() < c.fogs.len() {
+        a.fogged = true
+        a.fog = c.fogs[s.fog.to_u64()].vectors(c)
+    }
+    if (c.view_flags & VPF_SHADOWMAP) != 0 && !c.depth_fill {
+        if sh.sort == SORT_OPAQUE { fill_shadow_map(mut f, c, a) }
+        return
+    }
+    for i in 0..sh.stages.len() {
+        add_stage(r, mut f, sh, sh.stages[i], c, s, a)
+        if c.depth_fill { return }
+        if r.settings.lightmap != 0 && (sh.stages[i].bundle.is_lightmap || sh.stages[i].has_lightmap) { break }
+    }
+    let solid = sh.sort <= SORT_OPAQUE && (sh.surface_flags & (SURF_NODLIGHT | SURF_SKY)) == 0
+    if solid && r.settings.shadows == 4 {
+        for i in 0..std.num.min(c.pshadows.len(), c.pshadow_images.len()) {
+            if ((s.pshadows >> i.to_u32()) & 1) != 0 { project_pshadow(mut f, c.pshadows[i], c.pshadow_images[i]) }
+        }
+    }
+    if solid && r.settings.lightmap == 0 {
+        let forward = r.settings.dlight_mode != 0 && sh.stages.len() == 1 && sh.stages[0].lit && (sh.stages[0].light_defines & LIGHT_TYPE_MASK) != 0
+        for i in 0..std.num.min(c.dlights.len(), 32u64) {
+            if ((s.dlights >> i.to_u32()) & 1) == 0 { continue }
+            if forward { forward_dlight(r, mut f, sh, c, c.dlights[i], a) } else { project_dlight(r, mut f, c, c.dlights[i], a) }
+        }
+    }
+    if a.fogged && sh.fog_pass != .None { add_fog(mut f, sh.fog_pass, c.fogs[s.fog.to_u64()].color, a) }
+}
+
+/// Which frame of an animMap shows (R_BindAnimatedImageToTMU).
+pub fn Anim.at(a: Anim, time: f64) -> u32 {
+    if a.count <= 1 { return a.images[0] }
+    let index = (time * a.speed.to_f64() * 1024.0).to_i64() >> 10i64
+    // may happen with shader time offsets
+    if index < 0 { index = 0 }
+    a.images[index.to_u64() % a.count]
+}

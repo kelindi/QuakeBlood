@@ -1,0 +1,2404 @@
+? -1 2 torture/general
+? -1 3 torture/deforms
+? -1 4 torture/deforms2
+? -1 5 torture/portal
+? -1 6 torture/gens
+? -1 7 torture/stages9
+? -1 8 torture/tc
+? -1 9 torture/lightmap_first
+? -1 10 torture/lightmap_alpha
+? -1 11 torture/lightmap_last
+? -1 12 torture/lightmap_odd
+? -1 13 torture/lit_lightmap
+? -1 14 torture/only_lightmap
+? -1 15 torture/fogged
+? -1 16 torture/maps
+? -1 17 torture/anim
+? -1 18 torture/no_image
+? -1 19 torture/sky
+? -1 20 torture/sky2
+? -1 21 torture/fog_only
+? -1 22 torture/empty
+? -1 23 torture/bad_general
+? -1 24 torture/bad_stage
+? -1 25 torture/bad_vector
+? -1 26 torture/deluxe
+? -1 27 torture/sort1
+? -1 28 torture/sort2
+? -1 29 torture/sort3
+? -1 30 torture/sort4
+? -1 31 torture/sort5
+? -1 32 torture/sort6
+? -1 33 torture/sort7
+? -1 34 torture/sort8
+? -1 35 torture/sort9
+? -1 36 torture/twice
+? -1 36 torture/twice
+? -1 37 torture/pbr1
+? -1 38 torture/pbr2
+? -1 39 torture/pbr3
+? -1 40 torture/pbr4
+? -1 41 torture/pbr5
+? -1 42 torture/pbr6
+? -1 43 torture/pbr7
+? -1 44 torture/pbr8
+? -1 45 torture/pbr9
+? -1 46 torture/pbr10
+? -1 47 torture/pbr11
+? -1 48 torture/pbr12
+? -1 49 torture/dstalpha
+? -1 50 torture/detail
+? -1 51 muzzleSphere
+? -1 52 railDic
+? -1 53 lightningExplosion
+? -1 54 railExplosion
+? -1 55 bloodExplosion
+? -1 56 ailExplosion
+? -1 57 models/weapons2/shotgun/shotgun_laser
+? -1 58 models/weapons2/rocketl/skin
+? -1 59 models/weapons2/railgun/energy
+? -1 60 railCore
+? -1 61 models/weaphits/proxlite_b
+? -1 62 models/weapons2/lightning/skinlightning
+? -1 63 cmuz_def_cone2
+? -1 64 cmuz_def_fuzz3
+? -1 65 cmuz_grn_cone3
+? -1 66 cmuz_grn_fuzz4
+? -1 67 cmuz_rck_fuzz1
+? -1 68 cmuz_pls_cone1
+? -1 69 cmuz_pls_fuzz2
+? -1 70 nailtrail
+? -1 71 shotgunFlash
+? -1 72 models/weapons2/machinegun/f_machinegun3
+? -1 73 shellCase
+? -1 74 models/weapons2/machinegun/sight
+? -1 75 models/weapons2/grenadel/muzside
+? -1 76 models\weapons2\grapple\hook
+? -1 77 vulcanFlash
+? -1 78 models/weapons2/bfg/bfgbody
+? -1 79 BFGTrail
+? -1 80 textures/trak2/trak2_light3a
+? -1 81 textures/castle/terrain_1
+? -1 82 textures/castle/terrain_1to2
+? -1 83 models/weapons2/shotgun/shotgunf
+? -1 84 team_icon/scumm_blue
+? -1 85 team_icon/cyborgs_red
+? -1 86 textures/suction/light_solid_white
+? -1 87 textures/suction/greenfloor
+? -1 88 powerups/invisibility
+? -1 89 largecrossEnv
+? -1 90 powerups/battleSuit
+? -1 91 textures/sfx/hellfog_pj_dm10
+? -1 92 textures/sfx/hellfog_1k
+? -1 93 textures/sfx/q3dm9fog
+? -1 94 textures/sfx/xdensegreyfog
+? -1 95 textures/sfx/fog_timdm1
+? -1 96 textures/sfx/fog_pjdm1
+? -1 97 textures/sfx/mkc_fog_tdm3
+? -1 98 void4/10A7511046AB81DBAC3E2C1EDB80F1AE
+? -1 99 void4/DBF43D7CEFEDE9E1C21AC599E4FE6469
+? -1 100 void4/ACE3B87BEEC1E34B35715BC91AE3D7FD
+? -1 101 void4/35ADD234EEAEA2AF489D72E5E5E50FE6
+? -1 102 void4/EF2C9F9CC692CBE00C025A48E831A95B
+? -1 103 void3/488E03A7E77C97A752D1FF794FCF4B3B
+? -1 104 void3/3A6A8899C9D574FC5F78EB82610748F7
+? -1 105 void3/B73C6A23EFC5E52B467DFA085A9062EF
+? -1 106 void3/4FAD5573FD9C0B334C4497A875693548
+? -1 107 void3/8627078676A4ED36C83F3DB6C37DB596
+? -1 108 void3/96245F482B34CD596EA1513BAC562CE6
+? -1 109 void3/65FF7FECEF595FD7CD23FF90A4849308
+? -1 110 void3/64825ADF0823B97FA170FDC9A96098F2
+? -1 111 void3/E91DFAE050744E2638B7D0EE491AD47E
+? -1 112 void3/EAB2F8E3C05A78369ADA36D7AB9CECF9
+? -1 113 void3/77C3CA25ADF14E44CF1FE3A5720C05A4
+? -1 114 textures/pxl_fx/jumpcircle2
+? -1 115 textures/pxl_fx/weaponbase_iconlg
+? -1 116 textures/pulchr_light/light-blue-1k
+? -1 117 textures/pulchr_sfx/beam-grellow-shader
+? -1 118 textures/pulchr/telebeam
+? -1 119 textures/pulchr/telefront
+? -1 120 textures/pulchr/pulglass
+? -1 121 textures/base_trim/pewter_nonsolid
+? -1 122 textures/base_light/scrolllight_blue
+? -1 123 models/players/tony/headred
+? -1 124 models/players/tony/redsuit
+? -1 125 models/players/sorceress/reddrowhead
+? -1 126 models/players/sorceress/reddrowbody
+? -1 127 models/players/smarine/u_torsoo
+? -1 128 models/players/smarine/l_legsb
+? -1 129 models/players/smarine/h_headr
+? -1 130 models/players/skelebot/skin2blue
+? -1 131 models/players/skelebot/skin2metal
+? -1 132 models/players/sergei/facered
+? -1 133 models/players/sergei/skinblue
+? -1 134 models/players/penguin/skinred
+? -1 135 models/players/neko/botm_bl
+? -1 136 models/players/neko/neko_old
+? -1 137 models/players/merman/brac
+? -1 138 models/players/merman/finsblue
+? -1 139 models/players/liz/u_torso
+? -1 140 models/players/kyonshi/torso
+? -1 141 models/players/kyonshi/skin
+? -1 142 models/players/kyonshi/sleevered
+? -1 143 models/players/kyonshi/dressblue
+? -1 144 models/players/kyonshi/eyesred
+? -1 145 models/players/kyonshi/lowerblue
+? -1 146 models/players/kyonshi/torsobeh
+? -1 147 models/players/kyonshi/hairbeh
+? -1 148 models/players/gargoyle/stone
+? -1 149 models/players/gargoyle/wings-stone
+? -1 150 models/players/gargoyle/morphedgarg_red
+? -1 151 models/players/beret/skin1
+? -1 152 models/players/ayumi/hair
+? -1 153 models/players/ayumi/redshirt
+? -1 154 models/players/ayumi/redskirt
+? -1 155 models/players/ayumi/bootjenna
+? -1 156 models/players/ayumi/hairjenna_red
+? -1 157 models/players/ayumi/shirtjenna_blue
+? -1 158 models/players/assassin/lower-blue
+? -1 159 models/players/assassin/lower_ghost
+? -1 160 models/players/arachna/jewelry3
+? -1 161 models/players/arachna/spider
+? -1 162 models/players/hnt/clothes
+? -1 163 models/players/hnt/neko4
+? -1 164 models/players/hnt/blueneko4
+? -1 165 models/players/hnt/drkclothes
+? -1 166 models/players/hnt/redclothes
+? -1 167 models/players/hnt/skin
+? -1 168 models/players/hnt/drkskin_blue
+? -1 169 models/players/hnt/drkhair_red
+? -1 170 models/players/hnt/clothes_blue
+? -1 171 models/players/hnt/redclothes_blue
+? -1 172 models/players/hnt/redhair_blue
+? -1 173 models/players/hnt/azsuit_red
+? -1 174 textures/skies/industrysky
+? -1 175 skyIsland_cloud
+? -1 176 skyIsland_sun
+? -1 177 textures/skies/nitesky
+? -1 178 textures/skies/toxicskytim_dm8
+? -1 179 textures/skies/xblacksky_dm7
+? -1 180 textures/skies/toxicskytim_dm5
+? -1 181 textures/skies/xtoxicskytim_q3dm5
+? -1 182 textures/skies/pj_dm9sky
+? -1 183 textures/skies/tim_dm14red
+? -1 184 textures/skies/pjbasesky_arena1_sky
+? -1 185 textures/skies/xtoxicsky_q3ctf3
+? -1 186 textures/skies/mkc_ctf1
+? -1 187 textures/skies2/nebula2
+? -1 188 textures/skies2/nebula3
+? -1 189 textures/skies/xmkc_ctf5sky
+? -1 190 textures/sfx/xflame4
+? -1 191 textures/sfx/beam_red
+? -1 192 textures/sfx/teslacoil
+? -1 193 textures/sfx/bugmirror
+? -1 194 textures/sfx/flame1side
+? -1 195 textures/sfx/xflame2_nolight
+? -1 196 textures/sfx/flameanim_blue_pj
+? -1 197 textures/sfx/flameanim_red_pj
+? -1 198 textures/sfx/bouncepad01block18b
+? -1 199 textures/sfx/diamond2cjumppad
+? -1 200 textures/sfx/forcefield
+? -1 201 textures/sfx/xmetalfloor_wall_9b
+? -1 202 textures/sfx/launchpad_diamond
+? -1 203 textures/sfx2/red_launchpad
+? -1 204 textures/sfx/flame-oasago
+? -1 205 quadDamage
+? -1 206 models/powerups/holdable/medkit_plunger
+? -1 207 models/powerups/instant/ebase
+? -1 208 models/powerups/instant/h_center
+? -1 209 models/powerups/armor/shard
+? -1 210 models/gibs/splurt
+? -1 211 lowPlasmaaFlash
+? -1 212 lapscrn
+? -1 213 textures/effects/jumpcircblue
+? -1 214 textures/ctf_unified/monologo_flash_blue
+? -1 215 yellowArmor
+? -1 216 grassobj
+? -1 217 menuback_blueish
+? -1 218 smokePuff
+? -1 219 sprites/plasma1
+? -1 220 explode12
+? -1 221 explode16
+? -1 222 explode110
+? -1 223 explode114
+? -1 224 explode118
+? -1 225 explode122
+? -1 226 textures/base_light/xlight5
+? -1 227 textures/base_light/proto_light_2k
+? -1 228 textures/base_light/proto_lightred2
+? -1 229 textures/base_light/ceil1_38_30k
+? -1 230 textures/base_light/ceil1_38_90k
+? -1 231 textures/base_light/light1dark
+? -1 232 textures/base_light/light1blue_1500
+? -1 233 textures/base_light/light1red_5000
+? -1 234 textures/base_light/light5_15k
+? -1 235 textures/base_light/runway
+? -1 236 textures/base_light/ceil1_34_10k
+? -1 237 textures/base_light/ceil1_37
+? -1 238 textures/base_light/ceil1_22a_trans
+? -1 239 textures/base_light/ceil1_34_5k
+? -1 240 textures/base_light/xceil1_39_10k
+? -1 241 textures/base_light/xceil1_39_2k
+? -1 242 textures/base_light/xceil1_39_5k
+? -1 243 textures/base_light/xceil1_39_b
+? -1 244 textures/base_light/geolight
+? -1 245 textures/base_light/proto_lightblue
+? -1 246 textures/base_light/wsupprt1_12
+? -1 247 textures/gothic_light/ironcrosslt2_20000
+? -1 248 textures/gothic_light/gothic_light2_2k
+? -1 249 textures/gothic_light/gothic_light3_1K
+? -1 250 textures/gothic_light/gothic_light3_3K
+? -1 251 textures/gothic_light/gothic_light3_7K
+? -1 252 textures/gothic_light/gothic_light2_lrg_2k
+? -1 253 textures/dsi/cretetrimlight2r
+? -1 254 disconnected
+? -1 255 sun
+? -1 256 textures/flares/lava
+? -1 257 flareShader-subtle
+? -1 258 invulitem1
+? -1 259 shieldimpact
+? -1 260 textures/fogs/fogoff
+? -1 261 textures/sfx2/ouchfog
+? -1 262 textures/ctf/red_telep2
+? -1 263 textures/nki_shaders/lavabright_1k5
+? -1 264 textures/mapobjects/leafs2
+? -1 265 gfx/ui/ingamemenubg
+? -1 266 logoEmblem
+? -1 267 models/flags/pole
+? -1 268 models/powerups/orb/shell
+? -1 269 overloadSphere
+? -1 270 gdStrip
+? -1 271 runeAmreg
+? -1 272 models/powerups/ammo/nailammo
+? -1 273 models/powerups/ammo/proxammo2
+? -1 274 textures/mc-oa-dm02/gc_lite2
+? -1 275 textures/mc-oa-dm04/ano-trim2
+? -1 276 textures/e7/e7trimlight
+? -1 277 textures/amph-dm01/bigflame_3
+? -1 278 textures/amph-dm01/bigflame_7
+? -1 279 textures/amph-dm01/bigflame_11
+? -1 280 textures/amph-dm01/bigflame_15
+? -1 281 textures/amph-dm01/bigflame_19
+? -1 282 textures/amph-dm01/bigflame_23
+? -1 283 textures/amph-dm01/bigflame_27
+? -1 284 textures/amph-dm01/bigflame_31
+? -1 285 textures/amph-dm01/smoke_3
+? -1 286 textures/amph-dm01/smoke_7
+? -1 287 textures/amph-dm01/smoke_11
+? -1 288 textures/amph-dm01/smoke_15
+? -1 289 textures/amph-dm01/smoke_19
+? -1 290 textures/amph-dm01/smoke_23
+? -1 291 textures/mc-sm19-amphetamine/smoke_2
+? -1 292 textures/mc-sm19-amphetamine/smoke_6
+? -1 293 textures/mc-sm19-amphetamine/smoke_10
+? -1 294 textures/mc-sm19-amphetamine/smoke_14
+? -1 295 textures/mc-sm19-amphetamine/smoke_18
+? -1 296 textures/mc-sm19-amphetamine/smoke_22
+? -1 297 textures/mc-sm19-amphetamine/spark_1
+? -1 298 textures/mc-sm19-amphetamine/spark_5
+? -1 299 textures/amph-dm01/flame_2
+? -1 300 textures/amph-dm01/flame_6
+? -1 301 textures/amph-dm01/flame_10
+? -1 302 textures/amph-dm01/flame_14
+? -1 303 textures/liquids/islewater
+? -1 304 textures/liquids/tele
+? -1 305 textures/liquids/rapidwater
+? -1 306 textures/liquids/clear_ripple2
+? -1 307 textures/liquids/hydrowater
+? -1 308 textures/liquids/acid
+? -1 309 textures/liquids/proto_poolpass
+? -1 310 textures/liquids/lavahell
+? -1 311 textures/liquids/flatlavahell_1500
+? -1 312 textures/liquids/lavahell_1000
+? -1 313 textures/liquids/lavahell_2500_subd
+? -1 314 leismoke4
+? -1 315 leiboom1
+? -1 316 leiptrail
+? -1 317 leimetalmark2
+? -1 318 leibulletmark2
+? -1 319 mediumCross
+? -1 320 oldflare
+? -1 321 textures/islandctf/terrain_2
+? -1 322 textures/islandctf/terrain_1to3
+? -1 323 textures/islandctf/terrain_3to4
+? -1 254 disconnected
+? -1 324 icons/medkit
+? -1 325 icons/invis
+? -1 326 icons/kamikaze
+? -1 327 medal_gauntlet
+? -1 328 icons/iconw_gauntlet
+? -1 329 icons/iconw_grenade
+? -1 330 icons/iconw_bfg
+? -1 331 icons/icona_shotgun
+? -1 332 icons/icona_railgun
+? -1 333 icons/iconr_red
+? -1 334 icons/iconh_mega
+? -1 335 gfx/2d/menuinfo2
+? -1 336 viewBloodBlend
+? -1 337 gfx/misc/tracer
+? -1 338 scoreboardScore
+? -1 339 gfx/2d/crosshairb
+? -1 340 gfx/2d/crosshairf
+? -1 341 gfx/2d/crosshairj
+? -1 342 gfx/2d/assault1d
+? -1 343 gfx/2d/numbers/zero_32b
+? -1 344 gfx/2d/numbers/four_32b
+? -1 345 gfx/2d/numbers/eight_32b
+? -1 346 icons/iconw_chaingun_cl1
+? -1 347 icons/iconw_proxlauncher
+? -1 348 icons/guard
+? -1 349 icons/icona_red
+? -1 350 icons/iconb_blue
+? -1 351 icons/iconf_blu
+? -1 352 menu/art/skill3
+? -1 353 textures/gothic_light/ironcrosslt_2000
+? -1 354 textures/gothic_light/ironcrosslt_10000
+? -1 355 textures/gothic_light/ironcrossltred_3000
+? -1 356 textures/gothic_light/ironcrossltred_20000
+? -1 357 textures/gothic_light/ironcrossltblue_4000
+? -1 358 textures/gothic_light/ironcrossltblue_30000
+? -1 359 textures/gothic_light/ironcrosslt1_3000
+? -1 360 textures/gothic_light/ironcrosslt1_20000
+? -1 361 textures/gothic_light/ironcrosslt1_500000
+? -1 362 textures/gothic_light/ironcrosslt2_3000
+? -1 247 textures/gothic_light/ironcrosslt2_20000
+? -1 363 textures/gothic_light/ironcrosslt2_500000
+? -1 364 textures/filth/trak_light2
+? -1 365 textures/filth/trak_light3_64
+? -1 366 textures/filth/trak_rustdecal1
+? -1 367 textures/e8/e8jumpspawn02b
+? -1 368 textures/evil8_floor/e8warn2steplight
+? -1 369 textures/evil8_lights/e8_rlightb
+? -1 370 textures/evil8_lights/e8tmtllight2b
+? -1 371 textures/evil8_trim/e8lighttrim_static
+? -1 372 textures/evil8_fx/e8jumpspawn02grey
+? -1 373 textures/evil8_fx/e8jumpspawn02c
+? -1 374 textures/evil8_grate/e8xgirder
+? -1 375 textures/evil8_grate/e8bgrate01
+? -1 376 textures/evil8_fx/e8scuffs1
+? -1 377 textures/evil8_fx/e8circle_blue_fade
+? -1 378 textures/evil8_fx/e8evilspacetxt
+? -1 379 textures/evil8_fx/e8beam_blue
+? -1 380 textures/evil8_trim/e8trimlight
+? -1 381 textures/evil8_floor/e8clangfloor01
+? -1 382 textures/evil8_floor/e8clangfloor04_red
+? -1 383 textures/evil8_floor/e8clangfloor05
+? -1 384 textures/bubctf1/e8_launchpad1
+? -1 385 textures/evil8_lights/e8btrimlight
+? -1 386 textures/bubctf1/weapfloor_blue
+? -1 387 textures/base_light/baslt4_1_2k
+? -1 388 textures/evil8_fx/e8_jumppad02
+? -1 389 textures/evil8_lights/e8tmtllight
+? -1 390 textures/evil8_fx/e8alphaspawn
+? -1 391 textures/evil8_trim/e8lighttrim_b_static
+? -1 373 textures/evil8_fx/e8jumpspawn02c
+? -1 374 textures/evil8_grate/e8xgirder
+? -1 392 textures/evil8_trim/e8mtltrim2
+? -1 393 textures/evil8_fx/e8icon_blue
+? -1 394 textures/evil8_fx/e8circle_red_fade
+? -1 395 textures/evil8_trim/e8trim_redfx
+? -1 396 textures/evil8_fx/e8beam
+? -1 397 textures/evil8_base/e8metal_red_shiney
+? -1 398 textures/evil8_floor/e8clangfloor
+? -1 399 textures/evil8_floor/e8clangfloor04_blue
+? -1 400 textures/evil8_floor/e8clangfloor04warn2
+? -1 401 textures/dsi/weapspawn01
+? -1 402 WhiteDomSkin
+? -1 403 textures/gothic_block/blocks17
+? -1 404 textures/gothic_block/blocks18b
+? -1 405 textures/gothic_block/blocks17_ow
+? -1 406 textures/gothic_floor/largerblock3b3broke
+? -1 407 textures/gothic_trim/border7
+? -1 408 textures/gothic_trim/metalsupport4i
+? -1 409 textures/gothic_floor/metalbridge06broke
+? -1 410 textures/gothic_trim/pitted_rust3_dkred
+? -1 411 textures/gothic_trim/xian_tourney_trim
+? -1 412 textures/gothic_wall/streetbricks10
+? -1 413 textures/gothic_door/xian_tourneyarch_tall2b
+? -1 414 textures/gothic_block/xblocks_10
+? -1 415 textures/e7/e7sbrickfloor
+? -1 416 textures/e7/e7trim01
+? -1 417 textures/e7/e7bmtrim
+? -1 418 textures/e8/e8_base1
+? -1 419 textures/evil1_trims/trim_wallpaper
+? -1 420 textures/evil6_floors/e6c_floordented
+? -1 421 textures/organics/dirt2
+? -1 422 textures/desertfactory_shaders/sky
+? -1 423 textures/desertfactory_shaders/light02
+? -1 424 textures/desertfactory_shaders/sign_above_clean
+? -1 425 textures/desertfactory_shaders/sign_shock_clean
+? -1 426 textures/desertfactory_shaders/sign_above_dirty
+? -1 427 textures/desertfactory_shaders/sign_shock_dirty
+? -1 428 textures/desertfactory_shaders/writing01
+? -1 429 wake
+? -1 430 oldgfx/damage/bullet_mrk
+? -1 431 markShadow
+? -1 432 textures/czest3ctf/fir_branch
+? -1 433 sprites/friend
+? -1 434 models/flags/r_flag
+? -1 435 textures/cosmo_sfx/flag_oa_blue1
+? -1 436 textures/cosmo_sfx/orb_g1_1k
+? -1 437 textures/cosmo_trim/leaves1
+? -1 438 textures/cosmo_skies/killsky_r
+? -1 439 textures/cosmo_sfx/creepymist
+? -1 440 textures/cosmo_sfx/blood1_decal
+? -1 441 textures/cosmo_light/dmask1_red
+? -1 442 textures/cosmo_liquids/plasma_red
+? -1 443 textures/cosmo_light/oa_logo1_9k
+? -1 444 textures/cosmo_light/wall_light2
+? -1 445 textures/cosmo_sfx/teleporter
+? -1 446 textures/cosmo_sfx/decal4
+? -1 447 textures/base_floor/clang_floor_s2
+? -1 448 textures/cosmo_sfx/diamond_blue
+? -1 449 textures/cosmo_block/sand02
+? -1 450 textures/cosmo_block/ancient_bricks3
+? -1 451 textures/cosmo_block/rock02
+? -1 452 textures/cosmo_floor/gravel2
+? -1 453 textures/cosmo_liquids/icewater
+? -1 454 textures/cosmo_block/ns_brick2_soft
+? -1 455 textures/cosmo_block/ns_brick5
+? -1 456 textures/common/caulk
+? -1 457 textures/common/origin
+? -1 458 textures/common/cushion
+? -1 459 textures/common/portal
+? -1 460 textures/common/mirror2
+? -1 461 textures/common/botclip
+? -1 462 textures/common/areaportal
+? -1 463 textures/base_trim/wires02
+? -1 464 textures/proto2/marble02b_s
+? -1 465 textures/gothic_trim/zinc_shiny
+? -1 466 textures/base_wall/bluemetal2_shiny
+? -1 467 textures/gothic_trim/gothgrate2
+? -1 468 textures/base_wall/metalfloor_wall_10
+? -1 469 textures/proto2/vertex_cavestone
+? -1 470 textures/base_wall2/respawn_effect1_blue
+? -1 471 textures/base_floor/pjgrate1
+? -1 472 textures/proto2/concrete_blue
+? -1 473 textures/proto2/concrete01wetwall
+? -1 474 textures/base_wall2/scuffs1
+? -1 475 textures/proto2/red_zot2
+? -1 476 textures/proto2/redflare2
+? -1 477 textures/ctf2/redteam02
+? -1 478 textures/ctf/test2_r_trans
+? -1 479 textures/clown/portal
+? -1 480 textures/clown/red_3
+? -1 481 textures/clown/glass
+? -1 482 textures/clown/b_edge
+? -1 483 textures/base_wall/main_q3abanner
+? -1 484 textures/clown/steel_rust_shine
+? -1 485 textures/gothic_block/evil_e3window
+? -1 262 textures/ctf/red_telep2
+? -1 486 textures/base_floor/proto_grate4
+? -1 487 textures/base_trim/pewter_shiney
+? -1 488 textures/base_wall/comp3b
+? -1 489 textures/base_wall/bluemetalsupport2fline
+? -1 490 textures/base_wall/bluemetalsupport2e2
+? -1 491 textures/base_floor/diamond2cspot
+? -1 492 textures/base_wall/concrete_ow
+? -1 493 textures/gothic_floor/metalbridge06brokeb
+? -1 494 textures/skin/skin6move
+? -1 495 textures/gothic_trim/metlsupport4i_shiney
+? -1 496 models/mapobjects/cosmoflash/torch1
+? -1 497 models/mapobjects/cosmoflash/menhir1
+? -1 498 models/mapobjects/cosmoflash/tele4_portal
+? -1 499 lightningBolt
+? -1 500 textures/base_light/light1_1500
+? -1 232 textures/base_light/light1blue_1500
+? -1 233 textures/base_light/light1red_5000
+? -1 501 textures/base_light/light5_10k
+? -1 502 textures/base_light/patch10_pj_lite2
+? -1 503 textures/base_light/ceil_white5k
+? -1 244 textures/base_light/geolight
+? -1 504 textures/base_light/proto_lightblue_flare
+? -1 505 textures/base_light/proto_lightred
+? -1 506 textures/base_light/light2blue_2500
+? -1 507 textures/base_light/lt2_2000
+? -1 508 textures/base_light/ceil1_22a
+? -1 509 textures/base_light/ceil1_22a_4k
+? -1 510 textures/base_light/ceil1_22a_15k
+? -1 511 textures/base_light/ceil1_22a_30k
+? -1 512 textures/base_light/ceil1_22a_90k
+? -1 513 textures/base_light/ceil1_30_trans
+? -1 514 textures/base_light/ceil1_30_5k
+? -1 515 textures/base_light/ceil1_30_16k
+? -1 516 textures/base_light/ceil1_30_40k
+? -1 517 textures/base_light/ceil1_30_110k
+? -1 518 textures/base_light/ceil1_34_1k
+? -1 519 textures/base_light/ceil1_34_8k
+? -1 520 textures/base_light/ceil1_34_20k
+? -1 521 textures/base_light/ceil1_34_50k
+? -1 522 textures/base_light/ceil1_34_500k
+? -1 523 textures/base_light/ceil1_37_2k
+? -1 524 textures/base_light/ceil1_37_10k
+? -1 525 textures/base_light/ceil1_37_22k
+? -1 526 textures/base_light/ceil1_37_70k
+? -1 527 textures/base_light/ceil1_38
+? -1 528 textures/base_light/ceil1_38_4k
+? -1 529 textures/base_light/ceil1_38_15k
+? -1 229 textures/base_light/ceil1_38_30k
+? -1 230 textures/base_light/ceil1_38_90k
+? -1 530 textures/base_light/ceil1_39_trans
+? -1 531 textures/base_light/ceil1_39_5k
+? -1 532 textures/base_light/ceil1_39_16k
+? -1 533 textures/base_light/ceil1_39_40k
+? -1 534 textures/base_light/ceil1_39_110k
+? -1 535 textures/base_light/ceil1_4_1k
+? -1 536 textures/base_light/ceil1_4_8k
+? -1 537 textures/base_light/ceil1_4_20k
+? -1 538 textures/base_light/ceil1_4_50k
+? -1 539 textures/base_light/ceil1_4_500k
+? -1 241 textures/base_light/xceil1_39_2k
+? -1 240 textures/base_light/xceil1_39_10k
+? -1 540 textures/base_light/xceil1_39_22k
+? -1 541 textures/base_light/xceil1_39_70k
+? -1 542 textures/base_light/xceil1_39_a
+? -1 543 models/powerups/ammo/shotammo
+? -1 544 models/powerups/ammo/lighammo
+? -1 545 models/powerups/ammo/rockammo
+? -1 546 models/powerups/ammo/bfgammo
+? -1 547 textures/sfx/portal_sfx_static_512
+? -1 548 textures/proto2/redat_dcl
+? -1 549 textures/cosmo_sfx/flag_oa_red1
+? -1 550 textures/cosmo_sfx/orb_o1_1k
+? -1 551 textures/cosmo_sfx/teleporter_fade
+? -1 552 textures/cosmo_trim/leaves4
+? -1 553 textures/cosmo_sfx/iceberg_fog
+? -1 554 textures/cosmo_sfx/cel_ink
+? -1 555 textures/cosmo_light/window1
+? -1 556 textures/cosmo_trim/ctf_wall_blue1
+? -1 557 textures/cosmo_light/lightyel03_5k
+? -1 558 textures/cosmo_light/wall_light1
+? -1 559 textures/cosmo_sfx/jumppad2
+? -1 560 textures/cosmo_sfx/decal2
+? -1 561 textures/cosmo_liquids/greenliqu1
+? -1 562 textures/evil6_lights/e6v_light_s_3k
+? -1 563 textures/cosmo_light/ironcrosslt1_3k
+? -1 564 textures/cosmo_block/ancient_bricks2
+? -1 565 textures/cosmo_block/ancient_bricks6
+? -1 566 textures/cosmo_block/rock06
+? -1 567 textures/cosmo_block/snow1
+? -1 568 textures/cosmo_block/ns_brick1
+? -1 569 textures/cosmo_block/ns_brick3f
+? -1 570 textures/cosmo_skies/tim_tourney3
+? -1 571 models/mapobjects/cosmoflash/hand2
+? -1 572 models/mapobjects/cosmoflash/fountain1
+? -1 573 models/mapobjects/cosmoflash/tele4_portal3
+? -1 574 textures/base_wall2/techfloor_kc_blue
+? -1 575 textures/acc_dm3/grind
+? -1 576 textures/acc_dm3/sp_ground
+? -1 577 textures/acc_dm3/sqrlight
+? -1 578 textures/acc_dm3/wires2
+? -1 579 textures/acc_dm5/flame
+? -1 580 textures/acc_dm5/fx_sky
+? -1 581 textures/acc_dm5/watershore
+? -1 582 textures/water2
+? -1 583 textures/ecop1_1
+? -1 584 textures/ecop1_8
+? -1 585 textures/sfloor3_2
+? -1 586 textures/sfloor4_6
+? -1 587 textures/tech01_1
+? -1 588 textures/tech01_6
+? -1 589 textures/tech02_2
+? -1 590 textures/tech02_7
+? -1 591 textures/tech04_2
+? -1 592 textures/tech04_6
+? -1 593 textures/tech06_1
+? -1 594 textures/tlight03
+? -4 2 torture/general
+? 0 3 torture/deforms
+? 0 595 torture/deforms2
+? -4 596 torture/portal
+? 0 597 torture/gens
+? 0 7 torture/stages9
+? -4 598 torture/tc
+? 0 9 torture/lightmap_first
+? 0 599 torture/lightmap_alpha
+? -4 11 torture/lightmap_last
+? 0 12 torture/lightmap_odd
+? 0 600 torture/lit_lightmap
+? -4 601 torture/only_lightmap
+? 0 602 torture/fogged
+? 0 16 torture/maps
+? -4 17 torture/anim
+? 0 603 torture/no_image
+? 0 19 torture/sky
+? -4 604 torture/sky2
+? 0 605 torture/fog_only
+? 0 22 torture/empty
+? -4 23 torture/bad_general
+? 0 24 torture/bad_stage
+? 0 25 torture/bad_vector
+? -4 606 torture/deluxe
+? 0 607 torture/sort1
+? 0 608 torture/sort2
+? -4 609 torture/sort3
+? 0 610 torture/sort4
+? 0 611 torture/sort5
+? -4 612 torture/sort6
+? 0 613 torture/sort7
+? 0 614 torture/sort8
+? -4 615 torture/sort9
+? 0 616 torture/twice
+? 0 616 torture/twice
+? -4 617 torture/pbr1
+? 0 618 torture/pbr2
+? 0 619 torture/pbr3
+? -4 620 torture/pbr4
+? 0 621 torture/pbr5
+? 0 622 torture/pbr6
+? -4 623 torture/pbr7
+? 0 624 torture/pbr8
+? 0 625 torture/pbr9
+? -4 626 torture/pbr10
+? 0 627 torture/pbr11
+? 0 628 torture/pbr12
+? -4 629 torture/dstalpha
+? 0 630 torture/detail
+? 0 631 muzzleSphere
+? -4 632 railDic
+? 0 633 lightningExplosion
+? 0 634 railExplosion
+? -4 635 bloodExplosion
+? 0 636 ailExplosion
+? 0 637 models/weapons2/shotgun/shotgun_laser
+? -4 638 models/weapons2/rocketl/skin
+? 0 639 models/weapons2/railgun/energy
+? 0 640 railCore
+? -4 641 models/weaphits/proxlite_b
+? 0 642 models/weapons2/lightning/skinlightning
+? 0 643 cmuz_def_cone2
+? -4 644 cmuz_def_fuzz3
+? 0 645 cmuz_grn_cone3
+? 0 646 cmuz_grn_fuzz4
+? -4 647 cmuz_rck_fuzz1
+? 0 648 cmuz_pls_cone1
+? 0 649 cmuz_pls_fuzz2
+? -4 650 nailtrail
+? 0 651 shotgunFlash
+? 0 652 models/weapons2/machinegun/f_machinegun3
+? -4 653 shellCase
+? 0 654 models/weapons2/machinegun/sight
+? 0 655 models/weapons2/grenadel/muzside
+? -4 656 models\weapons2\grapple\hook
+? 0 657 vulcanFlash
+? 0 658 models/weapons2/bfg/bfgbody
+? -4 659 BFGTrail
+? 0 80 textures/trak2/trak2_light3a
+? 0 660 textures/castle/terrain_1
+? -4 661 textures/castle/terrain_1to2
+? 0 83 models/weapons2/shotgun/shotgunf
+? 0 84 team_icon/scumm_blue
+? -4 85 team_icon/cyborgs_red
+? 0 662 textures/suction/light_solid_white
+? 0 663 textures/suction/greenfloor
+? -4 664 powerups/invisibility
+? 0 665 largecrossEnv
+? 0 666 powerups/battleSuit
+? -4 667 textures/sfx/hellfog_pj_dm10
+? 0 668 textures/sfx/hellfog_1k
+? 0 669 textures/sfx/q3dm9fog
+? -4 670 textures/sfx/xdensegreyfog
+? 0 671 textures/sfx/fog_timdm1
+? 0 672 textures/sfx/fog_pjdm1
+? -4 673 textures/sfx/mkc_fog_tdm3
+? 0 98 void4/10A7511046AB81DBAC3E2C1EDB80F1AE
+? 0 99 void4/DBF43D7CEFEDE9E1C21AC599E4FE6469
+? -4 100 void4/ACE3B87BEEC1E34B35715BC91AE3D7FD
+? 0 101 void4/35ADD234EEAEA2AF489D72E5E5E50FE6
+? 0 102 void4/EF2C9F9CC692CBE00C025A48E831A95B
+? -4 103 void3/488E03A7E77C97A752D1FF794FCF4B3B
+? 0 104 void3/3A6A8899C9D574FC5F78EB82610748F7
+? 0 105 void3/B73C6A23EFC5E52B467DFA085A9062EF
+? -4 106 void3/4FAD5573FD9C0B334C4497A875693548
+? 0 107 void3/8627078676A4ED36C83F3DB6C37DB596
+? 0 108 void3/96245F482B34CD596EA1513BAC562CE6
+? -4 109 void3/65FF7FECEF595FD7CD23FF90A4849308
+? 0 110 void3/64825ADF0823B97FA170FDC9A96098F2
+? 0 111 void3/E91DFAE050744E2638B7D0EE491AD47E
+? -4 112 void3/EAB2F8E3C05A78369ADA36D7AB9CECF9
+? 0 113 void3/77C3CA25ADF14E44CF1FE3A5720C05A4
+? 0 674 textures/pxl_fx/jumpcircle2
+? -4 675 textures/pxl_fx/weaponbase_iconlg
+? 0 676 textures/pulchr_light/light-blue-1k
+? 0 677 textures/pulchr_sfx/beam-grellow-shader
+? -4 678 textures/pulchr/telebeam
+? 0 679 textures/pulchr/telefront
+? 0 680 textures/pulchr/pulglass
+? -4 681 textures/base_trim/pewter_nonsolid
+? 0 682 textures/base_light/scrolllight_blue
+? 0 683 models/players/tony/headred
+? -4 684 models/players/tony/redsuit
+? 0 685 models/players/sorceress/reddrowhead
+? 0 686 models/players/sorceress/reddrowbody
+? -4 687 models/players/smarine/u_torsoo
+? 0 688 models/players/smarine/l_legsb
+? 0 689 models/players/smarine/h_headr
+? -4 690 models/players/skelebot/skin2blue
+? 0 691 models/players/skelebot/skin2metal
+? 0 692 models/players/sergei/facered
+? -4 693 models/players/sergei/skinblue
+? 0 694 models/players/penguin/skinred
+? 0 695 models/players/neko/botm_bl
+? -4 696 models/players/neko/neko_old
+? 0 697 models/players/merman/brac
+? 0 698 models/players/merman/finsblue
+? -4 699 models/players/liz/u_torso
+? 0 700 models/players/kyonshi/torso
+? 0 701 models/players/kyonshi/skin
+? -4 702 models/players/kyonshi/sleevered
+? 0 703 models/players/kyonshi/dressblue
+? 0 704 models/players/kyonshi/eyesred
+? -4 705 models/players/kyonshi/lowerblue
+? 0 706 models/players/kyonshi/torsobeh
+? 0 707 models/players/kyonshi/hairbeh
+? -4 708 models/players/gargoyle/stone
+? 0 709 models/players/gargoyle/wings-stone
+? 0 710 models/players/gargoyle/morphedgarg_red
+? -4 151 models/players/beret/skin1
+? 0 711 models/players/ayumi/hair
+? 0 712 models/players/ayumi/redshirt
+? -4 713 models/players/ayumi/redskirt
+? 0 155 models/players/ayumi/bootjenna
+? 0 156 models/players/ayumi/hairjenna_red
+? -4 157 models/players/ayumi/shirtjenna_blue
+? 0 714 models/players/assassin/lower-blue
+? 0 715 models/players/assassin/lower_ghost
+? -4 716 models/players/arachna/jewelry3
+? 0 717 models/players/arachna/spider
+? 0 718 models/players/hnt/clothes
+? -4 719 models/players/hnt/neko4
+? 0 720 models/players/hnt/blueneko4
+? 0 721 models/players/hnt/drkclothes
+? -4 722 models/players/hnt/redclothes
+? 0 723 models/players/hnt/skin
+? 0 724 models/players/hnt/drkskin_blue
+? -4 725 models/players/hnt/drkhair_red
+? 0 726 models/players/hnt/clothes_blue
+? 0 727 models/players/hnt/redclothes_blue
+? -4 172 models/players/hnt/redhair_blue
+? 0 728 models/players/hnt/azsuit_red
+? 0 729 textures/skies/industrysky
+? -4 730 skyIsland_cloud
+? 0 731 skyIsland_sun
+? 0 732 textures/skies/nitesky
+? -4 733 textures/skies/toxicskytim_dm8
+? 0 734 textures/skies/xblacksky_dm7
+? 0 735 textures/skies/toxicskytim_dm5
+? -4 736 textures/skies/xtoxicskytim_q3dm5
+? 0 737 textures/skies/pj_dm9sky
+? 0 738 textures/skies/tim_dm14red
+? -4 739 textures/skies/pjbasesky_arena1_sky
+? 0 740 textures/skies/xtoxicsky_q3ctf3
+? 0 741 textures/skies/mkc_ctf1
+? -4 742 textures/skies2/nebula2
+? 0 743 textures/skies2/nebula3
+? 0 744 textures/skies/xmkc_ctf5sky
+? -4 745 textures/sfx/xflame4
+? 0 746 textures/sfx/beam_red
+? 0 747 textures/sfx/teslacoil
+? -4 748 textures/sfx/bugmirror
+? 0 749 textures/sfx/flame1side
+? 0 750 textures/sfx/xflame2_nolight
+? -4 751 textures/sfx/flameanim_blue_pj
+? 0 752 textures/sfx/flameanim_red_pj
+? 0 753 textures/sfx/bouncepad01block18b
+? -4 754 textures/sfx/diamond2cjumppad
+? 0 755 textures/sfx/forcefield
+? 0 756 textures/sfx/xmetalfloor_wall_9b
+? -4 757 textures/sfx/launchpad_diamond
+? 0 758 textures/sfx2/red_launchpad
+? 0 759 textures/sfx/flame-oasago
+? -4 760 quadDamage
+? 0 761 models/powerups/holdable/medkit_plunger
+? 0 762 models/powerups/instant/ebase
+? -4 763 models/powerups/instant/h_center
+? 0 764 models/powerups/armor/shard
+? 0 765 models/gibs/splurt
+? -4 766 lowPlasmaaFlash
+? 0 212 lapscrn
+? 0 767 textures/effects/jumpcircblue
+? -4 768 textures/ctf_unified/monologo_flash_blue
+? 0 769 yellowArmor
+? 0 770 grassobj
+? -4 771 menuback_blueish
+? 0 772 smokePuff
+? 0 773 sprites/plasma1
+? -4 774 explode12
+? 0 775 explode16
+? 0 776 explode110
+? -4 777 explode114
+? 0 778 explode118
+? 0 779 explode122
+? -4 780 textures/base_light/xlight5
+? 0 781 textures/base_light/proto_light_2k
+? 0 782 textures/base_light/proto_lightred2
+? -4 783 textures/base_light/ceil1_38_30k
+? 0 784 textures/base_light/ceil1_38_90k
+? 0 785 textures/base_light/light1dark
+? -4 786 textures/base_light/light1blue_1500
+? 0 787 textures/base_light/light1red_5000
+? 0 788 textures/base_light/light5_15k
+? -4 789 textures/base_light/runway
+? 0 790 textures/base_light/ceil1_34_10k
+? 0 791 textures/base_light/ceil1_37
+? -4 792 textures/base_light/ceil1_22a_trans
+? 0 793 textures/base_light/ceil1_34_5k
+? 0 794 textures/base_light/xceil1_39_10k
+? -4 795 textures/base_light/xceil1_39_2k
+? 0 796 textures/base_light/xceil1_39_5k
+? 0 797 textures/base_light/xceil1_39_b
+? -4 798 textures/base_light/geolight
+? 0 799 textures/base_light/proto_lightblue
+? 0 800 textures/base_light/wsupprt1_12
+? -4 801 textures/gothic_light/ironcrosslt2_20000
+? 0 802 textures/gothic_light/gothic_light2_2k
+? 0 803 textures/gothic_light/gothic_light3_1K
+? -4 804 textures/gothic_light/gothic_light3_3K
+? 0 805 textures/gothic_light/gothic_light3_7K
+? 0 806 textures/gothic_light/gothic_light2_lrg_2k
+? -4 807 textures/dsi/cretetrimlight2r
+? 0 808 disconnected
+? 0 809 sun
+? -4 810 textures/flares/lava
+? 0 811 flareShader-subtle
+? 0 812 invulitem1
+? -4 813 shieldimpact
+? 0 814 textures/fogs/fogoff
+? 0 815 textures/sfx2/ouchfog
+? -4 816 textures/ctf/red_telep2
+? 0 817 textures/nki_shaders/lavabright_1k5
+? 0 818 textures/mapobjects/leafs2
+? -4 819 gfx/ui/ingamemenubg
+? 0 820 logoEmblem
+? 0 821 models/flags/pole
+? -4 822 models/powerups/orb/shell
+? 0 823 overloadSphere
+? 0 824 gdStrip
+? -4 825 runeAmreg
+? 0 826 models/powerups/ammo/nailammo
+? 0 827 models/powerups/ammo/proxammo2
+? -4 828 textures/mc-oa-dm02/gc_lite2
+? 0 829 textures/mc-oa-dm04/ano-trim2
+? 0 830 textures/e7/e7trimlight
+? -4 831 textures/amph-dm01/bigflame_3
+? 0 832 textures/amph-dm01/bigflame_7
+? 0 833 textures/amph-dm01/bigflame_11
+? -4 834 textures/amph-dm01/bigflame_15
+? 0 835 textures/amph-dm01/bigflame_19
+? 0 836 textures/amph-dm01/bigflame_23
+? -4 837 textures/amph-dm01/bigflame_27
+? 0 838 textures/amph-dm01/bigflame_31
+? 0 839 textures/amph-dm01/smoke_3
+? -4 840 textures/amph-dm01/smoke_7
+? 0 841 textures/amph-dm01/smoke_11
+? 0 842 textures/amph-dm01/smoke_15
+? -4 843 textures/amph-dm01/smoke_19
+? 0 844 textures/amph-dm01/smoke_23
+? 0 845 textures/mc-sm19-amphetamine/smoke_2
+? -4 846 textures/mc-sm19-amphetamine/smoke_6
+? 0 847 textures/mc-sm19-amphetamine/smoke_10
+? 0 848 textures/mc-sm19-amphetamine/smoke_14
+? -4 849 textures/mc-sm19-amphetamine/smoke_18
+? 0 850 textures/mc-sm19-amphetamine/smoke_22
+? 0 297 textures/mc-sm19-amphetamine/spark_1
+? -4 298 textures/mc-sm19-amphetamine/spark_5
+? 0 851 textures/amph-dm01/flame_2
+? 0 852 textures/amph-dm01/flame_6
+? -4 853 textures/amph-dm01/flame_10
+? 0 854 textures/amph-dm01/flame_14
+? 0 855 textures/liquids/islewater
+? -4 856 textures/liquids/tele
+? 0 857 textures/liquids/rapidwater
+? 0 858 textures/liquids/clear_ripple2
+? -4 859 textures/liquids/hydrowater
+? 0 860 textures/liquids/acid
+? 0 861 textures/liquids/proto_poolpass
+? -4 862 textures/liquids/lavahell
+? 0 863 textures/liquids/flatlavahell_1500
+? 0 864 textures/liquids/lavahell_1000
+? -4 865 textures/liquids/lavahell_2500_subd
+? 0 866 leismoke4
+? 0 867 leiboom1
+? -4 868 leiptrail
+? 0 869 leimetalmark2
+? 0 870 leibulletmark2
+? -4 871 mediumCross
+? 0 872 oldflare
+? 0 873 textures/islandctf/terrain_2
+? -4 874 textures/islandctf/terrain_1to3
+? 0 875 textures/islandctf/terrain_3to4
+? 0 808 disconnected
+? -4 876 icons/medkit
+? 0 877 icons/invis
+? 0 878 icons/kamikaze
+? -4 879 medal_gauntlet
+? 0 880 icons/iconw_gauntlet
+? 0 881 icons/iconw_grenade
+? -4 882 icons/iconw_bfg
+? 0 883 icons/icona_shotgun
+? 0 884 icons/icona_railgun
+? -4 885 icons/iconr_red
+? 0 886 icons/iconh_mega
+? 0 335 gfx/2d/menuinfo2
+? -4 887 viewBloodBlend
+? 0 888 gfx/misc/tracer
+? 0 889 scoreboardScore
+? -4 890 gfx/2d/crosshairb
+? 0 891 gfx/2d/crosshairf
+? 0 892 gfx/2d/crosshairj
+? -4 342 gfx/2d/assault1d
+? 0 893 gfx/2d/numbers/zero_32b
+? 0 894 gfx/2d/numbers/four_32b
+? -4 895 gfx/2d/numbers/eight_32b
+? 0 896 icons/iconw_chaingun_cl1
+? 0 897 icons/iconw_proxlauncher
+? -4 898 icons/guard
+? 0 899 icons/icona_red
+? 0 900 icons/iconb_blue
+? -4 901 icons/iconf_blu
+? 0 902 menu/art/skill3
+? 0 903 textures/gothic_light/ironcrosslt_2000
+? -4 904 textures/gothic_light/ironcrosslt_10000
+? 0 905 textures/gothic_light/ironcrossltred_3000
+? 0 906 textures/gothic_light/ironcrossltred_20000
+? -4 907 textures/gothic_light/ironcrossltblue_4000
+? 0 908 textures/gothic_light/ironcrossltblue_30000
+? 0 909 textures/gothic_light/ironcrosslt1_3000
+? -4 910 textures/gothic_light/ironcrosslt1_20000
+? 0 911 textures/gothic_light/ironcrosslt1_500000
+? 0 912 textures/gothic_light/ironcrosslt2_3000
+? -4 801 textures/gothic_light/ironcrosslt2_20000
+? 0 913 textures/gothic_light/ironcrosslt2_500000
+? 0 364 textures/filth/trak_light2
+? -4 365 textures/filth/trak_light3_64
+? 0 366 textures/filth/trak_rustdecal1
+? 0 914 textures/e8/e8jumpspawn02b
+? -4 368 textures/evil8_floor/e8warn2steplight
+? 0 369 textures/evil8_lights/e8_rlightb
+? 0 370 textures/evil8_lights/e8tmtllight2b
+? -4 371 textures/evil8_trim/e8lighttrim_static
+? 0 372 textures/evil8_fx/e8jumpspawn02grey
+? 0 373 textures/evil8_fx/e8jumpspawn02c
+? -4 374 textures/evil8_grate/e8xgirder
+? 0 375 textures/evil8_grate/e8bgrate01
+? 0 376 textures/evil8_fx/e8scuffs1
+? -4 915 textures/evil8_fx/e8circle_blue_fade
+? 0 378 textures/evil8_fx/e8evilspacetxt
+? 0 379 textures/evil8_fx/e8beam_blue
+? -4 380 textures/evil8_trim/e8trimlight
+? 0 916 textures/evil8_floor/e8clangfloor01
+? 0 917 textures/evil8_floor/e8clangfloor04_red
+? -4 383 textures/evil8_floor/e8clangfloor05
+? 0 918 textures/bubctf1/e8_launchpad1
+? 0 385 textures/evil8_lights/e8btrimlight
+? -4 919 textures/bubctf1/weapfloor_blue
+? 0 920 textures/base_light/baslt4_1_2k
+? 0 388 textures/evil8_fx/e8_jumppad02
+? -4 389 textures/evil8_lights/e8tmtllight
+? 0 390 textures/evil8_fx/e8alphaspawn
+? 0 391 textures/evil8_trim/e8lighttrim_b_static
+? -4 373 textures/evil8_fx/e8jumpspawn02c
+? 0 374 textures/evil8_grate/e8xgirder
+? 0 392 textures/evil8_trim/e8mtltrim2
+? -4 393 textures/evil8_fx/e8icon_blue
+? 0 921 textures/evil8_fx/e8circle_red_fade
+? 0 395 textures/evil8_trim/e8trim_redfx
+? -4 396 textures/evil8_fx/e8beam
+? 0 922 textures/evil8_base/e8metal_red_shiney
+? 0 923 textures/evil8_floor/e8clangfloor
+? -4 399 textures/evil8_floor/e8clangfloor04_blue
+? 0 400 textures/evil8_floor/e8clangfloor04warn2
+? 0 924 textures/dsi/weapspawn01
+? -4 925 WhiteDomSkin
+? 0 926 textures/gothic_block/blocks17
+? 0 927 textures/gothic_block/blocks18b
+? -4 928 textures/gothic_block/blocks17_ow
+? 0 929 textures/gothic_floor/largerblock3b3broke
+? 0 930 textures/gothic_trim/border7
+? -4 931 textures/gothic_trim/metalsupport4i
+? 0 932 textures/gothic_floor/metalbridge06broke
+? 0 933 textures/gothic_trim/pitted_rust3_dkred
+? -4 934 textures/gothic_trim/xian_tourney_trim
+? 0 935 textures/gothic_wall/streetbricks10
+? 0 936 textures/gothic_door/xian_tourneyarch_tall2b
+? -4 937 textures/gothic_block/xblocks_10
+? 0 938 textures/e7/e7sbrickfloor
+? 0 939 textures/e7/e7trim01
+? -4 940 textures/e7/e7bmtrim
+? 0 941 textures/e8/e8_base1
+? 0 942 textures/evil1_trims/trim_wallpaper
+? -4 943 textures/evil6_floors/e6c_floordented
+? 0 944 textures/organics/dirt2
+? 0 945 textures/desertfactory_shaders/sky
+? -4 946 textures/desertfactory_shaders/light02
+? 0 424 textures/desertfactory_shaders/sign_above_clean
+? 0 425 textures/desertfactory_shaders/sign_shock_clean
+? -4 426 textures/desertfactory_shaders/sign_above_dirty
+? 0 427 textures/desertfactory_shaders/sign_shock_dirty
+? 0 428 textures/desertfactory_shaders/writing01
+? -4 947 wake
+? 0 948 oldgfx/damage/bullet_mrk
+? 0 949 markShadow
+? -4 950 textures/czest3ctf/fir_branch
+? 0 433 sprites/friend
+? 0 951 models/flags/r_flag
+? -4 952 textures/cosmo_sfx/flag_oa_blue1
+? 0 953 textures/cosmo_sfx/orb_g1_1k
+? 0 954 textures/cosmo_trim/leaves1
+? -4 955 textures/cosmo_skies/killsky_r
+? 0 956 textures/cosmo_sfx/creepymist
+? 0 957 textures/cosmo_sfx/blood1_decal
+? -4 958 textures/cosmo_light/dmask1_red
+? 0 959 textures/cosmo_liquids/plasma_red
+? 0 960 textures/cosmo_light/oa_logo1_9k
+? -4 961 textures/cosmo_light/wall_light2
+? 0 962 textures/cosmo_sfx/teleporter
+? 0 963 textures/cosmo_sfx/decal4
+? -4 964 textures/base_floor/clang_floor_s2
+? 0 965 textures/cosmo_sfx/diamond_blue
+? 0 966 textures/cosmo_block/sand02
+? -4 967 textures/cosmo_block/ancient_bricks3
+? 0 968 textures/cosmo_block/rock02
+? 0 969 textures/cosmo_floor/gravel2
+? -4 970 textures/cosmo_liquids/icewater
+? 0 971 textures/cosmo_block/ns_brick2_soft
+? 0 972 textures/cosmo_block/ns_brick5
+? -4 456 textures/common/caulk
+? 0 457 textures/common/origin
+? 0 458 textures/common/cushion
+? -4 973 textures/common/portal
+? 0 974 textures/common/mirror2
+? 0 461 textures/common/botclip
+? -4 462 textures/common/areaportal
+? 0 975 textures/base_trim/wires02
+? 0 976 textures/proto2/marble02b_s
+? -4 977 textures/gothic_trim/zinc_shiny
+? 0 978 textures/base_wall/bluemetal2_shiny
+? 0 979 textures/gothic_trim/gothgrate2
+? -4 980 textures/base_wall/metalfloor_wall_10
+? 0 981 textures/proto2/vertex_cavestone
+? 0 982 textures/base_wall2/respawn_effect1_blue
+? -4 983 textures/base_floor/pjgrate1
+? 0 984 textures/proto2/concrete_blue
+? 0 985 textures/proto2/concrete01wetwall
+? -4 986 textures/base_wall2/scuffs1
+? 0 987 textures/proto2/red_zot2
+? 0 988 textures/proto2/redflare2
+? -4 989 textures/ctf2/redteam02
+? 0 990 textures/ctf/test2_r_trans
+? 0 991 textures/clown/portal
+? -4 992 textures/clown/red_3
+? 0 993 textures/clown/glass
+? 0 994 textures/clown/b_edge
+? -4 995 textures/base_wall/main_q3abanner
+? 0 996 textures/clown/steel_rust_shine
+? 0 997 textures/gothic_block/evil_e3window
+? -4 816 textures/ctf/red_telep2
+? 0 998 textures/base_floor/proto_grate4
+? 0 999 textures/base_trim/pewter_shiney
+? -4 1000 textures/base_wall/comp3b
+? 0 1001 textures/base_wall/bluemetalsupport2fline
+? 0 1002 textures/base_wall/bluemetalsupport2e2
+? -4 1003 textures/base_floor/diamond2cspot
+? 0 1004 textures/base_wall/concrete_ow
+? 0 1005 textures/gothic_floor/metalbridge06brokeb
+? -4 1006 textures/skin/skin6move
+? 0 1007 textures/gothic_trim/metlsupport4i_shiney
+? 0 1008 models/mapobjects/cosmoflash/torch1
+? -4 1009 models/mapobjects/cosmoflash/menhir1
+? 0 1010 models/mapobjects/cosmoflash/tele4_portal
+? 0 1011 lightningBolt
+? -4 1012 textures/base_light/light1_1500
+? 0 1013 textures/base_light/light1blue_1500
+? 0 787 textures/base_light/light1red_5000
+? -4 1014 textures/base_light/light5_10k
+? 0 1015 textures/base_light/patch10_pj_lite2
+? 0 1016 textures/base_light/ceil_white5k
+? -4 798 textures/base_light/geolight
+? 0 1017 textures/base_light/proto_lightblue_flare
+? 0 1018 textures/base_light/proto_lightred
+? -4 1019 textures/base_light/light2blue_2500
+? 0 507 textures/base_light/lt2_2000
+? 0 1020 textures/base_light/ceil1_22a
+? -4 1021 textures/base_light/ceil1_22a_4k
+? 0 1022 textures/base_light/ceil1_22a_15k
+? 0 1023 textures/base_light/ceil1_22a_30k
+? -4 1024 textures/base_light/ceil1_22a_90k
+? 0 1025 textures/base_light/ceil1_30_trans
+? 0 1026 textures/base_light/ceil1_30_5k
+? -4 1027 textures/base_light/ceil1_30_16k
+? 0 1028 textures/base_light/ceil1_30_40k
+? 0 1029 textures/base_light/ceil1_30_110k
+? -4 1030 textures/base_light/ceil1_34_1k
+? 0 1031 textures/base_light/ceil1_34_8k
+? 0 1032 textures/base_light/ceil1_34_20k
+? -4 1033 textures/base_light/ceil1_34_50k
+? 0 1034 textures/base_light/ceil1_34_500k
+? 0 1035 textures/base_light/ceil1_37_2k
+? -4 1036 textures/base_light/ceil1_37_10k
+? 0 1037 textures/base_light/ceil1_37_22k
+? 0 1038 textures/base_light/ceil1_37_70k
+? -4 1039 textures/base_light/ceil1_38
+? 0 1040 textures/base_light/ceil1_38_4k
+? 0 1041 textures/base_light/ceil1_38_15k
+? -4 783 textures/base_light/ceil1_38_30k
+? 0 784 textures/base_light/ceil1_38_90k
+? 0 1042 textures/base_light/ceil1_39_trans
+? -4 1043 textures/base_light/ceil1_39_5k
+? 0 1044 textures/base_light/ceil1_39_16k
+? 0 1045 textures/base_light/ceil1_39_40k
+? -4 1046 textures/base_light/ceil1_39_110k
+? 0 1047 textures/base_light/ceil1_4_1k
+? 0 1048 textures/base_light/ceil1_4_8k
+? -4 1049 textures/base_light/ceil1_4_20k
+? 0 1050 textures/base_light/ceil1_4_50k
+? 0 1051 textures/base_light/ceil1_4_500k
+? -4 795 textures/base_light/xceil1_39_2k
+? 0 794 textures/base_light/xceil1_39_10k
+? 0 540 textures/base_light/xceil1_39_22k
+? -4 1052 textures/base_light/xceil1_39_70k
+? 0 1053 textures/base_light/xceil1_39_a
+? 0 1054 models/powerups/ammo/shotammo
+? -4 1055 models/powerups/ammo/lighammo
+? 0 1056 models/powerups/ammo/rockammo
+? 0 1057 models/powerups/ammo/bfgammo
+? -4 1058 textures/sfx/portal_sfx_static_512
+? 0 1059 textures/proto2/redat_dcl
+? 0 1060 textures/cosmo_sfx/flag_oa_red1
+? -4 1061 textures/cosmo_sfx/orb_o1_1k
+? 0 1062 textures/cosmo_sfx/teleporter_fade
+? 0 1063 textures/cosmo_trim/leaves4
+? -4 1064 textures/cosmo_sfx/iceberg_fog
+? 0 1065 textures/cosmo_sfx/cel_ink
+? 0 1066 textures/cosmo_light/window1
+? -4 1067 textures/cosmo_trim/ctf_wall_blue1
+? 0 1068 textures/cosmo_light/lightyel03_5k
+? 0 1069 textures/cosmo_light/wall_light1
+? -4 1070 textures/cosmo_sfx/jumppad2
+? 0 1071 textures/cosmo_sfx/decal2
+? 0 1072 textures/cosmo_liquids/greenliqu1
+? -4 1073 textures/evil6_lights/e6v_light_s_3k
+? 0 1074 textures/cosmo_light/ironcrosslt1_3k
+? 0 1075 textures/cosmo_block/ancient_bricks2
+? -4 1076 textures/cosmo_block/ancient_bricks6
+? 0 1077 textures/cosmo_block/rock06
+? 0 567 textures/cosmo_block/snow1
+? -4 1078 textures/cosmo_block/ns_brick1
+? 0 1079 textures/cosmo_block/ns_brick3f
+? 0 1080 textures/cosmo_skies/tim_tourney3
+? -4 1081 models/mapobjects/cosmoflash/hand2
+? 0 1082 models/mapobjects/cosmoflash/fountain1
+? 0 1083 models/mapobjects/cosmoflash/tele4_portal3
+? -4 1084 textures/base_wall2/techfloor_kc_blue
+? 0 1085 textures/acc_dm3/grind
+? 0 1086 textures/acc_dm3/sp_ground
+? -4 1087 textures/acc_dm3/sqrlight
+? 0 1088 textures/acc_dm3/wires2
+? 0 1089 textures/acc_dm5/flame
+? -4 1090 textures/acc_dm5/fx_sky
+? 0 1091 textures/acc_dm5/watershore
+? 0 1092 textures/water2
+? -4 1093 textures/ecop1_1
+? 0 1094 textures/ecop1_8
+? 0 1095 textures/sfloor3_2
+? -4 1096 textures/sfloor4_6
+? 0 1097 textures/tech01_1
+? 0 1098 textures/tech01_6
+? -4 1099 textures/tech02_2
+? 0 1100 textures/tech02_7
+? 0 1101 textures/tech04_2
+? -4 1102 textures/tech04_6
+? 0 593 textures/tech06_1
+? 0 1103 textures/tlight03
+? -6 1104 textures/fake/plain.tga
+? -5 1104 textures/fake/plain.tga
+? -4 1105 textures/fake/plain.tga
+? -3 1104 textures/fake/plain.tga
+? -2 1106 textures/fake/plain.tga
+? -1 1107 textures/fake/plain.tga
+? 0 1108 textures/fake/plain.tga
+? 1 1104 textures/fake/plain.tga
+? 2 1104 textures/fake/plain.tga
+? -6 1109 textures/fake/bump
+? -5 1109 textures/fake/bump
+? -4 1110 textures/fake/bump
+? -3 1109 textures/fake/bump
+? -2 1111 textures/fake/bump
+? -1 1112 textures/fake/bump
+? 0 1113 textures/fake/bump
+? 1 1109 textures/fake/bump
+? 2 1109 textures/fake/bump
+? -6 1114 textures/fake/no_such.tga
+? -5 1114 textures/fake/no_such.tga
+? -4 1114 textures/fake/no_such.tga
+? -3 1114 textures/fake/no_such.tga
+? -2 1114 textures/fake/no_such.tga
+? -1 1114 textures/fake/no_such.tga
+? 0 1114 textures/fake/no_such.tga
+? 1 1114 textures/fake/no_such.tga
+? 2 1114 textures/fake/no_such.tga
+? -6 1115 a/b.c/d
+? -5 1115 a/b.c/d
+? -4 1115 a/b.c/d
+? -3 1115 a/b.c/d
+? -2 1115 a/b.c/d
+? -1 1115 a/b.c/d
+? 0 1115 a/b.c/d
+? 1 1115 a/b.c/d
+? 2 1115 a/b.c/d
+? -6 1116 textures/fake/deep.tga
+? -5 1116 textures/fake/deep.tga
+? -4 1117 textures/fake/deep.tga
+? -3 1116 textures/fake/deep.tga
+? -2 1118 textures/fake/deep.tga
+? -1 1119 textures/fake/deep.tga
+? 0 1120 textures/fake/deep.tga
+? 1 1116 textures/fake/deep.tga
+? 2 1116 textures/fake/deep.tga
+? -6 1121 textures/fake/shiny.tga
+? -5 1121 textures/fake/shiny.tga
+? -4 1122 textures/fake/shiny.tga
+? -3 1121 textures/fake/shiny.tga
+? -2 1123 textures/fake/shiny.tga
+? -1 1124 textures/fake/shiny.tga
+? 0 1125 textures/fake/shiny.tga
+? 1 1121 textures/fake/shiny.tga
+? 2 1121 textures/fake/shiny.tga
+? -6 1126 textures/fake/all.tga
+? -5 1126 textures/fake/all.tga
+? -4 1127 textures/fake/all.tga
+? -3 1126 textures/fake/all.tga
+? -2 1128 textures/fake/all.tga
+? -1 1129 textures/fake/all.tga
+? 0 1130 textures/fake/all.tga
+? 1 1126 textures/fake/all.tga
+? 2 1126 textures/fake/all.tga
+= e5cfc317
+= bfa4e467
+= 04b76766
+= 9128de61
+= f4dcf994
+= 83783b5b
+= 66836444
+= b7ce95a9
+= 76e6d150
+= 7f57ec01
+= 7f7bc547
+= 01d666ea
+= faa96fc5
+= 2a8b1737
+= 0fc6b28b
+= 41f93d26
+= 311c81ad
+= 01237bc3
+= f3aea43e
+= 103b0ecd
+= a02b08cf
+= d35baf49
+= f7f87f83
+= b31e5799
+= 1a4e58ec
+= 0822ad69
+= 02f72e39
+= 52b40a25
+= ef00ad6e
+= a5bc24e5
+= 70f599da
+= 525ae6cb
+= 0202d9b7
+= 99c804ec
+= cda85c84
+= 3a865e87
+= 59ff4374
+= 65bf55aa
+= a6e1383b
+= fc1f1225
+= 9bb5b5ea
+= 52359d23
+= 3b65272d
+= 8a4ed9e1
+= 807c4885
+= 4f3b186f
+= 7eaef11c
+= 6c911252
+= 318aa4ac
+= e17e7f89
+= 9aa70adc
+= a89c57b9
+= f82c50d7
+= 3c8258dc
+= 03960a29
+= 2d1ade01
+= 74f14071
+= 472431ce
+= 6464bad2
+= 5fe9a79f
+= de49e287
+= ce641ba4
+= d8f03d8a
+= 234ac320
+= 14d539ed
+= ab5668c0
+= 09a8c767
+= 067cc235
+= f1024210
+= c324f2ac
+= 6abab0c9
+= 00f88cb1
+= e3bf0aa0
+= 38b71e6c
+= f0cce17d
+= 69d368cb
+= 112459c0
+= ea410c34
+= 5de0654e
+= 3c694cb4
+= 79467019
+= b7d8c87d
+= 441429c7
+= 74149e33
+= 73d406ab
+= 1c846f17
+= f5f19d66
+= 2b247edf
+= eb0b5804
+= 9b1406a6
+= 44b7f196
+= 28134266
+= 2287d2d1
+= e4b9c218
+= 1abb3ec8
+= 5d26ed96
+= 84b78dbf
+= 94cdb4f7
+= e6f374c6
+= 7c5dbe03
+= bd711ca1
+= 97dbf255
+= 5e18d19e
+= 1d0d0d31
+= f6ef2e76
+= 056b7653
+= dd23eeaf
+= 30e54898
+= cec927ef
+= a852e260
+= ee2af34e
+= e96840c5
+= 6db78cac
+= 0ba0a52a
+= aa9771c9
+= 5e8d9751
+= c6f8599f
+= ff360ca2
+= 36be7204
+= 205b4558
+= 21e3aca0
+= 4c3f42d0
+= 98eb3c36
+= 3c739d63
+= 6434fb58
+= 028b3e31
+= 451f516d
+= 220c98fa
+= 1f80a543
+= bbb7004f
+= d1637f59
+= a6eccb10
+= 4da56583
+= 773e99d4
+= 9da613ab
+= 8f4680a8
+= 804177b1
+= 1620c8e0
+= 39c6716b
+= 34b96bf9
+= 9d67d9b2
+= 60dd6412
+= 0608fa8c
+= 3a7d5876
+= 48b8e9e0
+= 44b88b49
+= 11882d6c
+= 4e3a7267
+= 04880c98
+= a2450cff
+= 2929c11c
+= 2191ab2b
+= 4d70d099
+= 020297fe
+= 8b10661b
+= 6e082fad
+= e9584478
+= 7fbc2a28
+= 113d8659
+= 26e5bd1f
+= 6c3bd497
+= 50915873
+= 4eccfba4
+= b2da316a
+= 29d45b72
+= dda2f913
+= adb93fcc
+= 8445673a
+= e64a02b2
+= 86f2113b
+= 3403d752
+= 527accc9
+= 0818950b
+= f7002322
+= f94abab9
+= 8de6ba8e
+= ceca3a16
+= 032540bc
+= 8a2a8801
+= feb88592
+= 519e6a7b
+= 4734590c
+= 76f38d46
+= 6fae39c5
+= c8a3bb4f
+= b3a7b142
+= 99e63e66
+= 4e3c6d38
+= ba295d03
+= 1f79a4cc
+= b439d804
+= 1a3c4dab
+= 815f2dc3
+= 4437ce79
+= 49b820a9
+= 7f3da25a
+= acdb5b73
+= 0cfe95b0
+= 84eec3e2
+= d54997f1
+= 933dcfd7
+= 3aef8189
+= 67dc8837
+= 6876a17d
+= cc5e1641
+= 411c2e26
+= b4aea807
+= ad7c4adf
+= 651bb05b
+= e45805c7
+= f955c36e
+= c3e5e59e
+= 2b68705e
+= b29fc25c
+= d4f87faf
+= 6bc40c5f
+= 674e4269
+= c1a173bc
+= 3205051b
+= ce190cc3
+= bb97aab1
+= 4108022f
+= 699fe9d0
+= 404615c1
+= 026f037b
+= 6bdebc5e
+= b75dcbb9
+= 6f8fbce2
+= 16be9e0b
+= 61283806
+= bdea7f0e
+= 4dbfb2ac
+= 3d94f2f9
+= de552dba
+= 77e559d9
+= 0123bd68
+= 93f1622e
+= eae54a5c
+= 2481302a
+= dc270a3a
+= f8080c14
+= ebab2953
+= b9cd5db4
+= 74c62fa4
+= 0f373df9
+= b521b55e
+= 1f29c1bb
+= 3d73811e
+= d4b9a80b
+= 811a3a6e
+= 92150e5b
+= bb63b574
+= 5251e109
+= 2222e408
+= 0db519e7
+= cccce102
+= 756274c7
+= de944115
+= ef04eeee
+= dad58b2c
+= 1cc478fd
+= 39e1e471
+= f9d04ee8
+= a7d1635c
+= c119c988
+= dc67516b
+= dc035235
+= d00c97af
+= 6b01453c
+= 3b9d2d31
+= 98cc503e
+= ea257662
+= 8f5a20fe
+= 92cb5cd0
+= 7b28b680
+= 65685759
+= 24aaee84
+= c669d1dc
+= 565fb555
+= f85108de
+= b7d2485b
+= 1df75d27
+= 6c1b26f8
+= eab3adbe
+= 1290c7d8
+= 42006ebb
+= f606b839
+= 543b939c
+= 3486ff38
+= 77a70ef7
+= 40347a72
+= fd0960cb
+= 4c3f426e
+= 5cb4a909
+= d9314cef
+= 96b4aa7e
+= fb661f94
+= 54e8b596
+= ce9d6ba2
+= 64fa7251
+= 322e3ea1
+= ab0d006e
+= f23900ca
+= 0d31c857
+= 27a09e30
+= 42d26897
+= b9c33761
+= 4b03686b
+= 3b32f691
+= 1c003abe
+= d0495962
+= 5a7e8547
+= ead4a48f
+= 85c71c9a
+= 83a994e8
+= efb0e36d
+= 83dbf309
+= 28dd727f
+= 77056802
+= 93ee5fec
+= ff984d17
+= 028e5e1a
+= 062e5fdb
+= a155a5c8
+= ed2e6f83
+= bd1d779f
+= c708fc4b
+= 114ae822
+= 7b754acf
+= a6df41ec
+= 723901dc
+= 87f5dd29
+= 5cd49a10
+= cfbd56c1
+= e7bbfd6f
+= ea3452f5
+= 47d65301
+= 081e9f84
+= b9dd5cc3
+= c51469a2
+= 47eb9dbc
+= 7c50485f
+= 97b47056
+= 098a9386
+= 75a2d734
+= 1230cd0d
+= e3e4b864
+= bd0761d5
+= 71bdcf14
+= 487f4901
+= 3d726e5a
+= ad767a52
+= d18a0b9e
+= aa6e2c51
+= 0d1260eb
+= 7000e82b
+= 2a388f93
+= c8ad322b
+= d44c75dd
+= c54e9c3f
+= 6d36e7ed
+= 1728c2fc
+= 2513f0df
+= f03989b4
+= 37ad5759
+= 7d3c5b04
+= 5d0af136
+= 028aa8f7
+= 0e0bbed6
+= aa88984c
+= b11bda95
+= b4f420c6
+= e1a0df85
+= c472d13e
+= 6fd71ac0
+= 84d85782
+= 99668b0a
+= 98a17895
+= 588e66a5
+= c0eff9c0
+= 68e13ba0
+= d20e1a7d
+= f7716524
+= 35df466f
+= 86c89598
+= 43ee096c
+= 46332a24
+= 38b5687c
+= 0037a5f0
+= 71d77ed8
+= 14a97a76
+= d8f7b8f8
+= 422b3ea3
+= d5a72ee7
+= 63eac7e5
+= 4c4a8237
+= 6eae1bea
+= 7c02c1c1
+= eb7591ce
+= 24577266
+= 087e0321
+= 00d8cc76
+= 97901096
+= bdfa52e0
+= 7a4282e7
+= f6b82969
+= 8c0b9388
+= 72910a19
+= 545ff63a
+= 30445746
+= 46b49f7d
+= c884eb53
+= a1f3c0fa
+= 63814cab
+= 585f2f2e
+= e213b6fa
+= 64deb79b
+= ae9ef283
+= 328a30fe
+= 0627fa46
+= 00ffd86b
+= 87d2d36c
+= 8b4d1978
+= c4a420d2
+= e214f237
+= 359114fd
+= c44c273e
+= 7f99dd74
+= 2d7d9d72
+= 4a586421
+= e7b7967f
+= 01733603
+= a81380bc
+= f61d4f1f
+= e28d1714
+= 256dcffd
+= 1e9e6e43
+= 1f6b91cd
+= a991ccdc
+= f038e905
+= dafa0604
+= ea4bab6c
+= c8568701
+= 17b711c8
+= 10b9b8d4
+= e0ab2222
+= 98ce75c2
+= 10914403
+= 13a45fad
+= 6f2855a9
+= 4f5e1f14
+= 55d06945
+= 66514a70
+= a1375b9b
+= 8c22f7cd
+= 63736882
+= dd8af62d
+= daaabcd6
+= cb79579a
+= e5295863
+= c9f509fc
+= 9477f72f
+= ce50f096
+= e32b19a7
+= ee828439
+= 94f03a72
+= d13f5952
+= 6c9e6279
+= 911db8ca
+= bb967bad
+= 26079e80
+= 946695a7
+= 17ac93a4
+= d02784b5
+= 1b2ff750
+= 36394ae7
+= 78cbc705
+= bee8cc4e
+= 64a34a09
+= ebb99236
+= f6ca7b23
+= c2f5ddef
+= 9c1434f8
+= f88d29b6
+= 68190cc1
+= 86014415
+= a702627f
+= afcda209
+= 4a9c2024
+= d50cab04
+= db66fe73
+= 0d0a3c5c
+= 15c25047
+= bf3ce932
+= b6e4de2b
+= a870100e
+= a6d1e2cb
+= 0a03080b
+= e3d4de0f
+= bd09c638
+= e76dfa6a
+= ca375cb3
+= 59578039
+= f3d819ef
+= 47be7202
+= 023a41f9
+= 0573f2a0
+= 9ffd9339
+= 09413d1f
+= 671171bc
+= d8a5773b
+= b39e0cad
+= a8383d34
+= 71127733
+= ac8c547a
+= c99fe644
+= e939da6d
+= 13cb2eb7
+= 92577a98
+= fd333f22
+= ca085d42
+= b71acff7
+= cb73a48d
+= 825641c2
+= 501a4f5a
+= d90fe6a6
+= ecc3cc75
+= 3c08880b
+= 567b5357
+= 2b3594d0
+= 028c6109
+= 3385213d
+= 9d3a3e1d
+= a6e28d16
+= 8c972bf4
+= bfb4be54
+= 051210e6
+= 786ba7a0
+= 3b3a1172
+= 4e7d68d5
+= d01de58b
+= fca2ec29
+= 29fec3fb
+= 86212726
+= 0f5dc9a0
+= 5fb60524
+= 4084af4e
+= 2f2e7ed9
+= ef7c5d91
+= 59af8ae5
+= 5cea3ad1
+= b47702f8
+= ca98a333
+= 153c3e3a
+= bb9bb9dc
+= 91d5b7a1
+= 58f76c9b
+= c5ed3657
+= eca7eb80
+= 816a7c02
+= 6a52ca0b
+= 02b900b4
+= 7f602b0d
+= 45ad16bc
+= d62a4009
+= 06b89c82
+= 47c530c1
+= 8353f087
+= 0daec057
+= ad9b1312
+= fb5013a6
+= dbdaf660
+= 3759ef70
+= f14ff271
+= 26cc14b2
+= b2a5b778
+= 5ceb108d
+= 1530a5d6
+= 7dc43fdb
+= 21e7e38a
+= d52b99ca
+= 8cb7550a
+= 244d14d8
+= cd6202e3
+= 58390885
+= ec1a8b0b
+= 8b2bd6f9
+= 0bf245e0
+= b6e38c0c
+= d0ff545e
+= 183cffdd
+= 8e33b030
+= f287c6af
+= 35f57c63
+= 8c6f9a70
+= 905c76f5
+= ed7e2da3
+= 72c6721e
+= 9d35a6cd
+= eae62dcc
+= 2ee00388
+= 8f6a9ba3
+= 901b4f4f
+= e33aac67
+= e22620a6
+= fe89099a
+= af92c4b3
+= 8e9bb015
+= 161598fd
+= baa5d7fd
+= ac40d288
+= 2f88dd19
+= cbd7fae8
+= 51ee5fff
+= 3e07075f
+= aa969b5d
+= 1230254c
+= 79520b03
+= 3796267b
+= 6a13c441
+= 987b4012
+= f607d4a5
+= 599af592
+= 20eac846
+= 9b0c9047
+= e51852cf
+= 10eb14c8
+= 66dca329
+= aa807978
+= 5847497e
+= 8fcce0b2
+= 08545232
+= eb0448c0
+= 1e5caf12
+= a91c0659
+= f5c15697
+= 372354ca
+= df115c2e
+= d382ac81
+= 0a2310f0
+= f5002b4b
+= ab54e39c
+= 1eeb7319
+= 0cac5412
+= ace9ded2
+= 833124ae
+= 7ab7e2ba
+= 97778062
+= 71e07a53
+= b43b5320
+= a3631a71
+= 109f345e
+= 087ea340
+= c648052a
+= 9cc6a6aa
+= 98628ce9
+= 01ee65b0
+= 0cf79f5b
+= 7822d87e
+= 1babed83
+= 08ef48e5
+= f50780d8
+= 91a79ecc
+= cbfcbcb1
+= 980b8e18
+= 25585f15
+= 2d48fd8a
+= dc9df09a
+= c7eeacf1
+= 1d333c91
+= 9e1918a7
+= de8790d1
+= bf18972b
+= 9527c4d4
+= e9703b3b
+= a18d3010
+= 7e5de77d
+= 99fd7f45
+= 0c86c55a
+= c8042970
+= 4b189cce
+= 7ecb1228
+= 249684e5
+= 342f0579
+= af0d59e0
+= 8b79cf02
+= b2bc4dbf
+= c9dacca0
+= 28e6d1db
+= 33232a30
+= 0f01fadc
+= c6e525d1
+= 3623e26b
+= ab67342a
+= c2b3519c
+= dd14bbd2
+= ba7256eb
+= de708c5f
+= e80db5d5
+= 4b95ad3c
+= 2e8a9d07
+= ff0643e0
+= 41d965c7
+= 57777af0
+= 3565d3bc
+= beaca76f
+= ae7ba1b3
+= 2de0cc89
+= d97f6ac8
+= 7ecbdba7
+= 817b3554
+= 8d713d09
+= 52324ebe
+= 48e7f022
+= 8702479a
+= fc1d49ea
+= bfdfd9fc
+= 0e5c0297
+= 49f3ac27
+= 458fd349
+= a0198e8a
+= 3ea33376
+= 102e8879
+= 7c74eb07
+= 3e2eeeb6
+= 67d96684
+= 8e62f085
+= 7d50668f
+= 817c7c01
+= ca74117e
+= c73880c2
+= 3da92989
+= a4af0ac0
+= 87e6ae5d
+= 9530e5f1
+= 983326dd
+= 07cd9a7a
+= 572acbf3
+= c8679885
+= fcbdc99d
+= 185402c7
+= fb87cb20
+= 150e2630
+= 8fe08081
+= 1bc74ea7
+= a17cd464
+= 4e5ca1ae
+= 7deef64e
+= 484142b5
+= 2ee134d4
+= 5595c036
+= b89a813a
+= 5c45adf9
+= c8308d86
+= a70b04ca
+= 6165dea6
+= 0b5c7940
+= a473e237
+= f39bda53
+= 38579691
+= f2bfd272
+= c76b3d00
+= 86a67153
+= 5262ec01
+= 15217333
+= 29f207f2
+= 6d398d0b
+= e3305944
+= 3557090d
+= 4764fe46
+= 0f11a820
+= 576d3cef
+= c7edb5a1
+= d2fad5cd
+= a141c507
+= e9d5e98a
+= a3617d9e
+= d0a19617
+= 90c7493f
+= 3f7a72cb
+= 18fc7906
+= 6f194e87
+= e12c5632
+= 48c875f9
+= 22cd2301
+= e43d5685
+= dca1794c
+= ad33c547
+= 4cb7c535
+= c14b7e1b
+= 8fce5927
+= d2294571
+= d2b623d3
+= f87617c5
+= 8dde2115
+= aa0dcde0
+= dd2d312d
+= a6cfd05d
+= 6a3add97
+= 379c0e56
+= 2b6a6dda
+= f5b04b0d
+= 01d4d344
+= d6ad6181
+= dd66baa2
+= 66074643
+= 15d26c05
+= e76b9877
+= c2dc1c0f
+= c2646397
+= 43c0d2a8
+= 33b5db94
+= f3212192
+= 6bbb1ad0
+= 36be396c
+= ed2a04c7
+= 735a39d8
+= 8c3381a3
+= 09fa97d8
+= 61888fa5
+= aedecac9
+= 25cb0cc0
+= 7d7302b3
+= 8de221f6
+= afabd830
+= 868a815c
+= d2910cff
+= 13ee4633
+= 3edeb97f
+= 5cc38d0f
+= 829c2006
+= 1e100362
+= 0acf12fc
+= 8373731c
+= 8382dd59
+= f760bd3c
+= e18ca6a7
+= cdeb80b9
+= 16d85ffe
+= 0af42a0c
+= 6be4bf29
+= 9fb1f1d3
+= 00d0631c
+= 7e77844f
+= 5e834755
+= a00440d7
+= 1275cb81
+= 1a4ff26f
+= d2bd78e0
+= a17b2601
+= 7b9db5a1
+= 5d6b80eb
+= 8a43c362
+= bee0e95a
+= 0a1d9579
+= 04bd48a8
+= 0ae02bd4
+= c29735ce
+= b817e6bb
+= f2463685
+= 2d3eb9cc
+= 9292d7df
+= e9407916
+= b2e09184
+= f3c914f9
+= b7fe5280
+= d5651230
+= 61e07872
+= 294d46ec
+= 98ba957c
+= 9c013c65
+= 51fce52d
+= 2912f9ae
+= d68fe583
+= 904e5129
+= e523cce3
+= 89c29202
+= 4794a1bf
+= 5c4b7f75
+= b644c51c
+= 242f993c
+= 83b77456
+= 5e70ab35
+= 198ad517
+= c9775bab
+= ae269a1a
+= 08e6692e
+= d6b2363e
+= 50c308b4
+= 7a61c2f5
+= e1de649c
+= 0ff18649
+= c6f389f8
+= a37d3e40
+= 3536b611
+= 7af40ec4
+= 20b06630
+= d86c930e
+= 428af9b1
+= f31de010
+= f109790c
+= de2b1749
+= 269d9e8d
+= 54602966
+= d21ec199
+= dd13f9de
+= 74ae3278
+= beeda56c
+= 003a6582
+= fded0038
+= 1d817082
+= 619088a5
+= f26a18eb
+= c083b189
+= 0cddda7d
+= 0281baaa
+= 2c5f023f
+= 5ced495f
+= 9f41a7d9
+= 14060942
+= 9448f121
+= 5268a6b2
+= 044398f5
+= 606c5362
+= 43e68ad3
+= c7202d07
+= 6046fc85
+= fa9712f8
+= b800b6d1
+= 8f98c4c2
+= 0bade721
+= 000d1904
+= 29732a03
+= a1269198
+= 1951caec
+= 646f5feb
+= f469236a
+= 0300f35f
+= 19666338
+= cb3c5cc5
+= b9da100d
+= e70e8070
+= 0e4df8fb
+= e8feb445
+= 3f0c84aa
+= 22565586
+= 90bb714d
+= 38a98cac
+= ba63c910
+= 1c68ff50
+= 017a2c92
+= 5b01222f
+= 09a07f00
+= bae32f36
+= 5d103340
+= a4a4b2f0
+= b6413c78
+= cef9bd4b
+= bad7fbda
+= 04a6b427
+= d4ea4c7f
+= 90e62ce8
+= 4347af19
+= 121b61f4
+= b61063bb
+= 8f6adbce
+= c867ee26
+= e4fd7f50
+= cebd4d2d
+= 6960b7a2
+= bbe1201d
+= 96cc04d9
+= b51d8f49
+= 0fefa0eb
+= 7520cac8
+= dfcd2bda
+= 657efa22
+= 16866ab7
+= 25218485
+= 002e9f9b
+= 7dc34701
+= b767889e
+= 7f334f02
+= 440b5bae
+= 29f062d9
+= 09005adc
+= 8ae5a15f
+= 4ad77b22
+= 899e904d
+= c92c0c50
+= 5df99e16
+= 13f82951
+= 52f2511d
+= 7a278ad5
+= 01545f73
+= ce15384f
+= 0df6fb7a
+= e6d4fe8c
+= 3b86b232
+= 1d9d7fe8
+= b4a30c8e
+= 9ae97c92
+= 6be017db
+= f9be564e
+= 9eeb4a49
+= c366fefe
+= 2b900a93
+= 0797867c
+= 7968f74f
+= e78e71c7
+= ec4e7041
+= 8b4ae8aa
+= ace32ce5
+= 9acff7f1
+= 499230be
+= 90c230c4
+= 6ef47383
+= c1a1ecb8
+= b023f1fb
+= 67a94c18
+= 6396c658
+= b215bf78
+= d522f527
+= 88b7a19a
+= 780f1fee
+= a8b6265f
+= 822cc893
+= 6ee11f4d
+= a785de98
+= 9f5fd482
+= 0b45e25d
+= 2556c513
+= e095648c
+= fd88c6b9
+= b1537981
+= e868eb14
+= 6f0ea205
+= 4b0203a5
+= 2dcbf38e
+= 004af9d4
+= 6bf35f20
+= 2a8286d7
+= 6a6f44d2
+= edb02fa7
+= 1b1b9f89
+= 27c13440
+= b3885d88
+= 6d354cd7
+= a93ea787
+= 3414e765
+= 718029f8
+= 8f7e39c8
+= 7a0159c3
+= 3bf9e37b
+= 24238f6f
+= db61d3ad
+= 1cd87d26
+= b5651702
+= 2eb63071
+= bdf7c01c
+= 5411c24d
+= 2075c662
+= 2fbc29d8
+= 69907977
+= b4b04ae5
+= 1ffeddab
+= 47f5761e
+= b73a7df2
+= 40556203
+= dd22fb29
+= 550c0b43
+= 76c3e413
+= 0779c02e
+= 40a629e0
+= d325cc87
+= 4b30dad6
+= 5d9e79ae
+= 283f535d
+= c14c6151
+= 6b05d8ff
+= 52d6b40e
+= 7e6a2828
+= c38917b8
+= ddc8a17f
+= 3789429c
+= 917e5e1c
+= 7e8e2d29
+= cbadddc5
+= 9189c730
+= 93dbcac5
+= 0ea7b25a
+= ac009ef7
+= 337caae5
+= 35c52716
+= bb9cd4f2
+= 0b2c6444
+= 402b8a84
+= dace1478
+= a17ab5a4
+= 093b8eb4
+= edd4c5a5
+= 6db51d38
+= 21e2b6da
+= 2da63f28
+= 1ca32891
+= 4a31f093
+= bc44f028
+= 48a8f7c8
+= e5a0c09d
+= 1f2e22be
+= 145ee7a0
+= b09d8cc1
+= 9a4bd7b6
+= fa5bc7c1
+= 07bd8c2f
+= 855789c2
+= 4a905074
+= 8ad3fe74
+= 6752d11c
+= c683a587
+= 7bf88551
+= fbeea374
+= cc43c2ea
+= 137926ce
+= ca6c2cc6
+= e747613a
+= d33edd27
+= 11f6d6fd
+= 7447932f

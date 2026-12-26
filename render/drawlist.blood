@@ -1,6 +1,22 @@
 /// What the renderer hands the browser each frame. JavaScript reads these planes straight out of
 /// WebAssembly memory and issues WebGL2 calls; it makes no rendering decisions of its own.
-/// Every record is tightly packed 32-bit words.
+/// Every record is tightly packed 32-bit little-endian words. web/js/gl.js holds the same numbers.
+///
+/// Binary layout, in words (u = u32, f = f32, s = two i16):
+///
+///   Vertex  15  xyz f3, normal f3, s f, t f, lm_s f, lm_t f, rgba u (bytes r,g,b,a in memory order),
+///               tangent s2, light s2 (signed, 32767 is 1)
+///   Index    1  u, relative to the start of its mesh's vertices
+///   Pass    13  image u, state u, flags u, program u, defines u, uniforms u, uniform_words u,
+///               lightmap u, normal u, deluxe u, specular u, shadow u, cube u
+///   Draw     9  mesh u, first_index u, index_count u, first_pass u, pass_count u, matrix u, cull u, flags u, view u
+///   Matrix  16  f16, column-major model-view-projection; u_ModelViewProjectionMatrix comes from here
+///   Uniform     a stream: a U_* number, then as many words as that uniform's type has (ints as u, the rest f)
+///   View    16  x f, y f, width f, height f, flags u, red f, green f, blue f, target u, alpha f,
+///               source u, source_x f, source_y f, source_width f, source_height f, face u
+///
+/// The views are steps carried out in order; the draws that name a view run after it and before the next.
+/// So a view with no draws can clear, copy between targets, make mipmaps or read pixels back.
 namespace render
 
 @repr(C)
@@ -13,35 +29,52 @@ pub struct Vertex {
     pub lm_s: f32 = 0.0
     pub lm_t: f32 = 0.0
     pub rgba: u32 = 0xffffffffu32
+    /// Direction of growing s, and in the last place 1 or -1 for which way t grows. Only normal maps need it.
+    pub tangent: [i16; 4] = [0i16; 4]
+    /// Direction of the light that made this vertex's lightmap or vertex colour, in model space.
+    pub light: [i16; 4] = [0i16; 4]
 }
 
-/// One texture pass. `state` uses Quake's GLS_* bits (blend, depth write, depth func, alpha test).
+/// R_VaoPackNormal and R_VaoPackTangent for one number.
+pub fn pack_unit(x: f32) -> i16 {
+    let v = if x > 0.0 { x * 32767.0 + 0.5 } else { x * 32767.0 - 0.5 }
+    std.f32.clamp(v, -32768.0, 32767.0).to_i16()
+}
+
+pub fn pack_direction(v: q.Vec3, w: f32) -> [i16; 4] { [pack_unit(v.x), pack_unit(v.y), pack_unit(v.z), pack_unit(w)] }
+
+/// One texture pass: a program, its textures by unit, its uniforms and the GL state.
 @repr(C)
 @derive(Copy, Eq)
 pub struct Pass {
-    pub image: u32 = 0u32
+    /// Unit 0: colour, diffuse or screen image. NO_IMAGE in any unit binds nothing there.
+    pub image: u32 = NO_IMAGE
+    /// GLS_* bits: blend, depth write, depth func, wireframe. The alpha test is a uniform.
     pub state: u32 = 0u32
-    /// PASS_* bits: lightmap coordinates, vertex colour, clamp, environment map.
+    /// Unused, always 0.
     pub flags: u32 = 0u32
-    /// Texture matrix: s' = a*s + c*t + e, t' = b*s + d*t + f.
-    pub a: f32 = 1.0
-    pub b: f32 = 0.0
-    pub c: f32 = 0.0
-    pub d: f32 = 1.0
-    pub e: f32 = 0.0
-    pub f: f32 = 0.0
-    pub red: f32 = 1.0
-    pub green: f32 = 1.0
-    pub blue: f32 = 1.0
-    pub alpha: f32 = 1.0
+    /// PROGRAM_*
+    pub program: u32 = 0u32
+    /// The program's permutation bits.
+    pub defines: u32 = 0u32
+    /// Where this pass's part of the uniform stream starts, and its length.
+    pub uniforms: u32 = 0u32
+    pub uniform_words: u32 = 0u32
+    /// Unit 1: also the levels map and the third shadow map.
+    pub lightmap: u32 = NO_IMAGE
+    /// Unit 2.
+    pub normal: u32 = NO_IMAGE
+    /// Unit 3: also the second shadow map.
+    pub deluxe: u32 = NO_IMAGE
+    /// Unit 4.
+    pub specular: u32 = NO_IMAGE
+    /// Unit 5.
+    pub shadow: u32 = NO_IMAGE
+    /// Unit 6: also the fourth shadow map.
+    pub cube: u32 = NO_IMAGE
 }
 
-pub const PASS_LIGHTMAP_ST: u32 = 1u32
-pub const PASS_VERTEX_COLOR: u32 = 2u32
-pub const PASS_CLAMP: u32 = 4u32
-pub const PASS_ENV: u32 = 8u32
-
-/// Draw `index_count` indices of a mesh with `pass_count` consecutive passes.
+/// Draw "index_count" indices of a mesh with "pass_count" consecutive passes.
 @repr(C)
 @derive(Copy, Eq)
 pub struct Draw {
@@ -55,13 +88,86 @@ pub struct Draw {
     pub matrix: u32 = 0u32
     /// 0 front-sided, 1 back-sided, 2 two-sided.
     pub cull: u32 = 0u32
-    /// DRAW_* bits: weapon depth hack, polygon offset, sky depth range.
+    /// DRAW_* bits.
     pub flags: u32 = 0u32
+    /// Index into the frame's views.
+    pub view: u32 = 0u32
 }
 
+/// Weapon in hand: depth range 0 to 0.3.
 pub const DRAW_DEPTH_HACK: u32 = 1u32
 pub const DRAW_POLYGON_OFFSET: u32 = 2u32
+/// Depth range 1 to 1: behind everything.
 pub const DRAW_SKY: u32 = 4u32
+/// Depth range 0 to 0: in front of everything (r_showtris).
+pub const DRAW_NEAREST: u32 = 8u32
+/// The indices are pairs making lines, not triangles.
+pub const DRAW_LINES: u32 = 16u32
+/// Stencil shadow volumes: count faces towards or away from the viewer, drawing no colour.
+pub const DRAW_STENCIL_UP: u32 = 32u32
+pub const DRAW_STENCIL_DOWN: u32 = 64u32
+/// Draw only where the stencil count is not zero. If bits 16 to 23 are not all 0, only those bits of the
+/// count matter.
+pub const DRAW_STENCIL_TEST: u32 = 128u32
+/// r_measureOverdraw: add one to the stencil for each pixel drawn.
+pub const DRAW_COUNT_PIXELS: u32 = 256u32
+
+/// One step: a target with its viewport, and what to do there before drawing.
+@repr(C)
+@derive(Copy, Eq)
+pub struct ViewRect {
+    /// Viewport and scissor, in pixels from the bottom left.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    /// VIEW_* bits.
+    pub flags: u32 = 0u32
+    /// The clear colour.
+    pub red: f32 = 0.0
+    pub green: f32 = 0.0
+    pub blue: f32 = 0.0
+    /// 0 is the canvas; anything else is a number from Targets.
+    pub target: u32 = 0u32
+    pub alpha: f32 = 1.0
+    /// VIEW_COPY_*: the target to copy from. VIEW_READ: a number that comes back with the pixels.
+    /// VIEW_QUERY_BEGIN: the query's number, which comes back with its answer. A new one also ends the last.
+    pub source: u32 = 0u32
+    /// VIEW_COPY_*: the rectangle to copy. A negative size flips it.
+    pub source_x: f32 = 0.0
+    pub source_y: f32 = 0.0
+    pub source_width: f32 = 0.0
+    pub source_height: f32 = 0.0
+    /// The image a cube target draws into, and its side in the low 3 bits: image * 8 + side.
+    pub face: u32 = 0u32
+}
+
+pub const VIEW_CLEAR_DEPTH: u32 = 1u32
+pub const VIEW_CLEAR_COLOR: u32 = 2u32
+/// The orthographic 2D view.
+pub const VIEW_2D: u32 = 4u32
+pub const VIEW_CLEAR_STENCIL: u32 = 8u32
+/// glBlitFramebuffer from "source" to the viewport rectangle.
+pub const VIEW_COPY_COLOR: u32 = 16u32
+pub const VIEW_COPY_DEPTH: u32 = 32u32
+pub const VIEW_COPY_LINEAR: u32 = 64u32
+/// Colour channels that stay as they are while this view draws.
+pub const VIEW_KEEP_RED: u32 = 128u32
+pub const VIEW_KEEP_GREEN: u32 = 256u32
+pub const VIEW_KEEP_BLUE: u32 = 512u32
+pub const VIEW_KEEP_ALPHA: u32 = 1024u32
+pub const VIEW_KEEP_COLOR: u32 = 1920u32
+/// Geometry beyond the near and far planes is flattened onto them, where the browser can (EXT_depth_clamp).
+pub const VIEW_DEPTH_CLAMP: u32 = 2048u32
+/// Make the mipmaps of the cube image named by "face".
+pub const VIEW_MIPMAPS: u32 = 4096u32
+/// Count the pixels that the following draws leave on the screen.
+pub const VIEW_QUERY_BEGIN: u32 = 8192u32
+pub const VIEW_QUERY_END: u32 = 16384u32
+/// Hand the rectangle's pixels back to the engine as RGBA, bottom row first.
+pub const VIEW_READ: u32 = 32768u32
+/// The scissor stays off for clears of a whole target.
+pub const VIEW_WHOLE_TARGET: u32 = 65536u32
 
 pub struct Frame {
     pub vertices: Vec<Vertex> = []
@@ -69,6 +175,15 @@ pub struct Frame {
     pub passes: Vec<Pass> = []
     pub draws: Vec<Draw> = []
     pub matrices: Vec<f32> = []
+    pub uniforms: Vec<u32> = []
+    pub views: Vec<ViewRect> = []
+    /// Scratch space for stencil shadow volumes; not for reading.
+    pub edge_counts: Vec<u32> = []
+    pub edges: Vec<u32> = []
+    /// What the last draw was made from, so that the next surface can join it.
+    pub last: Batch = Batch {}
+    /// Scratch space for tcMods.
+    pub steps: Vec<TexMatrix> = []
 }
 
 /// Empties the frame but keeps its buffers.
@@ -78,4 +193,66 @@ pub fn Frame.clear(mut f: Frame) {
     f.passes.clear()
     f.draws.clear()
     f.matrices.clear()
+    f.uniforms.clear()
+    f.views.clear()
+    f.last = Batch {}
+}
+
+/// Appends a column-major matrix and returns its index.
+pub fn Frame.add_matrix(mut f: Frame, m: [f32]) -> u32 {
+    let at = (f.matrices.len() / 16).to_u32()
+    for i in 0..16 { f.matrices.push(m[i]) }
+    at
+}
+
+/// Starts a new step; draws added from now on belong to it.
+pub fn Frame.add_view(mut f: Frame, v: ViewRect) {
+    f.views.push(v)
+    f.last = Batch {}
+}
+
+/// Starts a pass whose uniforms follow with set_*; finish it with add_pass.
+priv fn start_pass(f: Frame, program: u32, defines: u32, state: u32) -> Pass {
+    Pass { program, defines, state, uniforms: f.uniforms.len().to_u32() }
+}
+
+priv fn add_pass(mut f: Frame, move p: Pass) {
+    p.uniform_words = f.uniforms.len().to_u32() - p.uniforms
+    f.passes.push(p)
+}
+
+/// GLSL_SetUniformInt
+priv fn set_int(mut f: Frame, name: u32, x: i32) {
+    f.uniforms.push(name)
+    f.uniforms.push(x.to_u32())
+}
+
+/// GLSL_SetUniformFloat
+priv fn set_float(mut f: Frame, name: u32, x: f32) {
+    f.uniforms.push(name)
+    f.uniforms.push(std.f32.to_bits(x))
+}
+
+/// GLSL_SetUniformVec2
+priv fn set_vec2(mut f: Frame, name: u32, x: f32, y: f32) {
+    set_float(mut f, name, x)
+    f.uniforms.push(std.f32.to_bits(y))
+}
+
+/// GLSL_SetUniformVec3
+priv fn set_vec3(mut f: Frame, name: u32, v: q.Vec3) {
+    set_vec2(mut f, name, v.x, v.y)
+    f.uniforms.push(std.f32.to_bits(v.z))
+}
+
+/// GLSL_SetUniformVec4
+priv fn set_vec4(mut f: Frame, name: u32, x: f32, y: f32, z: f32, w: f32) {
+    set_vec3(mut f, name, q.Vec3 { x, y, z })
+    f.uniforms.push(std.f32.to_bits(w))
+}
+
+/// GLSL_SetUniformMat4, GLSL_SetUniformFloat5
+priv fn set_many(mut f: Frame, name: u32, m: [f32]) {
+    f.uniforms.push(name)
+    for x in m { f.uniforms.push(std.f32.to_bits(x)) }
 }

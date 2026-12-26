@@ -1,0 +1,91 @@
+/// Skins: which shader each surface of a model gets (RE_RegisterSkin and R_GetSkinByHandle of tr_image.c).
+namespace render
+
+pub struct SkinSurface {
+    /// In lower case, like the surface names of a loaded model.
+    pub name: str = ""
+    pub shader: u32 = 0u32
+}
+
+pub struct Skin {
+    pub name: str = ""
+    pub surfaces: Vec<SkinSurface> = []
+}
+
+const MAX_SKIN_SURFACES: u64 = 256
+
+/// RE_RegisterSkin. "text" is the file's contents, or .None if there is no such file; it is not looked at
+/// unless the name ends in ".skin". Any other name is a shader for the whole model. 0 means no skin.
+pub fn Registry.register_skin(mut r: Registry, name: str, text: Option<Vec<u8>>) -> u32 {
+    if name.len() == 0 || name.len() >= MAX_QPATH { return 0 }
+    // skin 0 is the default one: the default shader everywhere
+    if r.skins.len() == 0 { r.skins.push(Skin { name: "<default skin>", surfaces: [SkinSurface {}] }) }
+    let key = std.text.lower(name)
+    for i in 1..r.skins.len() {
+        if std.text.lower(r.skins[i].name) == key { return if r.skins[i].surfaces.len() == 0 { 0 } else { i.to_u32() } }
+    }
+    let id = r.skins.len().to_u32()
+    let skin = Skin { name: name.clone() }
+    if !name.ends_with(".skin") {
+        let shader = r.find_shader(name, LIGHTMAP_NONE, true)
+        skin.surfaces.push(SkinSurface { shader })
+    } else if text is .Some(bytes) {
+        r.parse_skin(mut skin, bytes)
+    }
+    let empty = skin.surfaces.len() == 0
+    r.skins.push(move skin)
+    if empty { 0 } else { id }
+}
+
+priv fn Registry.parse_skin(mut r: Registry, mut skin: Skin, text: Vec<u8>) {
+    let at: u64 = 0
+    while true {
+        let surface = comma_word(text, mut at)
+        if surface.len() == 0 { return }
+        if at < text.len() && text[at] == ',' { at += 1 }
+        if surface.contains("tag_") { continue }
+        let shader = comma_word(text, mut at)
+        if skin.surfaces.len() < MAX_SKIN_SURFACES {
+            let id = r.find_shader(shader, LIGHTMAP_NONE, true)
+            skin.surfaces.push(SkinSurface { name: std.text.lower(surface), shader: id })
+        }
+    }
+}
+
+/// CommaParse: a word that ends at white space or a comma.
+priv fn comma_word(text: Vec<u8>, mut at: u64) -> str {
+    let n = text.len()
+    while at < n && text[at] != 0 {
+        if text[at] <= 32 { at += 1 } else if text[at] == '/' && at + 1 < n && text[at + 1] == '/' {
+            while at < n && text[at] != '\n' { at += 1 }
+        } else if text[at] == '/' && at + 1 < n && text[at + 1] == '*' {
+            at += 2
+            while at < n && !(text[at] == '*' && at + 1 < n && text[at + 1] == '/') { at += 1 }
+            at = std.num.min(at + 2, n)
+        } else { break }
+    }
+    let out: Vec<u8> = []
+    if at < n && text[at] == '"' {
+        at += 1
+        while at < n && text[at] != '"' && text[at] != 0 {
+            out.push(text[at])
+            at += 1
+        }
+        if at < n && text[at] == '"' { at += 1 }
+    } else {
+        while at < n && text[at] > 32 && text[at] != ',' {
+            out.push(text[at])
+            at += 1
+        }
+    }
+    for i in 0..out.len() { if out[i] >= 128 { out[i] = '?' } }
+    out.to_str() ?? ""
+}
+
+/// The shader a skin gives a model surface (R_AddMD3Surfaces). Surfaces it does not name get the default
+/// shader, 0. "surface" must be in lower case.
+pub fn Registry.skin_shader(r: Registry, skin: u32, surface: str) -> u32 {
+    if skin.to_u64() >= r.skins.len() { return 0 }
+    for s in r.skins[skin.to_u64()].surfaces { if s.name == surface { return s.shader } }
+    0
+}

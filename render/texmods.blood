@@ -1,0 +1,98 @@
+/// Texture coordinate animation: the matrix half of tr_shade_calc.c and ComputeTexMods of tr_shade.c.
+namespace render
+
+/// s' = a*s + c*t + e, t' = b*s + d*t + f, then, for turbulence, a sine of the position is added.
+@derive(Copy, Eq)
+pub struct TexMatrix {
+    pub a: f32 = 1.0
+    pub b: f32 = 0.0
+    pub c: f32 = 0.0
+    pub d: f32 = 1.0
+    pub e: f32 = 0.0
+    pub f: f32 = 0.0
+    pub turb_amplitude: f32 = 0.0
+    pub turb_phase: f32 = 0.0
+}
+
+/// "first", then "m".
+pub fn TexMatrix.after(m: TexMatrix, first: TexMatrix) -> TexMatrix {
+    TexMatrix {
+        a: m.a * first.a + m.c * first.b
+        b: m.b * first.a + m.d * first.b
+        c: m.a * first.c + m.c * first.d
+        d: m.b * first.c + m.d * first.d
+        e: m.a * first.e + m.c * first.f + m.e
+        f: m.b * first.e + m.d * first.f + m.f
+    }
+}
+
+/// RB_CalcScrollTexMatrix
+priv fn scroll(ds: f32, dt: f32, time: f64) -> TexMatrix {
+    let s = ds.to_f64() * time
+    let t = dt.to_f64() * time
+    TexMatrix { e: (s - std.f64.floor(s)).to_f32(), f: (t - std.f64.floor(t)).to_f32() }
+}
+
+/// RB_CalcRotateTexMatrix
+priv fn rotate(tables: Tables, degrees_per_second: f32, time: f64) -> TexMatrix {
+    let degrees = -degrees_per_second.to_f64() * time
+    let index = (degrees * (1024.0f32 / 360.0f32).to_f64()).to_i64()
+    let sn = tables.look_up(.Sin, index)
+    let cs = tables.look_up(.Sin, index + 256)
+    TexMatrix {
+        a: cs
+        b: sn
+        c: -sn
+        d: cs
+        e: (0.5 - 0.5 * cs.to_f64() + 0.5 * sn.to_f64()).to_f32()
+        f: (0.5 - 0.5 * sn.to_f64() - 0.5 * cs.to_f64()).to_f32()
+    }
+}
+
+/// One tcMod at a moment. "entity_st" is the entity's own scroll speed (shaderTexCoord).
+pub fn TexMod.matrix(m: TexMod, tables: Tables, time: f64, entity_st: [f32; 2]) -> TexMatrix {
+    match m.kind {
+        .None => TexMatrix {}
+        .Transform => TexMatrix { a: m.m00, b: m.m01, c: m.m10, d: m.m11, e: m.t0, f: m.t1 }
+        .Turbulent => TexMatrix {
+            turb_amplitude: m.wave.amplitude
+            turb_phase: (m.wave.phase.to_f64() + time * m.wave.frequency.to_f64()).to_f32()
+        }
+        .Scroll => scroll(m.x, m.y, time)
+        .Scale => TexMatrix { a: m.x, d: m.y }
+        .Stretch => {
+            let p = 1.0 / tables.wave(m.wave, time)
+            TexMatrix { a: p, d: p, e: 0.5 - 0.5 * p, f: 0.5 - 0.5 * p }
+        }
+        .Rotate => rotate(tables, m.x, time)
+        .EntityTranslate => scroll(entity_st[0], entity_st[1], time)
+    }
+}
+
+/// ComputeTexMods. Without turbulence everything folds into the returned matrix and "steps" stays empty;
+/// with it, "steps" holds the mods in order and the returned matrix is the identity.
+pub fn compute_tex_mods(b: Bundle, tables: Tables, time: f64, entity_st: [f32; 2], mut steps: Vec<TexMatrix>) -> TexMatrix {
+    steps.clear()
+    let all = TexMatrix {}
+    let turbulent = false
+    for i in 0..b.mod_count {
+        let m = b.mods[i].matrix(tables, time, entity_st)
+        steps.push(m)
+        if b.mods[i].kind == .Turbulent { turbulent = true } else { all = m.after(all) }
+    }
+    if turbulent { return TexMatrix {} }
+    steps.clear()
+    all
+}
+
+/// The coordinates a vertex ends up with; the vertex shader in gl.js does the same sum.
+pub fn TexMatrix.apply(m: TexMatrix, s: f32, t: f32, xyz: q.Vec3) -> (f32, f32) {
+    let s2 = s * m.a + t * m.c + m.e
+    let t2 = s * m.b + t * m.d + m.f
+    let scale: f32 = 2.0 * std.f32.PI / 1024.0
+    let turn = m.turb_phase * 2.0 * std.f32.PI
+    (
+        s2 + m.turb_amplitude * std.f32.sin((xyz.x + xyz.z) * scale + turn),
+        t2 + m.turb_amplitude * std.f32.sin(xyz.y * scale + turn)
+    )
+}

@@ -1,0 +1,454 @@
+/// Draws a small room with chosen settings and writes the frame, and everything it needs, to a file that
+/// play.mjs can draw. run.sh compiles this as a program that depends on render.
+namespace demo
+
+/// Everything a scene needs while it is built.
+struct Scene {
+    pub r: render.Registry
+    pub t: render.Targets = render.Targets.new()
+    pub f: render.Frame = render.Frame {}
+    pub floor: u32 = 0u32
+    pub wall: u32 = 0u32
+    pub model: u32 = 0u32
+    pub glass: u32 = 0u32
+    pub blend: u32 = 0u32
+    pub hud: u32 = 0u32
+}
+
+const SCRIPT: str = """
+glass
+{
+    cull none
+    deformVertexes wave 100 sin 0 4 0 .5
+    { map textures/check.tga
+      blendfunc add
+      rgbGen wave sin .5 .3 0 .5
+      tcMod scroll .3 .1
+      tcMod rotate 20
+    }
+}
+grate
+{
+    cull none
+    { map textures/grate.tga
+      alphaFunc GE128
+      rgbGen vertex
+    }
+}
+flareShader
+{
+    cull none
+    { map textures/glow.tga
+      blendfunc add
+      rgbGen vertex
+    }
+}
+"""
+
+const WIDTH: u32 = 640
+const HEIGHT: u32 = 400
+
+fn scene(o: render.Settings) -> Scene {
+    let r = render.Registry.new_with(o)
+    for n in ["check", "brick", "brick_nh", "brick_s", "skin", "grate", "glow"] { r.images.add_file("textures/$n.tga") }
+    r.add_script("demo.shader", std.bytes.of_str(SCRIPT))
+    r.load_external()
+    r.lightmaps.push(r.images.create("*lightmap0", 32, 32, lightmap(), render.IMGFLAG_CLAMPTOEDGE) catch { render.BadPixels { .. } => 0 })
+    r.deluxemaps.push(r.images.create("*deluxemap0", 32, 32, straight_up(), render.IMGFLAG_CLAMPTOEDGE) catch { render.BadPixels { .. } => 0 })
+    r.sun_direction = q.Vec3.new(0.4, 0.5, 0.8).normalize().dir
+    let s = Scene { r }
+    s.floor = s.r.find_shader("textures/check.tga", 0, true)
+    s.wall = s.r.find_shader("textures/brick.tga", 0, true)
+    s.model = s.r.find_shader("textures/skin.tga", render.LIGHTMAP_NONE, true)
+    s.glass = s.r.find_shader("glass", render.LIGHTMAP_NONE, true)
+    s.blend = s.r.find_shader("grate", render.LIGHTMAP_NONE, true)
+    s.hud = s.r.find_shader("textures/glow.tga", render.LIGHTMAP_2D, false)
+    s.t.build(mut s.r.images, o, render.Gpu { max_samples: 4, max_size: 4096 }, WIDTH, HEIGHT)
+    for id in std.mem.take(mut s.r.images.wanted) {
+        let name = s.r.images.list[id.to_u64()].path.clone()
+        s.r.images.accept(id, 64, 64, picture(name)) catch { render.BadPixels { .. } => {} }
+    }
+    s
+}
+
+fn lightmap() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..32u64 {
+        for x in 0..32u64 {
+            let d = (x.to_f32() - 16.0) * (x.to_f32() - 16.0) + (y.to_f32() - 16.0) * (y.to_f32() - 16.0)
+            let b = 40.0 + 180.0 / (1.0 + d / 60.0)
+            for k in [1.0f32, 0.95f32, 0.85f32] { out.push((b * k).to_u8()) }
+            out.push(255)
+        }
+    }
+    out
+}
+
+fn straight_up() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..1024u64 { for b in [128u8, 128, 255, 255] { out.push(b) } }
+    out
+}
+
+fn picture(name: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..64u64 {
+        for x in 0..64u64 {
+            let on = ((x / 16) + (y / 16)) % 2 == 0
+            let gap = y % 16 < 2 || (x + (y / 16) * 16) % 32 < 2
+            let dx = x.to_f32() - 31.5
+            let dy = y.to_f32() - 31.5
+            let glow = std.f32.clamp(255.0 - (dx * dx + dy * dy) * 0.27, 0.0, 255.0).to_u8()
+            let rgba: [u8; 4] = if name.contains("check") {
+                if on { [200, 200, 190, 255] } else { [90, 100, 120, 255] }
+            } else if name.contains("brick_nh") {
+                if gap { [128, 128, 255, 0] } else { [128, 128, 255, 255] }
+            } else if name.contains("brick_s") {
+                if gap { [10, 10, 10, 30] } else { [90, 90, 90, 200] }
+            } else if name.contains("brick") {
+                if gap { [120, 120, 110, 255] } else { [170, 70, 50, 255] }
+            } else if name.contains("grate") {
+                if x % 16 < 5 || y % 16 < 5 { [220, 200, 60, 255] } else { [0, 0, 0, 0] }
+            } else if name.contains("glow") { [glow, glow, (glow / 2), 255] } else { if on { [80, 170, 90, 255] } else { [60, 130, 70, 255] } }
+            for b in rgba { out.push(b) }
+        }
+    }
+    out
+}
+
+/// A four-cornered face, wound the way Quake winds faces: clockwise seen from the front.
+fn face(mut verts: Vec<render.Vertex>, mut indices: Vec<u32>, center: q.Vec3, left: q.Vec3, up: q.Vec3, repeat: f32) {
+    let base = verts.len().to_u32()
+    let normal = up.cross(left).normalize().dir
+    let along = left.scale(-1.0).normalize().dir
+    for i in 0..4u64 {
+        let a: f32 = if i == 0 || i == 3 { 1.0 } else { -1.0 }
+        let b: f32 = if i < 2 { 1.0 } else { -1.0 }
+        let s = (1.0 - a) * 0.5
+        let t = (1.0 - b) * 0.5
+        verts.push(render.Vertex {
+            xyz: center.add(left.scale(a)).add(up.scale(b)), normal, s: s * repeat, t: t * repeat, lm_s: s, lm_t: t
+            tangent: render.pack_direction(along, 1.0), light: render.pack_direction(normal, 0.0), rgba: 0xffffffff
+        })
+    }
+    for i in [0u32, 1, 2, 0, 2, 3] { indices.push(base + i) }
+}
+
+fn cube(mut verts: Vec<render.Vertex>, mut indices: Vec<u32>, size: f32) {
+    let x = q.Vec3 { x: size }
+    let y = q.Vec3 { y: size }
+    let z = q.Vec3 { z: size }
+    for (n, l, u) in [(x, y, z), (x.scale(-1.0), y.scale(-1.0), z), (y, x.scale(-1.0), z), (y.scale(-1.0), x, z), (z, y.scale(-1.0), x), (z.scale(-1.0), y, x)] {
+        // whichever way round, the normal must point outwards
+        let good = u.cross(l).dot(n) > 0.0
+        face(mut verts, mut indices, n, if good { l } else { l.scale(-1.0) }, u, 1.0)
+    }
+}
+
+const FLIP: [f32; 16] = [0.0f32, 0.0, -1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+/// R_RotateForViewer
+fn viewer(origin: q.Vec3, axis: [q.Vec3; 3]) -> [f32; 16] {
+    let m = [0.0f32; 16]
+    for i in 0..3u64 {
+        m[i] = axis[i].x
+        m[4 + i] = axis[i].y
+        m[8 + i] = axis[i].z
+        m[12 + i] = -origin.dot(axis[i])
+    }
+    m[15] = 1.0
+    render.multiply(FLIP, m)
+}
+
+fn perspective(fov_x: f32, fov_y: f32, near: f32, far: f32) -> [f32; 16] {
+    let m = [0.0f32; 16]
+    m[0] = 1.0 / std.f64.tan(fov_x.to_f64() * std.f64.PI / 360.0).to_f32()
+    m[5] = 1.0 / std.f64.tan(fov_y.to_f64() * std.f64.PI / 360.0).to_f32()
+    m[10] = -(far + near) / (far - near)
+    m[14] = -2.0 * far * near / (far - near)
+    m[11] = -1.0
+    m
+}
+
+fn orthographic(half: f32, near: f32, far: f32) -> [f32; 16] {
+    let m = [0.0f32; 16]
+    m[0] = 1.0 / half
+    m[5] = 1.0 / half
+    m[10] = -2.0 / (far - near)
+    m[14] = -(far + near) / (far - near)
+    m[15] = 1.0
+    m
+}
+
+fn looking(forward: q.Vec3) -> [q.Vec3; 3] {
+    let f = forward.normalize().dir
+    let left = q.Vec3 { z: 1.0 }.cross(f).normalize().dir
+    [f, left, f.cross(left)]
+}
+
+/// The room: floor, two walls, a lit cube on the floor, a grate, and glass.
+fn draw_world(mut s: Scene, c: render.Context, v: render.View) {
+    let world = c.clone()
+    world.set_world(s.f.add_matrix(render.multiply(v.projection, v.world)), v.time.to_f64() * 0.001)
+    let verts: Vec<render.Vertex> = []
+    let indices: Vec<u32> = []
+    let lights: u32 = if world.dlights.len() > 0 { 1 } else { 0 }
+    let cubemap: u32 = if world.cubemaps.len() > 0 { 1 } else { 0 }
+    face(mut verts, mut indices, q.Vec3.ZERO, q.Vec3 { y: 256.0 }, q.Vec3 { x: 256.0 }, 8.0)
+    s.r.draw_surface(mut s.f, world, render.Surface { shader: s.floor, dlights: lights, fog: 1, pshadows: 1, cubemap }, verts, indices)
+    verts.clear()
+    indices.clear()
+    face(mut verts, mut indices, q.Vec3.new(256.0, 0.0, 96.0), q.Vec3 { y: 256.0 }, q.Vec3 { z: 96.0 }, 4.0)
+    face(mut verts, mut indices, q.Vec3.new(0.0, 256.0, 96.0), q.Vec3 { x: -256.0 }, q.Vec3 { z: 96.0 }, 4.0)
+    s.r.draw_surface(mut s.f, world, render.Surface { shader: s.wall, dlights: lights, fog: 1, cubemap }, verts, indices)
+    verts.clear()
+    indices.clear()
+    face(mut verts, mut indices, q.Vec3.new(60.0, -90.0, 40.0), q.Vec3 { y: 40.0 }, q.Vec3 { z: 40.0 }, 2.0)
+    s.r.draw_surface(mut s.f, world, render.Surface { shader: s.blend }, verts, indices)
+    verts.clear()
+    indices.clear()
+    // the entity
+    let e = c.clone()
+    let at = q.Vec3.new(20.0, 40.0, 45.0)
+    let shift = [0.0f32; 16]
+    for i in 0..4u64 { shift[i * 5] = 1.0 }
+    shift[12] = at.x
+    shift[13] = at.y
+    shift[14] = at.z
+    e.matrix = s.f.add_matrix(render.multiply(v.projection, render.multiply(v.world, shift)))
+    e.time = world.time
+    e.is_world = false
+    e.origin = at
+    e.local_view = v.origin.sub(at)
+    e.ambient = q.Vec3.new(60.0, 60.0, 70.0)
+    e.directed = q.Vec3.new(150.0, 150.0, 140.0)
+    e.light_dir = v.sun_direction
+    e.world_light_dir = v.sun_direction
+    cube(mut verts, mut indices, 24.0)
+    s.r.draw_surface(mut s.f, e, render.Surface { shader: s.model, entity: 1, cubemap }, verts, indices)
+    if s.r.settings.shadows == 2 { s.r.draw_surface(mut s.f, e, render.Surface { shader: 1, entity: 1 }, verts, indices) }
+    verts.clear()
+    indices.clear()
+    if !v.is_shadow() {
+        face(mut verts, mut indices, q.Vec3.new(-40.0, 120.0, 50.0), q.Vec3 { y: 40.0 }, q.Vec3 { z: 40.0 }, 2.0)
+        s.r.draw_surface(mut s.f, world, render.Surface { shader: s.glass }, verts, indices)
+    }
+}
+
+fn camera(origin: q.Vec3, target: q.Vec3) -> render.View {
+    let v = render.View { viewport: render.Box { w: WIDTH.to_i32(), h: HEIGHT.to_i32() }, origin, axis: looking(target.sub(origin)), fov_x: 90.0, fov_y: 64.0, z_far: 1500.0, time: 1300 }
+    v.world = viewer(v.origin, v.axis)
+    v.projection = perspective(v.fov_x, v.fov_y, 4.0, v.z_far)
+    v
+}
+
+fn draw_view(mut s: Scene, mut c: render.Context, v: render.View) {
+    c.view_origin = v.origin
+    c.view_axis = v.axis
+    c.view_flags = v.flags
+    c.z_far = v.z_far
+    c.is_mirror = v.is_mirror
+    c.to_cubemap = v.target == render.TARGET_CUBE
+    s.t.begin_view(mut s.f, s.r, v)
+    if v.wants_depth_pass(s.r.settings) {
+        c.depth_fill = true
+        draw_world(mut s, c, v)
+        c.depth_fill = false
+        s.t.end_depth_pass(mut s.f, s.r.settings, v)
+    }
+    if !v.is_shadow() { draw_world(mut s, c, v) }
+    s.t.end_view(mut s.f, s.r, mut c, v, true)
+}
+
+struct Extras {
+    pub sun: bool = false
+    pub light: bool = false
+    pub fog: bool = false
+    pub blur: f32 = 0.0
+    pub cube: bool = false
+    pub pshadow: bool = false
+}
+
+fn cube_view(image: u32, side: u32, size: i32) -> render.View {
+    let x = q.Vec3 { x: 1.0 }
+    let y = q.Vec3 { y: 1.0 }
+    let z = q.Vec3 { z: 1.0 }
+    let axis = match side {
+        0 => [x.scale(-1.0), z.scale(-1.0), y]
+        1 => [x, z, y]
+        2 => [y.scale(-1.0), x, z.scale(-1.0)]
+        3 => [y, x, z]
+        4 => [z.scale(-1.0), x, y]
+        _ => [z, x.scale(-1.0), y]
+    }
+    let v = render.View {
+        viewport: render.Box { w: size, h: size }, target: render.TARGET_CUBE, cube_image: image, cube_side: side, axis, is_mirror: true
+        origin: q.Vec3.new(0.0, 0.0, 60.0), z_far: 1500.0, flags: render.VPF_NOVIEWMODEL | render.VPF_NOCUBEMAPS, time: 0
+    }
+    v.world = viewer(v.origin, v.axis)
+    v.projection = perspective(90.0, 90.0, 4.0, v.z_far)
+    v
+}
+
+fn build(o: render.Settings, x: Extras) -> Scene {
+    let s = scene(o)
+    let c = render.Context {
+        fogs: [render.Fog {}, render.Fog { color: q.Vec3.new(0.3, 0.35, 0.5), tc_scale: if x.fog { render.fog_tc_scale(900.0) } else { 0.0 } }]
+        pshadow_images: s.t.pshadow_images.clone()
+        sun_shadow_image: s.t.screen_shadow_image
+        sun_ambient: q.Vec3.new(0.5, 0.5, 0.5)
+        sun_color: q.Vec3.new(1.0, 1.0, 1.0)
+    }
+    if x.light { c.dlights.push(render.Dlight { origin: q.Vec3.new(0.0, -60.0, 30.0), color: q.Vec3.new(1.0, 0.3, 0.1), radius: 150.0 }) }
+    let sun = s.r.sun_direction
+    c.sun_dir = [sun.x, sun.y, sun.z, 0.0]
+    let eyes: Vec<render.Stereo> = if o.anaglyph != 0 { [.Left, .Right] } else { [.Center] }
+    for eye in eyes {
+        s.t.begin_frame(mut s.f, o, eye)
+        if x.cube {
+            let image = s.t.add_cubemap(mut s.r.images, 0)
+            for side in 0..6u32 { draw_view(mut s, mut c, cube_view(image, side, o.cubemap_size.to_i32())) }
+            c.cubemaps = [render.Cubemap { image, origin: q.Vec3.new(0.0, 0.0, 60.0) }]
+        }
+        let shift: f32 = if eye == .Left { 3.0 } else if eye == .Right { -3.0 } else { 0.0 }
+        let v = camera(q.Vec3.new(-190.0 + shift * 0.7, -150.0 + shift * -0.7, 120.0), q.Vec3.new(60.0, 60.0, 20.0))
+        v.set_exposure(s.r)
+        v.sun_direction = sun
+        v.blur = x.blur
+        if x.pshadow {
+            let from = q.Vec3.new(20.0, 40.0, 45.0).add(sun.scale(60.0))
+            let p = render.View { target: render.TARGET_PSHADOW, viewport: render.Box { w: 512, h: 512 }, origin: from, axis: looking(sun.scale(-1.0)), z_far: 200.0, flags: render.VPF_DEPTHSHADOW | render.VPF_NOVIEWMODEL, sun_direction: sun }
+            p.world = viewer(p.origin, p.axis)
+            p.projection = orthographic(45.0, 0.0, 200.0)
+            c.pshadows = [render.PShadow { light_origin: from, light_radius: 200.0, light_axis: p.axis, view_radius: 45.0 }]
+            draw_view(mut s, mut c, p)
+        }
+        if x.sun {
+            v.flags = render.VPF_USESUNLIGHT
+            for level in 0..4u32 {
+                let half: f32 = [90.0f32, 180.0, 360.0, 720.0][level.to_u64()]
+                let l = render.View {
+                    target: render.TARGET_SUN_SHADOW + level, viewport: render.Box { w: o.shadow_map_size.to_i32(), h: o.shadow_map_size.to_i32() }, origin: sun.scale(600.0), axis: looking(sun.scale(-1.0)), z_far: 1200.0
+                    flags: render.VPF_DEPTHSHADOW | render.VPF_DEPTHCLAMP | render.VPF_ORTHOGRAPHIC | render.VPF_NOVIEWMODEL
+                }
+                l.world = viewer(l.origin, l.axis)
+                l.projection = orthographic(half, 0.0, 1200.0)
+                v.sun_shadow_mvp[level.to_u64()] = render.multiply(l.projection, l.world)
+                draw_view(mut s, mut c, l)
+            }
+        }
+        if o.flares { s.t.add_flare(v, 7, 0, q.Vec3.new(120.0, 120.0, 110.0), q.Vec3.new(1.0, 0.9, 0.6), q.Vec3.ZERO) }
+        draw_view(mut s, mut c, v)
+        s.t.post_process(mut s.f, s.r, v)
+        let d = render.Draw2D {}
+        d.begin(mut s.f, s.t, 1300)
+        d.set_color(.Some([1.0, 1.0, 1.0, 0.8]))
+        d.stretch_pic(s.r, mut s.f, 20.0, 330.0, 50.0, 50.0, 0.0, 0.0, 1.0, 1.0, s.hud)
+    }
+    s.t.end_frame(mut s.f, s.r)
+    s.t.read_canvas(mut s.f, 1, render.Box { w: WIDTH.to_i32(), h: HEIGHT.to_i32() })
+    if o.measure_overdraw { s.t.read_overdraw(mut s.f, s.r.images.white, 2) }
+    s
+}
+
+/// A list of numbered blobs: u32 count, then for each u32 length in bytes and the bytes.
+fn put(mut out: std.bytes.Bytes, words: Vec<u32>) {
+    out.push_u32_le((words.len() * 4).to_u32())
+    for w in words { out.push_u32_le(w) }
+}
+
+fn bits(x: f32) -> u32 { std.f32.to_bits(x) }
+
+fn pair(a: i16, b: i16) -> u32 { (a.to_i32().to_u32() & 0xffff) | ((b.to_i32().to_u32() & 0xffff) << 16u32) }
+
+fn save(s: Scene) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let vertices: Vec<u32> = []
+    for v in s.f.vertices {
+        for x in [v.xyz.x, v.xyz.y, v.xyz.z, v.normal.x, v.normal.y, v.normal.z, v.s, v.t, v.lm_s, v.lm_t] { vertices.push(bits(x)) }
+        vertices.push(v.rgba)
+        for a in [v.tangent, v.light] {
+            vertices.push(pair(a[0], a[1]))
+            vertices.push(pair(a[2], a[3]))
+        }
+    }
+    put(mut out, vertices)
+    put(mut out, s.f.indices)
+    let passes: Vec<u32> = []
+    for p in s.f.passes { for x in [p.image, p.state, p.flags, p.program, p.defines, p.uniforms, p.uniform_words, p.lightmap, p.normal, p.deluxe, p.specular, p.shadow, p.cube] { passes.push(x) } }
+    put(mut out, passes)
+    let draws: Vec<u32> = []
+    for d in s.f.draws { for x in [d.mesh, d.first_index, d.index_count, d.first_pass, d.pass_count, d.matrix, d.cull, d.flags, d.view] { draws.push(x) } }
+    put(mut out, draws)
+    let matrices: Vec<u32> = []
+    for x in s.f.matrices { matrices.push(bits(x)) }
+    put(mut out, matrices)
+    put(mut out, s.f.uniforms)
+    let views: Vec<u32> = []
+    for v in s.f.views {
+        for x in [bits(v.x), bits(v.y), bits(v.width), bits(v.height), v.flags, bits(v.red), bits(v.green), bits(v.blue), v.target, bits(v.alpha), v.source, bits(v.source_x), bits(v.source_y), bits(v.source_width), bits(v.source_height), v.face] { views.push(x) }
+    }
+    put(mut out, views)
+    let images: Vec<u32> = []
+    for i in s.t.images { for x in [i.image, i.format, i.width, i.height, i.flags, i.fill] { images.push(x) } }
+    put(mut out, images)
+    let buffers: Vec<u32> = []
+    for b in s.t.buffers { for x in [b.color, b.depth, b.color_format, b.depth_format, b.width, b.height, b.samples, b.flags] { buffers.push(x) } }
+    put(mut out, buffers)
+    // the programs' names and #define lines
+    let seen: Set<u32> = Set.new()
+    let text = ""
+    for p in s.f.passes {
+        if !seen.insert(p.program * 65536 + p.defines) { continue }
+        text.push("@${p.program * 65536 + p.defines} ${render.program_name(p.program)}\n")
+        text.push(render.program_defines(s.r.settings, s.t, p.program, p.defines))
+    }
+    out.push_u32_le(text.len().to_u32())
+    out.push_str(text)
+    out.push_u32_le(s.r.images.uploads.len().to_u32())
+    for u in s.r.images.uploads {
+        let flags: u32 = (if u.mipmap { 1 } else { 0 }) + (if u.clamp { 2 } else { 0 }) + (if u.format == .Rgba16f { 4 } else { 0 })
+        for x in [u.image, u.width, u.height, flags, u.pixels.len().to_u32()] { out.push_u32_le(x) }
+        out.push_bytes(u.pixels)
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// demo FOLDER: one file for each group of settings.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let dir = std.os.args()[0]
+        let stock = render.Settings { picmip: 0 }
+        let all: Vec<(str, render.Settings, Extras)> = [
+            ("stock", stock, Extras { fog: true, light: true })
+            ("sun", stock, Extras { sun: true })
+            ("sunblur", render.Settings { shadow_blur: true, shadow_filter: 2, sunlight_mode: 2, ..stock }, Extras { sun: true, light: true })
+            ("onecascade", render.Settings { shadow_cascade_z_far: 0.0, shadow_filter: 0, ..stock }, Extras { sun: true })
+            ("ssao", render.Settings { ssao: true, ..stock }, Extras {})
+            ("msaa", render.Settings { samples: 4, ssao: true, flares: true, ..stock }, Extras { sun: true, light: true })
+            ("ldr", render.Settings { hdr: false, depth_prepass: false, ..stock }, Extras { light: true })
+            ("pbrcube", render.Settings { pbr: true, cube_mapping: 2, cubemap_size: 128, ..stock }, Extras { cube: true })
+            ("cube", render.Settings { cube_mapping: 1, cubemap_size: 128, ..stock }, Extras { cube: true })
+            ("parallax", render.Settings { parallax_mapping: 2, parallax_map_shadows: true, dlight_mode: 1, ..stock }, Extras { light: true })
+            ("steep", render.Settings { parallax_mapping: 1, gloss_type: 3, ..stock }, Extras {})
+            ("fastlight", render.Settings { normal_mapping: false, specular_mapping: false, ..stock }, Extras { light: true })
+            ("pshadow", render.Settings { shadows: 4, ..stock }, Extras { pshadow: true })
+            ("stencil", render.Settings { shadows: 2, ..stock }, Extras {})
+            ("anaglyph", render.Settings { anaglyph: 1, ..stock }, Extras {})
+            ("grey", render.Settings { greyscale: 1.0, ..stock }, Extras {})
+            ("tris", render.Settings { show_tris: true, show_normals: true, ..stock }, Extras {})
+            ("flares", render.Settings { flares: true, draw_sun: true, draw_sun_rays: true, ..stock }, Extras {})
+            ("blur1", stock, Extras { blur: 0.06 })
+            ("blur2", stock, Extras { blur: 0.15 })
+            ("blur3", stock, Extras { blur: 0.6 })
+            ("overdraw", render.Settings { measure_overdraw: true, ..stock }, Extras {})
+            ("images", render.Settings { show_images: 1, ..stock }, Extras {})
+            ("lightmaps", render.Settings { lightmap: 1, ..stock }, Extras {})
+        ]
+        for (name, settings, extras) in all {
+            let s = build(settings, extras)
+            try { std.sys.Fs.write("$dir/$name.frame", save(s))? } catch { std.sys.IoError { .. } => { return 1 } }
+        }
+        0
+    }
+}

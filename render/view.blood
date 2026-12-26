@@ -1,0 +1,282 @@
+/// The steps around a view's surfaces: RB_BeginDrawingView, RB_DrawSurfs and the frame commands of
+/// tr_backend.c and tr_cmds.c. For each view the caller does this:
+///
+///   targets.begin_view(mut f, registry, v)
+///   if v.wants_depth_pass(settings) {
+///       draw every surface with Context.depth_fill on
+///       targets.end_depth_pass(mut f, settings, v)
+///   }
+///   if !v.is_shadow() { draw every surface with Context.depth_fill off }
+///   targets.end_view(mut f, registry, mut context, v, sky_was_drawn)
+///
+/// and after the last view of a scene with a world, targets.post_process. Around all of that goes
+/// targets.begin_frame and targets.end_frame. Menus come after post_process, with Draw2D.begin.
+namespace render
+
+@derive(Copy, Eq)
+pub enum Stereo { Center, Left, Right }
+
+/// The parts of viewParms_t and trRefdef_t that decide more than one surface's look.
+pub struct View {
+    /// Pixels of the target, from the bottom left.
+    pub viewport: Box = Box {}
+    /// TARGET_RENDER, TARGET_CUBE, TARGET_SUN_SHADOW + n or TARGET_PSHADOW + n.
+    pub target: u32 = TARGET_RENDER
+    /// For TARGET_CUBE: the image from add_cubemap, and which side, 0 to 5 (GL_TEXTURE_CUBE_MAP_POSITIVE_X + n).
+    pub cube_image: u32 = NO_IMAGE
+    pub cube_side: u32 = 0u32
+    /// VPF_* bits
+    pub flags: u32 = 0u32
+    /// RDF_NOWORLDMODEL
+    pub no_world: bool = false
+    /// RDF_HYPERSPACE
+    pub hyperspace: bool = false
+    pub is_mirror: bool = false
+    /// Views with different numbers have flares of their own: viewParms.frameSceneNum and isPortal.
+    pub scene: u32 = 0u32
+    pub is_portal: bool = false
+    /// refdef.time, in milliseconds.
+    pub time: i32 = 0i32
+    pub fov_x: f32 = 90.0
+    pub fov_y: f32 = 90.0
+    pub z_far: f32 = 2048.0
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    /// Forward, left, up.
+    pub axis: [q.Vec3; 3] = [q.Vec3 { x: 1.0 }, q.Vec3 { y: 1.0 }, q.Vec3 { z: 1.0 }]
+    /// viewParms.projectionMatrix and viewParms.world.modelMatrix, column-major.
+    pub projection: [f32; 16] = [0.0f32; 16]
+    pub world: [f32; 16] = [0.0f32; 16]
+    /// refdef.sunShadowMvp
+    pub sun_shadow_mvp: [[f32; 16]; 4] = [[0.0f32; 16]; 4]
+    pub sun_direction: q.Vec3 = q.Vec3.ZERO
+    /// refdef.blurFactor
+    pub blur: f32 = 0.0
+    /// refdef.autoExposureMinMax and toneMinAvgMaxLinear; set_exposure fills them.
+    pub auto_exposure: [f32; 2] = [-2.0f32, 2.0f32]
+    pub tone: [f32; 3] = [0.00390625f32, 0.25f32, 1.0f32]
+}
+
+/// The part of RE_BeginScene that picks tone mapping limits.
+pub fn View.set_exposure(mut v: View, r: Registry) {
+    let o = r.settings
+    v.auto_exposure = if o.force_auto_exposure { o.forced_exposure } else { r.exposure_limits }
+    let levels = if o.force_tone_map { o.forced_tone } else { r.tone_levels }
+    for i in 0..3u64 { v.tone[i] = exp2(levels[i]) }
+}
+
+/// A view that only fills a shadow map.
+pub fn View.is_shadow(v: View) -> bool { (v.flags & VPF_DEPTHSHADOW) != 0 }
+
+/// Whether the view's surfaces are first drawn for depth alone.
+pub fn View.wants_depth_pass(v: View, o: Settings) -> bool { !v.no_world && (o.depth_prepass || v.is_shadow()) }
+
+/// Mat4Multiply
+pub fn multiply(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
+    let out = [0.0f32; 16]
+    for col in 0..4u64 {
+        for row in 0..4u64 {
+            let n = col * 4
+            out[n + row] = a[row] * b[n] + a[4 + row] * b[n + 1] + a[8 + row] * b[n + 2] + a[12 + row] * b[n + 3]
+        }
+    }
+    out
+}
+
+/// A world point in the view's clip space (R_TransformModelToClip).
+priv fn to_clip(v: View, at: q.Vec3) -> [f32; 4] {
+    let m = v.projection
+    let eye = to_eye(v, at)
+    let out = [0.0f32; 4]
+    for i in 0..4u64 { out[i] = eye[0] * m[i] + eye[1] * m[4 + i] + eye[2] * m[8 + i] + eye[3] * m[12 + i] }
+    out
+}
+
+priv fn to_eye(v: View, at: q.Vec3) -> [f32; 4] {
+    let m = v.world
+    let out = [0.0f32; 4]
+    for i in 0..4u64 { out[i] = at.x * m[i] + at.y * m[4 + i] + at.z * m[8 + i] + m[12 + i] }
+    out
+}
+
+/// The step that this view's own surfaces belong to.
+priv fn view_step(mut f: Frame, t: Targets, v: View, flags: u32) {
+    let clamp: u32 = if (v.flags & VPF_DEPTHCLAMP) != 0 { VIEW_DEPTH_CLAMP } else { 0 }
+    step(mut f, t, ViewRect {
+        x: v.viewport.x.to_f32()
+        y: v.viewport.y.to_f32()
+        width: v.viewport.w.to_f32()
+        height: v.viewport.h.to_f32()
+        flags: flags | clamp
+        target: v.target
+        face: if v.target == TARGET_CUBE { v.cube_image * 8 + v.cube_side } else { 0 }
+    })
+}
+
+/// RB_BeginDrawingView, and the start of the depth pass if there is one.
+pub fn Targets.begin_view(t: Targets, mut f: Frame, r: Registry, v: View) {
+    let o = r.settings
+    let clear = VIEW_CLEAR_DEPTH
+    if o.shadows == 2 { clear |= VIEW_CLEAR_STENCIL }
+    if (o.fast_sky && !v.no_world) || v.target == TARGET_CUBE { clear |= VIEW_CLEAR_COLOR }
+    view_step(mut f, t, v, clear)
+    if v.hyperspace {
+        let c = (v.time & 255).to_f32() / 255.0
+        view_step(mut f, t, v, VIEW_CLEAR_COLOR)
+        let last = f.views.len() - 1
+        f.views[last].red = c
+        f.views[last].green = c
+        f.views[last].blue = c
+    }
+    if v.wants_depth_pass(o) { view_step(mut f, t, v, VIEW_KEEP_COLOR) }
+}
+
+/// The middle of RB_DrawSurfs: turns the finished depth into sun shadows and ambient occlusion, then goes
+/// back to the view for its colours.
+pub fn Targets.end_depth_pass(t: Targets, mut f: Frame, o: Settings, v: View) {
+    if v.is_shadow() { return }
+    if v.target == TARGET_RENDER {
+        if t.has(TARGET_RESOLVE) { copy(mut f, t, TARGET_RENDER, .None, TARGET_RESOLVE, .None, VIEW_COPY_DEPTH) }
+        if t.has(TARGET_HDR_DEPTH) {
+            blit_image(mut f, t, depth_image(t), size_of(t, TARGET_RENDER), TARGET_HDR_DEPTH, Blit { corners: .Some([0.0, 0.0, 1.0, 1.0]) })
+        }
+        if o.sunlight_mode != 0 && (v.flags & VPF_USESUNLIGHT) != 0 { t.sun_shadow_mask(mut f, o, v) }
+        if t.has(TARGET_SSAO) { t.ambient_occlusion(mut f, o, v) }
+    }
+    view_step(mut f, t, v, 0)
+}
+
+const NDC: [q.Vec3; 4] = [
+    q.Vec3 { x: -1.0, y: 1.0 }, q.Vec3 { x: 1.0, y: 1.0 }, q.Vec3 { x: 1.0, y: -1.0 }, q.Vec3 { x: -1.0, y: -1.0 },
+]
+
+priv fn slope(fov: f32) -> f64 { std.f64.tan(fov.to_f64() * std.f64.PI / 360.0) }
+
+/// A quad over the whole viewport with a program that takes positions as they are.
+priv fn cover(mut f: Frame, st: [f32; 4], move p: Pass) {
+    let identity = [0.0f32; 16]
+    for i in 0..4u64 { identity[i * 5] = 1.0 }
+    let matrix = f.add_matrix(identity)
+    instant_quad(mut f, matrix, NDC, st, move p, 0)
+}
+
+/// Compares the picture's depth with the sun's shadow maps, leaving light and dark in *screenShadow.
+priv fn Targets.sun_shadow_mask(t: Targets, mut f: Frame, o: Settings, v: View) {
+    let (w, h) = size_of(t, TARGET_CANVAS)
+    let b = v.viewport
+    let area = ViewRect { x: b.x.to_f32(), y: b.y.to_f32(), width: b.w.to_f32(), height: b.h.to_f32(), target: TARGET_SCREEN_SHADOW }
+    let st = [b.x.to_f32() / w, (b.y + b.h).to_f32() / h, (b.x + b.w).to_f32() / w, b.y.to_f32() / h]
+    step(mut f, t, area)
+    let p = start_pass(f, PROGRAM_SHADOW_MASK, 0, GLS_DEPTHTEST_DISABLE)
+    p.image = depth_image(t)
+    if o.shadow_cascade_z_far.to_i32() != 0 {
+        p.shadow = t.sun_shadow_images[0]
+        p.deluxe = t.sun_shadow_images[1]
+        p.lightmap = t.sun_shadow_images[2]
+        p.cube = t.sun_shadow_images[3]
+        set_many(mut f, U_SHADOW_MVP, v.sun_shadow_mvp[0])
+        set_many(mut f, U_SHADOW_MVP2, v.sun_shadow_mvp[1])
+        set_many(mut f, U_SHADOW_MVP3, v.sun_shadow_mvp[2])
+        set_many(mut f, U_SHADOW_MVP4, v.sun_shadow_mvp[3])
+    } else {
+        p.shadow = t.sun_shadow_images[3]
+        set_many(mut f, U_SHADOW_MVP, v.sun_shadow_mvp[3])
+    }
+    let far = v.z_far
+    set_vec3(mut f, U_VIEW_ORIGIN, v.origin)
+    set_vec3(mut f, U_VIEW_FORWARD, v.axis[0].scale(far))
+    set_vec3(mut f, U_VIEW_LEFT, v.axis[1].scale((far.to_f64() * slope(v.fov_x)).to_f32()))
+    set_vec3(mut f, U_VIEW_UP, v.axis[2].scale((far.to_f64() * slope(v.fov_y)).to_f32()))
+    set_vec4(mut f, U_VIEW_INFO, far / o.z_near, far, 0.0, 0.0)
+    cover(mut f, st, p)
+    if !o.shadow_blur || !t.has(TARGET_HDR_DEPTH) { return }
+    let info = [far / o.z_near, far, 1.0 / w, 1.0 / h]
+    step(mut f, t, ViewRect { target: TARGET_SCRATCH, ..area })
+    t.depth_blur(mut f, picture(t, TARGET_SCREEN_SHADOW), 0, info, st)
+    step(mut f, t, area)
+    t.depth_blur(mut f, picture(t, TARGET_SCRATCH), 1, info, st)
+}
+
+/// One direction of a blur that stops at edges in the depth.
+priv fn Targets.depth_blur(t: Targets, mut f: Frame, image: u32, defines: u32, info: [f32; 4], st: [f32; 4]) {
+    let p = start_pass(f, PROGRAM_DEPTH_BLUR, defines, GLS_DEPTHTEST_DISABLE)
+    p.image = image
+    p.lightmap = picture(t, TARGET_HDR_DEPTH)
+    set_many(mut f, U_VIEW_INFO, info)
+    cover(mut f, st, p)
+}
+
+/// r_ssao
+priv fn Targets.ambient_occlusion(t: Targets, mut f: Frame, o: Settings, v: View) {
+    let (w, h) = size_of(t, TARGET_QUARTER0)
+    let st = [0.0f32, 1.0, 1.0, 0.0]
+    let info = [v.z_far / o.z_near, v.z_far, (1.0 / (w.to_f64() * slope(v.fov_x) * 2.0)).to_f32(), (1.0 / (h.to_f64() * slope(v.fov_y) * 2.0)).to_f32()]
+    info[3] *= v.viewport.h.to_f32() / v.viewport.w.to_f32()
+    whole_step(mut f, t, TARGET_QUARTER0, 0)
+    let p = start_pass(f, PROGRAM_SSAO, 0, GLS_DEPTHTEST_DISABLE)
+    p.image = picture(t, TARGET_HDR_DEPTH)
+    set_many(mut f, U_VIEW_INFO, info)
+    cover(mut f, st, p)
+    info[2] = 1.0 / w
+    info[3] = 1.0 / h
+    whole_step(mut f, t, TARGET_QUARTER1, 0)
+    t.depth_blur(mut f, picture(t, TARGET_QUARTER0), 0, info, st)
+    whole_step(mut f, t, TARGET_SSAO, 0)
+    t.depth_blur(mut f, picture(t, TARGET_QUARTER1), 1, info, st)
+}
+
+/// The end of RB_DrawSurfs: sun, sun rays, stencil shadows, flares and a cubemap's mipmaps. Leaves the
+/// context set to the world.
+pub fn Targets.end_view(mut t: Targets, mut f: Frame, r: Registry, mut c: Context, v: View, sky_drawn: bool) {
+    if v.is_shadow() { return }
+    if sky_drawn && r.settings.draw_sun { draw_sun(mut f, r, mut c, v, 0.1, r.sun) }
+    if t.has(TARGET_SUN_RAYS) && v.target == TARGET_RENDER {
+        let ask = t.sun_query == 0
+        if ask {
+            t.sun_query = t.next_query
+            t.next_query += 1
+        }
+        view_step(mut f, t, View { target: TARGET_SUN_RAYS, viewport: v.viewport }, VIEW_CLEAR_COLOR | (if ask { VIEW_QUERY_BEGIN } else { 0 }))
+        let last = f.views.len() - 1
+        f.views[last].source = t.sun_query
+        if sky_drawn { draw_sun(mut f, r, mut c, v, 0.3, r.sun_flare) }
+        view_step(mut f, t, v, if ask { VIEW_QUERY_END } else { 0 })
+    }
+    if r.settings.shadows == 2 { darken_shadows(mut f, r, v) }
+    if r.settings.flares { draw_flares(mut t, mut f, r, mut c, v) }
+    if v.target == TARGET_CUBE { view_step(mut f, t, v, VIEW_MIPMAPS) }
+}
+
+/// RB_DrawSun: a picture at the far end of the view.
+priv fn draw_sun(mut f: Frame, r: Registry, mut c: Context, v: View, scale: f32, shader: u32) {
+    let move_by = [0.0f32; 16]
+    for i in 0..4u64 { move_by[i * 5] = 1.0 }
+    move_by[12] = v.origin.x
+    move_by[13] = v.origin.y
+    move_by[14] = v.origin.z
+    let matrix = f.add_matrix(multiply(v.projection, multiply(v.world, move_by)))
+    c.set_world(matrix, v.time.to_f64() * 0.001)
+    // div sqrt(3)
+    let dist = (v.z_far.to_f64() / 1.75).to_f32()
+    let left = q.perpendicular(v.sun_direction)
+    let up = v.sun_direction.cross(left)
+    let first_draw = f.draws.len()
+    r.quad_stamp(mut f, c, Surface { shader }, v.sun_direction.scale(dist), left.scale(dist * scale), up.scale(dist * scale), 0xffffffffu32)
+    for i in first_draw..f.draws.len() { f.draws[i].flags |= DRAW_SKY }
+}
+
+/// RB_AddQuadStamp: a square facing the camera.
+pub fn Registry.quad_stamp(r: Registry, mut f: Frame, c: Context, s: Surface, origin: q.Vec3, left: q.Vec3, up: q.Vec3, rgba: u32) {
+    let first_vertex = f.vertices.len()
+    let first_index = f.indices.len()
+    let base = first_vertex.to_u32()
+    for i in [0u32, 1, 3, 3, 1, 2] { f.indices.push(base + i) }
+    let normal = c.view_axis[0].scale(-1.0)
+    for i in 0..4u64 {
+        let across = if i == 0 || i == 3 { left } else { left.scale(-1.0) }
+        let along = if i < 2 { up } else { up.scale(-1.0) }
+        let s1: f32 = if i == 0 || i == 3 { 0.0 } else { 1.0 }
+        let t1: f32 = if i < 2 { 0.0 } else { 1.0 }
+        f.vertices.push(Vertex { xyz: origin.add(across).add(along), normal, s: s1, t: t1, lm_s: s1, lm_t: t1, rgba })
+    }
+    r.finish_dynamic(mut f, c, s, first_vertex, first_index)
+}

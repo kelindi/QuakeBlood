@@ -1,0 +1,93 @@
+/// The passes that go over a batch's stages: dynamic lights, entity shadows and fog; and the one that
+/// fills shadow maps. All from tr_shade.c.
+namespace render
+
+/// ProjectDlightTexture: adds a round blob of light.
+priv fn project_dlight(r: Registry, mut f: Frame, c: Context, l: Dlight, a: Shared) {
+    let p = start_pass(f, PROGRAM_DLIGHT, if deform_number(a.deform) != 0 { DLIGHT_DEFORM } else { 0 }, 0)
+    let at = c.to_local(l.origin.sub(c.origin))
+    if p.defines != 0 { set_deform(mut f, a) }
+    set_vec4(mut f, U_COLOR, l.color.x, l.color.y, l.color.z, 1.0)
+    set_vec4(mut f, U_DLIGHT_INFO, at.x, at.y, at.z, 1.0 / l.radius)
+    set_int(mut f, U_ALPHA_TEST, 1)
+    p.image = r.images.dlight
+    let blend = if l.additive { GLS_SRCBLEND_ONE } else { GLS_SRCBLEND_DST_COLOR }
+    p.state = GLS_ATEST_GT_0 | blend | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL
+    add_pass(mut f, p)
+}
+
+/// ForwardDlight: draws the first stage again, lit by this light alone (r_dlightMode).
+priv fn forward_dlight(r: Registry, mut f: Frame, sh: Shader, c: Context, l: Dlight, a: Shared) {
+    let st = sh.stages[0]
+    let entity: u32 = if c.is_world { 0 } else { LIGHT_ENTITY }
+    // C leaves the entity bit out here, which only works because its vertices are already in place
+    let defines = (st.light_defines & ~LIGHT_TYPE_MASK) | LIGHT_VECTOR | entity
+    let p = start_pass(f, PROGRAM_LIGHTALL, defines, GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL)
+    set_vec3(mut f, U_VIEW_ORIGIN, c.view_origin)
+    set_vec3(mut f, U_LOCAL_VIEW_ORIGIN, c.local_view)
+    let k = stage_colors(r.tables, st, c.rgba, a.time, if c.is_2d { 1.0 } else { (1i32 << r.settings.overbright()).to_f32() })
+    set_many(mut f, U_BASE_COLOR, k.base)
+    set_many(mut f, U_VERT_COLOR, k.vert)
+    set_vec3(mut f, U_DIRECTED_LIGHT, l.color)
+    set_vec3(mut f, U_AMBIENT_LIGHT, q.Vec3.ZERO)
+    set_vec4(mut f, U_LIGHT_ORIGIN, l.origin.x, l.origin.y, l.origin.z, 1.0)
+    let near = c.to_local(l.origin.sub(c.origin))
+    set_vec3(mut f, U_MODEL_LIGHT_DIR, near)
+    set_float(mut f, U_LIGHT_RADIUS, l.radius)
+    set_many(mut f, U_NORMAL_SCALE, st.normal_scale)
+    set_many(mut f, U_SPECULAR_SCALE, st.specular_scale)
+    set_int(mut f, U_ALPHA_TEST, 0)
+    if !c.is_world { set_many(mut f, U_MODEL_MATRIX, c.model_matrix()) }
+    set_vec4(mut f, U_ENABLE_TEXTURES, 0.0, 0.0, 0.0, 0.0)
+    if (defines & LIGHT_TCGEN_TCMOD) != 0 { set_tex_mods(mut f, r, st.bundle, c, a.time) }
+    p.image = st.bundle.anim.at(a.time)
+    p.normal = if exists(st.normal) { st.normal.at(a.time) } else if r.settings.normal_mapping { r.images.white } else { NO_IMAGE }
+    p.specular = if exists(st.specular) { st.specular.at(a.time) } else if r.settings.specular_mapping { r.images.white } else { NO_IMAGE }
+    add_pass(mut f, p)
+}
+
+/// ProjectPshadowVBOGLSL: darkens a surface with one entity's shadow.
+priv fn project_pshadow(mut f: Frame, s: PShadow, image: u32) {
+    let p = start_pass(f, PROGRAM_PSHADOW, 0, GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL)
+    let k = 1.0 / s.view_radius
+    set_vec4(mut f, U_LIGHT_ORIGIN, s.light_origin.x, s.light_origin.y, s.light_origin.z, 1.0)
+    set_vec3(mut f, U_LIGHT_FORWARD, s.light_axis[0].scale(k))
+    set_vec3(mut f, U_LIGHT_RIGHT, s.light_axis[1].scale(k))
+    set_vec3(mut f, U_LIGHT_UP, s.light_axis[2].scale(k))
+    set_float(mut f, U_LIGHT_RADIUS, s.light_radius)
+    set_int(mut f, U_ALPHA_TEST, 0)
+    p.image = image
+    add_pass(mut f, p)
+}
+
+/// RB_FogPass
+priv fn add_fog(mut f: Frame, how: FogPass, color: q.Vec3, a: Shared) {
+    let equal: u32 = if how == .Equal { GLS_DEPTHFUNC_EQUAL } else { 0 }
+    let state = GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | equal
+    let p = start_pass(f, PROGRAM_FOG, if deform_number(a.deform) != 0 { FOG_DEFORM } else { 0 }, state)
+    if p.defines != 0 { set_deform(mut f, a) }
+    set_vec4(mut f, U_COLOR, color.x, color.y, color.z, 1.0)
+    set_fog(mut f, a.fog)
+    set_int(mut f, U_ALPHA_TEST, 0)
+    add_pass(mut f, p)
+}
+
+/// RB_RenderShadowmap: distance from the light, for shadow cubes and entity shadows.
+priv fn fill_shadow_map(mut f: Frame, c: Context, a: Shared) {
+    let p = start_pass(f, PROGRAM_SHADOW_FILL, 0, 0)
+    set_many(mut f, U_MODEL_MATRIX, c.model_matrix())
+    set_deform(mut f, a)
+    set_vec4(mut f, U_LIGHT_ORIGIN, c.view_origin.x, c.view_origin.y, c.view_origin.z, 1.0)
+    set_float(mut f, U_LIGHT_RADIUS, c.z_far)
+    set_int(mut f, U_ALPHA_TEST, 0)
+    add_pass(mut f, p)
+}
+
+/// A flat white pass in the texturecolor program.
+priv fn plain_pass(mut f: Frame, image: u32, state: u32, color: [f32; 4]) {
+    let p = start_pass(f, PROGRAM_TEXTURE_COLOR, 0, state)
+    set_many(mut f, U_COLOR, color)
+    set_int(mut f, U_ALPHA_TEST, alpha_test_number(state))
+    p.image = image
+    add_pass(mut f, p)
+}

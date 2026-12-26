@@ -1,0 +1,156 @@
+/// Images, skins, fonts, remapping, sky settings and 2D drawing.
+namespace render
+
+priv fn grey_square(size: u32) -> Vec<u8> { std.Vec.filled(size.to_u64() * size.to_u64() * 4, 100u8) }
+
+test "an image is wanted once, then uploaded, and comes back after a lost context" {
+    let r = small_registry("")
+    r.images.settings.picmip = 1
+    r.images.uploads.clear()
+    let a = r.images.find("textures/A.tga", IMGFLAG_MIPMAP | IMGFLAG_PICMIP)
+    assert a != NO_IMAGE && r.images.wanted == [a]
+    assert r.images.find("textures/A.tga", IMGFLAG_MIPMAP | IMGFLAG_PICMIP) == a && r.images.wanted.len() == 1
+    // another kind of file with the same name will do
+    assert r.images.resolve("textures/b.jpg") == .Some("textures/b.tga")
+    assert r.images.find("textures/none.tga", 0) == NO_IMAGE
+    r.images.wanted.clear()
+    // r_picmip 1 halves it
+    r.images.accept(a, 64, 64, grey_square(64))?
+    assert r.images.uploads.len() == 1
+    let up = r.images.uploads[0].clone()
+    assert up.image == a && up.width == 32 && up.height == 32 && up.mipmap && up.pixels.len() == 32 * 32 * 4
+    let refused = false
+    r.images.accept(a, 64, 64, [1u8, 2, 3]) catch { BadPixels { .. } => { refused = true } }
+    assert refused
+    r.images.uploads.clear()
+    r.images.restore()
+    assert r.images.wanted == [a] && r.images.uploads.len() >= 5
+}
+
+test "remapping a shader, and undoing it" {
+    let r = small_registry("""
+one
+{
+    { map textures/a.tga }
+}
+two
+{
+    { map textures/b.tga }
+}
+""")
+    let one = r.find_shader("one", LIGHTMAP_NONE, true)
+    let c = Context {}
+    let seen: Vec<u32> = []
+    assert r.remap("one", "two", "0")
+    let f = Frame {}
+    r.draw_surface(mut f, c, Surface { shader: one }, square(), SQUARE)
+    assert r.remap("one", "one", "0")
+    f.last = Batch {}
+    r.draw_surface(mut f, c, Surface { shader: one }, square(), SQUARE)
+    for p in f.passes { seen.push(p.image) }
+    assert seen == [r.images.find("textures/b.tga", 0), r.images.find("textures/a.tga", 0)]
+    assert !r.remap("one", "no/such/shader", "0")
+}
+
+test "a skin names a shader for each surface" {
+    let r = small_registry("")
+    let text = "// a comment\ntag_head,\nH_Head, textures/a.tga\nh_body,\"textures/b.tga\"\n"
+    let skin = r.register_skin("models/x.skin", .Some(std.bytes.of_str(text)))
+    assert skin == 1 && r.skins[1].surfaces.len() == 2
+    assert r.skin_shader(skin, "h_head") == r.find_shader("textures/a.tga", LIGHTMAP_NONE, true)
+    assert r.skin_shader(skin, "h_body") == r.find_shader("textures/b.tga", LIGHTMAP_NONE, true)
+    assert r.skin_shader(skin, "h_legs") == 0 && r.skin_shader(99, "h_head") == 0
+    assert r.register_skin("MODELS/X.skin", .None) == skin
+    assert r.register_skin("models/missing.skin", .None) == 0
+}
+
+test "a font file" {
+    let r = small_registry("")
+    let data: Vec<u8> = std.Vec.filled(20548, 0u8)
+    let at: u64 = 65 * 80
+    data[at] = 17
+    data[at + 16] = 9
+    // t2 = 0.5
+    data[at + 43] = 0x3f
+    let name = std.bytes.of_str("textures/a.tga")
+    for i in 0..256u64 { for k in 0..name.len() { data[i * 80 + 48 + k] = name[k] } }
+    // the scale, 2.0
+    data[20483] = 0x40
+    let font = r.register_font(0, data)?
+    assert r.fonts[font.to_u64()].name == "fonts/fontImage_12.dat" && r.fonts[font.to_u64()].glyph_scale == 2.0
+    let g = r.fonts[font.to_u64()].glyphs[65].clone()
+    assert g.height == 17 && g.x_skip == 9 && g.t2 == 0.5 && g.shader != 0
+    assert r.fonts[font.to_u64()].glyphs[255].shader == 0
+    assert r.register_font(12, [])? == font
+    let bad = false
+    let none: u32 = r.register_font(24, [1u8]) catch { e => {
+        bad = e == .BadFile
+        0u32
+    } }
+    assert bad && none == 0
+}
+
+test "what sky shaders say about the sun and the light" {
+    let r = small_registry("""
+bright
+{
+    q3gl2_sun 3 4 0 100 90 0 .7
+    q3gl2_tonemap -6 -1 1 -3 3
+    { map textures/a.tga }
+}
+plain
+{
+    q3map_sun 1 1 1 50 0 90
+    { map textures/a.tga }
+}
+""")
+    r.find_shader("bright", LIGHTMAP_NONE, true)
+    assert r.sun_shadows && r.sun_shadow_scale == 0.7
+    assert r.sun_light.sub(q.Vec3.new(60.0, 80.0, 0.0)).length() < 0.0001
+    assert std.f32.abs(r.sun_direction.y - 1.0) < 0.0001
+    assert r.tone_levels == [-6.0f32, -1.0, 1.0] && r.exposure_limits == [-3.0f32, 3.0]
+    let v = View {}
+    v.set_exposure(r)
+    assert v.tone == [0.015625f32, 0.5, 2.0] && v.auto_exposure == [-3.0f32, 3.0]
+    // an ordinary sun draws no shadows
+    r.new_map()
+    assert !r.sun_shadows
+    r.find_shader("plain", LIGHTMAP_NONE, true)
+    assert !r.sun_shadows && r.sun_direction.z > 0.999
+}
+
+test "menus: pixels from the top left, colours, and pictures that share a draw" {
+    let r = small_registry("")
+    let t = Targets {}
+    t.build(mut r.images, r.settings, Gpu {}, 800, 600)
+    let f = Frame {}
+    let d = Draw2D {}
+    d.begin(mut f, t, 2000)
+    let pic = r.register_shader_no_mip("textures/c.tga")
+    d.set_color(.Some([1.0, 0.5, 0.0, 1.0]))
+    d.stretch_pic(r, mut f, 10.0, 20.0, 30.0, 40.0, 0.0, 0.0, 1.0, 1.0, pic)
+    d.stretch_pic(r, mut f, 50.0, 20.0, 30.0, 40.0, 0.0, 0.0, 1.0, 1.0, pic)
+    assert f.views.len() == 1 && f.views[0].target == TARGET_RENDER && f.views[0].flags == VIEW_2D && f.views[0].width == 800.0
+    assert f.draws.len() == 1 && f.draws[0].index_count == 12 && f.draws[0].cull == 2
+    assert f.vertices[0].rgba == 0xff007fff && f.vertices[2].xyz == q.Vec3.new(40.0, 60.0, 0.0)
+    // the top left corner of the canvas is -1, 1
+    assert f.matrices[12] == -1.0 && f.matrices[13] == 1.0 && f.matrices[5] < 0.0
+    assert (f.passes[0].state & GLS_DEPTHTEST_DISABLE) != 0
+    d.set_color(.None)
+    d.rotated_pic(r, mut f, 0.0, 0.0, 10.0, 10.0, 0.0, 0.0, 1.0, 1.0, pic, 90.0)
+    let turned = f.vertices[8].xyz
+    assert std.f32.abs(turned.x - 10.0) < 0.001 && std.f32.abs(turned.y) < 0.001 && f.vertices[8].rgba == 0xffffffff
+    // one frame of a film
+    r.images.uploads.clear()
+    d.stretch_raw(mut r, mut f, 0.0, 0.0, 800.0, 600.0, 16, 16, grey_square(16), 0)?
+    assert r.images.uploads.len() == 1 && r.images.uploads[0].width == 16
+    assert f.passes[f.passes.len() - 1].image == r.images.scratch[0]
+}
+
+test "numbers and words the way the engine reads them" {
+    assert atof("1.5abc") == 1.5 && atof(" -.25") == -0.25 && atof("+3") == 3.0 && atof("2e2x") == 200.0
+    assert atof("") == 0.0 && atof(".") == 0.0 && atof("abc") == 0.0 && atof("4e") == 4.0
+    let lx = Lexer { text: std.bytes.of_str("one TWO // rest\n{ { } } after") }
+    assert lx.word(false) == "one" && lx.keyword() == "two" && lx.word(false) == ""
+    assert lx.skip_braces(0) && lx.word(true) == "after" && !lx.skip_braces(1)
+}

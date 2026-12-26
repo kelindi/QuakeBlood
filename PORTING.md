@@ -26,13 +26,13 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | wip | browser: their job (native-speed game code) is done by translating QVM to WebAssembly |
 | be_aas_* including reach and debug | aas | done | not yet run against the real cm and server; per-frame reachability cost unmeasured |
 | be_ai_*, be_ea, be_interface, l_* | bot | part | merged; whole-game comparison so far on made-up navigation, real aas.World in progress |
-| tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | wip | |
-| tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | wip | WebGL2 back end |
+| tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | part | merged, materials compared with C; TrueType fonts missing (off in stock builds) |
+| tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | part | merged; NOTHING compiled or drawn by a real GPU yet; DDS loading and r_imageUpsample to connect |
 | tr_postprocess, tr_flares, tr_shadows, sun shadows, SSAO, HDR tonemap, bokeh, cubemaps, normal/parallax/specular/PBR modes | render + world | wip | |
 | tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | part | merged and compared with C; adapter to render in progress |
 | tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | done | MDR and IQM compared on synthetic models only |
-| common | server | todo | Com_Frame, journal, error recovery, com_ cvars |
-| sv_* | server | todo | |
+| common | server | part | first version merged |
+| sv_* | server | part | first version merged, plays bot matches; frame-by-frame comparison with C in progress, its fixture is not committed so the server test fails on main |
 | sv_rankings | - | out | needs the closed GRank library, which no longer exists; not compiled by ioquake3 either |
 | cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | todo | demos (record, play, timedemo), server browser, downloads |
 | cl_cin (RoQ video, in-world video shaders) | client | todo | |

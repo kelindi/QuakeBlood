@@ -1,0 +1,438 @@
+/// Reading one stage of a shader: ParseStage and ParseTexMod.
+namespace render
+
+/// The state bits as separate words, joined when the stage ends.
+@derive(Copy, Eq)
+priv struct Bits {
+    pub depth_mask: u32 = GLS_DEPTHMASK_TRUE
+    pub depth_explicit: bool = false
+    pub src: u32 = 0u32
+    pub dst: u32 = 0u32
+    pub equation: u32 = 0u32
+    pub alpha_test: u32 = 0u32
+    pub depth_func: u32 = 0u32
+}
+
+/// ParseStage. False drops the whole shader.
+priv fn parse_stage(mut r: Registry, mut w: Work, mut st: Stage, mut lx: Lexer) -> bool {
+    let bits = Bits {}
+    st.active = true
+    while true {
+        let token = std.text.lower(lx.word(true))
+        if token.len() == 0 {
+            warn(mut r, w, "no matching '}' found")
+            return false
+        }
+        if token.starts_with("}") { break }
+        match token {
+            "map" | "clampmap" => { if !r.parse_map(w, mut st, mut lx, token == "clampmap") { return false } }
+            "animmap" => { if !r.parse_anim_map(w, mut st, mut lx) { return false } }
+            "videomap" => { if !r.parse_video_map(w, mut st, mut lx) { return false } }
+            "alphafunc" => {
+                let name = lx.keyword()
+                if name.len() == 0 {
+                    warn(mut r, w, "missing parameter for 'alphaFunc' keyword")
+                    return false
+                }
+                if alpha_func(name) is .Some(b) { bits.alpha_test = b } else {
+                    bits.alpha_test = 0
+                    warn(mut r, w, "invalid alphaFunc name '$name'")
+                }
+            }
+            "depthfunc" => {
+                let name = lx.keyword()
+                match name {
+                    "" => {
+                        warn(mut r, w, "missing parameter for 'depthfunc' keyword")
+                        return false
+                    }
+                    "lequal" => { bits.depth_func = 0 }
+                    "equal" => { bits.depth_func = GLS_DEPTHFUNC_EQUAL }
+                    _ => warn(mut r, w, "unknown depthfunc '$name'")
+                }
+            }
+            "detail" => { st.detail = true }
+            "blendfunc" => r.parse_blend(w, mut lx, mut bits)
+            "blendeq" => { if lx.keyword() == "reversesubtract" { bits.equation = GLS_BLENDEQ_REVSUBTRACT } }
+            "depthwrite" => {
+                bits.depth_mask = GLS_DEPTHMASK_TRUE
+                bits.depth_explicit = true
+            }
+            "stage" => r.parse_kind(w, mut st, mut lx)
+            "rgbgen" => r.parse_rgb_gen(w, mut st, mut lx)
+            "alphagen" => r.parse_alpha_gen(mut w, mut st, mut lx)
+            "tcgen" | "texgen" => r.parse_tc_gen(w, mut st, mut lx)
+            "tcmod" => r.parse_tex_mod(w, mut st, mut lx)
+            _ => {
+                if !r.parse_gloss(w, mut st, mut lx, token) {
+                    warn(mut r, w, "unknown parameter '$token'")
+                    return false
+                }
+            }
+        }
+    }
+    finish_stage(mut st, mut bits)
+    true
+}
+
+priv fn finish_stage(mut st: Stage, mut bits: Bits) {
+    // if cgen isn't explicitly specified, use either identity or identitylighting
+    if st.rgb_gen == .Bad {
+        let plain = bits.src == 0 || bits.src == GLS_SRCBLEND_ONE || bits.src == GLS_SRCBLEND_SRC_ALPHA
+        st.rgb_gen = if plain { .IdentityLighting } else { .Identity }
+    }
+    // implicitly assume that a GL_ONE GL_ZERO blend mask disables blending
+    if bits.src == GLS_SRCBLEND_ONE && bits.dst == GLS_DSTBLEND_ZERO {
+        bits.src = 0
+        bits.dst = 0
+        bits.depth_mask = GLS_DEPTHMASK_TRUE
+    }
+    // decide which agens we can skip
+    if st.alpha_gen == .Identity && (st.rgb_gen == .Identity || st.rgb_gen == .LightingDiffuse) { st.alpha_gen = .Skip }
+    st.state = bits.depth_mask | bits.equation | bits.src | bits.dst | bits.alpha_test | bits.depth_func
+}
+
+priv fn image_flags(o: Settings, w: Work, st: Stage) -> u32 {
+    let flags: u32 = 0
+    if !w.sh.no_mipmaps { flags |= IMGFLAG_MIPMAP }
+    if !w.sh.no_picmip { flags |= IMGFLAG_PICMIP }
+    if st.kind == .Normal || st.kind == .NormalParallax {
+        flags |= IMGFLAG_NOLIGHTSCALE | IMGFLAG_NORMALS
+    } else if o.gen_normal_maps { flags |= IMGFLAG_GENNORMALMAP }
+    flags
+}
+
+priv fn Registry.parse_map(mut r: Registry, w: Work, mut st: Stage, mut lx: Lexer, clamp: bool) -> bool {
+    let name = lx.word(false)
+    if name.len() == 0 {
+        warn(mut r, w, "missing parameter for 'map' keyword")
+        return false
+    }
+    let lower = std.text.lower(name)
+    if !clamp && lower == "$$whiteimage" {
+        st.bundle.anim.images[0] = r.images.white
+        return true
+    }
+    if !clamp && lower == "$$lightmap" {
+        st.bundle.is_lightmap = true
+        st.bundle.anim.images[0] = lightmap_image(r, w.sh.lightmap)
+        return true
+    }
+    if !clamp && lower == "$$deluxemap" {
+        if r.deluxemaps.len() == 0 {
+            warn(mut r, w, "wants a deluxe map in a map compiled without them")
+            return false
+        }
+        st.bundle.is_lightmap = true
+        st.bundle.anim.images[0] = deluxe_image(r, w.sh.lightmap)
+        return true
+    }
+    let extra = if clamp { IMGFLAG_CLAMPTOEDGE } else { 0 }
+    let id = r.images.find(name, image_flags(r.settings, w, st) | extra)
+    if id == NO_IMAGE {
+        warn(mut r, w, "could not find '$name'")
+        return false
+    }
+    st.bundle.anim.images[0] = id
+    true
+}
+
+priv fn Registry.parse_anim_map(mut r: Registry, w: Work, mut st: Stage, mut lx: Lexer) -> bool {
+    let .Some(speed) = need_number(mut r, w, mut lx, "animMap") else { return false }
+    st.bundle.anim.speed = speed
+    let total: u64 = 0
+    while true {
+        let name = lx.word(false)
+        if name.len() == 0 { break }
+        total += 1
+        let n = st.bundle.anim.count
+        if n >= MAX_IMAGE_ANIMATIONS { continue }
+        let id = r.images.find(name, image_flags(Settings {}, w, Stage {}))
+        if id == NO_IMAGE {
+            warn(mut r, w, "could not find '$name'")
+            return false
+        }
+        st.bundle.anim.images[n] = id
+        st.bundle.anim.count += 1
+    }
+    if total > MAX_IMAGE_ANIMATIONS { warn(mut r, w, "ignoring excess images for 'animMap'") }
+    true
+}
+
+/// videoMap: the stage shows a scratch image that a cinematic player must fill. Its number is the
+/// name's place in Registry.videos.
+priv fn Registry.parse_video_map(mut r: Registry, w: Work, mut st: Stage, mut lx: Lexer) -> bool {
+    let name = lx.word(false)
+    if name.len() == 0 {
+        warn(mut r, w, "missing parameter for 'videoMap' keyword")
+        return false
+    }
+    if r.videos.len() < r.images.scratch.len() {
+        st.bundle.anim.images[0] = r.images.scratch[r.videos.len()]
+        r.videos.push(name)
+    } else { warn(mut r, w, "could not load '$name' for 'videoMap' keyword") }
+    true
+}
+
+priv fn Registry.parse_blend(mut r: Registry, w: Work, mut lx: Lexer, mut bits: Bits) {
+    let name = lx.keyword()
+    match name {
+        "" => {
+            warn(mut r, w, "missing parm for blendFunc")
+            return
+        }
+        "add" => {
+            bits.src = GLS_SRCBLEND_ONE
+            bits.dst = GLS_DSTBLEND_ONE
+        }
+        "filter" => {
+            bits.src = GLS_SRCBLEND_DST_COLOR
+            bits.dst = GLS_DSTBLEND_ZERO
+        }
+        "blend" => {
+            bits.src = GLS_SRCBLEND_SRC_ALPHA
+            bits.dst = GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA
+        }
+        _ => {
+            if src_blend(name, r.settings.ignore_dst_alpha) is .Some(b) { bits.src = b } else {
+                bits.src = GLS_SRCBLEND_ONE
+                warn(mut r, w, "unknown blend mode '$name'")
+            }
+            let second = lx.keyword()
+            if second.len() == 0 {
+                warn(mut r, w, "missing parm for blendFunc")
+                return
+            }
+            if dst_blend(second, r.settings.ignore_dst_alpha) is .Some(b) { bits.dst = b } else {
+                bits.dst = GLS_DSTBLEND_ONE
+                warn(mut r, w, "unknown blend mode '$second'")
+            }
+        }
+    }
+    // clear depth mask for blended surfaces
+    if !bits.depth_explicit { bits.depth_mask = 0 }
+}
+
+/// stage diffuseMap | normalMap | bumpMap | normalParallaxMap | bumpParallaxMap | specularMap
+priv fn Registry.parse_kind(mut r: Registry, w: Work, mut st: Stage, mut lx: Lexer) {
+    let name = lx.keyword()
+    match name {
+        "diffusemap" => { st.kind = .Color }
+        "normalmap" | "bumpmap" | "normalparallaxmap" | "bumpparallaxmap" => {
+            let deep = name.contains("parallax") && r.settings.parallax_mapping != 0
+            st.kind = if deep { .NormalParallax } else { .Normal }
+            st.normal_scale = base_normal_scale(r.settings)
+        }
+        "specularmap" => {
+            st.kind = .Specular
+            st.specular_scale = [1.0f32; 4]
+        }
+        _ => warn(mut r, w, "unknown stage parameter '$name'")
+    }
+}
+
+/// The renderergl2 material numbers. False if "token" is not one of them.
+priv fn Registry.parse_gloss(mut r: Registry, w: Work, mut st: Stage, mut lx: Lexer, token: str) -> bool {
+    match token {
+        "specularreflectance" | "specularexponent" | "gloss" | "roughness" | "parallaxdepth" | "normalscale" | "specularscale" => {}
+        _ => { return false }
+    }
+    let .Some(x) = need_number(mut r, w, mut lx, token) else { return true }
+    let pbr = r.settings.pbr
+    match token {
+        "specularreflectance" => {
+            if pbr { st.specular_scale[1] = metal(x) } else { for i in 0..3u64 { st.specular_scale[i] = x } }
+        }
+        "specularexponent" => {
+            if pbr {
+                st.specular_scale[0] = 1.0 - std.f32.pow((2.0f64 / (x.to_f64() + 2.0)).to_f32(), 0.25)
+            } else {
+                let e = std.f32.clamp(x, 0.0, 8190.0)
+                st.specular_scale[3] = (std.f32.log2(e + 2.0) - 1.0) / 12.0
+            }
+        }
+        "gloss" => { if pbr { st.specular_scale[0] = 1.0 - std.f32.pow(2.0, -3.0 * x) } else { st.specular_scale[3] = x } }
+        "roughness" => {
+            if pbr { st.specular_scale[0] = 1.0 - x } else {
+                st.specular_scale[3] = if x >= 0.125 { std.f32.log2(1.0 / x) / 3.0 } else { 1.0 }
+            }
+        }
+        "parallaxdepth" => { st.normal_scale[3] = x }
+        "normalscale" => {
+            st.normal_scale[0] = x
+            st.normal_scale[1] = x
+            let .Some(y) = lx.number() else { return true }
+            st.normal_scale[1] = y
+            if lx.number() is .Some(depth) { st.normal_scale[3] = depth }
+        }
+        _ => {
+            st.specular_scale[0] = x
+            let .Some(y) = need_number(mut r, w, mut lx, token) else { return true }
+            st.specular_scale[1] = y
+            let .Some(z) = lx.number() else {
+                if pbr {
+                    // two values: metallic and smoothness
+                    st.specular_scale[1] = metal(x)
+                    st.specular_scale[0] = y
+                    return true
+                }
+                // two values: reflectance and gloss
+                st.specular_scale[3] = y
+                st.specular_scale[1] = x
+                st.specular_scale[2] = x
+                return true
+            }
+            st.specular_scale[2] = z
+            if lx.number() is .Some(gloss) { st.specular_scale[3] = gloss }
+        }
+    }
+    true
+}
+
+/// With r_pbr a reflectance becomes metal or not.
+priv fn metal(reflectance: f32) -> f32 { if reflectance < 0.5 { 0.0 } else { 1.0 } }
+
+priv fn base_normal_scale(s: Settings) -> [f32; 4] { [s.base_normal_x, s.base_normal_y, 1.0f32, s.base_parallax] }
+
+/// A colour channel written as 0 to 1, stored the way C turns 255 * x into a byte.
+priv fn to_byte(x: f32) -> u8 { ((255.0 * x).to_i64() & 255).to_u8() }
+
+priv fn Registry.parse_rgb_gen(mut r: Registry, w: Work, mut st: Stage, mut lx: Lexer) {
+    let name = lx.keyword()
+    match name {
+        "" => warn(mut r, w, "missing parameters for rgbGen")
+        "wave" => {
+            parse_wave(mut r, w, mut lx, mut st.rgb_wave)
+            st.rgb_gen = .Waveform
+        }
+        "const" => {
+            let color = q.Vec3.ZERO
+            parse_vector(mut r, w, mut lx, mut color)
+            st.constant[0] = to_byte(color.x)
+            st.constant[1] = to_byte(color.y)
+            st.constant[2] = to_byte(color.z)
+            st.rgb_gen = .Const
+        }
+        "identity" => { st.rgb_gen = .Identity }
+        "identitylighting" => { st.rgb_gen = .IdentityLighting }
+        "entity" => { st.rgb_gen = .Entity }
+        "oneminusentity" => { st.rgb_gen = .OneMinusEntity }
+        "vertex" | "vertexlit" => {
+            st.rgb_gen = if name == "vertex" { .Vertex } else { .VertexLit }
+            if st.alpha_gen == .Identity { st.alpha_gen = .Vertex }
+        }
+        "exactvertex" => { st.rgb_gen = .ExactVertex }
+        "exactvertexlit" => { st.rgb_gen = .ExactVertexLit }
+        "lightingdiffuse" => { st.rgb_gen = .LightingDiffuse }
+        "oneminusvertex" => { st.rgb_gen = .OneMinusVertex }
+        _ => warn(mut r, w, "unknown rgbGen parameter '$name'")
+    }
+}
+
+priv fn Registry.parse_alpha_gen(mut r: Registry, mut w: Work, mut st: Stage, mut lx: Lexer) {
+    let name = lx.keyword()
+    match name {
+        "" => warn(mut r, w, "missing parameters for alphaGen")
+        "wave" => {
+            parse_wave(mut r, w, mut lx, mut st.alpha_wave)
+            st.alpha_gen = .Waveform
+        }
+        "const" => {
+            st.constant[3] = ((255.0 * atof(lx.word(false))).to_i64() & 255).to_u8()
+            st.alpha_gen = .Const
+        }
+        "identity" => { st.alpha_gen = .Identity }
+        "entity" => { st.alpha_gen = .Entity }
+        "oneminusentity" => { st.alpha_gen = .OneMinusEntity }
+        "vertex" => { st.alpha_gen = .Vertex }
+        "lightingspecular" => { st.alpha_gen = .LightingSpecular }
+        "oneminusvertex" => { st.alpha_gen = .OneMinusVertex }
+        "portal" => {
+            st.alpha_gen = .Portal
+            w.sh.portal_range = need_number(mut r, w, mut lx, "alphaGen portal range, defaulting to 256:") ?? 256.0
+        }
+        _ => warn(mut r, w, "unknown alphaGen parameter '$name'")
+    }
+}
+
+priv fn Registry.parse_tc_gen(mut r: Registry, w: Work, mut st: Stage, mut lx: Lexer) {
+    let name = lx.keyword()
+    match name {
+        "" => warn(mut r, w, "missing texgen parm")
+        "environment" => { st.bundle.tc_gen = .Environment }
+        "lightmap" => { st.bundle.tc_gen = .Lightmap }
+        "texture" | "base" => { st.bundle.tc_gen = .Texture }
+        "vector" => {
+            parse_vector(mut r, w, mut lx, mut st.bundle.vector_s)
+            parse_vector(mut r, w, mut lx, mut st.bundle.vector_t)
+            st.bundle.tc_gen = .Vector
+        }
+        _ => warn(mut r, w, "unknown texgen parm '$name'")
+    }
+}
+
+/// ParseTexMod. The engine stops the game at a fifth tcMod; this ignores it with a warning.
+priv fn Registry.parse_tex_mod(mut r: Registry, w: Work, mut st: Stage, mut lx: Lexer) {
+    let words: Vec<str> = []
+    while true {
+        let word = lx.word(false)
+        if word.len() == 0 { break }
+        words.push(word)
+    }
+    if st.bundle.mod_count == MAX_TEXMODS {
+        warn(mut r, w, "too many tcMod stages")
+        return
+    }
+    let name = if words.len() > 0 { std.text.lower(words[0]) } else { "" }
+    let m = TexMod {}
+    let first: u64 = if name == "stretch" { 2 } else { 1 }
+    let need: u64 = match name {
+        "turb" | "stretch" => 4
+        "scale" | "scroll" => 2
+        "transform" => 6
+        "rotate" => 1
+        _ => 0
+    }
+    let v = [0.0f32; 6]
+    for i in 0..need { if first + i < words.len() { v[i] = atof(words[first + i]).to_f32() } }
+    let whole = words.len() >= first + need
+    let wave = Wave { base: v[0], amplitude: v[1], phase: v[2], frequency: v[3] }
+    match name {
+        "turb" => {
+            m.kind = .Turbulent
+            m.wave = wave
+        }
+        "scale" | "scroll" => {
+            m.kind = if name == "scale" { .Scale } else { .Scroll }
+            m.x = v[0]
+            m.y = v[1]
+        }
+        "stretch" => {
+            m.kind = .Stretch
+            m.wave = wave
+            if words.len() > 1 { m.wave.func = wave_func(mut r, w, std.text.lower(words[1])) }
+        }
+        "transform" => {
+            m.kind = .Transform
+            m.m00 = v[0]
+            m.m01 = v[1]
+            m.m10 = v[2]
+            m.m11 = v[3]
+            m.t0 = v[4]
+            m.t1 = v[5]
+        }
+        "rotate" => {
+            m.kind = .Rotate
+            m.x = v[0]
+        }
+        "entitytranslate" => { m.kind = .EntityTranslate }
+        _ => warn(mut r, w, "unknown tcMod '$name'")
+    }
+    if !whole {
+        // a line that ends early leaves the mod switched off but still counted
+        warn(mut r, w, "missing tcMod $name parms")
+        m.kind = .None
+    }
+    st.bundle.mods[st.bundle.mod_count] = m
+    st.bundle.mod_count += 1
+}

@@ -1,0 +1,244 @@
+/// What happens to an image's pixels between the file and the GPU: scaling, gamma and normal maps made
+/// from pictures (the arithmetic of tr_image.c).
+namespace render
+
+/// RawImage_ScaleToPower2 and Upload32, as far as the pixels. The r_imageUpsample option is not here.
+priv fn prepare(mut im: Images, id: u32, width: u32, height: u32, move pixels: Vec<u8>) {
+    let flags = im.list[id.to_u64()].flags
+    let mipmap = (flags & IMGFLAG_MIPMAP) != 0
+    let down = im.settings.round_images_down
+    let w = if mipmap { power_of_two(width, down) } else { width }
+    let h = if mipmap { power_of_two(height, down) } else { height }
+    let out = if w != width || h != height { resample(pixels, width, height, w, h) } else { move pixels }
+    let picmip = if (flags & IMGFLAG_PICMIP) != 0 { std.num.min(im.settings.picmip, 16u32) } else { 0u32 }
+    let to_w = w >> picmip
+    let to_h = h >> picmip
+    while to_w > im.max_size || to_h > im.max_size {
+        to_w = to_w >> 1u32
+        to_h = to_h >> 1u32
+    }
+    to_w = std.num.max(to_w, 1u32)
+    to_h = std.num.max(to_h, 1u32)
+    while w > to_w || h > to_h {
+        if (flags & IMGFLAG_NORMALS) != 0 { halve_normals(mut out, w, h) } else { halve(im.mips, mut out, w, h) }
+        w = std.num.max(w >> 1u32, 1u32)
+        h = std.num.max(h >> 1u32, 1u32)
+        out.truncate(w.to_u64() * h.to_u64() * 4)
+    }
+    if (flags & IMGFLAG_NOLIGHTSCALE) == 0 && (im.settings.gamma != 1.0 || im.settings.intensity != 1.0) {
+        light_scale(mut out, im.settings.gamma, if mipmap { im.settings.intensity } else { 1.0 })
+    }
+    im.list[id.to_u64()].width = width
+    im.list[id.to_u64()].height = height
+    im.list[id.to_u64()].status = .Ready
+    im.uploads.push(Upload { image: id, width: w, height: h, mipmap, clamp: (flags & IMGFLAG_CLAMPTOEDGE) != 0, pixels: move out })
+}
+
+priv fn power_of_two(x: u32, down: bool) -> u32 {
+    let p: u32 = 1
+    while p < x { p *= 2 }
+    if down && p > x { p / 2 } else { p }
+}
+
+/// How R_MipMapsRGB turns brightness into light and back, worked out once.
+priv struct MipTables {
+    /// A quarter of the light of each byte value.
+    pub light: Vec<f32> = []
+    /// The least light that comes out as each byte value.
+    pub floor: Vec<f32> = []
+    /// For light in 1/4096 steps, the byte value at the start of the step.
+    pub guess: Vec<u8> = []
+}
+
+/// powf, rounded once.
+priv fn powf(x: f32, y: f32) -> f32 { std.f64.pow(x.to_f64(), y.to_f64()).to_f32() }
+
+priv fn new_mip_tables() -> MipTables {
+    let t = MipTables { floor: [0.0f32] }
+    for i in 0u32..256 { t.light.push(powf(i.to_f32() / 255.0, 2.2) * 0.25) }
+    for want in 1u32..256 {
+        // bisect over the bits of the float, which sort like the values
+        let lo: u32 = 0
+        let hi = std.f32.to_bits(2.0)
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2
+            if (powf(std.f32.from_bits(mid), 1.0 / 2.2) * 255.0).to_u32() >= want { hi = mid } else { lo = mid }
+        }
+        t.floor.push(std.f32.from_bits(hi))
+    }
+    let v: u64 = 0
+    for i in 0u32..4097 {
+        while v < 255 && t.floor[v + 1] <= i.to_f32() / 4096.0 { v += 1 }
+        t.guess.push(v.to_u8())
+    }
+    t
+}
+
+@inline
+priv fn MipTables.byte_of(t: MipTables, total: f32) -> u8 {
+    let v = t.guess[std.num.min((total * 4096.0).to_u64(), 4096)].to_u64()
+    while v < 255 && t.floor[v + 1] <= total { v += 1 }
+    v.to_u8()
+}
+
+/// R_MipMapsRGB: halves a picture in place, averaging light rather than byte values.
+priv fn halve(t: MipTables, mut p: [u8], width: u32, height: u32) {
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let to: u64 = 0
+    if w == 1 || h == 1 {
+        for i in 0..w * h / 2 {
+            let a = i * 8
+            for c in 0..3u64 { p[to + c] = t.byte_of((t.light[p[a + c].to_u64()] + t.light[p[a + 4 + c].to_u64()]) * 2.0) }
+            p[to + 3] = ((p[a + 3].to_u32() + p[a + 7].to_u32()) >> 1u32).to_u8()
+            to += 4
+        }
+        return
+    }
+    for y in 0..h / 2 {
+        for x in 0..w / 2 {
+            let a = (y * 2 * w + x * 2) * 4
+            let b = a + w * 4
+            for c in 0..3u64 {
+                p[to + c] = t.byte_of(t.light[p[a + c].to_u64()] + t.light[p[a + 4 + c].to_u64()] + t.light[p[b + c].to_u64()] + t.light[p[b + 4 + c].to_u64()])
+            }
+            p[to + 3] = ((p[a + 3].to_u32() + p[a + 7].to_u32() + p[b + 3].to_u32() + p[b + 7].to_u32()) >> 2u32).to_u8()
+            to += 4
+        }
+    }
+}
+
+/// OffsetByteToFloat
+priv fn byte_to_unit(b: u8) -> f32 { b.to_f32() * 1.0 / 127.5 - 1.0 }
+
+/// FloatToOffsetByte
+priv fn unit_to_byte(x: f32) -> u8 { std.num.clamp((x * 127.5 + 128.0).to_i32(), 0i32, 255i32).to_u8() }
+
+/// Q_rsqrt
+@overflow(wrap)
+priv fn fast_inverse_sqrt(n: f32) -> f32 {
+    let half = n * 0.5
+    let y = std.f32.from_bits(0x5f3759dfu32 - (std.f32.to_bits(n) >> 1u32))
+    y * (1.5 - (half * y * y))
+}
+
+/// R_MipMapNormalHeight: directions are averaged and made unit length again; alpha keeps the highest of
+/// four heights.
+priv fn halve_normals(mut p: [u8], width: u32, height: u32) {
+    let w = width.to_u64()
+    let to: u64 = 0
+    for y in 0..height.to_u64() / 2 {
+        for x in 0..w / 2 {
+            let a = (y * 2 * w + x * 2) * 4
+            let b = a + w * 4
+            let v = [0.0f32; 3]
+            for c in 0..3u64 { v[c] = byte_to_unit(p[a + c]) + byte_to_unit(p[a + 4 + c]) + byte_to_unit(p[b + c]) + byte_to_unit(p[b + 4 + c]) }
+            let scale = fast_inverse_sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+            let top = std.num.max(std.num.max(p[a + 3], p[a + 7]), std.num.max(p[b + 3], p[b + 7]))
+            for c in 0..3u64 { p[to + c] = unit_to_byte(v[c] * scale) }
+            p[to + 3] = top
+            to += 4
+        }
+    }
+}
+
+/// RGBAtoNormal: takes brightness for height and works out which way each pixel faces.
+priv fn normals_from_brightness(pixels: Vec<u8>, width: u32, height: u32, clamp: bool) -> Vec<u8> {
+    let w = width.to_i64()
+    let h = height.to_i64()
+    let out: Vec<u8> = std.Vec.filled(pixels.len(), 0u8)
+    let top: u32 = 1
+    for i in 0..pixels.len() / 4 {
+        let sum = (pixels[i * 4] >> 2u8).to_u32() + (pixels[i * 4 + 1] >> 1u8).to_u32() + (pixels[i * 4 + 2] >> 2u8).to_u32()
+        // make linear
+        let v = sum * sum / 255
+        out[i * 4 + 3] = v.to_u8()
+        top = std.num.max(top, v)
+    }
+    if top < 255 { for i in 0..pixels.len() / 4 { out[i * 4 + 3] = (out[i * 4 + 3].to_u32() + 255 - top).to_u8() } }
+    for y in 0..h {
+        for x in 0..w {
+            let s = [0i32; 9]
+            for k in 0..9i64 {
+                let sy = y + k / 3 - 1
+                let sx = x + k % 3 - 1
+                if clamp {
+                    sy = std.num.clamp(sy, 0i64, h - 1)
+                    sx = std.num.clamp(sx, 0i64, w - 1)
+                } else {
+                    sy = (sy + h) % h
+                    sx = (sx + w) % w
+                }
+                s[k.to_u64()] = out[((sy * w + sx) * 4 + 3).to_u64()].to_i32()
+            }
+            let n = q.Vec3 {
+                x: (s[0] - s[2] + 2 * s[3] - 2 * s[5] + s[6] - s[8]).to_f32()
+                y: (s[0] + 2 * s[1] + s[2] - s[6] - 2 * s[7] - s[8]).to_f32()
+                z: (s[4] * 4).to_f32()
+            }
+            let long = std.f32.sqrt(n.dot(n))
+            let unit = if long == 0.0 { q.Vec3 { z: 1.0 } } else { n.scale(1.0 / long) }
+            let at = ((y * w + x) * 4).to_u64()
+            out[at] = unit_to_byte(unit.x)
+            out[at + 1] = unit_to_byte(unit.y)
+            out[at + 2] = unit_to_byte(unit.z)
+        }
+    }
+    out
+}
+
+/// The rest of the normal map branch of R_FindImageFile: pixels on slopes were drawn darker, so the
+/// brightness (the Y of YCoCg) is divided by how far they face forward.
+priv fn brighten_slopes(mut pixels: Vec<u8>, normals: Vec<u8>) {
+    for i in 0..pixels.len() / 4 {
+        let at = i * 4
+        let r = pixels[at].to_i32()
+        let g = pixels[at + 1].to_i32()
+        let b = pixels[at + 2].to_i32()
+        // RGBAtoYCoCgA
+        let rb = (r + b) >> 1
+        let luma = (g + rb) >> 1
+        let co = (r - b + 256) >> 1
+        let cg = (g - rb + 256) >> 1
+        let div = std.num.max(normals[at + 2].to_i32() - 127, 16i32)
+        luma = std.num.clamp(luma * 128 / div, 0i32, 255i32)
+        // YCoCgAtoRGBA
+        pixels[at] = std.num.clamp(luma + co - cg, 0i32, 255i32).to_u8()
+        pixels[at + 1] = std.num.clamp(luma + cg - 128, 0i32, 255i32).to_u8()
+        pixels[at + 2] = std.num.clamp(luma - co - cg + 256, 0i32, 255i32).to_u8()
+    }
+}
+
+/// ResampleTexture: each pixel out is the mean of four pixels in.
+pub fn resample(pixels: Vec<u8>, in_width: u32, in_height: u32, width: u32, height: u32) -> Vec<u8> {
+    let iw = in_width.to_u64()
+    let step = iw * 0x10000 / width.to_u64()
+    let out: Vec<u8> = std.Vec.with_capacity(width.to_u64() * height.to_u64() * 4)
+    for y in 0..height.to_u64() {
+        let near = ((y.to_f64() + 0.25) * in_height.to_f64() / height.to_f64()).to_u64() * iw * 4
+        let far = ((y.to_f64() + 0.75) * in_height.to_f64() / height.to_f64()).to_u64() * iw * 4
+        for x in 0..width.to_u64() {
+            let left = (((step >> 2u32) + x * step) >> 16u32) * 4
+            let right = ((3 * (step >> 2u32) + x * step) >> 16u32) * 4
+            for k in 0..4u64 {
+                let sum = pixels[near + left + k].to_u32() + pixels[near + right + k].to_u32()
+                    + pixels[far + left + k].to_u32() + pixels[far + right + k].to_u32()
+                out.push((sum >> 2u32).to_u8())
+            }
+        }
+    }
+    out
+}
+
+/// R_LightScaleTexture with the tables of R_SetColorMappings.
+priv fn light_scale(mut pixels: Vec<u8>, gamma: f32, intensity: f32) {
+    let g = std.f32.clamp(gamma, 0.5, 3.0)
+    let k: f32 = if intensity < 1.0 { 1.0 } else { intensity }
+    let table: Vec<u8> = []
+    for i in 0..256u64 {
+        let bright = std.num.min((i.to_f32() * k).to_u32(), 255u32)
+        let v = 255.0 * std.f64.pow((bright.to_f32() / 255.0).to_f64(), (1.0 / g).to_f64()) + 0.5
+        table.push(std.num.min(v.to_u32(), 255u32).to_u8())
+    }
+    for i in 0..pixels.len() { if i % 4 != 3 { pixels[i] = table[pixels[i].to_u64()] } }
+}

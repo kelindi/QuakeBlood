@@ -1,0 +1,143 @@
+/// Waveforms and noise: the function tables of tr_init.c, tr_noise.c, and the evaluators of tr_shade_calc.c.
+namespace render
+
+pub const TABLE_SIZE: u64 = 1024
+const NOISE_SIZE: u64 = 256
+
+/// The tables every animated material reads. Build once with Tables.new.
+pub struct Tables {
+    pub sine: Vec<f32>
+    pub square: Vec<f32>
+    pub triangle: Vec<f32>
+    pub sawtooth: Vec<f32>
+    pub inverse_sawtooth: Vec<f32>
+    pub fog: Vec<f32>
+    pub noise: Vec<f32>
+    pub noise_perm: Vec<i64>
+}
+
+/// The table part of R_Init, R_InitFogTable and R_NoiseInit.
+pub fn Tables.new() -> Tables {
+    let sine: Vec<f32> = []
+    let square: Vec<f32> = []
+    let triangle: Vec<f32> = []
+    let sawtooth: Vec<f32> = []
+    let inverse_sawtooth: Vec<f32> = []
+    for i in 0..TABLE_SIZE {
+        let degrees: f32 = i.to_f32() * 360.0 / 1023.0
+        sine.push(std.f64.sin(degrees.to_f64() * std.f64.PI / 180.0).to_f32())
+        square.push(if i < TABLE_SIZE / 2 { 1.0 } else { -1.0 })
+        let saw: f32 = i.to_f32() / 1024.0
+        sawtooth.push(saw)
+        inverse_sawtooth.push(1.0 - saw)
+        let tri: f32 = if i < TABLE_SIZE / 4 { i.to_f32() / 256.0 } else if i < TABLE_SIZE / 2 {
+            1.0 - triangle[i - TABLE_SIZE / 4]
+        } else { -triangle[i - TABLE_SIZE / 2] }
+        triangle.push(tri)
+    }
+    let fog: Vec<f32> = []
+    for i in 0..256u64 { fog.push(std.f64.sqrt((i.to_f32() / 255.0).to_f64()).to_f32()) }
+    let t = Tables { sine, square, triangle, sawtooth, inverse_sawtooth, fog, noise: [], noise_perm: [] }
+    t.seed_noise(0u64)
+    t
+}
+
+/// R_NoiseInit, drawing from the C library's rand() as musl (and so Emscripten) defines it.
+/// The browser build's exact numbers depend on how often rand() ran before the renderer started.
+pub fn Tables.seed_noise(mut t: Tables, seed: u64) {
+    t.noise.clear()
+    t.noise_perm.clear()
+    let state = seed
+    for i in 0..NOISE_SIZE {
+        state = next_random(state)
+        let value = (state >> 33u32).to_f32() / 2147483647.0f32
+        t.noise.push((value.to_f64() * 2.0 - 1.0).to_f32())
+        state = next_random(state)
+        let slot = (state >> 33u32).to_f32() / 2147483647.0f32 * 255.0
+        t.noise_perm.push(slot.to_i64() & 255)
+    }
+}
+
+@overflow(wrap)
+priv fn next_random(state: u64) -> u64 { state * 6364136223846793005u64 + 1 }
+
+priv fn Tables.noise_at(t: Tables, x: i64, y: i64, z: i64, w: i64) -> f32 {
+    let a = t.noise_perm[(w & 255).to_u64()]
+    let b = t.noise_perm[((z + a) & 255).to_u64()]
+    let c = t.noise_perm[((y + b) & 255).to_u64()]
+    let d = t.noise_perm[((x + c) & 255).to_u64()]
+    t.noise[d.to_u64()]
+}
+
+priv fn mix(a: f32, b: f32, w: f32) -> f32 { a * (1.0 - w) + b * w }
+
+/// R_NoiseGet4f
+pub fn Tables.noise4(t: Tables, x: f32, y: f32, z: f32, w: f64) -> f32 {
+    let x0 = std.f32.floor(x)
+    let y0 = std.f32.floor(y)
+    let z0 = std.f32.floor(z)
+    let w0 = std.f64.floor(w)
+    let ix = x0.to_i64()
+    let iy = y0.to_i64()
+    let iz = z0.to_i64()
+    let iw = w0.to_i64()
+    let fx = x - x0
+    let fy = y - y0
+    let fz = z - z0
+    let fw = (w - w0).to_f32()
+    let first = t.noise_slab(ix, iy, iz, iw, fx, fy, fz)
+    let second = t.noise_slab(ix, iy, iz, iw + 1, fx, fy, fz)
+    mix(first, second, fw)
+}
+
+priv fn Tables.noise_slab(t: Tables, ix: i64, iy: i64, iz: i64, iw: i64, fx: f32, fy: f32, fz: f32) -> f32 {
+    let front = mix(
+        mix(t.noise_at(ix, iy, iz, iw), t.noise_at(ix + 1, iy, iz, iw), fx),
+        mix(t.noise_at(ix, iy + 1, iz, iw), t.noise_at(ix + 1, iy + 1, iz, iw), fx),
+        fy
+    )
+    let back = mix(
+        mix(t.noise_at(ix, iy, iz + 1, iw), t.noise_at(ix + 1, iy, iz + 1, iw), fx),
+        mix(t.noise_at(ix, iy + 1, iz + 1, iw), t.noise_at(ix + 1, iy + 1, iz + 1, iw), fx),
+        fy
+    )
+    mix(front, back, fz)
+}
+
+/// One entry of a waveform's table. The engine stops with an error for "none" and "noise", which have
+/// no table; here they read as 0, so a bad script holds still instead of ending the game.
+pub fn Tables.look_up(t: Tables, func: GenFunc, index: i64) -> f32 {
+    let i = (index & 1023).to_u64()
+    match func {
+        .Sin => t.sine[i]
+        .Square => t.square[i]
+        .Triangle => t.triangle[i]
+        .Sawtooth => t.sawtooth[i]
+        .InverseSawtooth => t.inverse_sawtooth[i]
+        .None => 0.0
+        .Noise => 0.0
+    }
+}
+
+/// WAVEVALUE, with "phase" given apart so that deforms can shift it per vertex.
+pub fn Tables.wave_at(t: Tables, w: Wave, phase: f32, time: f64) -> f32 {
+    let index = ((phase.to_f64() + time * w.frequency.to_f64()) * 1024.0).to_i64()
+    w.base + t.look_up(w.func, index) * w.amplitude
+}
+
+/// EvalWaveForm
+pub fn Tables.wave(t: Tables, w: Wave, time: f64) -> f32 { t.wave_at(w, w.phase, time) }
+
+/// EvalWaveFormClamped and RB_CalcWaveAlphaSingle
+pub fn Tables.wave_alpha(t: Tables, w: Wave, time: f64) -> f32 { clamp01(t.wave(w, time)) }
+
+/// RB_CalcWaveColorSingle. identityLight is 1 in this build.
+pub fn Tables.wave_color(t: Tables, w: Wave, time: f64) -> f32 {
+    if w.func == .Noise {
+        let n = t.noise4(0.0, 0.0, 0.0, (time + w.phase.to_f64()) * w.frequency.to_f64())
+        return clamp01(w.base + n * w.amplitude)
+    }
+    clamp01(t.wave(w, time))
+}
+
+priv fn clamp01(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }

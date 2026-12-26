@@ -1,0 +1,343 @@
+/// Reading one shader's text: ParseShader and its helpers outside the stages.
+namespace render
+
+/// The shader being built, with room for every stage; "active" ones count.
+priv struct Work {
+    pub sh: Shader = Shader {}
+    pub stages: Vec<Stage> = []
+    /// Which piece of a merged lightmap the shader's surfaces use.
+    pub real_lightmap: i32 = LIGHTMAP_NONE
+}
+
+/// InitShaderEx
+priv fn new_work(o: Settings, name: str, lightmap: i32, real_lightmap: i32) -> Work {
+    // reflectance and gloss for stages that say nothing: with r_pbr, gloss and metal
+    let shine: [f32; 4] = if o.pbr { [o.base_gloss, 0.0f32, 0.0f32, 0.0f32] } else {
+        [o.base_specular, o.base_specular, o.base_specular, o.base_gloss]
+    }
+    Work {
+        sh: Shader { name: name.clone(), lightmap }
+        stages: std.Vec.filled(MAX_SHADER_STAGES, Stage { specular_scale: shine })
+        real_lightmap
+    }
+}
+
+priv fn warn(mut r: Registry, w: Work, what: str) {
+    r.warnings.push("$what in shader '${w.sh.name}'")
+}
+
+/// The next number, or a warning if the line is over.
+priv fn need_number(mut r: Registry, w: Work, mut lx: Lexer, what: str) -> Option<f32> {
+    let x = lx.number()
+    if x.is_none() { warn(mut r, w, "missing $what parm") }
+    x
+}
+
+/// ParseVector: ( x y z )
+priv fn parse_vector(mut r: Registry, w: Work, mut lx: Lexer, mut v: q.Vec3) -> bool {
+    if lx.word(false) != "(" {
+        warn(mut r, w, "missing parenthesis")
+        return false
+    }
+    for i in 0..3u64 {
+        let .Some(x) = lx.number() else {
+            warn(mut r, w, "missing vector element")
+            return false
+        }
+        v.set(i, x)
+    }
+    if lx.word(false) != ")" {
+        warn(mut r, w, "missing parenthesis")
+        return false
+    }
+    true
+}
+
+/// ParseWaveForm. A line that ends early keeps what was read so far.
+priv fn parse_wave(mut r: Registry, w: Work, mut lx: Lexer, mut wave: Wave) {
+    let name = lx.keyword()
+    if name.len() == 0 {
+        warn(mut r, w, "missing waveform parm")
+        return
+    }
+    wave.func = wave_func(mut r, w, name)
+    let .Some(base) = need_number(mut r, w, mut lx, "waveform") else { return }
+    wave.base = base
+    let .Some(amplitude) = need_number(mut r, w, mut lx, "waveform") else { return }
+    wave.amplitude = amplitude
+    let .Some(phase) = need_number(mut r, w, mut lx, "waveform") else { return }
+    wave.phase = phase
+    let .Some(frequency) = need_number(mut r, w, mut lx, "waveform") else { return }
+    wave.frequency = frequency
+}
+
+priv fn wave_func(mut r: Registry, w: Work, name: str) -> GenFunc {
+    if gen_func(name) is .Some(f) { return f }
+    warn(mut r, w, "invalid genfunc name '$name'")
+    .Sin
+}
+
+/// ParseDeform
+priv fn Registry.parse_deform(mut r: Registry, mut w: Work, mut lx: Lexer) {
+    let kind = lx.keyword()
+    if kind.len() == 0 {
+        warn(mut r, w, "missing deform parm")
+        return
+    }
+    if w.sh.deforms.len() == MAX_SHADER_DEFORMS {
+        warn(mut r, w, "too many deforms")
+        return
+    }
+    let d = Deform {}
+    r.fill_deform(w, mut lx, kind, mut d)
+    w.sh.deforms.push(d)
+}
+
+priv fn Registry.fill_deform(mut r: Registry, w: Work, mut lx: Lexer, kind: str, mut d: Deform) {
+    if kind.starts_with("text") {
+        let n: u8 = if kind.len() > 4 { kind.byte(4) } else { 0 }
+        d.text = if n >= '0' && n <= '7' { (n - '0').to_u64() } else { 0 }
+        d.kind = .Text
+        return
+    }
+    match kind {
+        "projectionshadow" => { d.kind = .ProjectionShadow }
+        "autosprite" => { d.kind = .Autosprite }
+        "autosprite2" => { d.kind = .Autosprite2 }
+        "bulge" => {
+            let .Some(width) = need_number(mut r, w, mut lx, "deformVertexes bulge") else { return }
+            d.bulge_width = width
+            let .Some(height) = need_number(mut r, w, mut lx, "deformVertexes bulge") else { return }
+            d.bulge_height = height
+            let .Some(speed) = need_number(mut r, w, mut lx, "deformVertexes bulge") else { return }
+            d.bulge_speed = speed
+            d.kind = .Bulge
+        }
+        "wave" => {
+            let div = lx.word(false)
+            if div.len() == 0 {
+                warn(mut r, w, "missing deformVertexes parm")
+                return
+            }
+            let x = atof(div)
+            if x != 0.0 { d.spread = (1.0 / x).to_f32() } else {
+                d.spread = 100.0
+                warn(mut r, w, "illegal div value of 0 in deformVertexes")
+            }
+            parse_wave(mut r, w, mut lx, mut d.wave)
+            d.kind = .Wave
+        }
+        "normal" => {
+            let .Some(amplitude) = need_number(mut r, w, mut lx, "deformVertexes normal") else { return }
+            d.wave.amplitude = amplitude
+            let .Some(frequency) = need_number(mut r, w, mut lx, "deformVertexes normal") else { return }
+            d.wave.frequency = frequency
+            d.kind = .Normals
+        }
+        "move" => {
+            for i in 0..3u64 {
+                let .Some(x) = need_number(mut r, w, mut lx, "deformVertexes move") else { return }
+                d.move_by.set(i, x)
+            }
+            parse_wave(mut r, w, mut lx, mut d.wave)
+            d.kind = .Move
+        }
+        _ => warn(mut r, w, "unknown deformVertexes subtype '$kind'")
+    }
+}
+
+priv fn sky_side(i: u64) -> str {
+    match i {
+        0 => "rt"
+        1 => "bk"
+        2 => "lf"
+        3 => "ft"
+        4 => "up"
+        _ => "dn"
+    }
+}
+
+priv fn Registry.sky_box(mut r: Registry, base: str, flags: u32) -> [u32; 6] {
+    let box = [NO_IMAGE; 6]
+    if base == "-" { return box }
+    for i in 0..6u64 {
+        let id = r.images.find("${base}_${sky_side(i)}.tga", flags)
+        box[i] = if id == NO_IMAGE { r.images.default_image } else { id }
+    }
+    box
+}
+
+/// ParseSkyParms: <outerbox> <cloudheight> <innerbox>
+priv fn Registry.parse_sky(mut r: Registry, mut w: Work, mut lx: Lexer) {
+    let outer = lx.word(false)
+    if outer.len() == 0 {
+        warn(mut r, w, "'skyParms' missing parameter")
+        return
+    }
+    w.sh.sky.outer = r.sky_box(outer, IMGFLAG_MIPMAP | IMGFLAG_PICMIP | IMGFLAG_CLAMPTOEDGE)
+    let .Some(height) = need_number(mut r, w, mut lx, "skyParms") else { return }
+    w.sh.sky.cloud_height = if height == 0.0 { 512.0 } else { height }
+    let inner = lx.word(false)
+    if inner.len() == 0 {
+        warn(mut r, w, "'skyParms' missing parameter")
+        return
+    }
+    w.sh.sky.inner = r.sky_box(inner, IMGFLAG_MIPMAP | IMGFLAG_PICMIP)
+    w.sh.is_sky = true
+}
+
+/// The sun a sky shader describes: q3map_sun, or q3gl2_sun for one whose shadows are drawn.
+priv fn Registry.parse_sun(mut r: Registry, mut lx: Lexer, casts_shadows: bool) {
+    let v = [0.0f32; 6]
+    let last = ""
+    for i in 0..6u64 {
+        last = lx.word(false)
+        v[i] = atof(last).to_f32()
+    }
+    let color = q.Vec3.new(v[0], v[1], v[2])
+    let len = color.length()
+    if len != 0.0 { color = color.scale(1.0 / len) }
+    r.sun_light = color.scale(v[3])
+    let turn = (v[4] / 180.0).to_f64() * std.f64.PI
+    let rise = (v[5] / 180.0).to_f64() * std.f64.PI
+    let a = turn.to_f32().to_f64()
+    let b = rise.to_f32().to_f64()
+    r.sun_direction = q.Vec3.new(
+        (std.f64.cos(a) * std.f64.cos(b)).to_f32(),
+        (std.f64.sin(a) * std.f64.cos(b)).to_f32(),
+        std.f64.sin(b).to_f32()
+    )
+    if casts_shadows {
+        r.sun_shadows = true
+        last = lx.word(false)
+        r.sun_shadow_scale = atof(last).to_f32()
+        // older shaders may have the map's light scale first
+        if last.len() > 0 {
+            last = lx.word(false)
+            if last.len() > 0 { r.sun_shadow_scale = atof(last).to_f32() }
+        }
+    }
+    if last.len() > 0 { lx.skip_line() }
+}
+
+/// ParseShader. False means the shader is unusable and stands in as the default one.
+priv fn parse_shader(mut r: Registry, mut w: Work, mut lx: Lexer) -> bool {
+    let brace = lx.word(true)
+    if !brace.starts_with("{") {
+        warn(mut r, w, "expecting '{', found '$brace' instead")
+        return false
+    }
+    let count: u64 = 0
+    while true {
+        let token = std.text.lower(lx.word(true))
+        if token.len() == 0 {
+            warn(mut r, w, "no concluding '}'")
+            return false
+        }
+        if token.starts_with("}") { break }
+        if token.starts_with("{") {
+            if count >= MAX_SHADER_STAGES {
+                warn(mut r, w, "too many stages")
+                return false
+            }
+            let st = Stage { specular_scale: w.stages[0].specular_scale }
+            let good = parse_stage(mut r, mut w, mut st, mut lx)
+            w.stages[count] = st
+            if !good { return false }
+            count += 1
+        } else if !parse_general(mut r, mut w, mut lx, token) { return false }
+    }
+    // a shader with no stages is only good for skies and fog
+    if count == 0 && !w.sh.is_sky && (w.sh.content_flags & CONTENTS_FOG) == 0 { return false }
+    w.sh.explicit = true
+    true
+}
+
+/// One keyword outside the stages.
+priv fn parse_general(mut r: Registry, mut w: Work, mut lx: Lexer, token: str) -> bool {
+    if token.starts_with("qer") {
+        lx.skip_line()
+        return true
+    }
+    match token {
+        "q3map_sun" | "q3map_sunext" | "q3gl2_sun" => {
+            r.parse_sun(mut lx, token == "q3gl2_sun" && r.settings.sun_shadows)
+            return true
+        }
+        "q3gl2_tonemap" => {
+            for i in 0..3u64 { r.tone_levels[i] = atof(lx.word(false)).to_f32() }
+            for i in 0..2u64 { r.exposure_limits[i] = atof(lx.word(false)).to_f32() }
+            lx.skip_line()
+            return true
+        }
+        "tesssize" => {
+            lx.skip_line()
+            return true
+        }
+        _ => {}
+    }
+    if token.starts_with("q3map") {
+        lx.skip_line()
+        return true
+    }
+    match token {
+        "deformvertexes" => r.parse_deform(mut w, mut lx)
+        "clamptime" => { if lx.number() is .Some(x) { w.sh.clamp_time = x.to_f64() } }
+        "surfaceparm" => {
+            if surface_parm(lx.keyword()) is .Some(bits) {
+                let (surface, contents) = bits
+                w.sh.surface_flags |= surface
+                w.sh.content_flags |= contents
+            }
+        }
+        "nomipmaps" => {
+            w.sh.no_mipmaps = true
+            w.sh.no_picmip = true
+        }
+        "nopicmip" => { w.sh.no_picmip = true }
+        "polygonoffset" => { w.sh.polygon_offset = true }
+        "entitymergable" => { w.sh.entity_mergable = true }
+        "fogparms" => {
+            let color = w.sh.fog_color
+            let good = parse_vector(mut r, w, mut lx, mut color)
+            w.sh.fog_color = color
+            if !good { return false }
+            let grey = r.settings.greyscale
+            if grey != 0.0 {
+                let luma = 0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z
+                let k: f32 = if grey >= 1.0 { 1.0 } else { grey }
+                w.sh.fog_color = q.Vec3 { x: lerp(color.x, luma, k), y: lerp(color.y, luma, k), z: lerp(color.z, luma, k) }
+            }
+            if need_number(mut r, w, mut lx, "fogParms") is .Some(depth) {
+                w.sh.fog_depth = depth
+                // skip any old gradient directions
+                lx.skip_line()
+            }
+        }
+        "portal" => {
+            w.sh.sort = SORT_PORTAL
+            w.sh.is_portal = true
+        }
+        "skyparms" => r.parse_sky(mut w, mut lx)
+        "light" => { lx.word(false) }
+        "cull" => {
+            let how = lx.keyword()
+            match how {
+                "none" | "twosided" | "disable" => { w.sh.cull = .TwoSided }
+                "back" | "backside" | "backsided" => { w.sh.cull = .Back }
+                _ => warn(mut r, w, "invalid cull parm '$how'")
+            }
+        }
+        "sort" => {
+            let how = lx.keyword()
+            if how.len() == 0 { warn(mut r, w, "missing sort parameter") } else { w.sh.sort = sort_named(how) }
+        }
+        _ => {
+            warn(mut r, w, "unknown general shader parameter '$token'")
+            return false
+        }
+    }
+    true
+}
+
+priv fn lerp(a: f32, b: f32, w: f32) -> f32 { a * (1.0 - w) + b * w }

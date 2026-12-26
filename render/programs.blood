@@ -1,0 +1,145 @@
+/// What goes in front of each GLSL program's text: GLSL_GetShaderHeader and GLSL_InitGPUShaders. The
+/// programs themselves are the engine's own files, bundled in web/js/gl_shaders.js.
+namespace render
+
+/// The program's file name in renderergl2/glsl, without _vp.glsl or _fp.glsl.
+pub fn program_name(program: u32) -> str {
+    match program {
+        PROGRAM_GENERIC => "generic"
+        PROGRAM_LIGHTALL => "lightall"
+        PROGRAM_FOG => "fogpass"
+        PROGRAM_DLIGHT => "dlight"
+        PROGRAM_SHADOW_FILL => "shadowfill"
+        PROGRAM_PSHADOW => "pshadow"
+        PROGRAM_DOWN4X => "down4x"
+        PROGRAM_BOKEH => "bokeh"
+        PROGRAM_TONEMAP => "tonemap"
+        PROGRAM_CALC_LEVELS => "calclevels4x"
+        PROGRAM_SHADOW_MASK => "shadowmask"
+        PROGRAM_SSAO => "ssao"
+        PROGRAM_DEPTH_BLUR => "depthblur"
+        PROGRAM_GREYSCALE => "greyscale"
+        _ => "texturecolor"
+    }
+}
+
+/// The #define lines for one permutation. Ask once for each pair of numbers seen in a Pass, and again
+/// after Targets.build: the canvas's size and the "restart" settings are in here.
+pub fn program_defines(o: Settings, t: Targets, program: u32, defines: u32) -> str {
+    let out = ""
+    match program {
+        PROGRAM_GENERIC => {
+            on(mut out, defines, GENERIC_DEFORM, "USE_DEFORM_VERTEXES")
+            on(mut out, defines, GENERIC_TCGEN_TCMOD, "USE_TCGEN")
+            on(mut out, defines, GENERIC_TCGEN_TCMOD, "USE_TCMOD")
+            on(mut out, defines, GENERIC_FOG, "USE_FOG")
+            on(mut out, defines, GENERIC_RGBAGEN, "USE_RGBAGEN")
+        }
+        PROGRAM_LIGHTALL => lightall_defines(mut out, o, defines)
+        PROGRAM_FOG => on(mut out, defines, FOG_DEFORM, "USE_DEFORM_VERTEXES")
+        PROGRAM_DLIGHT => on(mut out, defines, DLIGHT_DEFORM, "USE_DEFORM_VERTEXES")
+        PROGRAM_PSHADOW => {
+            define(mut out, "USE_PCF")
+            define(mut out, "USE_DISCARD")
+        }
+        PROGRAM_CALC_LEVELS => { if defines == 0 { define(mut out, "FIRST_PASS") } }
+        PROGRAM_SHADOW_MASK => {
+            if o.shadow_filter >= 1 { define(mut out, "USE_SHADOW_FILTER") }
+            if o.shadow_filter >= 2 { define(mut out, "USE_SHADOW_FILTER2") }
+            if o.shadow_cascade_z_far.to_i32() != 0 { define(mut out, "USE_SHADOW_CASCADE") }
+            define(mut out, "r_shadowMapSize ${number(o.shadow_map_size.to_f32())}")
+            define(mut out, "r_shadowCascadeZFar ${number(o.shadow_cascade_z_far)}")
+        }
+        PROGRAM_DEPTH_BLUR => {
+            define(mut out, if (defines & 1) != 0 { "USE_VERTICAL_BLUR" } else { "USE_HORIZONTAL_BLUR" })
+            if (defines & 2) == 0 { define(mut out, "USE_DEPTH") }
+        }
+        _ => {}
+    }
+    define(mut out, "M_PI 3.14159265358979323846")
+    for (name, func) in [("SIN", GenFunc.Sin), ("SQUARE", GenFunc.Square), ("TRIANGLE", GenFunc.Triangle), ("SAWTOOTH", GenFunc.Sawtooth), ("INVERSE_SAWTOOTH", GenFunc.InverseSawtooth)] {
+        let n = deform_number(Deform { kind: .Wave, wave: Wave { func } })
+        define(mut out, "DGEN_WAVE_$name $n")
+    }
+    let bulge = deform_number(Deform { kind: .Bulge })
+    define(mut out, "DGEN_BULGE $bulge")
+    define(mut out, "DGEN_MOVE 8")
+    define(mut out, "TCGEN_LIGHTMAP ${tex_gen_number(.Lightmap)}")
+    define(mut out, "TCGEN_TEXTURE ${tex_gen_number(.Texture)}")
+    define(mut out, "TCGEN_ENVIRONMENT_MAPPED ${tex_gen_number(.Environment)}")
+    define(mut out, "TCGEN_VECTOR ${tex_gen_number(.Vector)}")
+    define(mut out, "CGEN_LIGHTING_DIFFUSE ${color_gen_number(.LightingDiffuse)}")
+    define(mut out, "AGEN_LIGHTING_SPECULAR ${alpha_gen_number(.LightingSpecular)}")
+    define(mut out, "AGEN_PORTAL ${alpha_gen_number(.Portal)}")
+    let (w, h) = size_of(t, TARGET_CANVAS)
+    define(mut out, "r_FBufScale vec2(${number(1.0 / w)}, ${number(1.0 / h)})")
+    if o.pbr { define(mut out, "USE_PBR") }
+    if o.cube_mapping != 0 {
+        let size = o.cubemap_size
+        let mips = 0i32
+        while size != 0 {
+            size >>= 1
+            mips += 1
+        }
+        define(mut out, "ROUGHNESS_MIPS float(${std.num.max(1i32, mips - 2)})")
+    }
+    out
+}
+
+priv fn lightall_defines(mut out: str, o: Settings, defines: u32) {
+    let light = defines & LIGHT_TYPE_MASK
+    let fast = !(o.normal_mapping || o.specular_mapping)
+    if light != 0 {
+        define(mut out, "USE_LIGHT")
+        if fast { define(mut out, "USE_FAST_LIGHT") }
+        if light == LIGHT_LIGHTMAP {
+            define(mut out, "USE_LIGHTMAP")
+            if o.deluxe_mapping && !fast { define(mut out, "USE_DELUXEMAP") }
+        }
+        if light == LIGHT_VECTOR { define(mut out, "USE_LIGHT_VECTOR") }
+        if light == LIGHT_VERTEX { define(mut out, "USE_LIGHT_VERTEX") }
+        if o.normal_mapping {
+            define(mut out, "USE_NORMALMAP")
+            if (defines & LIGHT_PARALLAX) != 0 && (defines & LIGHT_ENTITY) == 0 && o.parallax_mapping != 0 {
+                define(mut out, "USE_PARALLAXMAP")
+                if o.parallax_mapping > 1 { define(mut out, "USE_RELIEFMAP") }
+                if o.parallax_map_shadows { define(mut out, "USE_PARALLAXMAP_SHADOWS") }
+                define(mut out, "r_parallaxMapOffset ${number(o.parallax_map_offset)}")
+            }
+        }
+        if o.specular_mapping { define(mut out, "USE_SPECULARMAP") }
+        if o.cube_mapping != 0 {
+            define(mut out, "USE_CUBEMAP")
+            if o.cube_mapping == 2 { define(mut out, "USE_BOX_CUBEMAP_PARALLAX") }
+        } else if o.deluxe_specular > 0.000001 { define(mut out, "r_deluxeSpecular ${number(o.deluxe_specular)}") }
+        define(mut out, match o.gloss_type {
+            1 => "GLOSS_IS_SMOOTHNESS"
+            2 => "GLOSS_IS_ROUGHNESS"
+            3 => "GLOSS_IS_SHININESS"
+            _ => "GLOSS_IS_GLOSS"
+        })
+    }
+    if (defines & LIGHT_SHADOWMAP) != 0 {
+        define(mut out, "USE_SHADOWMAP")
+        if o.sunlight_mode == 1 { define(mut out, "SHADOWMAP_MODULATE") }
+        if o.sunlight_mode == 2 { define(mut out, "USE_PRIMARY_LIGHT") }
+    }
+    on(mut out, defines, LIGHT_TCGEN_TCMOD, "USE_TCGEN")
+    on(mut out, defines, LIGHT_TCGEN_TCMOD, "USE_TCMOD")
+    on(mut out, defines, LIGHT_ENTITY, "USE_MODELMATRIX")
+}
+
+priv fn define(mut out: str, what: str) {
+    out.push("#define ")
+    out.push(what)
+    out.push("\n")
+}
+
+priv fn on(mut out: str, defines: u32, bit: u32, name: str) { if (defines & bit) != 0 { define(mut out, name) } }
+
+/// A number that GLSL takes for a float. The engine writes six decimals, which for r_FBufScale on a large
+/// screen is a visible error; this writes them all.
+priv fn number(x: f32) -> str {
+    let s = "$x"
+    if s.contains(".") || s.contains("e") { s } else { "$s.0" }
+}

@@ -27,6 +27,7 @@ A port of the Quake 3 engine (ioquake3) to Blood, running in the browser as WebA
 |---|---|---|
 | `server` | sv_*, common.c, the engine side of botlib | runs qagame; no browser code, so it can also be a native dedicated server |
 | `client` | cl_*, cl_cin, cl_avi | runs cgame and ui; input, console, demos, video |
+| `host` | sys_main, sys_unix, con_tty, con_log | native dedicated server; the only package besides `web` that may touch the operating system |
 
 **Test content:** OpenArena at `q.OPENARENA` is the main sample set. Read pk3 files through `assets`, or unpack what you need into the ignored `out/` folder of your worktree.
 
@@ -34,7 +35,7 @@ A port of the Quake 3 engine (ioquake3) to Blood, running in the browser as WebA
 
 - **No globals.** Blood has none. Each package exposes one state struct (`cm.Map`, `vm.Vm`, ...) passed as `mut`. The web package keeps the whole engine in one `std.hot` box.
 - **VM system calls return, they don't call back.** `Vm.run` returns `.Syscall` when the program makes one; the host does the work, stores the result and calls `run` again. This keeps ownership simple and allows nested calls.
-- **No host access** in packages: `caps: []`, no FFI, no Unsafe. Only `web` has FFI. Tests may read files.
+- **No host access** in packages other than `web` and `host`: `caps: []`, no FFI, no Unsafe. Only `web` and `host` have FFI. Tests may read files.
 - **f32 everywhere C uses float.** Where C promotes to double, use f64 in the same place. Never reorder float expressions.
 - **Integer overflow traps.** Use `@overflow(wrap)` only where C relies on wrapping (hashes, checksums, VM arithmetic, random numbers).
 - **No allocation per frame** in hot paths; reuse buffers with `.clear()`.

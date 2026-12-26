@@ -1,0 +1,120 @@
+/// The renderer's settings: the r_* console variables this package reads, with stock defaults.
+namespace render
+
+/// Settings marked "restart" shape programs, targets or materials: change them only before
+/// Registry.new_with and Targets.new, as the engine does with vid_restart.
+@derive(Copy, Eq)
+pub struct Settings {
+    // materials (restart)
+    /// r_vertexLight: one pass per surface, lit by vertex colours.
+    pub vertex_light: bool = false
+    /// r_detailtextures
+    pub detail_textures: bool = true
+    /// r_ignoreDstAlpha: treat what is behind as having alpha 1.
+    pub ignore_dst_alpha: bool = true
+    /// r_picmip: halve textures this many times.
+    pub picmip: u32 = 1u32
+    /// r_roundImagesDown
+    pub round_images_down: bool = true
+    /// r_genNormalMaps: work out normal maps for pictures without one.
+    pub gen_normal_maps: bool = false
+    pub gamma: f32 = 1.0
+    pub intensity: f32 = 1.0
+    /// r_overBrightBits and r_mapOverBrightBits
+    pub over_bright_bits: i32 = 1i32
+    pub map_over_bright_bits: i32 = 2i32
+
+    // lighting (restart)
+    pub normal_mapping: bool = true
+    pub specular_mapping: bool = true
+    pub deluxe_mapping: bool = true
+    /// r_deluxeSpecular: how much highlight the baked light gives, 0 for none.
+    pub deluxe_specular: f32 = 0.3
+    /// r_parallaxMapping: 1 steep parallax, 2 relief.
+    pub parallax_mapping: i32 = 0i32
+    pub parallax_map_offset: f32 = 0.0
+    pub parallax_map_shadows: bool = false
+    pub pbr: bool = false
+    pub base_normal_x: f32 = 1.0
+    pub base_normal_y: f32 = 1.0
+    pub base_parallax: f32 = 0.05
+    pub base_specular: f32 = 0.04
+    pub base_gloss: f32 = 0.3
+    /// r_glossType: 0 gloss, 1 smoothness, 2 roughness, 3 shininess in the specular map's alpha.
+    pub gloss_type: i32 = 1i32
+    /// r_cubeMapping: 2 also corrects for the room's shape.
+    pub cube_mapping: i32 = 0i32
+    pub cubemap_size: u32 = 128u32
+    /// r_dlightMode: 1 lights materials with one stage per pixel. The engine's 2 also draws shadow cubemaps
+    /// that none of its programs read, so here it is the same as 1.
+    pub dlight_mode: i32 = 0i32
+
+    // shadows (restart, except shadows)
+    /// cg_shadows: 1 blob, 2 stencil, 3 projected, 4 shadow maps.
+    pub shadows: i32 = 1i32
+    /// r_sunlightMode: 1 darkens baked light in shadow, 2 adds the sun as a light.
+    pub sunlight_mode: i32 = 1i32
+    /// r_sunShadows: let q3gl2_sun lines ask for shadows.
+    pub sun_shadows: bool = true
+    pub shadow_filter: i32 = 1i32
+    pub shadow_blur: bool = false
+    pub shadow_map_size: u32 = 1024u32
+    pub shadow_cascade_z_far: f32 = 1024.0
+
+    // picture (restart)
+    pub hdr: bool = true
+    /// r_ext_framebuffer_multisample
+    pub samples: u32 = 0u32
+    pub ssao: bool = false
+    pub draw_sun_rays: bool = false
+
+    // picture
+    pub depth_prepass: bool = true
+    pub post_process: bool = true
+    pub tone_map: bool = true
+    pub force_tone_map: bool = false
+    pub auto_exposure: bool = true
+    pub force_auto_exposure: bool = false
+    /// r_forceToneMapMin, Avg and Max; r_forceAutoExposureMin and Max. Powers of two.
+    pub forced_tone: [f32; 3] = [-8.0f32, -2.0f32, 0.0f32]
+    pub forced_exposure: [f32; 2] = [-2.0f32, 2.0f32]
+    pub camera_exposure: f32 = 1.0
+    /// r_greyscale, 0 to 1.
+    pub greyscale: f32 = 0.0
+    pub fast_sky: bool = false
+    /// r_drawSun
+    pub draw_sun: bool = false
+    pub flares: bool = false
+    pub flare_size: f32 = 40.0
+    pub flare_fade: f32 = 7.0
+    pub flare_coeff: f32 = 150.0
+    /// r_anaglyphMode: 1 red-cyan, 2 red-blue, 3 red-green, 4 green-magenta; 5 to 8 the same with eyes swapped.
+    pub anaglyph: i32 = 0i32
+    pub z_near: f32 = 4.0
+
+    // looking inside
+    /// r_lightmap: 1 or 2 show lightmaps only, 3 light directions.
+    pub lightmap: i32 = 0i32
+    pub show_tris: bool = false
+    pub show_normals: bool = false
+    /// r_debugSort: leave out shaders whose sort is above this; 0 for off.
+    pub debug_sort: i32 = 0i32
+    /// r_measureOverdraw: Targets.end_frame counts how often pixels are drawn.
+    pub measure_overdraw: bool = false
+    /// r_showImages: 1 all images in a grid, 2 in proportion to their size.
+    pub show_images: i32 = 0i32
+    /// r_clear: start each frame in bright pink.
+    pub clear: bool = false
+
+    // how the map stores its lightmaps (tr.fatLightmapCols and Rows, set by the world)
+    pub lightmap_cols: i32 = 0i32
+    pub lightmap_rows: i32 = 0i32
+}
+
+/// tr.overbrightBits: never more than the map was made for.
+pub fn Settings.overbright(s: Settings) -> i32 {
+    std.num.min(std.num.clamp(s.over_bright_bits, 0i32, 2i32), s.map_over_bright_bits)
+}
+
+/// tr.identityLight
+pub fn Settings.identity_light(s: Settings) -> f32 { 1.0 / (1i32 << s.overbright()).to_f32() }

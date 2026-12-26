@@ -1,0 +1,390 @@
+/// Whole frames: which steps each setting adds, and in which order.
+namespace render
+
+priv struct Stage3D {
+    pub r: Registry
+    pub t: Targets = Targets {}
+    pub f: Frame = Frame {}
+    pub c: Context = Context {}
+    pub v: View = View {}
+    pub wall: u32 = 0u32
+}
+
+/// A 640 by 400 canvas and a camera at the origin looking along x.
+priv fn stage(o: Settings) -> Stage3D {
+    let r = small_registry("""
+flareShader
+{
+    { map textures/a.tga
+      blendfunc add
+      rgbGen vertex
+    }
+}
+sun
+{
+    { map textures/b.tga
+      blendfunc add
+    }
+}
+""")
+    r.settings = o
+    r.images.settings = o
+    r.load_external()
+    let s = Stage3D { r }
+    s.t.build(mut s.r.images, o, Gpu {}, 640, 400)
+    s.v = View { viewport: Box { w: 640, h: 400 }, projection: test_projection(), world: test_world(), sun_direction: q.Vec3 { x: 1.0 } }
+    s.v.set_exposure(s.r)
+    s.wall = s.r.find_shader("textures/a.tga", 0, true)
+    s
+}
+
+/// R_SetupProjection for 90 by 90 degrees, 4 to 2048.
+priv fn test_projection() -> [f32; 16] {
+    let m = [0.0f32; 16]
+    m[0] = 1.0
+    m[5] = 1.0
+    m[10] = -2052.0 / 2044.0
+    m[11] = -1.0
+    m[14] = -16384.0 / 2044.0
+    m
+}
+
+/// s_flipMatrix: looking along x, y to the left and z up.
+priv fn test_world() -> [f32; 16] {
+    [0.0f32, 0.0, -1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+}
+
+/// One view the way view.blood says to draw it.
+priv fn draw_view(mut s: Stage3D, v: View) {
+    s.c.view_flags = v.flags
+    s.t.begin_view(mut s.f, s.r, v)
+    if v.wants_depth_pass(s.r.settings) {
+        s.c.depth_fill = true
+        s.r.draw_surface(mut s.f, s.c, Surface { shader: s.wall }, square(), SQUARE)
+        s.c.depth_fill = false
+        s.t.end_depth_pass(mut s.f, s.r.settings, v)
+    }
+    if !v.is_shadow() { s.r.draw_surface(mut s.f, s.c, Surface { shader: s.wall }, square(), SQUARE) }
+    s.t.end_view(mut s.f, s.r, mut s.c, v, true)
+}
+
+priv fn whole_frame(mut s: Stage3D) {
+    s.f.clear()
+    s.t.begin_frame(mut s.f, s.r.settings, .Center)
+    draw_view(mut s, s.v)
+    s.t.post_process(mut s.f, s.r, s.v)
+    s.t.end_frame(mut s.f, s.r)
+}
+
+/// The steps as text: "target:flags", then the programs drawn there.
+priv fn steps(f: Frame) -> str {
+    let out: Vec<str> = []
+    for i in 0..f.views.len() {
+        let line = "${f.views[i].target}:${f.views[i].flags}"
+        for d in f.draws {
+            if d.view.to_u64() != i { continue }
+            for p in d.first_pass..d.first_pass + d.pass_count { line.push(" ${program_name(f.passes[p.to_u64()].program)}") }
+        }
+        out.push(line)
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn times(text: str, part: str) -> u64 { text.split(part).len() - 1 }
+
+/// Things that must hold for any frame, or the browser side would stop.
+priv fn sound(f: Frame, t: Targets) -> bool {
+    let last: u32 = 0
+    for d in f.draws {
+        if d.view < last || d.view.to_u64() >= f.views.len() { return false }
+        last = d.view
+        if (d.first_pass + d.pass_count).to_u64() > f.passes.len() || (d.matrix.to_u64() + 1) * 16 > f.matrices.len() { return false }
+        if d.mesh != 0 { continue }
+        for i in d.first_index..d.first_index + d.index_count { if f.indices[i.to_u64()].to_u64() >= f.vertices.len() { return false } }
+    }
+    for p in f.passes {
+        let i = p.uniforms
+        while i < p.uniforms + p.uniform_words { i += 1 + uniform_size(f.uniforms[i.to_u64()]) }
+        if i != p.uniforms + p.uniform_words { return false }
+    }
+    for v in f.views {
+        if t.buffers[v.target.to_u64()].width == 0 && v.target != TARGET_CANVAS { return false }
+        if (v.flags & (VIEW_COPY_COLOR | VIEW_COPY_DEPTH)) != 0 && !t.has(v.source) { return false }
+    }
+    true
+}
+
+test "a stock frame: depth, colour, tone mapping, canvas" {
+    let s = stage(Settings {})
+    whole_frame(mut s)
+    assert sound(s.f, s.t)
+    let text = steps(s.f)
+    assert text.starts_with("1:1\n1:1920 lightall\n1:0 lightall\n6:0 calclevels4x\n7:80\n6:80\n7:80\n6:80\n7:80\n6:80\n7:80\n9:80\n8:0 texturecolor\n3:0 tonemap\n1:16\n0:16")
+    // the levels are measured again only every sixth frame
+    for i in 0..5u64 {
+        whole_frame(mut s)
+        assert times(steps(s.f), "calclevels4x") == 0
+        assert times(steps(s.f), "8:0 texturecolor") == 1
+    }
+    whole_frame(mut s)
+    assert times(steps(s.f), "calclevels4x") == 1
+}
+
+test "without the extras there is only the view and the copy to the canvas" {
+    let s = stage(Settings { hdr: false, depth_prepass: false, auto_exposure: false, tone_map: false, camera_exposure: 0.0 })
+    whole_frame(mut s)
+    assert steps(s.f) == "1:1 lightall\n0:16"
+    assert s.t.images[0].format == FORMAT_RGBA8
+    // the grey picture goes through a program instead
+    s.r.settings.greyscale = 2.0
+    whole_frame(mut s)
+    assert steps(s.f) == "1:1 lightall\n0:0 greyscale"
+    assert uniform(s.f, s.f.passes[1], U_GREYSCALE) == [1.0]
+}
+
+test "sun shadows are compared after the depth pass, and blurred if asked" {
+    let s = stage(Settings { shadow_blur: true })
+    s.v.flags = VPF_USESUNLIGHT
+    for i in 0..4u64 { s.v.sun_shadow_mvp[i][0] = i.to_f32() + 1.0 }
+    draw_view(mut s, s.v)
+    assert sound(s.f, s.t)
+    assert steps(s.f) == "1:1\n1:1920 lightall\n12:0 texturecolor\n5:0 shadowmask\n3:0 depthblur\n5:0 depthblur\n1:0 lightall"
+    let p = s.f.passes[2]
+    assert p.shadow == s.t.sun_shadow_images[0] && p.deluxe == s.t.sun_shadow_images[1]
+    assert p.lightmap == s.t.sun_shadow_images[2] && p.cube == s.t.sun_shadow_images[3]
+    assert uniform(s.f, p, U_SHADOW_MVP4)[0] == 4.0
+    assert uniform(s.f, p, U_VIEW_FORWARD) == [2048.0, 0.0, 0.0]
+    // without cascades one map does everything
+    let one = stage(Settings { shadow_cascade_z_far: 0.0 })
+    one.v.flags = VPF_USESUNLIGHT
+    draw_view(mut one, one.v)
+    assert one.f.passes[1].program == PROGRAM_SHADOW_MASK && one.f.passes[1].shadow == one.t.sun_shadow_images[3]
+}
+
+test "a shadow map view draws depth and nothing after it" {
+    let s = stage(Settings {})
+    let v = View { target: TARGET_SUN_SHADOW + 2, viewport: Box { w: 1024, h: 1024 }, flags: VPF_DEPTHSHADOW | VPF_DEPTHCLAMP }
+    draw_view(mut s, v)
+    assert steps(s.f) == "18:2049\n18:3968 lightall"
+    assert s.t.images[s.t.images.len() - 2].flags == TARGET_IMAGE_COMPARE
+    assert size_of(s.t, TARGET_PSHADOW) == (512.0, 512.0)
+}
+
+test "ambient occlusion and multisampling" {
+    let s = stage(Settings { ssao: true, samples: 4 })
+    whole_frame(mut s)
+    assert sound(s.f, s.t)
+    let text = steps(s.f)
+    // depth is resolved, turned into distances, and shaded and blurred at half size
+    assert text.starts_with("1:1\n1:1920 lightall\n2:32\n12:0 texturecolor\n10:0 ssao\n11:0 depthblur\n13:0 depthblur\n1:0 lightall\n2:48\n2:0 texturecolor\n")
+    assert text.ends_with("\n3:0 tonemap\n2:16\n1:16\n2:16\n0:16")
+    assert s.t.buffers[TARGET_RENDER.to_u64()].samples == 4 && s.t.buffers[TARGET_RENDER.to_u64()].color == NO_IMAGE
+    assert s.t.buffers[TARGET_SSAO.to_u64()].width == 320
+    // a machine without float targets has neither ambient occlusion nor r_hdr
+    s.t.build(mut s.r.images, s.r.settings, Gpu { float_targets: false, max_samples: 0 }, 640, 400)
+    assert !s.t.has(TARGET_SSAO) && !s.t.has(TARGET_RESOLVE) && s.t.images[0].format == FORMAT_RGBA8
+}
+
+test "the three strengths of refdef.blurFactor" {
+    let s = stage(Settings { tone_map: false, camera_exposure: 0.0 })
+    for (blur, bokeh, added) in [(0.0001f32, 0u64, 0u64), (0.05f32, 0u64, 1u64), (0.15f32, 0u64, 2u64), (0.5f32, 2u64, 1u64)] {
+        s.v.blur = blur
+        s.f.clear()
+        s.t.post_process(mut s.f, s.r, s.v)
+        assert sound(s.f, s.t)
+        assert times(steps(s.f), "bokeh") == bokeh && times(steps(s.f), "1:0 texturecolor") == added
+    }
+    // the half size picture is upside down, as in the engine
+    assert s.f.views[0].height == -200.0 && s.f.views[0].y == 200.0
+}
+
+test "a cubemap's six sides" {
+    let s = stage(Settings { cube_mapping: 1, cubemap_size: 64 })
+    let before = s.t.version
+    let image = s.t.add_cubemap(mut s.r.images, 0)
+    assert s.t.version == before + 1 && s.r.images.list[image.to_u64()].target
+    for side in 0..6u32 {
+        s.f.clear()
+        draw_view(mut s, View { target: TARGET_CUBE, cube_image: image, cube_side: side, viewport: Box { w: 64, h: 64 }, ..s.v })
+        assert s.f.views[0].face == image * 8 + side && (s.f.views[0].flags & VIEW_CLEAR_COLOR) != 0
+        assert s.f.views[s.f.views.len() - 1].flags == VIEW_MIPMAPS
+    }
+    s.f.clear()
+    s.t.read_cubemap(mut s.f, 40, image)
+    assert s.f.views.len() == 6 && s.f.views[5].source == 45 && s.f.views[5].face == image * 8 + 5 && s.f.views[5].width == 64.0
+    // no r_cubeMapping, no cubemaps
+    let plain = stage(Settings {})
+    assert plain.t.add_cubemap(mut plain.r.images, 0) == NO_IMAGE
+}
+
+test "a flare asks whether it can be seen, and fades in when it can" {
+    let s = stage(Settings { flares: true, tone_map: false, camera_exposure: 0.0 })
+    let light = q.Vec3 { x: 500.0 }
+    let add = q.Vec3.new(1.0, 1.0, 1.0)
+    s.v.time = 5000
+    s.t.begin_frame(mut s.f, s.r.settings, .Center)
+    s.t.add_flare(s.v, 1, 0, light, add, q.Vec3.ZERO)
+    // behind the camera, and facing away
+    s.t.add_flare(s.v, 2, 0, q.Vec3 { x: -500.0 }, add, q.Vec3.ZERO)
+    s.t.add_flare(s.v, 3, 0, light, add, q.Vec3 { x: 1.0 })
+    draw_view(mut s, s.v)
+    assert sound(s.f, s.t)
+    assert steps(s.f).ends_with("1:10112 texturecolor\n1:16384")
+    let asked: Vec<u32> = []
+    for v in s.f.views { if (v.flags & VIEW_QUERY_BEGIN) != 0 { asked.push(v.source) } }
+    assert asked.len() == 1
+    let draws = s.f.draws.len()
+    // the answer; half a fade later the flare shows, at the middle of the screen
+    s.t.query_result(asked[0], true)
+    for time in [5016i32, 5087] {
+        s.f.clear()
+        s.v.time = time
+        s.t.begin_frame(mut s.f, s.r.settings, .Center)
+        s.t.add_flare(s.v, 1, 0, light, add, q.Vec3.ZERO)
+        draw_view(mut s, s.v)
+    }
+    // the second question is still open, so none is asked, and the flare is the last draw
+    assert s.f.draws.len() == draws
+    let d = s.f.draws[draws - 1]
+    let corner = s.f.vertices[s.f.indices[d.first_index.to_u64()].to_u64()]
+    let size: f32 = 640.0 * (40.0 / 640.0 + 8.0 / 500.0)
+    assert corner.xyz.x == 320.0 - size && corner.xyz.y == 200.0 - size
+    let level = corner.rgba & 255
+    assert level > 0 && level < 255
+    s.t.clear_flares()
+    s.f.clear()
+    draw_view(mut s, s.v)
+    assert s.f.draws.len() == 2
+}
+
+test "sun rays only while the sun can be seen" {
+    let s = stage(Settings { draw_sun_rays: true, tone_map: false, camera_exposure: 0.0 })
+    s.r.settings.draw_sun = true
+    whole_frame(mut s)
+    assert sound(s.f, s.t)
+    let sky: u64 = 0
+    for d in s.f.draws { if (d.flags & DRAW_SKY) != 0 { sky += 1 } }
+    // the sun and its flare
+    assert sky == 2
+    let asked = [0u32]
+    for v in s.f.views { if (v.flags & VIEW_QUERY_BEGIN) != 0 { asked[0] = v.source } }
+    // two rounds of five copies each
+    assert times(steps(s.f), "11:0 texturecolor") == 5 && times(steps(s.f), "10:0 texturecolor") == 6
+    s.t.query_result(asked[0], false)
+    whole_frame(mut s)
+    assert times(steps(s.f), "11:0 texturecolor") == 0
+}
+
+test "a stencil shadow volume of one triangle" {
+    let s = stage(Settings { shadows: 2 })
+    s.c.light_dir = q.Vec3 { z: 1.0 }
+    s.f.add_view(ViewRect { target: TARGET_RENDER })
+    let up = [Vertex {}, Vertex { xyz: q.Vec3 { x: 8.0 } }, Vertex { xyz: q.Vec3 { y: 8.0 } }]
+    s.r.draw_surface(mut s.f, s.c, Surface { shader: 1, entity: 1 }, up, [0u32, 1, 2])
+    // three sides of two triangles, counted twice
+    assert s.f.draws.len() == 2 && s.f.draws[0].index_count == 18 && s.f.draws[1].first_index == s.f.draws[0].first_index
+    assert s.f.draws[0].flags == DRAW_STENCIL_UP && s.f.draws[1].flags == DRAW_STENCIL_DOWN
+    assert s.f.draws[0].cull != s.f.draws[1].cull
+    let low: f32 = 0.0
+    for v in s.f.vertices { if v.xyz.z < low { low = v.xyz.z } }
+    assert low == -512.0
+    // a triangle that faces away casts nothing of its own
+    s.f.clear()
+    s.f.add_view(ViewRect { target: TARGET_RENDER })
+    s.r.draw_surface(mut s.f, s.c, Surface { shader: 1, entity: 1 }, up, [0u32, 2, 1])
+    assert s.f.draws.len() == 0
+    // the end of the view darkens what was counted
+    draw_view(mut s, s.v)
+    assert (s.f.views[1].flags & VIEW_CLEAR_STENCIL) != 0
+    assert s.f.draws[s.f.draws.len() - 1].flags == DRAW_STENCIL_TEST
+}
+
+test "anaglyph eyes keep each other's channels" {
+    let s = stage(Settings { anaglyph: 1, tone_map: false, camera_exposure: 0.0 })
+    s.t.begin_frame(mut s.f, s.r.settings, .Left)
+    draw_view(mut s, s.v)
+    // the mode changed, so the target starts black
+    assert s.f.views[0].flags == VIEW_CLEAR_COLOR | VIEW_WHOLE_TARGET
+    assert s.f.views[1].flags == VIEW_CLEAR_DEPTH | VIEW_KEEP_GREEN | VIEW_KEEP_BLUE
+    let from = s.f.views.len()
+    s.t.begin_frame(mut s.f, s.r.settings, .Right)
+    draw_view(mut s, s.v)
+    assert (s.f.views[from].flags & VIEW_CLEAR_DEPTH) != 0
+    assert s.f.views[from + 1].flags == VIEW_CLEAR_DEPTH | VIEW_KEEP_RED
+    s.t.end_frame(mut s.f, s.r)
+    assert s.f.views[s.f.views.len() - 1].flags == VIEW_COPY_COLOR
+    // modes 5 to 8 swap the eyes
+    assert eye_mask(.Left, 5) == VIEW_KEEP_RED && eye_mask(.Right, 8) == VIEW_KEEP_RED | VIEW_KEEP_BLUE
+}
+
+test "counting overdraw" {
+    let s = stage(Settings { measure_overdraw: true, tone_map: false, camera_exposure: 0.0 })
+    whole_frame(mut s)
+    assert (s.f.views[0].flags & VIEW_CLEAR_STENCIL) != 0
+    for d in s.f.draws { assert (d.flags & DRAW_COUNT_PIXELS) != 0 }
+    let n = s.f.draws.len()
+    s.t.read_overdraw(mut s.f, s.r.images.white, 9)
+    assert s.f.draws.len() == n + 8 && s.f.draws[n + 7].flags == DRAW_STENCIL_TEST | 0x800000
+    assert uniform(s.f, s.f.passes[s.f.passes.len() - 1], U_COLOR)[0] == 128.0f32 / 255.0f32
+    let last = s.f.views[s.f.views.len() - 1]
+    assert last.flags == VIEW_READ && last.source == 9 && last.width == 640.0
+    assert overdraw_sum([3u8, 0, 0, 255, 200, 9, 9, 9]) == 203
+}
+
+test "every image in a grid" {
+    let s = stage(Settings { show_images: 1, tone_map: false, camera_exposure: 0.0 })
+    let shown: u64 = 0
+    for im in s.r.images.list { if !im.target { shown += 1 } }
+    s.t.end_frame(mut s.f, s.r)
+    assert s.f.draws.len() == shown
+}
+
+test "a hyperspace view and r_clear only clear" {
+    let s = stage(Settings { clear: true })
+    s.t.begin_frame(mut s.f, s.r.settings, .Center)
+    assert s.f.views[0].red == 1.0 && s.f.views[0].blue == 0.5
+    s.v.hyperspace = true
+    s.v.time = 256 + 51
+    s.t.begin_view(mut s.f, s.r, s.v)
+    assert s.f.views[2].flags == VIEW_CLEAR_COLOR && s.f.views[2].green == 0.2
+}
+
+test "pictures read from the screen become files" {
+    let pixels: Vec<u8> = []
+    for i in 0..(128u32 * 128) { for b in [(i & 127).to_u8(), 20u8, 30, 255] { pixels.push(b) } }
+    let tga = screenshot_tga(pixels, 128, 128)?
+    assert tga.len() == 18 + 128 * 128 * 3
+    assert tga[2] == 2 && tga[12] == 128 && tga[14] == 128 && tga[16] == 24
+    // blue, green, red
+    assert tga[18 + 3] == 30 && tga[18 + 4] == 20 && tga[18 + 5] == 1
+    let shot = level_shot(pixels, 128, 128)?
+    assert shot.len() == tga.len() && shot[18 + 3 * 5 + 2] == 5
+    let bad = false
+    let none: Vec<u8> = []
+    let file = screenshot_tga(pixels, 128, 127) catch { BadPixels { .. } => {
+        bad = true
+        none
+    } }
+    assert bad && file.len() == 0
+    let sides: Vec<u8> = std.Vec.filled(4 * 4 * 4 * 6, 7u8)
+    let dds = cubemap_dds(sides, 4)?
+    assert dds.len() == 128 + 4 * 4 * 4 * 6 && dds.slice(0, 4) == std.bytes.of_str("DDS ") && dds[12] == 4
+}
+
+test "the lines in front of each program" {
+    let o = Settings { parallax_mapping: 2, sunlight_mode: 2 }
+    let s = stage(o)
+    let light = program_defines(o, s.t, PROGRAM_LIGHTALL, LIGHT_LIGHTMAP | LIGHT_PARALLAX | LIGHT_SHADOWMAP | LIGHT_TCGEN_TCMOD)
+    for want in ["USE_LIGHTMAP", "USE_DELUXEMAP", "USE_NORMALMAP", "USE_PARALLAXMAP", "USE_RELIEFMAP", "USE_SPECULARMAP", "USE_SHADOWMAP", "USE_PRIMARY_LIGHT", "USE_TCMOD", "GLOSS_IS_SMOOTHNESS"] {
+        assert light.contains("#define $want\n")
+    }
+    assert light.contains("#define r_FBufScale vec2(0.0015625, 0.0025)\n")
+    assert light.contains("#define r_deluxeSpecular 0.3")
+    // an entity is never given parallax
+    assert !program_defines(o, s.t, PROGRAM_LIGHTALL, LIGHT_VECTOR | LIGHT_PARALLAX | LIGHT_ENTITY).contains("PARALLAX")
+    let mask = program_defines(o, s.t, PROGRAM_SHADOW_MASK, 0)
+    assert mask.contains("#define r_shadowMapSize 1024.0\n") && mask.contains("#define USE_SHADOW_CASCADE\n")
+    let cube = program_defines(Settings { cube_mapping: 2, pbr: true }, s.t, PROGRAM_LIGHTALL, LIGHT_LIGHTMAP)
+    assert cube.contains("#define ROUGHNESS_MIPS float(6)\n") && cube.contains("USE_BOX_CUBEMAP_PARALLAX") && cube.contains("USE_PBR")
+    assert program_defines(o, s.t, PROGRAM_CALC_LEVELS, 0).contains("FIRST_PASS")
+}

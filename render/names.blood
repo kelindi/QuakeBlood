@@ -1,0 +1,111 @@
+/// The words shader scripts use for blend factors, tests, waves and surface properties.
+namespace render
+
+/// NameToAFunc; .None for an unknown word.
+pub fn alpha_func(name: str) -> Option<u32> {
+    match name {
+        "gt0" => .Some(GLS_ATEST_GT_0)
+        "lt128" => .Some(GLS_ATEST_LT_80)
+        "ge128" => .Some(GLS_ATEST_GE_80)
+        _ => .None
+    }
+}
+
+/// NameToSrcBlendMode. "opaque" treats what is behind as having alpha 1 (r_ignoreDstAlpha).
+pub fn src_blend(name: str, opaque: bool) -> Option<u32> {
+    match name {
+        "gl_one" => .Some(GLS_SRCBLEND_ONE)
+        "gl_zero" => .Some(GLS_SRCBLEND_ZERO)
+        "gl_dst_color" => .Some(GLS_SRCBLEND_DST_COLOR)
+        "gl_one_minus_dst_color" => .Some(GLS_SRCBLEND_ONE_MINUS_DST_COLOR)
+        "gl_src_alpha" => .Some(GLS_SRCBLEND_SRC_ALPHA)
+        "gl_one_minus_src_alpha" => .Some(GLS_SRCBLEND_ONE_MINUS_SRC_ALPHA)
+        "gl_dst_alpha" => .Some(if opaque { GLS_SRCBLEND_ONE } else { GLS_SRCBLEND_DST_ALPHA })
+        "gl_one_minus_dst_alpha" => .Some(if opaque { GLS_SRCBLEND_ZERO } else { GLS_SRCBLEND_ONE_MINUS_DST_ALPHA })
+        "gl_src_alpha_saturate" => .Some(GLS_SRCBLEND_ALPHA_SATURATE)
+        _ => .None
+    }
+}
+
+/// NameToDstBlendMode
+pub fn dst_blend(name: str, opaque: bool) -> Option<u32> {
+    match name {
+        "gl_one" => .Some(GLS_DSTBLEND_ONE)
+        "gl_zero" => .Some(GLS_DSTBLEND_ZERO)
+        "gl_src_alpha" => .Some(GLS_DSTBLEND_SRC_ALPHA)
+        "gl_one_minus_src_alpha" => .Some(GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA)
+        "gl_dst_alpha" => .Some(if opaque { GLS_DSTBLEND_ONE } else { GLS_DSTBLEND_DST_ALPHA })
+        "gl_one_minus_dst_alpha" => .Some(if opaque { GLS_DSTBLEND_ZERO } else { GLS_DSTBLEND_ONE_MINUS_DST_ALPHA })
+        "gl_src_color" => .Some(GLS_DSTBLEND_SRC_COLOR)
+        "gl_one_minus_src_color" => .Some(GLS_DSTBLEND_ONE_MINUS_SRC_COLOR)
+        _ => .None
+    }
+}
+
+/// NameToGenFunc
+pub fn gen_func(name: str) -> Option<GenFunc> {
+    match name {
+        "sin" => .Some(.Sin)
+        "square" => .Some(.Square)
+        "triangle" => .Some(.Triangle)
+        "sawtooth" => .Some(.Sawtooth)
+        "inversesawtooth" => .Some(.InverseSawtooth)
+        "noise" => .Some(.Noise)
+        _ => .None
+    }
+}
+
+/// ParseSort's names; other words are numbers.
+pub fn sort_named(name: str) -> f32 {
+    match name {
+        "portal" => SORT_PORTAL
+        "sky" => SORT_ENVIRONMENT
+        "opaque" => SORT_OPAQUE
+        "decal" => SORT_DECAL
+        "seethrough" => SORT_SEE_THROUGH
+        "banner" => SORT_BANNER
+        "additive" => SORT_BLEND1
+        "nearest" => SORT_NEAREST
+        "underwater" => SORT_UNDERWATER
+        _ => atof(name).to_f32()
+    }
+}
+
+/// infoParms: the (surface flags, contents) a surfaceparm adds.
+pub fn surface_parm(name: str) -> Option<(i32, i32)> {
+    match name {
+        "water" => .Some((0i32, 32i32))
+        "slime" => .Some((0i32, 16i32))
+        "lava" => .Some((0i32, 8i32))
+        "playerclip" => .Some((0i32, 65536i32))
+        "monsterclip" => .Some((0i32, 131072i32))
+        "nodrop" => .Some((0i32, -2147483648i32))
+        "nonsolid" => .Some((16384i32, 0i32))
+        "origin" => .Some((0i32, 16777216i32))
+        "trans" => .Some((0i32, 536870912i32))
+        "detail" => .Some((0i32, 134217728i32))
+        "structural" => .Some((0i32, 268435456i32))
+        "areaportal" => .Some((0i32, 32768i32))
+        "clusterportal" => .Some((0i32, 1048576i32))
+        "donotenter" => .Some((0i32, 2097152i32))
+        "fog" => .Some((0i32, 64i32))
+        "sky" => .Some((4i32, 0i32))
+        "lightfilter" => .Some((32768i32, 0i32))
+        "alphashadow" => .Some((65536i32, 0i32))
+        "hint" => .Some((256i32, 0i32))
+        "slick" => .Some((2i32, 0i32))
+        "noimpact" => .Some((16i32, 0i32))
+        "nomarks" => .Some((32i32, 0i32))
+        "ladder" => .Some((8i32, 0i32))
+        "nodamage" => .Some((1i32, 0i32))
+        "metalsteps" => .Some((4096i32, 0i32))
+        "flesh" => .Some((64i32, 0i32))
+        "nosteps" => .Some((8192i32, 0i32))
+        "nodraw" => .Some((128i32, 0i32))
+        "pointlight" => .Some((2048i32, 0i32))
+        "nolightmap" => .Some((1024i32, 0i32))
+        "nodlight" => .Some((131072i32, 0i32))
+        "dust" => .Some((262144i32, 0i32))
+        _ => .None
+    }
+}

@@ -1,0 +1,104 @@
+/// Fog volumes: ComputeFogValues of tr_shade.c, and R_FogFactor and RB_CalcFogTexCoords for the fog image.
+namespace render
+
+/// The part of fog_t that drawing needs.
+@derive(Copy, Eq)
+pub struct Fog {
+    pub color: q.Vec3 = q.Vec3.ZERO
+    /// 1 / (depth of full fog * 8)
+    pub tc_scale: f32 = 0.0
+    pub has_surface: bool = false
+    /// The plane fog is measured down from.
+    pub normal: q.Vec3 = q.Vec3.ZERO
+    pub dist: f32 = 0.0
+}
+
+/// Fog.tc_scale for a shader's fogParms depth (R_LoadFogs).
+pub fn fog_tc_scale(depth_for_opaque: f32) -> f32 {
+    let d: f32 = if depth_for_opaque < 1.0 { 1.0 } else { depth_for_opaque }
+    1.0 / (d * 8.0)
+}
+
+@derive(Copy, Eq)
+pub struct Param {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+    pub w: f32 = 0.0
+}
+
+/// How one fog looks from one entity: both vectors dot (x, y, z, 1).
+@derive(Copy, Eq)
+pub struct FogVectors {
+    pub distance: Param = Param {}
+    pub depth: Param = Param {}
+    pub eye: f32 = 1.0
+}
+
+/// ComputeFogValues
+pub fn Fog.vectors(fog: Fog, c: Context) -> FogVectors {
+    let forward = c.view_axis[0]
+    let k = fog.tc_scale
+    let out = FogVectors {
+        distance: Param {
+            x: c.axis[0].dot(forward) * k
+            y: c.axis[1].dot(forward) * k
+            z: c.axis[2].dot(forward) * k
+            w: c.origin.sub(c.view_origin).dot(forward) * k
+        }
+    }
+    if fog.has_surface {
+        out.depth = Param {
+            x: fog.normal.dot(c.axis[0])
+            y: fog.normal.dot(c.axis[1])
+            z: fog.normal.dot(c.axis[2])
+            w: -fog.dist + c.origin.dot(fog.normal)
+        }
+        out.eye = c.local_view.x * out.depth.x + c.local_view.y * out.depth.y + c.local_view.z * out.depth.z + out.depth.w
+    }
+    out
+}
+
+priv fn Param.at_point(p: Param, v: q.Vec3) -> f32 { v.x * p.x + v.y * p.y + v.z * p.z + p.w }
+
+/// CalcFog of the GL2 shaders, after clamping and the square root: 0 is clear, 1 is solid.
+/// The vertex shader in gl.js does this sum; it is here so that it can be tested.
+pub fn FogVectors.amount(f: FogVectors, v: q.Vec3) -> f32 {
+    let s = f.distance.at_point(v) * 8.0
+    let t = f.depth.at_point(v)
+    let outside: f32 = if f.eye < 0.0 { 1.0 } else { 0.0 }
+    let fogged: f32 = if t >= outside { 1.0 } else { 0.0 }
+    t += 0.000001
+    t *= fogged / (t - f.eye * outside)
+    let x = s * t
+    if x <= 0.0 { 0.0 } else if x >= 1.0 { 1.0 } else { std.f32.sqrt(x) }
+}
+
+/// RB_CalcFogTexCoords: where a point lands in the fog image. Marks on fogged surfaces are faded with
+/// 1 - fog_factor of this.
+pub fn FogVectors.image_st(f: FogVectors, v: q.Vec3) -> (f32, f32) {
+    let near = f.distance
+    near.w = (near.w.to_f64() + 1.0 / 512.0).to_f32()
+    let s = near.at_point(v)
+    let t = f.depth.at_point(v)
+    if f.eye < 0.0 {
+        let cut: f32 = if t < 1.0 { 0.03125 } else {
+            (1.0f64 / 32.0 + 30.0f64 / 32.0 * t.to_f64() / (t - f.eye).to_f64()).to_f32()
+        }
+        return (s, cut)
+    }
+    (s, if t < 0.0 { 0.03125 } else { 0.96875 })
+}
+
+/// R_FogFactor
+pub fn Tables.fog_factor(tables: Tables, s_in: f32, t_in: f32) -> f32 {
+    let s = (s_in.to_f64() - 1.0 / 512.0).to_f32()
+    if s < 0.0 { return 0.0 }
+    if t_in.to_f64() < 1.0 / 32.0 { return 0.0 }
+    let t = t_in
+    if t.to_f64() < 31.0 / 32.0 { s *= (t - 1.0f32 / 32.0f32) / (30.0f32 / 32.0f32) }
+    // we need to leave a lot of clamp range
+    s *= 8.0
+    if s > 1.0 { s = 1.0 }
+    tables.fog[(s * 255.0).to_u64()]
+}

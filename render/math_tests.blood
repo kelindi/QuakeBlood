@@ -1,0 +1,269 @@
+/// The arithmetic against the engine's own code. render/oracle/math_dump.c made math.bin: each case's
+/// inputs, then the engine's results.
+namespace render
+
+priv struct Reader { pub data: Vec<u8>, pub at: u64 = 0u64 }
+
+priv fn Reader.f(mut r: Reader) -> f32 {
+    r.at += 4
+    q.read_f32(r.data, r.at - 4)
+}
+
+priv fn Reader.i(mut r: Reader) -> i32 {
+    r.at += 4
+    q.read_i32(r.data, r.at - 4)
+}
+
+priv fn Reader.vec(mut r: Reader) -> q.Vec3 {
+    r.at += 12
+    q.read_vec3(r.data, r.at - 12)
+}
+
+/// Game clocks are whole milliseconds.
+priv fn Reader.time(mut r: Reader) -> f64 { r.i().to_f64() * 0.001 }
+
+priv fn Reader.wave(mut r: Reader) -> Wave {
+    let func: GenFunc = match r.i() {
+        1 => .Sin
+        2 => .Square
+        3 => .Triangle
+        4 => .Sawtooth
+        5 => .InverseSawtooth
+        _ => .Noise
+    }
+    Wave { func, base: r.f(), amplitude: r.f(), phase: r.f(), frequency: r.f() }
+}
+
+/// Equal but for the last digits: within a millionth, or half a millionth of the value.
+priv fn near(a: f32, b: f32) -> bool {
+    let gap = std.f32.abs(a - b)
+    gap <= 0.000001 || gap <= std.f32.abs(b) * 0.0000005
+}
+
+priv fn close(a: q.Vec3, b: q.Vec3, gap: f32) -> bool {
+    std.f32.abs(a.x - b.x) <= gap && std.f32.abs(a.y - b.y) <= gap && std.f32.abs(a.z - b.z) <= gap
+}
+
+test "the engine's arithmetic, case by case" {
+    provide { std.sys.SystemFs } {
+        let r = Reader { data: std.sys.Fs.read("render/oracle/math.bin")? }
+        let t = Tables.new()
+        check_tables(mut r, t)
+        check_waves(mut r, t)
+        check_tex_mods(mut r, t)
+        check_colors(mut r, t)
+        check_fog(mut r, t)
+        check_deforms(mut r, t)
+        check_pixels(mut r)
+        assert r.at == r.data.len()
+    }
+}
+
+priv fn check_tables(mut r: Reader, t: Tables) {
+    for i in 0..1024u64 { assert t.sine[i] == r.f() }
+    for i in 0..1024u64 { assert t.square[i] == r.f() }
+    for i in 0..1024u64 { assert t.triangle[i] == r.f() }
+    for i in 0..1024u64 { assert t.sawtooth[i] == r.f() }
+    for i in 0..1024u64 { assert t.inverse_sawtooth[i] == r.f() }
+    for i in 0..256u64 { assert t.fog[i] == r.f() }
+}
+
+priv fn check_waves(mut r: Reader, t: Tables) {
+    for _ in 0..1000u64 {
+        let time = r.time()
+        let w = r.wave()
+        assert t.wave_color(w, time) == r.f()
+        let alpha = r.f()
+        if w.func != .Noise { assert t.wave_alpha(w, time) == alpha }
+    }
+    for _ in 0..300u64 {
+        let p = r.vec()
+        let time = r.time()
+        assert t.noise4(p.x, p.y, p.z, time) == r.f()
+    }
+}
+
+priv fn check_tex_mods(mut r: Reader, t: Tables) {
+    let steps: Vec<TexMatrix> = []
+    for _ in 0..1000u64 {
+        let time = r.time()
+        let entity_st = [r.f(), r.f()]
+        let b = Bundle { mod_count: r.i().to_u64() }
+        for k in 0..b.mod_count {
+            let kind: TexModKind = match r.i() {
+                1 => .Transform
+                2 => .Turbulent
+                3 => .Scroll
+                4 => .Scale
+                5 => .Stretch
+                6 => .Rotate
+                _ => .EntityTranslate
+            }
+            b.mods[k] = TexMod {
+                kind
+                wave: r.wave()
+                m00: r.f()
+                m01: r.f()
+                m10: r.f()
+                m11: r.f()
+                t0: r.f()
+                t1: r.f()
+                x: r.f()
+                y: r.f()
+            }
+        }
+        let all = compute_tex_mods(b, t, time, entity_st, mut steps)
+        if steps.len() == 0 { steps.push(all) }
+        for k in 0..4u64 {
+            let m = if k < steps.len() { steps[k] } else { TexMatrix {} }
+            for x in [m.a, m.c, m.e, m.turb_amplitude, m.b, m.d, m.f, m.turb_phase] { assert x == r.f() }
+        }
+    }
+    for _ in 0..300u64 {
+        let time = r.time()
+        let a = Anim { images: [0u32, 1, 2, 3, 4, 5, 6, 7], count: r.i().to_u64(), speed: r.f() }
+        assert a.at(time) == r.i().to_u32()
+    }
+}
+
+priv fn check_colors(mut r: Reader, t: Tables) {
+    let rgb: [ColorGen; 13] = [
+        .Bad, .IdentityLighting, .Identity, .Entity, .OneMinusEntity, .ExactVertex, .Vertex,
+        .ExactVertexLit, .VertexLit, .OneMinusVertex, .Waveform, .LightingDiffuse, .Const,
+    ]
+    let alpha: [AlphaGen; 10] = [
+        .Identity, .Skip, .Entity, .OneMinusEntity, .Vertex, .OneMinusVertex, .LightingSpecular, .Waveform, .Portal, .Const,
+    ]
+    for c in 0..13u64 {
+        for a in 0..10u64 {
+            let time = r.time()
+            let st = Stage { rgb_gen: rgb[c], alpha_gen: alpha[a], rgb_wave: r.wave(), alpha_wave: r.wave() }
+            let rgba = [0u8; 4]
+            for k in 0..4u64 {
+                st.constant[k] = r.i().to_u8()
+                rgba[k] = r.i().to_u8()
+            }
+            let overbright = (1i32 << r.i()).to_f32()
+            if multiplies(r.i().to_u32()) { overbright = 1.0 }
+            let p = stage_colors(t, st, rgba, time, overbright)
+            for k in 0..4u64 { assert p.base[k] == r.f() }
+            for k in 0..4u64 { assert p.vert[k] == r.f() }
+        }
+    }
+}
+
+priv fn read_view(mut r: Reader, mut c: Context) {
+    c.view_origin = r.vec()
+    for i in 0..3u64 { c.view_axis[i] = r.vec() }
+    c.origin = r.vec()
+    for i in 0..3u64 { c.axis[i] = r.vec() }
+    c.local_view = r.vec()
+}
+
+priv fn check_fog(mut r: Reader, t: Tables) {
+    let c = Context {}
+    for _ in 0..400u64 {
+        read_view(mut r, mut c)
+        let f = Fog { tc_scale: r.f(), has_surface: r.i() != 0, normal: r.vec(), dist: r.f() }
+        let v = f.vectors(c)
+        for x in [v.distance.x, v.distance.y, v.distance.z, v.distance.w, v.depth.x, v.depth.y, v.depth.z, v.depth.w, v.eye] {
+            assert near(x, r.f())
+        }
+        let p = [r.vec(), r.vec(), r.vec(), r.vec()]
+        for k in 0..4u64 {
+            let (s, d) = v.image_st(p[k])
+            let want_s = r.f()
+            let want_t = r.f()
+            assert std.f32.abs(s - want_s) < 0.00001 && std.f32.abs(d - want_t) < 0.00001
+            assert t.fog_factor(want_s, want_t) == r.f()
+        }
+    }
+}
+
+priv fn read_vertices(mut r: Reader, mut f: Frame) {
+    f.clear()
+    let vertices = r.i()
+    let indices = r.i()
+    for _ in 0..vertices { f.vertices.push(Vertex { xyz: r.vec(), normal: r.vec(), s: r.f(), t: r.f() }) }
+    for _ in 0..indices { f.indices.push(r.i().to_u32()) }
+}
+
+priv fn check_deforms(mut r: Reader, t: Tables) {
+    let kinds: [DeformKind; 8] = [.Wave, .Normals, .Bulge, .Move, .ProjectionShadow, .Autosprite, .Autosprite2, .Text]
+    let f = Frame {}
+    let want = Frame {}
+    let c = Context { text: ["", "", "", "Hi, 3 x!"] }
+    for _ in 0..480u64 {
+        let kind = kinds[r.i().to_u64() - 1]
+        let time = r.time()
+        c.time = time
+        c.view_time = time
+        let d = Deform {
+            kind
+            text: 3
+            wave: r.wave()
+            move_by: r.vec()
+            spread: r.f()
+            bulge_width: r.f()
+            bulge_height: r.f()
+            bulge_speed: r.f()
+        }
+        read_view(mut r, mut c)
+        c.scaled_axis = r.i() != 0
+        c.is_mirror = r.i() != 0
+        c.shadow_plane = r.f()
+        c.light_dir = r.vec()
+        read_vertices(mut r, mut f)
+        let sh = Shader { deforms: [d, Deform {}] }
+        let run = f.deform(t, sh, c, Run { vertex_count: 8, index_count: 12 }, time)
+        read_vertices(mut r, mut want)
+        assert run.vertex_count == want.vertices.len() && run.index_count == want.indices.len()
+        for k in 0..run.vertex_count {
+            let a = f.vertices[run.first_vertex + k]
+            let b = want.vertices[k]
+            assert close(a.xyz, b.xyz, 0.001)
+            // the engine stores normals in 16 bits
+            assert close(a.normal, b.normal, 0.00005)
+            assert a.s == b.s && a.t == b.t
+        }
+        for k in 0..run.index_count {
+            assert f.indices[run.first_index + k] - run.first_vertex.to_u32() == want.indices[k]
+        }
+    }
+}
+
+priv fn Reader.bytes(mut r: Reader, n: u64) -> Vec<u8> {
+    r.at += n
+    r.data.slice(r.at - n, r.at)
+}
+
+priv fn check_pixels(mut r: Reader) {
+    for _ in 0..40u64 {
+        let w = r.i().to_u32()
+        let h = r.i().to_u32()
+        let image = r.bytes(w.to_u64() * h.to_u64() * 4)
+        let small = resample(image, w, h, power_of_two(w, true), power_of_two(h, true))
+        assert small == r.bytes(small.len())
+    }
+    for _ in 0..20u64 {
+        let gamma = r.f()
+        let intensity = r.f()
+        let ramp: Vec<u8> = []
+        for i in 0..1024u64 { ramp.push((i / 4).to_u8()) }
+        light_scale(mut ramp, gamma, intensity)
+        assert ramp == r.bytes(1024)
+    }
+    let mips = new_mip_tables()
+    for i in 0..60u64 {
+        let w = r.i().to_u32()
+        let h = r.i().to_u32()
+        let image = r.bytes(w.to_u64() * h.to_u64() * 4)
+        match i % 4 {
+            0 => { if w > 1 || h > 1 { halve(mips, mut image, w, h) } }
+            1 => halve_normals(mut image, w, h)
+            2 => { image = normals_from_brightness(image, w, h, false) }
+            _ => { image = normals_from_brightness(image, w, h, true) }
+        }
+        assert image == r.bytes(image.len())
+    }
+}

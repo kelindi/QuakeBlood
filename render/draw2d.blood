@@ -1,0 +1,92 @@
+/// Menus and the HUD: RE_SetColor, RE_StretchPic, RE_StretchRaw and a rotated picture.
+namespace render
+
+/// The 2D state between calls. begin starts it for a frame; pictures with the same shader share a draw.
+pub struct Draw2D {
+    pub rgba: u32 = 0xffffffffu32
+    pub context: Context = Context {}
+    pub width: f32 = 640.0
+    pub height: f32 = 480.0
+}
+
+/// RB_SetGL2D: starts an orthographic view of the whole canvas, in pixels from the top left. Call it again
+/// after drawing a 3D scene. "milliseconds" is real time, not game time.
+pub fn Draw2D.begin(mut d: Draw2D, mut f: Frame, t: Targets, milliseconds: i32) {
+    d.width = std.num.max(t.width, 1u32).to_f32()
+    d.height = std.num.max(t.height, 1u32).to_f32()
+    step(mut f, t, ViewRect { width: d.width, height: d.height, flags: VIEW_2D, target: TARGET_RENDER })
+    let at = f.add_matrix(ortho(0.0, d.width, d.height, 0.0, 0.0, 1.0))
+    d.context.set_world(at, milliseconds.to_f64() * 0.001)
+    d.context.view_time = d.context.time
+    d.context.is_world = false
+    d.context.is_2d = true
+}
+
+/// RE_SetColor: colour for the pictures that follow, 0 to 1 per channel; .None is white.
+pub fn Draw2D.set_color(mut d: Draw2D, color: Option<[f32; 4]>) {
+    let .Some(c) = color else {
+        d.rgba = 0xffffffffu32
+        return
+    }
+    d.rgba = color_word(c[0]) | (color_word(c[1]) << 8u32) | (color_word(c[2]) << 16u32) | (color_word(c[3]) << 24u32)
+}
+
+priv fn color_word(x: f32) -> u32 { ((x * 255.0).to_i64() & 255).to_u32() }
+
+/// RE_StretchPic: a picture, or part of one, stretched over a rectangle.
+pub fn Draw2D.stretch_pic(d: Draw2D, r: Registry, mut f: Frame, x: f32, y: f32, w: f32, h: f32, s1: f32, t1: f32, s2: f32, t2: f32, shader: u32) {
+    let corners = [q.Vec3.new(x, y, 0.0), q.Vec3.new(x + w, y, 0.0), q.Vec3.new(x + w, y + h, 0.0), q.Vec3.new(x, y + h, 0.0)]
+    d.quad(r, mut f, corners, [s1, t1, s2, t2], shader)
+}
+
+/// A picture turned clockwise about its middle, in degrees. The engine has no such call; it is here for
+/// callers that would otherwise draw their own polygons.
+pub fn Draw2D.rotated_pic(d: Draw2D, r: Registry, mut f: Frame, x: f32, y: f32, w: f32, h: f32, s1: f32, t1: f32, s2: f32, t2: f32, shader: u32, degrees: f32) {
+    let turn = degrees * std.f32.PI / 180.0
+    let cs = std.f32.cos(turn)
+    let sn = std.f32.sin(turn)
+    let cx = x + w * 0.5
+    let cy = y + h * 0.5
+    let corners = [q.Vec3.ZERO; 4]
+    for i in 0..4u64 {
+        let dx = if i == 0 || i == 3 { -w * 0.5 } else { w * 0.5 }
+        let dy = if i < 2 { -h * 0.5 } else { h * 0.5 }
+        corners[i] = q.Vec3.new(cx + dx * cs - dy * sn, cy + dx * sn + dy * cs, 0.0)
+    }
+    d.quad(r, mut f, corners, [s1, t1, s2, t2], shader)
+}
+
+/// RB_StretchPic. Corners run top left, top right, bottom right, bottom left.
+priv fn Draw2D.quad(d: Draw2D, r: Registry, mut f: Frame, corners: [q.Vec3; 4], st: [f32; 4], shader: u32) {
+    let first_vertex = f.vertices.len()
+    let first_index = f.indices.len()
+    let base = first_vertex.to_u32()
+    for i in [3u32, 0, 2, 2, 0, 1] { f.indices.push(base + i) }
+    for i in 0..4u64 {
+        let s = if i == 0 || i == 3 { st[0] } else { st[2] }
+        let t = if i < 2 { st[1] } else { st[3] }
+        f.vertices.push(Vertex { xyz: corners[i], s, t, rgba: d.rgba })
+    }
+    r.finish_dynamic(mut f, d.context, Surface { shader }, first_vertex, first_index)
+    // RB_SetGL2D turns culling off
+    let n = f.draws.len()
+    if n > 0 { f.draws[n - 1].cull = 2 }
+}
+
+/// RE_StretchRaw: one frame of a cinematic over a rectangle. "scratch" is which scratch image to use.
+pub fn Draw2D.stretch_raw(d: Draw2D, mut r: Registry, mut f: Frame, x: f32, y: f32, w: f32, h: f32, cols: u32, rows: u32, move rgba: Vec<u8>, scratch: u64) fails { BadPixels } {
+    if scratch >= r.images.scratch.len() { fail BadPixels {} }
+    let image = r.images.scratch[scratch]
+    r.images.update(image, cols, rows, move rgba)?
+    let s1 = 0.5 / cols.to_f32()
+    let s2 = (cols.to_f32() - 0.5) / cols.to_f32()
+    let t1 = 0.5 / rows.to_f32()
+    let t2 = (rows.to_f32() - 0.5) / rows.to_f32()
+    let verts = [
+        Vertex { xyz: q.Vec3.new(x, y, 0.0), s: s1, t: t1 },
+        Vertex { xyz: q.Vec3.new(x + w, y, 0.0), s: s2, t: t1 },
+        Vertex { xyz: q.Vec3.new(x + w, y + h, 0.0), s: s2, t: t2 },
+        Vertex { xyz: q.Vec3.new(x, y + h, 0.0), s: s1, t: t2 },
+    ]
+    f.draw_image(d.context, image, GLS_DEPTHTEST_DISABLE, 2, 0, verts, [0u32, 1, 2, 0, 2, 3])
+}

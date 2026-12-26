@@ -1,0 +1,234 @@
+/// The pictures that drawing goes into: the render targets of R_CreateBuiltinImages and FBO_Init as data.
+/// web/js/gl.js makes them, on first use, from "images" and "buffers".
+///
+/// Binary layout, in words:
+///   TargetImage  6  image u, format u, width u, height u, flags u, fill u (bytes r,g,b,a in memory order)
+///   Target       8  color u, depth u (images, or NO_IMAGE), color_format u, depth_format u, width u, height u,
+///                   samples u, flags u
+namespace render
+
+pub const TARGET_CANVAS: u32 = 0u32
+/// tr.renderFbo: where 3D and 2D drawing really goes. The engine draws straight to the screen when neither
+/// r_hdr nor multisampling is on; a browser cannot copy depth from the screen, so here it always exists.
+pub const TARGET_RENDER: u32 = 1u32
+/// tr.msaaResolveFbo
+pub const TARGET_RESOLVE: u32 = 2u32
+pub const TARGET_SCRATCH: u32 = 3u32
+pub const TARGET_SUN_RAYS: u32 = 4u32
+pub const TARGET_SCREEN_SHADOW: u32 = 5u32
+/// tr.textureScratchFbo: 256 by 256.
+pub const TARGET_SMALL0: u32 = 6u32
+pub const TARGET_SMALL1: u32 = 7u32
+pub const TARGET_CALC_LEVELS: u32 = 8u32
+pub const TARGET_TARGET_LEVELS: u32 = 9u32
+/// tr.quarterFbo: half the size each way.
+pub const TARGET_QUARTER0: u32 = 10u32
+pub const TARGET_QUARTER1: u32 = 11u32
+pub const TARGET_HDR_DEPTH: u32 = 12u32
+pub const TARGET_SSAO: u32 = 13u32
+/// tr.renderCubeFbo: draws into the side of a cube image that ViewRect.face names.
+pub const TARGET_CUBE: u32 = 14u32
+/// tr.sunShadowFbo[0..3]
+pub const TARGET_SUN_SHADOW: u32 = 16u32
+/// tr.pshadowFbos[0..15]
+pub const TARGET_PSHADOW: u32 = 20u32
+pub const TARGET_COUNT: u32 = 36u32
+
+pub const MAX_DRAWN_PSHADOWS: u32 = 16u32
+pub const PSHADOW_MAP_SIZE: u32 = 512u32
+
+pub const FORMAT_NONE: u32 = 0u32
+pub const FORMAT_RGBA8: u32 = 1u32
+pub const FORMAT_RGBA16F: u32 = 2u32
+pub const FORMAT_R32F: u32 = 3u32
+pub const FORMAT_DEPTH24: u32 = 4u32
+pub const FORMAT_DEPTH24_STENCIL8: u32 = 5u32
+
+pub const TARGET_IMAGE_CUBE: u32 = 1u32
+pub const TARGET_IMAGE_MIPMAP: u32 = 2u32
+/// Sampled as sampler2DShadow (GL_COMPARE_R_TO_TEXTURE, GL_LEQUAL).
+pub const TARGET_IMAGE_COMPARE: u32 = 4u32
+/// Starts out holding "fill" instead of nothing in particular.
+pub const TARGET_IMAGE_FILL: u32 = 8u32
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct TargetImage {
+    pub image: u32 = NO_IMAGE
+    pub format: u32 = FORMAT_NONE
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+    pub flags: u32 = 0u32
+    pub fill: u32 = 0u32
+}
+
+/// A target whose width is 0 does not exist with these settings.
+@repr(C)
+@derive(Copy, Eq)
+pub struct Target {
+    pub color: u32 = NO_IMAGE
+    pub depth: u32 = NO_IMAGE
+    /// Formats for the parts that have no image and are only drawn into.
+    pub color_format: u32 = FORMAT_NONE
+    pub depth_format: u32 = FORMAT_NONE
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+    pub samples: u32 = 0u32
+    pub flags: u32 = 0u32
+}
+
+/// What the browser's GPU can do (glRefConfig).
+@derive(Copy, Eq)
+pub struct Gpu {
+    /// EXT_color_buffer_float: needed for r_hdr, r_ssao and r_shadowBlur.
+    pub float_targets: bool = true
+    /// MAX_SAMPLES
+    pub max_samples: u32 = 4u32
+    /// MAX_TEXTURE_SIZE
+    pub max_size: u32 = 4096u32
+}
+
+pub struct Targets {
+    pub images: Vec<TargetImage> = []
+    /// By TARGET_* number.
+    pub buffers: Vec<Target> = []
+    /// Goes up when the browser must make everything again.
+    pub version: u32 = 0u32
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+    /// Colour channels switched off for one eye of an anaglyph picture (backEnd.colorMask), as VIEW_KEEP_* bits.
+    pub keep: u32 = 0u32
+    /// Images of the sun's shadow maps and the map of the finished shadows on the screen.
+    pub sun_shadow_images: [u32; 4] = [NO_IMAGE; 4]
+    pub screen_shadow_image: u32 = NO_IMAGE
+    /// For Context.pshadow_images.
+    pub pshadow_images: Vec<u32> = []
+    pub fixed_levels: u32 = NO_IMAGE
+    /// tr.frameCount, and the last frame that measured brightness.
+    pub frame: i32 = 0i32
+    priv levels_frame: i32 = 0i32
+    /// r_anaglyphMode as of the last frame.
+    priv anaglyph: i32 = 0i32
+    /// Lens flares and what is known about them (r_flares).
+    pub flares: Flares = Flares {}
+    /// Occlusion queries are numbered as they are made; this is the next.
+    priv next_query: u32 = 1u32
+    /// The question about the sun that waits for an answer, 0 for none, and the last answer.
+    priv sun_query: u32 = 0u32
+    priv sun_seen: bool = true
+}
+
+/// No targets yet; build makes them.
+pub fn Targets.new() -> Targets { Targets {} }
+
+/// R_CreateBuiltinImages and FBO_Init for a canvas of this size. Call it again after a resize or when a
+/// "restart" setting changes.
+pub fn Targets.build(mut t: Targets, mut im: Images, o: Settings, gpu: Gpu, width: u32, height: u32) {
+    t.width = std.num.max(width, 1u32)
+    t.height = std.num.max(height, 1u32)
+    t.version += 1
+    t.images.clear()
+    t.buffers.clear()
+    t.pshadow_images.clear()
+    for _ in 0..TARGET_COUNT { t.buffers.push(Target {}) }
+    t.sun_shadow_images = [NO_IMAGE; 4]
+    t.screen_shadow_image = NO_IMAGE
+    t.levels_frame = 0
+    t.sun_query = 0
+    t.sun_seen = true
+    let w = t.width
+    let h = t.height
+    let hdr = if o.hdr && gpu.float_targets { FORMAT_RGBA16F } else { FORMAT_RGBA8 }
+    let picture = t.add(mut im, "_render", hdr, w, h, 0)
+    let depth = t.add(mut im, "*renderdepth", FORMAT_DEPTH24_STENCIL8, w, h, 0)
+    let samples = std.num.min(o.samples, gpu.max_samples)
+    if samples >= 2 {
+        t.buffers[TARGET_RENDER.to_u64()] = Target { color_format: hdr, depth_format: FORMAT_DEPTH24_STENCIL8, width: w, height: h, samples }
+        t.buffers[TARGET_RESOLVE.to_u64()] = Target { color: picture, depth, width: w, height: h }
+    } else { t.buffers[TARGET_RENDER.to_u64()] = Target { color: picture, depth, width: w, height: h } }
+    let scratch = t.add(mut im, "screenScratch", FORMAT_RGBA8, w, h, 0)
+    t.buffers[TARGET_SCRATCH.to_u64()] = Target { color: scratch, depth, width: w, height: h }
+    if (o.shadow_blur || o.ssao) && gpu.float_targets { t.plain(mut im, TARGET_HDR_DEPTH, "*hdrDepth", FORMAT_R32F, w, h) }
+    if o.draw_sun_rays {
+        let color = t.add(mut im, "*sunRays", FORMAT_RGBA8, w, h, 0)
+        t.buffers[TARGET_SUN_RAYS.to_u64()] = Target { color, depth, width: w, height: h }
+    }
+    // the darkest, average and brightest light until some are measured: 0, 0.45 and 1
+    let start: u32 = 0xffff7200
+    for (name, target) in [("*calcLevels", TARGET_CALC_LEVELS), ("*targetLevels", TARGET_TARGET_LEVELS)] {
+        t.plain(mut im, target, name, hdr, 1, 1)
+        let last = t.images.len() - 1
+        t.images[last].flags = TARGET_IMAGE_FILL
+        t.images[last].fill = start
+    }
+    t.fixed_levels = t.add(mut im, "*fixedLevels", hdr, 1, 1, TARGET_IMAGE_FILL)
+    let last = t.images.len() - 1
+    t.images[last].fill = start
+    for i in 0..2u32 {
+        t.plain(mut im, TARGET_SMALL0 + i, "*textureScratch$i", FORMAT_RGBA8, 256, 256)
+        t.plain(mut im, TARGET_QUARTER0 + i, "*quarter$i", FORMAT_RGBA8, half(w), half(h))
+    }
+    if o.ssao && gpu.float_targets { t.plain(mut im, TARGET_SSAO, "*screenSsao", FORMAT_RGBA8, half(w), half(h)) }
+    for i in 0..MAX_DRAWN_PSHADOWS {
+        let image = t.shadow_map(mut im, TARGET_PSHADOW + i, "*shadowmap$i", PSHADOW_MAP_SIZE, 0)
+        t.pshadow_images.push(image)
+    }
+    if o.sunlight_mode != 0 {
+        let size = std.num.clamp(o.shadow_map_size, 1u32, gpu.max_size)
+        for i in 0..4u32 { t.sun_shadow_images[i.to_u64()] = t.shadow_map(mut im, TARGET_SUN_SHADOW + i, "*sunshadowdepth$i", size, TARGET_IMAGE_COMPARE) }
+        t.plain(mut im, TARGET_SCREEN_SHADOW, "*screenShadow", FORMAT_RGBA8, w, h)
+        t.screen_shadow_image = t.buffers[TARGET_SCREEN_SHADOW.to_u64()].color
+    }
+    if o.cube_mapping != 0 {
+        let size = std.num.clamp(o.cubemap_size, 1u32, gpu.max_size)
+        t.buffers[TARGET_CUBE.to_u64()] = Target { depth_format: FORMAT_DEPTH24, width: size, height: size }
+    }
+}
+
+/// An empty cubemap for Context.cubemaps (R_RenderMissingCubemaps); draw its sides with begin_view on
+/// TARGET_CUBE. After a new build ask for each again, and draw them again.
+pub fn Targets.add_cubemap(mut t: Targets, mut im: Images, number: u32) -> u32 {
+    let size = t.buffers[TARGET_CUBE.to_u64()].width
+    if size == 0 { return NO_IMAGE }
+    t.version += 1
+    t.add(mut im, "*cubeMap$number", FORMAT_RGBA8, size, size, TARGET_IMAGE_CUBE | TARGET_IMAGE_MIPMAP)
+}
+
+priv fn half(x: u32) -> u32 { std.num.max(x / 2, 1u32) }
+
+priv fn Targets.add(mut t: Targets, mut im: Images, name: str, format: u32, width: u32, height: u32, flags: u32) -> u32 {
+    let image = add_target(mut im, name, width, height)
+    t.images.push(TargetImage { image, format, width, height, flags })
+    image
+}
+
+/// A target with a colour image and no depth.
+priv fn Targets.plain(mut t: Targets, mut im: Images, target: u32, name: str, format: u32, width: u32, height: u32) {
+    let color = t.add(mut im, name, format, width, height, 0)
+    t.buffers[target.to_u64()] = Target { color, width, height }
+}
+
+priv fn Targets.shadow_map(mut t: Targets, mut im: Images, target: u32, name: str, size: u32, flags: u32) -> u32 {
+    let depth = t.add(mut im, name, FORMAT_DEPTH24, size, size, flags)
+    t.buffers[target.to_u64()] = Target { depth, color_format: FORMAT_RGBA8, width: size, height: size }
+    depth
+}
+
+/// Whether these settings gave this target.
+pub fn Targets.has(t: Targets, target: u32) -> bool {
+    target == TARGET_CANVAS || (target.to_u64() < t.buffers.len() && t.buffers[target.to_u64()].width > 0)
+}
+
+priv fn size_of(t: Targets, target: u32) -> (f32, f32) {
+    if target == TARGET_CANVAS { return (t.width.to_f32(), t.height.to_f32()) }
+    let b = t.buffers[target.to_u64()]
+    (b.width.to_f32(), b.height.to_f32())
+}
+
+/// The target whose pictures can be sampled: multisampled ones cannot.
+priv fn readable(t: Targets) -> u32 { if t.has(TARGET_RESOLVE) { TARGET_RESOLVE } else { TARGET_RENDER } }
+
+priv fn picture(t: Targets, target: u32) -> u32 { t.buffers[target.to_u64()].color }
+
+/// tr.renderDepthImage
+priv fn depth_image(t: Targets) -> u32 { t.buffers[readable(t).to_u64()].depth }

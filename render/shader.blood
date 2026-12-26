@@ -1,0 +1,179 @@
+/// shader_t and its parts: a material as data.
+namespace render
+
+@derive(Copy, Eq)
+pub enum GenFunc { None, Sin, Square, Triangle, Sawtooth, InverseSawtooth, Noise }
+
+/// waveForm_t
+@derive(Copy, Eq)
+pub struct Wave {
+    pub func: GenFunc = .None
+    pub base: f32 = 0.0
+    pub amplitude: f32 = 0.0
+    pub phase: f32 = 0.0
+    pub frequency: f32 = 0.0
+}
+
+@derive(Copy, Eq)
+pub enum DeformKind { None, Wave, Normals, Bulge, Move, ProjectionShadow, Autosprite, Autosprite2, Text }
+
+/// deformStage_t
+@derive(Copy, Eq)
+pub struct Deform {
+    pub kind: DeformKind = .None
+    /// Which of the view's strings deformVertexes text0..text7 writes.
+    pub text: u64 = 0u64
+    pub move_by: q.Vec3 = q.Vec3.ZERO
+    pub wave: Wave = Wave {}
+    pub spread: f32 = 0.0
+    pub bulge_width: f32 = 0.0
+    pub bulge_height: f32 = 0.0
+    pub bulge_speed: f32 = 0.0
+}
+
+@derive(Copy, Eq)
+pub enum AlphaGen { Identity, Skip, Entity, OneMinusEntity, Vertex, OneMinusVertex, LightingSpecular, Waveform, Portal, Const }
+
+@derive(Copy, Eq)
+pub enum ColorGen {
+    Bad, IdentityLighting, Identity, Entity, OneMinusEntity, ExactVertex, Vertex,
+    ExactVertexLit, VertexLit, OneMinusVertex, Waveform, LightingDiffuse, Const
+}
+
+@derive(Copy, Eq)
+pub enum TexGen { Bad, Lightmap, Texture, Environment, Vector }
+
+@derive(Copy, Eq)
+pub enum TexModKind { None, Transform, Turbulent, Scroll, Scale, Stretch, Rotate, EntityTranslate }
+
+/// texModInfo_t. Transform: s' = s*m00 + t*m10 + t0, t' = s*m01 + t*m11 + t1.
+@derive(Copy, Eq)
+pub struct TexMod {
+    pub kind: TexModKind = .None
+    pub wave: Wave = Wave {}
+    pub m00: f32 = 0.0
+    pub m01: f32 = 0.0
+    pub m10: f32 = 0.0
+    pub m11: f32 = 0.0
+    pub t0: f32 = 0.0
+    pub t1: f32 = 0.0
+    /// Scale factors, scroll speeds per second, or the rotation speed in x.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+/// No image. Not the same as image 0, which is the visible default image.
+pub const NO_IMAGE: u32 = 0xffffffffu32
+
+/// The frames of an animMap, or a single image.
+@derive(Copy, Eq)
+pub struct Anim {
+    pub images: [u32; 8] = [NO_IMAGE; 8]
+    pub count: u64 = 0u64
+    pub speed: f32 = 0.0
+}
+
+/// textureBundle_t
+@derive(Copy, Eq)
+pub struct Bundle {
+    pub anim: Anim = Anim {}
+    pub tc_gen: TexGen = .Bad
+    pub vector_s: q.Vec3 = q.Vec3.ZERO
+    pub vector_t: q.Vec3 = q.Vec3.ZERO
+    pub mods: [TexMod; 4] = [TexMod {}; 4]
+    pub mod_count: u64 = 0u64
+    pub is_lightmap: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum FogAdjust { None, Rgb, Rgba, Alpha }
+
+@derive(Copy, Eq)
+pub enum StageKind { Color, Normal, NormalParallax, Specular }
+
+/// shaderStage_t
+@derive(Copy, Eq)
+pub struct Stage {
+    pub active: bool = false
+    pub bundle: Bundle = Bundle {}
+    /// Folded in from later stages, or found beside the picture: the lightmap, normal map, light
+    /// directions and specular map.
+    pub lightmap: Anim = Anim {}
+    /// "lightmap" really is the map's own ($lightmap), not a picture drawn with its coordinates.
+    pub has_lightmap: bool = false
+    pub normal: Anim = Anim {}
+    pub deluxe: Anim = Anim {}
+    pub specular: Anim = Anim {}
+    pub rgb_wave: Wave = Wave {}
+    pub rgb_gen: ColorGen = .Bad
+    pub alpha_wave: Wave = Wave {}
+    pub alpha_gen: AlphaGen = .Identity
+    pub constant: [u8; 4] = [0u8; 4]
+    pub state: u32 = 0u32
+    pub fog_adjust: FogAdjust = .None
+    pub detail: bool = false
+    pub kind: StageKind = .Color
+    /// Drawn with the lightall program and these LIGHT_* permutation bits; otherwise with the generic one.
+    pub lit: bool = false
+    pub light_defines: u32 = 0u32
+    pub normal_scale: [f32; 4] = [0.0f32; 4]
+    pub specular_scale: [f32; 4] = [0.0f32; 4]
+}
+
+@derive(Copy, Eq)
+pub enum Cull { Front, Back, TwoSided }
+
+@derive(Copy, Eq)
+pub enum FogPass {
+    /// Translucent: stages are faded instead.
+    None
+    /// Opaque: the fog is drawn over it with an equal depth test.
+    Equal
+    /// The surface of the fog itself.
+    LessEqual
+}
+
+/// skyParms_t. Boxes are images in the order rt, bk, lf, ft, up, dn; NO_IMAGE when absent.
+@derive(Copy, Eq)
+pub struct Sky {
+    pub cloud_height: f32 = 0.0
+    pub outer: [u32; 6] = [NO_IMAGE; 6]
+    pub inner: [u32; 6] = [NO_IMAGE; 6]
+}
+
+/// shader_t
+pub struct Shader {
+    pub name: str = ""
+    pub lightmap: i32 = LIGHTMAP_NONE
+    /// Its handle.
+    pub index: u32 = 0u32
+    /// Its place among all shaders ordered by sort.
+    pub sorted_index: u32 = 0u32
+    pub sort: f32 = 0.0
+    /// Nothing usable was found under this name.
+    pub is_default: bool = false
+    /// It came from a .shader file.
+    pub explicit: bool = false
+    pub surface_flags: i32 = 0i32
+    pub content_flags: i32 = 0i32
+    /// Sprites of different entities may share one batch.
+    pub entity_mergable: bool = false
+    pub is_sky: bool = false
+    pub sky: Sky = Sky {}
+    pub fog_color: q.Vec3 = q.Vec3.ZERO
+    pub fog_depth: f32 = 0.0
+    pub portal_range: f32 = 0.0
+    pub is_portal: bool = false
+    pub cull: Cull = .Front
+    pub polygon_offset: bool = false
+    pub no_mipmaps: bool = false
+    pub no_picmip: bool = false
+    pub fog_pass: FogPass = .None
+    pub deforms: Vec<Deform> = []
+    pub stages: Vec<Stage> = []
+    /// Seconds after which the shader's animations stop; 0 for never.
+    pub clamp_time: f64 = 0.0
+    pub time_offset: f64 = 0.0
+    /// Drawn instead of this one, after remap.
+    pub remapped: Option<u32> = .None
+}

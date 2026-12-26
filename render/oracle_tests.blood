@@ -1,0 +1,246 @@
+/// Every shader of the real game, and a file of oddities, against the engine's own tr_shader.c.
+/// render/oracle/shader_dump.c prints the same text; build.sh there makes the expected files.
+namespace render
+
+/// The engine numbers its enums in the order they are declared; these count the same way.
+priv fn deform_kind_number(x: DeformKind) -> u64 {
+    match x {
+        .None => 0
+        .Wave => 1
+        .Normals => 2
+        .Bulge => 3
+        .Move => 4
+        .ProjectionShadow => 5
+        .Autosprite => 6
+        .Autosprite2 => 7
+        .Text => 8
+    }
+}
+
+priv fn tex_mod_kind_number(x: TexModKind) -> u64 {
+    match x {
+        .None => 0
+        .Transform => 1
+        .Turbulent => 2
+        .Scroll => 3
+        .Scale => 4
+        .Stretch => 5
+        .Rotate => 6
+        .EntityTranslate => 7
+    }
+}
+
+priv fn fog_adjust_number(x: FogAdjust) -> u64 {
+    match x {
+        .None => 0
+        .Rgb => 1
+        .Rgba => 2
+        .Alpha => 3
+    }
+}
+
+priv fn cull_number(x: Cull) -> u64 {
+    match x {
+        .Front => 0
+        .Back => 1
+        .TwoSided => 2
+    }
+}
+
+priv fn fog_pass_number(x: FogPass) -> u64 {
+    match x {
+        .None => 0
+        .Equal => 1
+        .LessEqual => 2
+    }
+}
+
+priv struct Dump { pub text: str = "", pub images: Vec<str> = [] }
+
+priv fn Dump.num(mut d: Dump, f: f32) {
+    let bits = if f == 0.0 { 0 } else { std.f32.to_bits(f) }
+    d.text.push(" ")
+    d.text.push(hex8(bits))
+}
+
+priv fn hex8(x: u32) -> str {
+    let b: Vec<u8> = []
+    b.push_hex(x.to_u64(), 8, .Lower)
+    b.to_str() ?? ""
+}
+
+/// printf's %x
+priv fn hex(x: u32) -> str {
+    let s = hex8(x)
+    let i: u64 = 0
+    while i < 7 && s.byte(i) == '0' { i += 1 }
+    s[i..8].clone()
+}
+
+priv fn Dump.vec(mut d: Dump, v: q.Vec3) {
+    d.num(v.x)
+    d.num(v.y)
+    d.num(v.z)
+}
+
+priv fn Dump.wave(mut d: Dump, w: Wave) {
+    d.text.push(" w${deform_number(Deform { kind: .Wave, wave: w })}")
+    d.num(w.base)
+    d.num(w.amplitude)
+    d.num(w.phase)
+    d.num(w.frequency)
+}
+
+priv fn Dump.image(mut d: Dump, id: u32) {
+    d.text.push(" ")
+    d.text.push(if id == NO_IMAGE { "-" } else { d.images[id.to_u64()] })
+}
+
+priv fn bit(b: bool) -> str { if b { "1" } else { "0" } }
+
+priv fn Dump.shader(mut d: Dump, s: Shader) {
+    d.text = "${s.name} lm${s.lightmap} #${s.sorted_index}"
+    d.num(s.sort)
+    d.text.push(" d${bit(s.is_default)} e${bit(s.explicit)} ${hex(s.surface_flags.to_u32())} ${hex(s.content_flags.to_u32())}")
+    d.text.push(" c${cull_number(s.cull)} p${bit(s.polygon_offset)} n${bit(s.no_mipmaps)}${bit(s.no_picmip)}")
+    d.text.push(" m${bit(s.entity_mergable)} s${bit(s.is_sky)} P${bit(s.is_portal)} f${fog_pass_number(s.fog_pass)}")
+    d.num(s.portal_range)
+    d.num(s.clamp_time.to_f32())
+    d.vec(s.fog_color)
+    d.num(s.fog_depth)
+    d.num(s.sky.cloud_height)
+    for i in 0..6u64 { d.image(s.sky.outer[i]) }
+    for i in 0..6u64 { d.image(s.sky.inner[i]) }
+    for i in 0..s.deforms.len() {
+        let x = s.deforms[i]
+        d.text.push(" D${deform_kind_number(x.kind)},${x.text}")
+        d.vec(x.move_by)
+        d.wave(x.wave)
+        d.num(x.spread)
+        d.num(x.bulge_width)
+        d.num(x.bulge_height)
+        d.num(x.bulge_speed)
+    }
+    for i in 0..s.stages.len() { d.stage(s.stages[i]) }
+}
+
+priv fn Dump.stage(mut d: Dump, t: Stage) {
+    let light: u32 = if t.lit { 0x80 | t.light_defines } else { 0 }
+    d.text.push(" | ${hex(t.state)} r${color_gen_number(t.rgb_gen)} a${alpha_gen_number(t.alpha_gen)} l${hex(light)} F${fog_adjust_number(t.fog_adjust)}")
+    if t.rgb_gen == .Waveform { d.wave(t.rgb_wave) }
+    if t.alpha_gen == .Waveform { d.wave(t.alpha_wave) }
+    d.text.push(" ${t.constant[0]},${t.constant[1]},${t.constant[2]},${t.constant[3]}")
+    d.image(t.bundle.anim.images[0])
+    for k in 1..std.num.max(t.bundle.anim.count, 1u64) { d.image(t.bundle.anim.images[k]) }
+    d.num(t.bundle.anim.speed)
+    d.text.push(" g${tex_gen_number(t.bundle.tc_gen)}")
+    if t.bundle.tc_gen == .Vector {
+        d.vec(t.bundle.vector_s)
+        d.vec(t.bundle.vector_t)
+    }
+    for k in 0..t.bundle.mod_count {
+        let m = t.bundle.mods[k]
+        d.text.push(" T${tex_mod_kind_number(m.kind)}")
+        match m.kind {
+            .Transform => {
+                d.num(m.m00)
+                d.num(m.m01)
+                d.num(m.m10)
+                d.num(m.m11)
+                d.num(m.t0)
+                d.num(m.t1)
+            }
+            .Turbulent | .Stretch => d.wave(m.wave)
+            .Scroll | .Scale => {
+                d.num(m.x)
+                d.num(m.y)
+            }
+            .Rotate => d.num(m.x)
+            .None | .EntityTranslate => {}
+        }
+    }
+    if !t.lit { return }
+    d.image(t.lightmap.images[0])
+    d.image(t.normal.images[0])
+    d.image(t.deluxe.images[0])
+    d.image(t.specular.images[0])
+    for k in 0..4u64 { d.num(t.normal_scale[k]) }
+    for k in 0..4u64 { d.num(t.specular_scale[k]) }
+}
+
+/// FNV-1a
+@overflow(wrap)
+priv fn hash(s: str) -> u32 {
+    let h: u32 = 2166136261
+    for i in 0..s.len() { h = (h ^ s.byte(i).to_u32()) * 16777619u32 }
+    h
+}
+
+/// Replays the requests in an expected file and returns the first shaders that came out differently.
+priv fn compare(file: str, settings: Settings, deluxe: bool, real_lightmap: i32) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.compress.deflate.Error, std.Malformed } {
+    let r = game_registry(settings)?
+    for n in ["plain", "bump", "bump_n", "deep", "deep_nh", "shiny", "shiny_s", "all", "all_n", "all_nh", "all_s"] {
+        r.images.add_file("textures/fake/$n.tga")
+    }
+    r.add_script("torture.shader", std.sys.Fs.read("render/oracle/scripts/torture.shader")?)
+    let light: Vec<u8> = std.Vec.filled(16, 255u8)
+    r.lightmaps.push(r.images.create("*lightmap0", 2, 2, move light, 0) catch { BadPixels { .. } => 0 })
+    if deluxe { r.deluxemaps.push(r.images.create("*deluxemap0", 2, 2, std.Vec.filled(16, 128u8), 0) catch { BadPixels { .. } => 0 }) }
+    let wrong: Vec<str> = []
+    let requests: u64 = 0
+    let next: u64 = r.shaders.len()
+    let d = Dump {}
+    let text = std.sys.Fs.read_text(file)?
+    for line in text.lines() {
+        if line.starts_with("? ") {
+            let parts = line.split(" ")
+            let mode = std.num.parse_i32(parts[1]) ?? 0
+            let name = line[parts[0].len() + parts[1].len() + parts[2].len() + 3..line.len()].clone()
+            let id = r.find_shader_in(name, mode, requests % 2 == 0, real_lightmap)
+            if "$id" != parts[2] && wrong.len() < 5 { wrong.push("$name $mode: handle $id, not ${parts[2]}") }
+            requests += 1
+        }
+    }
+    for im in r.images.list { d.images.push(im.name.clone()) }
+    for line in text.lines() {
+        if line.starts_with("= ") {
+            if next == r.shaders.len() {
+                wrong.push("fewer shaders than the engine makes")
+                break
+            }
+            d.shader(r.shaders[next])
+            next += 1
+            let want = line[2..line.len()]
+            if want != d.text && want != hex8(hash(d.text)) && wrong.len() < 5 { wrong.push("want $want\n got ${d.text}") }
+        }
+    }
+    assert requests > 1000 && next == r.shaders.len()
+    wrong
+}
+
+test "shaders come out as tr_shader.c makes them" {
+    provide { std.sys.SystemFs } {
+        assert std.text.join(compare("render/oracle/shaders.txt", Settings {}, false, 0)?, "\n") == ""
+    }
+}
+
+test "shaders on merged lightmaps come out as tr_shader.c makes them" {
+    provide { std.sys.SystemFs } {
+        let o = Settings { lightmap_cols: 4, lightmap_rows: 2 }
+        assert std.text.join(compare("render/oracle/shaders_fat.txt", o, false, 5)?, "\n") == ""
+    }
+}
+
+test "shaders with every lighting option on come out as tr_shader.c makes them" {
+    provide { std.sys.SystemFs } {
+        let o = Settings { parallax_mapping: 1, pbr: true, gen_normal_maps: true, ignore_dst_alpha: false, sunlight_mode: 0 }
+        assert std.text.join(compare("render/oracle/shaders_rich.txt", o, true, 0)?, "\n") == ""
+    }
+}
+
+test "shaders with every lighting option off come out as tr_shader.c makes them" {
+    provide { std.sys.SystemFs } {
+        let o = Settings { vertex_light: true, normal_mapping: false, specular_mapping: false, detail_textures: false }
+        assert std.text.join(compare("render/oracle/shaders_plain.txt", o, false, 0)?, "\n") == ""
+    }
+}

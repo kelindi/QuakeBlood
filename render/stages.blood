@@ -1,0 +1,353 @@
+/// One stage of a material as a pass: RB_IterateStagesGeneric of tr_shade.c.
+namespace render
+
+/// A stage's colour: base + vertex colour * vert, for red, green, blue and alpha.
+@derive(Copy, Eq)
+pub struct StageColors {
+    pub base: [f32; 4] = [1.0f32; 4]
+    pub vert: [f32; 4] = [0.0f32; 4]
+}
+
+priv fn set_rgb(mut c: [f32; 4], x: f32) { for i in 0..3u64 { c[i] = x } }
+
+priv fn bytes_to_unit(c: [u8; 4]) -> [f32; 4] {
+    [c[0].to_f32() / 255.0, c[1].to_f32() / 255.0, c[2].to_f32() / 255.0, c[3].to_f32() / 255.0]
+}
+
+/// Blending that multiplies by what is behind, which overbright light must not brighten twice.
+priv fn multiplies(state: u32) -> bool {
+    let src = state & GLS_SRCBLEND_BITS
+    let dst = state & GLS_DSTBLEND_BITS
+    src == GLS_SRCBLEND_DST_COLOR || src == GLS_SRCBLEND_ONE_MINUS_DST_COLOR || dst == GLS_DSTBLEND_SRC_COLOR || dst == GLS_DSTBLEND_ONE_MINUS_SRC_COLOR
+}
+
+/// ComputeShaderColors. "rgba" is the entity's colour; "overbright" is 1 << tr.overbrightBits, or 1 for
+/// 2D pictures and for stages that multiply.
+pub fn stage_colors(tables: Tables, st: Stage, rgba: [u8; 4], time: f64, overbright: f32) -> StageColors {
+    let out = StageColors {}
+    match st.rgb_gen {
+        .ExactVertex | .ExactVertexLit => {
+            out.base = [0.0f32; 4]
+            out.vert = [overbright, overbright, overbright, 1.0f32]
+        }
+        .Vertex | .VertexLit => {
+            out.base = [0.0f32; 4]
+            out.vert = [1.0f32; 4]
+        }
+        .Const => { out.base = bytes_to_unit(st.constant) }
+        .OneMinusVertex => set_rgb(mut out.vert, -1.0)
+        .Waveform => set_rgb(mut out.base, tables.wave_color(st.rgb_wave, time))
+        .Entity => { out.base = bytes_to_unit(rgba) }
+        .OneMinusEntity => {
+            let e = bytes_to_unit(rgba)
+            for i in 0..4u64 { out.base[i] = 1.0 - e[i] }
+        }
+        .Identity | .LightingDiffuse => set_rgb(mut out.base, overbright)
+        .IdentityLighting | .Bad => {}
+    }
+    match st.alpha_gen {
+        .Skip => {}
+        .Const => out.set_alpha(st.constant[3].to_f32() / 255.0, 0.0)
+        .Waveform => out.set_alpha(tables.wave_alpha(st.alpha_wave, time), 0.0)
+        .Entity => out.set_alpha(rgba[3].to_f32() / 255.0, 0.0)
+        .OneMinusEntity => out.set_alpha(1.0 - rgba[3].to_f32() / 255.0, 0.0)
+        .Vertex => out.set_alpha(0.0, 1.0)
+        .OneMinusVertex => out.set_alpha(1.0, -1.0)
+        // the last two are worked out per vertex
+        .Identity | .LightingSpecular | .Portal => out.set_alpha(1.0, 0.0)
+    }
+    out
+}
+
+priv fn StageColors.set_alpha(mut c: StageColors, base: f32, vert: f32) {
+    c.base[3] = base
+    c.vert[3] = vert
+}
+
+/// colorGen_t, as the GLSL programs number it.
+priv fn color_gen_number(g: ColorGen) -> i32 {
+    match g {
+        .Bad => 0
+        .IdentityLighting => 1
+        .Identity => 2
+        .Entity => 3
+        .OneMinusEntity => 4
+        .ExactVertex => 5
+        .Vertex => 6
+        .ExactVertexLit => 7
+        .VertexLit => 8
+        .OneMinusVertex => 9
+        .Waveform => 10
+        .LightingDiffuse => 11
+        .Const => 13
+    }
+}
+
+/// alphaGen_t
+priv fn alpha_gen_number(g: AlphaGen) -> i32 {
+    match g {
+        .Identity => 0
+        .Skip => 1
+        .Entity => 2
+        .OneMinusEntity => 3
+        .Vertex => 4
+        .OneMinusVertex => 5
+        .LightingSpecular => 6
+        .Waveform => 7
+        .Portal => 8
+        .Const => 9
+    }
+}
+
+/// texCoordGen_t
+priv fn tex_gen_number(g: TexGen) -> i32 {
+    match g {
+        .Bad => 0
+        .Lightmap => 2
+        .Texture => 3
+        .Environment => 4
+        .Vector => 6
+    }
+}
+
+/// u_AlphaTest for a stage's state bits.
+priv fn alpha_test_number(state: u32) -> i32 {
+    match state & GLS_ATEST_BITS {
+        GLS_ATEST_GT_0 => 1
+        GLS_ATEST_LT_80 => 2
+        GLS_ATEST_GE_80 => 3
+        _ => 0
+    }
+}
+
+/// What the stages of one batch have in common.
+@derive(Copy, Eq)
+priv struct Shared {
+    pub time: f64 = 0.0
+    pub fogged: bool = false
+    pub fog: FogVectors = FogVectors {}
+    /// The one deform that the vertex shader does; None when the CPU has done them all.
+    pub deform: Deform = Deform {}
+}
+
+/// !ShaderRequiresCPUDeforms with a deform to do. A single wave or bulge goes to the vertex shader, but
+/// only at times that a float can hold exactly, which few are.
+pub fn Shader.gpu_deform(sh: Shader, c: Context) -> Option<Deform> {
+    if sh.deforms.len() != 1 || c.time != c.time.to_f32().to_f64() { return .None }
+    let d = sh.deforms[0]
+    if d.kind == .Wave || d.kind == .Bulge { .Some(d) } else { .None }
+}
+
+/// ComputeDeformValues's deformGen: genFunc_t, or DGEN_BULGE.
+priv fn deform_number(d: Deform) -> i32 {
+    if d.kind == .Bulge { return 7 }
+    if d.kind != .Wave { return 0 }
+    match d.wave.func {
+        .None => 0
+        .Sin => 1
+        .Square => 2
+        .Triangle => 3
+        .Sawtooth => 4
+        .InverseSawtooth => 5
+        .Noise => 6
+    }
+}
+
+priv fn set_deform(mut f: Frame, a: Shared) {
+    let gen = deform_number(a.deform)
+    set_int(mut f, U_DEFORM_GEN, gen)
+    if gen == 0 { return }
+    let d = a.deform
+    let w = d.wave
+    if d.kind == .Bulge {
+        set_many(mut f, U_DEFORM_PARAMS, [0.0f32, d.bulge_height, d.bulge_width, d.bulge_speed, 0.0f32])
+    } else {
+        set_many(mut f, U_DEFORM_PARAMS, [w.base, w.amplitude, w.phase, w.frequency, d.spread])
+    }
+    set_float(mut f, U_TIME, a.time.to_f32())
+}
+
+priv fn Frame.set_param(mut f: Frame, name: u32, p: Param) { set_vec4(mut f, name, p.x, p.y, p.z, p.w) }
+
+priv fn set_fog(mut f: Frame, v: FogVectors) {
+    f.set_param(U_FOG_DISTANCE, v.distance)
+    f.set_param(U_FOG_DEPTH, v.depth)
+    set_float(mut f, U_FOG_EYE_T, v.eye)
+}
+
+/// ComputeFogColorMask
+priv fn Frame.set_fog_mask(mut f: Frame, how: FogAdjust) {
+    let rgb: f32 = if how == .Rgb || how == .Rgba { 1.0 } else { 0.0 }
+    let a: f32 = if how == .Alpha || how == .Rgba { 1.0 } else { 0.0 }
+    set_vec4(mut f, U_FOG_COLOR_MASK, rgb, rgb, rgb, a)
+}
+
+/// orientationr_t.transformMatrix: from the entity's space to the world.
+pub fn Context.model_matrix(c: Context) -> [f32; 16] {
+    [
+        c.axis[0].x, c.axis[0].y, c.axis[0].z, 0.0f32,
+        c.axis[1].x, c.axis[1].y, c.axis[1].z, 0.0f32,
+        c.axis[2].x, c.axis[2].y, c.axis[2].z, 0.0f32,
+        c.origin.x, c.origin.y, c.origin.z, 1.0f32,
+    ]
+}
+
+/// ComputeTexMods and the texture coordinate uniforms: all four steps when the picture ripples, otherwise
+/// one that does everything.
+priv fn set_tex_mods(mut f: Frame, r: Registry, b: Bundle, c: Context, time: f64) {
+    let steps = std.mem.take(mut f.steps)
+    let all = compute_tex_mods(b, r.tables, time, c.shader_st, mut steps)
+    if steps.len() == 0 { steps.push(all) }
+    for i in 0..4u64 {
+        let k = if i < steps.len() { steps[i] } else { TexMatrix {} }
+        let at = U_DIFFUSE_TEX_MATRIX0 + i.to_u32() * 2
+        set_vec4(mut f, at, k.a, k.c, k.e, k.turb_amplitude)
+        set_vec4(mut f, at + 1, k.b, k.d, k.f, k.turb_phase)
+    }
+    f.steps = move steps
+    set_int(mut f, U_TC_GEN, tex_gen_number(b.tc_gen))
+    if b.tc_gen == .Vector {
+        set_vec3(mut f, U_TC_GEN_S, b.vector_s)
+        set_vec3(mut f, U_TC_GEN_T, b.vector_t)
+    }
+}
+
+/// The program and permutation for a stage.
+priv fn Registry.stage_program(r: Registry, sh: Shader, st: Stage, c: Context, a: Shared) -> (u32, u32) {
+    let entity: u32 = if c.is_world { 0 } else { LIGHT_ENTITY }
+    let deform: u32 = if a.deform.kind == .None { 0 } else { GENERIC_DEFORM }
+    if c.depth_fill {
+        let tested = (st.state & GLS_ATEST_BITS) != 0
+        if st.lit { return (PROGRAM_LIGHTALL, entity | (if tested { LIGHT_TCGEN_TCMOD } else { 0 })) }
+        return (PROGRAM_GENERIC, deform | (if tested { GENERIC_TCGEN_TCMOD } else { 0 }))
+    }
+    if st.lit {
+        let index = st.light_defines | entity
+        if r.settings.sunlight_mode != 0 && (c.view_flags & VPF_USESUNLIGHT) != 0 && (index & LIGHT_TYPE_MASK) != 0 { index |= LIGHT_SHADOWMAP }
+        if r.settings.lightmap != 0 && (index & LIGHT_TYPE_MASK) == LIGHT_LIGHTMAP { index = LIGHT_TCGEN_TCMOD }
+        return (PROGRAM_LIGHTALL, index)
+    }
+    // GLSL_GetGenericShaderProgram
+    let index = deform
+    if a.fogged && st.fog_adjust != .None { index |= GENERIC_FOG }
+    if st.rgb_gen == .LightingDiffuse || st.alpha_gen == .LightingSpecular || st.alpha_gen == .Portal { index |= GENERIC_RGBAGEN }
+    if st.bundle.tc_gen != .Texture || st.bundle.mod_count != 0 { index |= GENERIC_TCGEN_TCMOD }
+    (PROGRAM_GENERIC, index)
+}
+
+/// One turn of RB_IterateStagesGeneric. Uniforms that the chosen permutation does not read are left out.
+priv fn add_stage(r: Registry, mut f: Frame, sh: Shader, st: Stage, c: Context, s: Surface, a: Shared) {
+    let (program, defines) = r.stage_program(sh, st, c, a)
+    let lit = program == PROGRAM_LIGHTALL
+    let p = start_pass(f, program, defines, st.state)
+    set_vec3(mut f, U_LOCAL_VIEW_ORIGIN, c.local_view)
+    set_int(mut f, U_ALPHA_TEST, alpha_test_number(st.state))
+    let overbright: f32 = if c.is_2d || multiplies(st.state) { 1.0 } else { (1i32 << r.settings.overbright()).to_f32() }
+    let k = stage_colors(r.tables, st, c.rgba, a.time, overbright)
+    set_many(mut f, U_BASE_COLOR, k.base)
+    set_many(mut f, U_VERT_COLOR, k.vert)
+    if a.deform.kind != .None { set_deform(mut f, a) }
+    if (defines & (if lit { LIGHT_TCGEN_TCMOD } else { GENERIC_TCGEN_TCMOD })) != 0 {
+        if r.settings.lightmap != 0 {
+            set_tex_mods(mut f, r, Bundle { tc_gen: .Lightmap }, c, a.time)
+        } else {
+            set_tex_mods(mut f, r, st.bundle, c, a.time)
+        }
+    }
+    if st.rgb_gen == .LightingDiffuse {
+        set_vec3(mut f, U_AMBIENT_LIGHT, c.ambient.scale(1.0 / 255.0))
+        set_vec3(mut f, U_DIRECTED_LIGHT, c.directed.scale(1.0 / 255.0))
+        set_vec4(mut f, U_LIGHT_ORIGIN, c.world_light_dir.x, c.world_light_dir.y, c.world_light_dir.z, 0.0)
+        set_vec3(mut f, U_MODEL_LIGHT_DIR, c.light_dir)
+        set_float(mut f, U_LIGHT_RADIUS, 0.0)
+    }
+    if !lit {
+        if a.fogged && st.fog_adjust != .None {
+            set_fog(mut f, a.fog)
+            f.set_fog_mask(st.fog_adjust)
+        }
+        if (defines & GENERIC_RGBAGEN) != 0 {
+            set_int(mut f, U_COLOR_GEN, color_gen_number(st.rgb_gen))
+            set_int(mut f, U_ALPHA_GEN, alpha_gen_number(st.alpha_gen))
+            if st.alpha_gen == .Portal { set_float(mut f, U_PORTAL_RANGE, sh.portal_range) }
+        }
+    } else {
+        set_vec3(mut f, U_VIEW_ORIGIN, c.view_origin)
+        if !c.is_world { set_many(mut f, U_MODEL_MATRIX, c.model_matrix()) }
+        set_many(mut f, U_NORMAL_SCALE, st.normal_scale)
+        let shine = st.specular_scale
+        if c.to_cubemap && r.settings.pbr { shine[1] = 0.0 }
+        set_many(mut f, U_SPECULAR_SCALE, shine)
+    }
+    if c.depth_fill {
+        // without an alpha test the picture does not matter
+        p.image = if (st.state & GLS_ATEST_BITS) == 0 { r.images.white } else { st.bundle.anim.at(a.time) }
+    } else if lit {
+        r.bind_lightall(mut f, mut p, st, c, s, a.time)
+    } else {
+        p.image = st.bundle.anim.at(a.time)
+    }
+    if lit { r.bind_cubemap(mut f, mut p, c, s) }
+    add_pass(mut f, p)
+}
+
+priv fn exists(a: Anim) -> bool { a.images[0] != NO_IMAGE }
+
+/// The textures of a lightall stage, and u_EnableTextures to say which are real.
+priv fn Registry.bind_lightall(r: Registry, mut f: Frame, mut p: Pass, st: Stage, c: Context, s: Surface, time: f64) {
+    let light = (st.light_defines & LIGHT_TYPE_MASK) != 0
+    let o = r.settings
+    if (p.defines & LIGHT_SHADOWMAP) != 0 || (o.sunlight_mode != 0 && (c.view_flags & VPF_USESUNLIGHT) != 0 && light) {
+        p.shadow = c.sun_shadow_image
+        set_vec3(mut f, U_PRIMARY_LIGHT_AMBIENT, c.sun_ambient)
+        let k = c.sun_color
+        set_vec3(mut f, U_PRIMARY_LIGHT_COLOR, if o.pbr { q.Vec3 { x: k.x * k.x, y: k.y * k.y, z: k.z * k.z } } else { k })
+        set_many(mut f, U_PRIMARY_LIGHT_ORIGIN, c.sun_dir)
+    }
+    let white = r.images.white
+    let shown = if (o.lightmap == 1 || o.lightmap == 2) && exists(st.lightmap) {
+        st.lightmap.at(time)
+    } else if o.lightmap == 3 && exists(st.deluxe) { st.deluxe.at(time) } else { NO_IMAGE }
+    if shown != NO_IMAGE {
+        p.image = shown
+        p.lightmap = white
+        p.normal = white
+        p.deluxe = white
+        p.specular = white
+        if (p.defines & LIGHT_SHADOWMAP) != 0 { p.shadow = white }
+        set_vec4(mut f, U_ENABLE_TEXTURES, 0.0, 0.0, 0.0, 0.0)
+        return
+    }
+    p.image = st.bundle.anim.at(time)
+    p.lightmap = if exists(st.lightmap) { st.lightmap.at(time) } else { NO_IMAGE }
+    let on = [0.0f32; 4]
+    if light && (o.normal_mapping || o.specular_mapping) {
+        if exists(st.normal) {
+            p.normal = st.normal.at(time)
+            on[0] = 1.0
+        } else if o.normal_mapping { p.normal = white }
+        if exists(st.deluxe) {
+            p.deluxe = st.deluxe.at(time)
+            on[1] = 1.0
+        } else if o.deluxe_mapping { p.deluxe = white }
+        if exists(st.specular) {
+            p.specular = st.specular.at(time)
+            on[2] = 1.0
+        } else if o.specular_mapping { p.specular = white }
+    }
+    on[3] = if r.cubemap_for(c, s) is .Some(_) { 1.0 } else { 0.0 }
+    set_many(mut f, U_ENABLE_TEXTURES, on)
+}
+
+priv fn Registry.cubemap_for(r: Registry, c: Context, s: Surface) -> Option<Cubemap> {
+    if r.settings.cube_mapping == 0 || (c.view_flags & VPF_NOCUBEMAPS) != 0 || s.cubemap == 0 { return .None }
+    c.cubemaps.get_cloned(s.cubemap.to_u64() - 1)
+}
+
+priv fn Registry.bind_cubemap(r: Registry, mut f: Frame, mut p: Pass, c: Context, s: Surface) {
+    let .Some(m) = r.cubemap_for(c, s) else { return }
+    p.cube = m.image
+    let k = 1.0 / m.parallax_radius
+    let v = m.origin.sub(c.view_origin).scale(k)
+    set_vec4(mut f, U_CUBE_MAP_INFO, v.x, v.y, v.z, k)
+}

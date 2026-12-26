@@ -1,0 +1,183 @@
+/// The finishing touches on a 3D picture: tr_postprocess.c and RB_PostProcess.
+namespace render
+
+const LINEAR_COPY: u32 = VIEW_COPY_COLOR | VIEW_COPY_LINEAR
+const FADE: u32 = GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA
+const ADD: u32 = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE
+const MULTIPLY: u32 = GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO
+
+priv fn grey(x: f32, alpha: f32) -> [f32; 4] { [x, x, x, alpha] }
+
+priv fn exp2(x: f32) -> f32 { std.f64.pow(2.0, x.to_f64()).to_f32() }
+
+/// RB_PostProcess: call once after a scene's last view (R_AddPostProcessCmd), but not for scenes without a
+/// world (RDF_NOWORLDMODEL).
+pub fn Targets.post_process(mut t: Targets, mut f: Frame, r: Registry, v: View) {
+    let o = r.settings
+    if !o.post_process { return }
+    let box = v.viewport
+    let from = readable(t)
+    if from != TARGET_RENDER { copy(mut f, t, TARGET_RENDER, .None, from, .None, VIEW_COPY_COLOR | VIEW_COPY_DEPTH) }
+    if t.has(TARGET_SSAO) {
+        blit(mut f, t, TARGET_SSAO, .Some(t.scaled(box, TARGET_SSAO)), from, Blit { to: .Some(box), state: MULTIPLY })
+    }
+    // without r_hdr or multisampling the engine draws to the screen itself, which it does not expose
+    let off_screen = o.hdr || t.has(TARGET_RESOLVE)
+    if o.hdr && (o.tone_map || o.force_tone_map) {
+        t.tone_map(mut f, o, v, from, box)
+        copy(mut f, t, TARGET_SCRATCH, .Some(box), from, .Some(box), VIEW_COPY_COLOR)
+    } else if off_screen && o.camera_exposure != 0.0 {
+        blit_image(mut f, t, r.images.white, (8.0, 8.0), from, Blit { to: .Some(box), color: grey(exp2(o.camera_exposure), 1.0), state: MULTIPLY })
+    }
+    if t.has(TARGET_SUN_RAYS) { t.sun_rays(mut f, v, from, box) }
+    bokeh_blur(mut f, t, from, box, v.blur)
+    if from != TARGET_RENDER { copy(mut f, t, from, .Some(box), TARGET_RENDER, .Some(box), VIEW_COPY_COLOR) }
+}
+
+/// A rectangle of the canvas in another target's pixels.
+priv fn Targets.scaled(t: Targets, b: Box, target: u32) -> Box {
+    let (w, h) = size_of(t, target)
+    let (cw, ch) = size_of(t, TARGET_CANVAS)
+    Box {
+        x: (b.x.to_f32() * w / cw).to_i32()
+        y: (b.y.to_f32() * h / ch).to_i32()
+        w: (b.w.to_f32() * w / cw).to_i32()
+        h: (b.h.to_f32() * h / ch).to_i32()
+    }
+}
+
+/// RB_ToneMap, into the scratch target.
+priv fn Targets.tone_map(mut t: Targets, mut f: Frame, o: Settings, v: View, from: u32, box: Box) {
+    let auto = o.auto_exposure || o.force_auto_exposure
+    let b = Blit { exposure: v.auto_exposure, tone: v.tone }
+    if auto {
+        if t.levels_frame == 0 || t.frame < t.levels_frame || t.frame - t.levels_frame > 5 {
+            // shrink the picture to one pixel holding its darkest, average and brightest light
+            t.levels_frame = t.frame
+            let size = 256i32
+            blit(mut f, t, from, .Some(box), TARGET_SMALL0, Blit { to: .Some(Box { w: size, h: size }), program: PROGRAM_CALC_LEVELS, ..b })
+            let source = TARGET_SMALL0
+            let other = TARGET_SMALL1
+            while size > 1 {
+                let part = Box { w: size, h: size }
+                size >>= 1
+                let to = if size == 1 { TARGET_TARGET_LEVELS } else { other }
+                copy(mut f, t, source, .Some(part), to, .Some(Box { w: size, h: size }), LINEAR_COPY)
+                other = source
+                source = to
+            }
+        }
+        // move slowly towards it
+        let speed: f32 = if t.images[0].format == FORMAT_RGBA16F { 0.03 } else { 0.1 }
+        blit(mut f, t, TARGET_TARGET_LEVELS, .Some(Box {}), TARGET_CALC_LEVELS, Blit { color: grey(1.0, speed), state: FADE })
+    }
+    let exposure = exp2(o.camera_exposure - (if auto { 1.0f32 } else { 0.0f32 }))
+    let levels = if auto { picture(t, TARGET_CALC_LEVELS) } else { t.fixed_levels }
+    blit(mut f, t, from, .Some(box), TARGET_SCRATCH, Blit { to: .Some(box), program: PROGRAM_TONEMAP, color: grey(exposure, 1.0), levels, ..b })
+}
+
+/// The whole of tr.quarterFbo[0], upside down.
+priv fn flipped_quarter(t: Targets) -> Box {
+    let b = t.buffers[TARGET_QUARTER0.to_u64()]
+    Box { y: b.height.to_i32(), w: b.width.to_i32(), h: -b.height.to_i32() }
+}
+
+/// RB_BokehBlur: refdef.blurFactor, for depth of field and menus.
+priv fn bokeh_blur(mut f: Frame, t: Targets, on: u32, box: Box, factor: f32) {
+    let blur = factor * 10.0
+    if blur < 0.004 { return }
+    copy(mut f, t, on, .Some(box), TARGET_QUARTER0, .Some(flipped_quarter(t)), LINEAR_COPY)
+    let over = Blit { to: .Some(box) }
+    if blur <= 1.0 {
+        // crossfade the original with the half size picture
+        blit(mut f, t, TARGET_QUARTER0, .None, on, Blit { color: grey(1.0, blur), state: FADE, ..over })
+        return
+    }
+    copy(mut f, t, TARGET_QUARTER0, .None, TARGET_SMALL0, .None, LINEAR_COPY)
+    if blur <= 2.0 {
+        blit(mut f, t, TARGET_QUARTER0, .None, on, over)
+        blit(mut f, t, TARGET_SMALL0, .None, on, Blit { color: grey(1.0, blur - 1.0), state: FADE, ..over })
+        return
+    }
+    for i in 0..2u32 {
+        let tex_scale = (blur - 2.0) / 2.0 / 3.0 * (i + 1).to_f32()
+        blit(mut f, t, TARGET_SMALL0, .None, TARGET_SMALL1, Blit { tex_scale, program: PROGRAM_BOKEH, color: grey(0.5, 1.0), state: if i != 0 { ADD } else { 0 } })
+    }
+    blit(mut f, t, TARGET_SMALL1, .None, on, over)
+}
+
+/// RB_SunRays: streaks of light from the sun, r_drawSunRays.
+priv fn Targets.sun_rays(mut t: Targets, mut f: Frame, v: View, on: u32, box: Box) {
+    if v.sun_direction.dot(v.axis[0]) < 0.25 { return }
+    // what the last answered query said (RB_UpdateSunFlareVis)
+    if !t.sun_seen { return }
+    let clip = to_clip(v, v.origin.ma(v.z_far / 1.75, v.sun_direction))
+    let k = 0.5 / clip[3]
+    let cx = 0.5 + clip[0] * k
+    let cy = 0.5 + clip[1] * k
+    let quarter = flipped_quarter(t)
+    // the sun, coloured by what is in front of it
+    copy(mut f, t, on, .Some(box), TARGET_QUARTER0, .Some(quarter), LINEAR_COPY)
+    blit(mut f, t, TARGET_SUN_RAYS, .Some(t.scaled(box, TARGET_SUN_RAYS)), TARGET_QUARTER0, Blit { to: .Some(quarter), state: MULTIPLY })
+    let stretch: f32 = 1.0 + 2.0f32 / 3.0
+    for i in 0..2u32 {
+        radial_blur(mut f, t, TARGET_QUARTER0 + (i & 1), TARGET_QUARTER0 + ((i ^ 1) & 1), 5, stretch, cx, cy, 1.125)
+        stretch += 2.0f32 / 3.0
+    }
+    blit(mut f, t, TARGET_QUARTER0, .None, on, Blit { to: .Some(box), state: ADD })
+}
+
+/// RB_RadialBlur: adds up copies stretched away from a point.
+priv fn radial_blur(mut f: Frame, t: Targets, from: u32, to: u32, passes: i32, stretch: f32, cx: f32, cy: f32, strength: f32) {
+    let inc: f32 = 1.0 / passes.to_f32()
+    let mul = std.f32.pow(stretch, inc)
+    let color = grey(strength * inc, 1.0)
+    let (w, h) = size_of(t, from)
+    let (tw, th) = size_of(t, to)
+    let whole = Box { w: tw.to_i32(), h: th.to_i32() }
+    blit(mut f, t, from, .Some(Box { w: w.to_i32(), h: h.to_i32() }), to, Blit { to: .Some(whole), color })
+    let scale = mul
+    for _ in 1..passes {
+        let shrink = 1.0 / scale
+        let part = Box {
+            x: (cx * (1.0 - shrink) * w).to_i32()
+            y: ((1.0 - cy) * (1.0 - shrink) * h).to_i32()
+            w: (shrink * w).to_i32()
+            h: (shrink * h).to_i32()
+        }
+        blit(mut f, t, from, .Some(part), to, Blit { to: .Some(whole), color, state: ADD })
+        scale *= mul
+    }
+}
+
+/// RB_GaussianBlur of the whole picture, 0 to 1. The engine has it but always uses the bokeh blur instead.
+pub fn Targets.gaussian_blur(t: Targets, mut f: Frame, white: u32, strength: f32) {
+    let factor = std.f32.clamp(strength, 0.0, 1.0)
+    if factor <= 0.0 { return }
+    let from = readable(t)
+    if from != TARGET_RENDER { copy(mut f, t, TARGET_RENDER, .None, from, .None, VIEW_COPY_COLOR) }
+    copy(mut f, t, from, .None, TARGET_QUARTER0, .None, LINEAR_COPY)
+    copy(mut f, t, TARGET_QUARTER0, .None, TARGET_SMALL0, .None, LINEAR_COPY)
+    // set the alpha channel
+    whole_step(mut f, t, TARGET_SMALL0, VIEW_KEEP_RED | VIEW_KEEP_GREEN | VIEW_KEEP_BLUE)
+    let matrix = f.add_matrix(ortho(0.0, 1.0, 1.0, 0.0, 0.0, 1.0))
+    let p = start_pass(f, PROGRAM_TEXTURE_COLOR, 0, GLS_DEPTHTEST_DISABLE)
+    p.image = white
+    set_many(mut f, U_COLOR, [1.0f32; 4])
+    let corners = [q.Vec3.new(0.0, 1.0, 0.0), q.Vec3.new(1.0, 1.0, 0.0), q.Vec3.new(1.0, 0.0, 0.0), q.Vec3.ZERO]
+    instant_quad(mut f, matrix, corners, [0.0, 1.0, 1.0, 0.0], p, 0)
+    blur_axis(mut f, t, TARGET_SMALL0, TARGET_SMALL1, factor, 0.0)
+    blur_axis(mut f, t, TARGET_SMALL1, TARGET_SMALL0, 0.0, factor)
+    blit(mut f, t, TARGET_SMALL0, .Some(Box { w: 256, h: 256 }), TARGET_RENDER, Blit { color: grey(1.0, factor), state: FADE })
+}
+
+/// RB_BlurAxis. The offsets lose their fractions, as they do in the engine.
+priv fn blur_axis(mut f: Frame, t: Targets, from: u32, to: u32, x: f32, y: f32) {
+    blit(mut f, t, from, .Some(Box { w: 256, h: 256 }), to, Blit { color: grey(0.227027027, 1.0) })
+    for (offset, weight) in [(1.3846153846f32, 0.316216216f32), (3.2307692308f32, 0.070270270f32)] {
+        for sign in [1.0f32, -1.0f32] {
+            let part = Box { x: (offset * x * sign).to_i32(), y: (offset * y * sign).to_i32(), w: 256, h: 256 }
+            blit(mut f, t, from, .Some(part), to, Blit { color: grey(weight, 1.0), state: ADD })
+        }
+    }
+}
