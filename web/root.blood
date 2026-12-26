@@ -44,45 +44,59 @@ pub fn qb_get(h: u64, name: [u8]) needs { Page } {
     }
 }
 
+/// The game's files, wherever they are now.
+priv fn Engine.with_files<R>(mut e: Engine, work: (mut assets.Vfs) -> R) -> R {
+    if e.game.is_empty() { work(mut e.files.fs) } else { work(mut e.game[0].c.fs) }
+}
+
 /// Makes room for an archive of this many bytes in a game folder. The number to give with its pieces, or -1.
 @export("qb_pak_begin")
 pub fn qb_pak_begin(h: u64, game: [u8], name: [u8], size: u32) -> i32 needs { Page } {
     std.hot.with_box_mut<Engine, i32>(h) { e =>
-        e.files.fs.begin_pak(q.text(game), q.text(name), size.to_u64()).to_i32() catch {
-            why => { print("${q.text(name)} cannot be mounted: $why\n")
-                -1i32 }
+        let id = e.with_files<Result<u32, assets.FsError>> { fs => try fs.begin_pak(q.text(game), q.text(name), size.to_u64()) }
+        match id {
+            .Ok(n) => n.to_i32()
+            .Err(why) => {
+                print("${q.text(name)} cannot be mounted: $why\n")
+                -1
+            }
         }
     }
 }
 
 @export("qb_pak_piece")
 pub fn qb_pak_piece(h: u64, id: i32, piece: [u8]) -> bool {
-    std.hot.with_box_mut<Engine, bool>(h) { e => e.files.fs.add_pak_bytes(id.to_u32(), piece) }
+    std.hot.with_box_mut<Engine, bool>(h) { e => e.with_files<bool> { fs => fs.add_pak_bytes(id.to_u32(), piece) } }
 }
 
 /// The archive is complete: mounts it.
 @export("qb_pak_end")
 pub fn qb_pak_end(h: u64, id: i32) -> bool needs { Page } {
     std.hot.with_box_mut<Engine, bool>(h) { e =>
-        let why = ""
-        e.files.fs.finish_pak(id.to_u32()) catch {
-            assets.BadPak { name, why: reason } => why = "$name: $reason"
-            other => why = "$other"
-        }
+        let why = e.with_files<str> { fs => finish_pak(mut fs, id.to_u32()) }
         if why.len() > 0 { print("$why\n") }
         why.len() == 0
     }
 }
 
+priv fn finish_pak(mut fs: assets.Vfs, id: u32) -> str {
+    let why = ""
+    fs.finish_pak(id) catch {
+        assets.BadPak { name, why: reason } => why = "$name: $reason"
+        other => why = "$other"
+    }
+    why
+}
+
 @export("qb_pak_cancel")
 pub fn qb_pak_cancel(h: u64, id: i32) {
-    std.hot.with_box_mut<Engine, ()>(h) { e => e.files.fs.cancel_pak(id.to_u32()) }
+    std.hot.with_box_mut<Engine, ()>(h) { e => e.with_files<()> { fs => fs.cancel_pak(id.to_u32()) } }
 }
 
 /// Adds a file that lies outside the archives, by its path from above the game folder: "baseq3/autoexec.cfg".
 @export("qb_file")
 pub fn qb_file(h: u64, path: [u8], data: [u8]) {
-    std.hot.with_box_mut<Engine, ()>(h) { e => e.files.fs.put_loose(q.text(path), data.to_vec()) }
+    std.hot.with_box_mut<Engine, ()>(h) { e => e.with_files<()> { fs => fs.put_loose(q.text(path), data.to_vec()) } }
 }
 
 /// Starts or restarts the renderer (vid_restart) for a canvas of this size.

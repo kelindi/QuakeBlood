@@ -12,6 +12,8 @@ pub struct GameSettings {
     pub height: u32 = 480u32
     pub gpu: render.Gpu = render.Gpu {}
     pub sound_rate: u32 = 48000u32
+    /// The browser can encode and decode Opus.
+    pub voice: bool = false
 }
 
 const VERSION: str = "ioq3 1.36 blood"
@@ -30,6 +32,12 @@ pub struct Game {
     /// Compiled modules of game, cgame and ui; 0 for none.
     priv modules: [u32; 3] = [0u32; 3]
     priv packet: q.Packet
+    /// Music that the page has decoded.
+    pub music: Vec<Music> = []
+    pub shots: Shots = Shots {}
+    pub pad: [i32; 6] = [0i32; 6]
+    /// A command that loads a map, held for a frame so that the loading screen can be seen.
+    priv map_line: Vec<u8> = []
 }
 
 /// The player's own variables of CL_Init, with the values it gives them.
@@ -81,13 +89,14 @@ pub fn Game.start(settings: GameSettings, move fs: assets.Vfs, now: i32) -> Game
         }
     }
     s.init(early)
+    add_shot_commands(mut s.commands)
     let text = s.take_console()
     Page.say(SAY_PRINT, text)
     for note in s.take_notes() { if note is .Fatal(why) { fail q.ComError { fatal: true, message: why.clone() } } }
     let config = client.Config {
         base_game: settings.base_game.clone(), game_name: s.settings.game_name.clone(), version: VERSION, config_file: CONFIG_FILE
         width: settings.width, height: settings.height, sound_rate: settings.sound_rate, max_texture_size: settings.gpu.max_size, gpu: settings.gpu
-        game_vars: player_vars()
+        voice: settings.voice, game_vars: player_vars(), loading_pictures: 1
     }
     let none = assets.Vfs.new("none") catch { _ => fail q.ComError { fatal: true, message: "no file system" } }
     let spare = q.Cvars.new()
@@ -98,6 +107,10 @@ pub fn Game.start(settings: GameSettings, move fs: assets.Vfs, now: i32) -> Game
     )?
     let g = Game { c: move c, s: move s, packet: q.Packet.new() }
     register_render_cvars(mut g.c.vars)?
+    // IN_Init
+    for (name, value) in [("in_mouse", "1"), ("in_joystick", "0"), ("in_joystickThreshold", "0.15"), ("in_joystickUseAnalog", "0")] {
+        let _ = g.c.vars.get(name, value, q.CVAR_ARCHIVE)?
+    }
     g.c.run_config()
     g.run_commands()?
     // The command line has the last word over the saved settings.
@@ -107,7 +120,10 @@ pub fn Game.start(settings: GameSettings, move fs: assets.Vfs, now: i32) -> Game
         words.tokenize(l)
         if (g.c.vars.flags(words.argv(1)) & (q.CVAR_INIT | q.CVAR_ROM)) == 0 { let _ = g.c.vars.set2(words.argv(1), .Some(words.args_from(2)), false)? }
     }
+    // whatever the settings say, the page starts as a window
+    g.c.vars.set("r_fullscreen", "0")?
     g.c.start(settings.random)?
+    g.c.net.open4 = true
     for l in lines {
         if is_set_line(l) { continue }
         g.c.cmds.add_text(l)
@@ -127,20 +143,36 @@ pub fn Game.set_clock(mut g: Game, unix_time: i64, utc_offset: i32) {
 }
 
 /// Hands the variables, commands, files and network to the other of the two.
-priv fn Game.trade(mut g: Game) {
+pub fn Game.trade(mut g: Game) {
     std.mem.swap(mut g.c.vars, mut g.s.vars)
     std.mem.swap(mut g.c.cmds, mut g.s.commands)
     std.mem.swap(mut g.c.fs, mut g.s.fs)
     std.mem.swap(mut g.c.net, mut g.s.net)
 }
 
+pub fn Game.kill_server(mut g: Game, why: str) needs { Page, Programs, vm.Native } fails { q.ComError } {
+    g.trade()
+    g.s.shutdown_server(why)
+    g.trade()
+    g.answer_notes()?
+}
+
 /// Com_Frame: the server's part first, so that the client draws what it says at once.
 pub fn Game.frame(mut g: Game, now: i32) needs { Page, Programs, vm.Native } fails { q.ComError } {
+    if g.map_line.len() > 0 && !g.c.is_loading() {
+        let line = std.mem.take(mut g.map_line)
+        g.run_on_server(line)?
+    }
+    // whichever of the two saves the settings needs the keys
+    if (g.c.vars.modified_flags & q.CVAR_ARCHIVE) != 0 { g.s.com.bindings = g.c.keys.bindings_text() }
     let wait = g.c.cmds.wait
     if wait > 0 { g.c.cmds.wait = LONG_WAIT }
-    g.trade()
-    let _ = g.s.step(now)
-    g.trade()
+    // the server stands still while the client loads, as in C, where that is one call
+    if !g.c.is_loading() {
+        g.trade()
+        let _ = g.s.step(now)
+        g.trade()
+    }
     if wait > 0 { g.c.cmds.wait = wait }
     g.answer_notes()?
     g.c.begin_frame(now)?
@@ -157,71 +189,56 @@ priv fn Game.run_commands(mut g: Game) needs { Page, Programs, vm.Native } fails
             .None => return
             .Command(_) | .Game => {
                 let line = g.c.cmds.args.line.clone()
-                g.trade()
-                g.s.run_command(line)
-                g.trade()
-                g.answer_notes()?
+                if g.loads_map() {
+                    g.map_line = move line
+                    return g.c.map_loading()?
+                }
+                g.run_on_server(line)?
             }
         }
     }
 }
 
+priv fn Game.run_on_server(mut g: Game, line: [u8]) needs { Page, Programs, vm.Native } fails { q.ComError } {
+    g.s.com.bindings = g.c.keys.bindings_text()
+    g.trade()
+    g.s.run_command(line)
+    g.trade()
+    g.answer_notes()?
+}
+
+/// Is the command just read one of SV_Map_f's, for a map that is there?
+priv fn Game.loads_map(g: Game) -> bool {
+    let word = g.c.cmds.args.argv(0)
+    for name in ["map", "devmap", "spmap", "spdevmap"] {
+        if q.same_name(word, name) { return g.c.fs.exists("maps/${q.text(g.c.cmds.args.argv(1))}.bsp") }
+    }
+    false
+}
+
 /// Does what the server asks of the client and the page. The client holds the shared parts.
-priv fn Game.answer_notes(mut g: Game) needs { Page, Programs, vm.Native } fails { q.ComError } {
+pub fn Game.answer_notes(mut g: Game) needs { Page, Programs, vm.Native } fails { q.ComError } {
     let game_loaded = false
     for note in g.s.take_notes() {
         match note {
             .MapLoading => g.c.map_loading()?
             .Disconnect { flush } => g.c.server_stopped(flush)?
             .Unclaimed(line) => g.c.run_unclaimed(line)?
-            .Command { id, line } => if id >= CLIENT_COMMANDS { g.c.run_command(id, line)? }
+            .Command { id, line } => if id >= CLIENT_COMMANDS { g.c.run_command(id, line)? } else { g.shot_command(id, line) }
             .GameLoaded => game_loaded = true
             .Quit => Page.say(SAY_QUIT, "")
             .Fatal(why) => fail q.ComError { fatal: true, message: why.clone() }
-            // Sockets are the page's own business, and the input goes to the client directly.
-            .Network(_) | .Input(_) => {}
+            // The page can always reach servers, and gives its input to the client directly.
+            .Network(_) => g.c.net.open4 = true
+            .Input(_) => {}
             .Resolve { name, .. } => print("The server on this page cannot reach $name\n")
             .NeedFile(name) => print("The server on this page cannot send $name\n")
-            .GameChanged(folder) => print("Changing to the game folder '$folder' is not possible yet\n")
+            .GameChanged(folder) => Page.ask(ASK_GAME, 1, folder, "")
             .Environment { .. } => print("A page has no environment variables\n")
             .Freeze { .. } => print("A page cannot freeze\n")
         }
     }
     if game_loaded { g.compile_server_game() }
-}
-
-priv fn Game.answer_requests(mut g: Game) needs { Page, Programs, vm.Native } fails { q.ComError } {
-    for r in std.mem.take(mut g.c.requests) {
-        match r {
-            .Quit => Page.say(SAY_QUIT, "")
-            .KillServer(why) => {
-                g.trade()
-                g.s.shutdown_server(why)
-                g.trade()
-                g.answer_notes()?
-            }
-            .Resolve(name) => Page.say(SAY_RESOLVE, name)
-            .RestartVideo => Page.say(SAY_VIDEO, "")
-            .Compile { module, file } => g.compile(module, file)
-            .Fetch { url, name } => {
-                print("$url: downloading is not possible yet\n")
-                g.c.fetched(name, .None)?
-            }
-            .DecodeSound { sfx, name, .. } => {
-                print("$name: this kind of sound cannot be played yet\n")
-                g.c.no_sound(sfx)?
-            }
-            .OpenMusic { stream, name, .. } => {
-                print("$name: this kind of music cannot be played yet\n")
-                g.c.sound.stream_failed(stream)
-            }
-            .ReadMusic { .. } | .CloseMusic(_) => {}
-            .GameChanged(folder) => print("Changing to the game folder '$folder' is not possible yet\n")
-            .Capture => print("Recording a video is not possible yet\n")
-            // never asked for, because Config.voice is off
-            .EncodeVoice(_) | .DecodeVoice(_) => {}
-        }
-    }
 }
 
 const GAME_MODULE: u64 = 0
@@ -248,7 +265,7 @@ priv fn Game.compile_server_game(mut g: Game) needs { Page, Programs } {
 }
 
 /// Makes one of the client's programs, which was just loaded, run as WebAssembly.
-priv fn Game.compile(mut g: Game, module: vm.Module, file: Vec<u8>) needs { Page, Programs } {
+pub fn Game.compile(mut g: Game, module: vm.Module, file: Vec<u8>) needs { Page, Programs } {
     let is_cgame = module == .Cgame
     if (if is_cgame { g.c.cgame.is_empty() } else { g.c.ui.is_empty() }) { return }
     let (bytes, base) = if is_cgame { compile_program(g.c.cgame[0], module, file) } else { compile_program(g.c.ui[0], module, file) }
@@ -290,6 +307,7 @@ pub fn Game.send(mut g: Game) needs { Page } {
         hand_over(g.c.probes)
         g.c.probes.clear()
     }
+    g.read_screen()
     hand_over(g.c.frame)
 }
 

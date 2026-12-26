@@ -10,7 +10,11 @@ import { createBackend, framePlanes, VERTEX_WORDS } from './gl.js';
 // UPLOAD_* in web/page.blood
 const MIPMAP = 1, CLAMP = 2, HALF = 4;
 
-export function createVideo(canvas, { onProblem, onPixels, onRestored } = {}) {
+// r_vidModes in tr_init.c
+const MODES = [[320, 240], [400, 300], [512, 384], [640, 480], [800, 600], [960, 720], [1024, 768], [1152, 864], [1280, 1024], [1600, 1200], [2048, 1536], [856, 480]];
+
+// With followsMode the picture has the size of r_mode, and the page stretches it.
+export function createVideo(canvas, { onProblem, onPixels, onRestored, followsMode = false } = {}) {
   let engine, back, exports, planesAt = 0, targetImages, limit = 8192;
   const program = {}, queries = [], sent = new Set(), meshes = new Set();
   const said = {
@@ -27,10 +31,16 @@ export function createVideo(canvas, { onProblem, onPixels, onRestored } = {}) {
   };
   const words = (at, count) => new Uint32Array(exports().memory.buffer, at >>> 0, count);
 
-  // Gives the canvas its size in real pixels, within what the graphics card can draw. True if that changed it.
+  // The size r_mode asks for, or the canvas's own in real pixels, within what the graphics card can draw.
+  function wanted() {
+    const ratio = globalThis.devicePixelRatio || 1, box = canvas.getBoundingClientRect(), mode = followsMode ? +engine.cvar('r_mode') : -2;
+    const own = [box.width * ratio, box.height * ratio];
+    const size = mode === -1 ? [+engine.cvar('r_customwidth'), +engine.cvar('r_customheight')] : MODES[mode] ?? own;
+    return size.map(n => Math.max(1, Math.min(limit, Math.round(n))));
+  }
+  // Gives the canvas its size. True if that changed it.
   function fit() {
-    const ratio = globalThis.devicePixelRatio || 1, box = canvas.getBoundingClientRect();
-    const [width, height] = [box.width, box.height].map(n => Math.max(1, Math.min(limit, Math.round(n * ratio))));
+    const [width, height] = wanted();
     if (canvas.width === width && canvas.height === height) return false;
     canvas.width = width;
     canvas.height = height;
@@ -82,6 +92,7 @@ export function createVideo(canvas, { onProblem, onPixels, onRestored } = {}) {
       return back.setTextureMode(engine.cvar('r_textureMode').toUpperCase(), anisotropy);
     },
     resize: fit,
+    get fits() { const [width, height] = wanted(); return canvas.width === width && canvas.height === height; },
     // Tells the engine what the graphics card saw of earlier frames. Call before each frame.
     answerQueries() { for (const [number, seen] of queries.splice(0)) engine.call('qb_query', number, seen); },
   };

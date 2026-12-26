@@ -1,7 +1,16 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #eee; font: 14px/1.4 system-ui, sans-serif }
-#canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none }
+#canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; object-fit: contain }
 #bar { position: fixed; top: 0; left: 0; right: 0; padding: 6px 10px; display: flex; gap: 16px; align-items: center; background: #000a; font-variant-numeric: tabular-nums }
 #bar .hint { color: #aaa }
 #loading { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none }
-#loading[hidden] { display: none }
+#loading button, #loading label { pointer-events: auto }
+#loading label { display: block; margin: 8px }
+#loading [hidden], #loading[hidden] { display: none }
+#touch button { position: fixed; width: 72px; height: 72px; border: 1px solid #fff6; border-radius: 50%; background: #0004; color: #fffc; font: inherit; touch-action: none; user-select: none; -webkit-user-select: none }
+#touch .fire { right: 24px; bottom: 32px; width: 92px; height: 92px }
+#touch .jump { right: 128px; bottom: 24px }
+#touch .weapon { right: 36px; bottom: 140px }
+#touch .menu, #touch .console { top: 8px; height: 36px; border-radius: 8px }
+#touch .menu { right: 8px }
+#touch .console { right: 88px }
 #problems { position: fixed; left: 0; right: 0; bottom: 0; max-height: 40%; overflow: auto; margin: 0; padding: 8px 10px; background: #400d; white-space: pre-wrap; font-size: 12px }

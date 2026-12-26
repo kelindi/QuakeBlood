@@ -37,7 +37,7 @@ async function run() {
   const said = {};
   const engine = await loadEngine('quake.wasm', {
     onSay: (what, bytes) => { said[what] = bytes.slice(); },
-    imports: () => ({ js_upload() {}, js_image_failed() {}, js_mesh() {}, js_frame() {}, js_sound() {}, js_packet() {},
+    imports: () => ({ js_upload() {}, js_image_failed() {}, js_mesh() {}, js_frame() {}, js_sound() {}, js_packet() {}, js_ask() {}, js_voice() {},
       js_vm_address: () => 0, js_vm_enter: () => 3, js_vm_add: () => 0, js_vm_release() {} }), // nothing is drawn here
   });
   let setting = '';

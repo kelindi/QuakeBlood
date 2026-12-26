@@ -1,10 +1,16 @@
 // The game: index.html?game=<folder>&args=+set <variable> <value> +map <name>
-import { loadEngine, SAY, latinOf } from './engine.js';
+import { loadEngine, SAY, FRAME, latinOf } from './engine.js';
 import { createVideo } from './video.js';
 import { AudioPlayer } from './audio.js';
 import { createPrograms } from './vm.js';
-import { listGames, loadGame } from './files.js';
+import { listGames, loadGame, addFiles } from './files.js';
+import { openStore } from './store.js';
+import { createNetwork } from './net.js';
+import { createJobs } from './jobs.js';
+import { canUseVoice, createVoice } from './voice.js';
 import { listenForInput } from './input.js';
+import { listenForTouch } from './touch.js';
+import { createGamepad } from './gamepad.js';
 import { settings } from './settings.js';
 
 const $ = id => document.getElementById(id);
@@ -22,80 +28,207 @@ function state(text, part) {
   $('state').textContent = text;
   if (part === undefined) $('progress').removeAttribute('value'); else $('progress').value = part;
 }
+const megabytes = what => (got, total) => state('Loading ' + what + ': ' + Math.round(got / 1e6) + ' of ' + Math.round(total / 1e6) + ' MB', total ? got / total : 1);
 const nextFrame = () => new Promise(done => requestAnimationFrame(done));
 
-const video = createVideo(canvas, { onProblem: problem });
+// pixels of a frame: 1 and 3 go to the engine as they are, 2 and 4 as JPEG files (READ_* in web/shots.blood)
+async function pixelsCame(id, pixels, width, height) {
+  if (id === 1 || id === 3) return engine.call('qb_pixels', id, width, height, pixels);
+  const picture = new ImageData(width, height), row = width * 4;
+  for (let y = 0; y < height; y++) picture.data.set(pixels.subarray((height - 1 - y) * row, (height - y) * row), y * row);
+  for (let i = 3; i < picture.data.length; i += 4) picture.data[i] = 255;
+  const surface = new OffscreenCanvas(width, height);
+  surface.getContext('2d').putImageData(picture, 0, 0);
+  const quality = +engine.cvar(id === 2 ? 'r_screenshotJpegQuality' : 'r_aviMotionJpegQuality') / 100;
+  const file = await surface.convertToBlob({ type: 'image/jpeg', quality });
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!engine.dead) engine.call('qb_jpeg', id, bytes);
+}
+
+let engine, runJob, gameFolders = [], started = false;
+const mounted = new Set();
+const video = createVideo(canvas, { onProblem: problem, onPixels: pixelsCame, followsMode: true });
 const audio = new AudioPlayer();
 const programs = createPrograms();
+const say = text => { if (!engine.dead) engine.call('qb_print', text); };
+const network = createNetwork({ onPacket: (from, bytes) => { if (!engine.dead) engine.call('qb_packet', from, bytes); }, onProblem: text => say(text + '\n') });
+const voice = createVoice({
+  onEncoded: packet => { if (!engine.dead) engine.call('qb_voice_encoded', packet); },
+  onDecoded: (sender, flags, pcm) => { if (!engine.dead) engine.call('qb_voice_decoded', sender, flags, pcm); },
+  onProblem: text => say(text + '\n'),
+});
 // for the tests in web/test, and for trying things in the browser's console
-const show = window.game = { frames: 0, catcher: 0, slowest: 0, work: 0, log: '', problems, video, audio, programs, ended: false };
+const show = window.game = { frames: 0, catcher: 0, slowest: 0, work: 0, log: '', problems, video, audio, programs, network, ended: false };
 // milliseconds since the page opened: the engine's clock
 const now = () => Math.floor(performance.now());
 
 function end(text) {
   if (show.ended) return;
   show.ended = true;
+  if (engine && !engine.dead && started) engine.call('qb_save_files');
+  network.close();
   state(text);
   $('progress').hidden = true;
   $('again').hidden = false;
   document.exitPointerLock?.();
 }
 
-function frames(engine) {
+// Answers ASK_GAME: true if the folder brought new files.
+async function loadFolder(name) {
+  if (!name || mounted.has(name)) return false;
+  mounted.add(name);
+  if (!gameFolders.includes(name)) return false;
+  await loadGame(engine, name, megabytes(name));
+  state('');
+  return true;
+}
+
+let microphone = false;
+function listen(on) {
+  if (on) {
+    if (!microphone) { microphone = true; audio.startCapture().catch(error => say('No microphone: ' + error.message + '\n')); }
+    const samples = audio.takeCapture();
+    if (samples.length) engine.call('qb_microphone', samples);
+  } else if (microphone) { microphone = false; audio.stopCapture({ keep: true }); }
+}
+
+function runFrame() {
+  const from = performance.now(), date = Date.now();
+  video.answerQueries();
+  const flags = engine.call('qb_frame', now(), audio.position(), audio.ahead(), Math.floor(date / 1000), -60 * new Date(date).getTimezoneOffset());
+  if (flags < 0) return end('The game stopped');
+  show.catcher = flags & 15;
+  show.flags = flags;
+  listen(!!(flags & FRAME.RECORDS_VOICE));
+  show.frames++;
+  show.work = performance.now() - from;
+  show.slowest = Math.max(show.slowest, show.work);
+}
+const guarded = work => () => {
+  if (engine.dead || show.ended) return;
+  try { work(); } catch (error) { problem(String(error.message ?? error)); end('The game stopped'); throw error; }
+};
+
+function runFrames() {
   let sizeAt = 0;
-  function frame() {
-    if (engine.dead || show.ended) return;
-    requestAnimationFrame(safe);
-    const from = performance.now();
+  const pollGamepad = createGamepad(engine, now);
+  const frame = guarded(() => {
+    requestAnimationFrame(frame);
     // a new size starts the menus and the game again, so wait until it has settled
-    const box = canvas.getBoundingClientRect(), ratio = devicePixelRatio || 1;
-    if (Math.round(box.width * ratio) === canvas.width && Math.round(box.height * ratio) === canvas.height) sizeAt = 0;
-    else if (!sizeAt) sizeAt = from;
-    else if (from - sizeAt > 300 && video.resize()) engine.call('qb_game_resize', canvas.width, canvas.height);
-    video.answerQueries();
-    const date = Date.now();
-    show.catcher = engine.call('qb_frame', now(), audio.position(), audio.ahead(), Math.floor(date / 1000), -60 * new Date(date).getTimezoneOffset());
-    if (show.catcher < 0) return end('The game stopped');
-    show.frames++;
-    show.work = performance.now() - from;
-    show.slowest = Math.max(show.slowest, show.work);
-  }
-  const safe = () => { try { frame(); } catch (error) { problem(String(error.message ?? error)); end('The game stopped'); throw error; } };
-  requestAnimationFrame(safe);
+    if (video.fits) sizeAt = 0;
+    else if (!sizeAt) sizeAt = performance.now();
+    else if (performance.now() - sizeAt > 300 && video.resize()) engine.call('qb_game_resize', canvas.width, canvas.height);
+    pollGamepad();
+    runFrame();
+  });
+  requestAnimationFrame(frame);
+  // a page nobody sees gets no animation frames, but servers want to hear from their players
+  setInterval(guarded(() => { if (document.hidden && show.flags & FRAME.CONNECTED) runFrame(); }), 1000);
+  const save = guarded(() => engine.call('qb_save_files'));
+  setInterval(save, 1000);
+  addEventListener('pagehide', save);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { save(); audio.context.suspend(); } else audio.context.resume();
+  });
+}
+
+// r_fullscreen follows the page, and the page follows it after vid_restart.
+function followFullscreen() {
+  const wants = +engine.cvar('r_fullscreen') !== 0, is = !!document.fullscreenElement;
+  if (wants && !is) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => navigator.keyboard?.lock?.(['Escape'])).catch(error => say('No fullscreen: ' + error.message + '\n'));
+  if (!wants && is) document.exitFullscreen();
+}
+
+function takeDroppedFiles() {
+  addEventListener('dragover', event => event.preventDefault());
+  addEventListener('drop', async event => {
+    event.preventDefault();
+    const files = [...event.dataTransfer.files];
+    if (!files.length || !started || engine.dead) return;
+    try {
+      const archive = await addFiles(engine, wanted.game, files, megabytes('files'));
+      if (archive !== null) engine.call('qb_folder_ready', 0);
+      say(files.length + ' file(s) added\n');
+    } catch (error) { problem(error.message); }
+    state('');
+  });
+}
+
+// For a page without game files: the player picks some.
+function chooseFiles() {
+  state('This page has no game files.');
+  $('progress').hidden = true;
+  $('choose').hidden = false;
+  return new Promise(done => {
+    const take = files => { if (files.some(f => /\.pk3$/i.test(f.name))) done(files); else state('There was no pk3 file among those.'); };
+    for (const id of ['files', 'folder']) $(id).addEventListener('change', event => take([...event.target.files]));
+    addEventListener('dragover', event => event.preventDefault());
+    addEventListener('drop', event => { event.preventDefault(); if (!started) take([...event.dataTransfer.files]); });
+  }).finally(() => { $('choose').hidden = true; $('progress').hidden = false; });
 }
 
 async function run() {
-  wanted.game ||= (await listGames())[0] ?? '';
-  if (!wanted.game) throw new Error('The server was started without a --game folder');
-  const engine = show.engine = await loadEngine('quake.wasm', {
+  gameFolders = await listGames().catch(() => []);
+  let chosen = null;
+  if (!wanted.game && !gameFolders.length || wanted.game && !gameFolders.includes(wanted.game)) {
+    chosen = await chooseFiles();
+    const inFolder = chosen.find(f => /\.pk3$/i.test(f.name) && f.webkitRelativePath)?.webkitRelativePath.split('/').at(-2);
+    wanted.game ||= inFolder ?? 'baseq3';
+  }
+  wanted.game ||= gameFolders[0];
+  engine = show.engine = await loadEngine('quake.wasm', {
     game: wanted.game,
     imports: (e, later) => ({
       ...programs.imports, ...video.imports(e, later),
       js_sound: (start, at, length) => audio.push(start, new Float32Array(e().memory.buffer, at >>> 0, length)),
-      js_packet: () => {},
+      js_packet: (to, toLength, at, length) => {
+        const bytes = new Uint8Array(e().memory.buffer);
+        network.send(latinOf(bytes.subarray(to >>> 0, (to >>> 0) + toLength)), bytes.subarray(at >>> 0, (at >>> 0) + length));
+      },
+      js_ask: (what, number, name, nameLength, at, length) => {
+        const bytes = new Uint8Array(e().memory.buffer);
+        runJob(what, number, latinOf(bytes.subarray(name >>> 0, (name >>> 0) + nameLength)), bytes.slice(at >>> 0, (at >>> 0) + length));
+      },
+      js_voice: (flags, at, length) => { const pcm = new Int16Array(e().memory.buffer, at >>> 0, length).slice(); setTimeout(() => voice.encode(!!(flags & 1), pcm)); },
     }),
     onSay(what, bytes) {
       if (video.say(what, bytes)) return;
       const text = latinOf(bytes);
       if (what === SAY.PRINT) { show.log = (show.log + text).slice(-200000); console.log(text.trimEnd()); }
       if (what === SAY.FATAL) problem(text);
-      if (what === SAY.VIDEO) setTimeout(() => video.setFilter());
-      if (what === SAY.QUIT) end('The game has ended');
-      if (what === SAY.RESOLVE) setTimeout(() => engine.call('qb_resolved', text, ''));
+      if (what === SAY.VIDEO) setTimeout(() => { if (!engine.dead) { video.setFilter(); followFullscreen(); } });
+      if (what === SAY.QUIT) setTimeout(() => end('The game has ended'));
     },
   });
   programs.attach(engine.exports);
-  await loadGame(engine, wanted.game, (got, total) => state('Loading ' + wanted.game + ': ' + Math.round(got / 1e6) + ' of ' + Math.round(total / 1e6) + ' MB', got / total));
+  const store = show.store = await openStore(wanted.game, text => console.warn(text));
+  runJob = createJobs({ engine: () => engine, audio, store, network, voice, loadFolder, say });
+
+  mounted.add(wanted.game);
+  if (chosen) await addFiles(engine, wanted.game, chosen, megabytes(wanted.game));
+  else await loadGame(engine, wanted.game, megabytes(wanted.game));
+  // Other folders are fetched when the game changes to them. Until then an empty archive makes them known.
+  for (const name of gameFolders) if (!mounted.has(name)) engine.call('qb_file', name + '/none.pk3', new Uint8Array(0));
+  for (const [path, bytes] of await store.all()) engine.call('qb_restore', path, bytes);
+  navigator.storage?.persist?.();
+
   state('Starting');
   await nextFrame();
   await nextFrame();
   const gpu = video.open(engine), random = crypto.getRandomValues(new Uint8Array(32));
-  if (!engine.call('qb_start', wanted.args, random, canvas.width, canvas.height, gpu.floatTargets, gpu.maxSamples, gpu.maxSize, audio.rate, now())) return end('The game could not start');
+  let args = wanted.args;
+  const server = wanted.get('connect');
+  if (server) args += ' +connect ' + (/^wss?:/i.test(server) ? network.addressOf(server) : server);
+  if (!engine.call('qb_start', args, random, canvas.width, canvas.height, gpu.floatTargets, gpu.maxSamples, gpu.maxSize, audio.rate, await canUseVoice(), now())) return end('The game could not start');
+  started = true;
   video.setFilter();
-  show.input = listenForInput(canvas, engine, now);
+  listenForInput(canvas, engine, now);
+  listenForTouch(canvas, engine, now, () => show.catcher);
+  takeDroppedFiles();
+  document.addEventListener('fullscreenchange', () => { if (!engine.dead) engine.call('qb_command', 'r_fullscreen ' + (document.fullscreenElement ? 1 : 0)); });
   state('');
   canvas.focus();
-  frames(engine);
+  runFrames();
 }
 
 $('again').addEventListener('click', () => location.reload());

@@ -3,7 +3,7 @@
 //   const engine = await loadEngine('quake.wasm', { game: 'baseq3', onSay(what, bytes) {}, imports: e => ({ js_... }) });
 //   engine.call('qb_video', width, height, ...)     the engine's handle goes in front by itself
 //
-// Strings and Uint8Arrays given to call() are copied into WebAssembly memory for the length of the call.
+// Strings and typed arrays given to call() are copied into WebAssembly memory for the length of the call.
 // The engine is one value that a call holds until it returns, so nothing the engine calls may call it back.
 // imports(exports, later) gets a function for that: later(work) runs work right after the call.
 //
@@ -12,8 +12,13 @@
 // SAY_* in web/page.blood
 export const SAY = {
   PRINT: 0, FATAL: 1, PROGRAM: 2, DEFINES: 3, TARGET_IMAGES: 4, TARGET_BUFFERS: 5, MAPS: 6, VALUE: 7,
-  FORGET: 8, QUIT: 9, RESOLVE: 10, VIDEO: 11,
+  FORGET: 8, QUIT: 9, VIDEO: 11,
 };
+
+// ASK_* there
+export const ASK = { RESOLVE: 1, FETCH: 2, SOUND: 3, MUSIC: 4, GAME: 5, SAVE: 6, REMOVE: 7, GIVE: 8, VOICE: 9 };
+// FRAME_* in web/game_exports.blood, beside the four bits that say who takes the keys
+export const FRAME = { RECORDS_VOICE: 0x100, CONNECTED: 0x200, RECORDS_VIDEO: 0x400 };
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 export const textOf = bytes => decoder.decode(bytes);
@@ -53,13 +58,13 @@ export async function loadEngine(source, hooks) {
     if (inside) throw new Error(name + ' was called while the engine was busy');
     const held = [], words = [];
     for (const a of args) {
-      if (typeof a === 'string' || a instanceof Uint8Array) {
-        const bytes = typeof a === 'string' ? encoder.encode(a) : a;
+      if (typeof a === 'string' || ArrayBuffer.isView(a)) {
+        const bytes = typeof a === 'string' ? encoder.encode(a) : new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
         const at = e.blood_alloc(bytes.length || 1, 16) >>> 0;
         if (!at) throw new Error('Out of memory for ' + bytes.length + ' bytes');
         view(at, bytes.length).set(bytes);
         held.push([at, bytes.length || 1]);
-        words.push(at, bytes.length);
+        words.push(at, typeof a === 'string' ? bytes.length : a.length);
       } else words.push(a);
     }
     let answer;
@@ -67,9 +72,9 @@ export async function loadEngine(source, hooks) {
     try {
       answer = e[name](...words);
     } catch (error) {
-      // the engine's state is half changed: nothing may call it again
-      if (error instanceof WebAssembly.RuntimeError) throw dead = new EngineTrap(trapText(error));
-      throw error;
+      // The engine's state is half changed, also when a function of the page threw: nothing may call it again.
+      dead = error instanceof WebAssembly.RuntimeError ? new EngineTrap(trapText(error)) : error;
+      throw dead;
     } finally {
       inside = false;
       if (!dead) for (const [at, length] of held) e.blood_free(at, length);

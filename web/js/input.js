@@ -4,7 +4,7 @@ import { keyNumber, keyCharacter, MOUSE_BUTTONS, K_ESCAPE, K_MWHEELDOWN, K_MWHEE
 // "now" gives the engine's clock.
 export function listenForInput(canvas, engine, now) {
   const down = new Map(); // code -> key number, so that a key comes up as what it went down as
-  let escapeAt = -1000, wheel = 0, wheelAt = 0;
+  let escapeAt = -1000, canLock = !!canvas.requestPointerLock, wheel = 0, wheelAt = 0;
   const key = (number, isDown) => { if (number && !engine.dead) engine.call('qb_key', number, isDown, now()); };
   const press = number => { key(number, true); key(number, false); };
   const character = c => { if (c && !engine.dead) engine.call('qb_character', c); };
@@ -15,11 +15,16 @@ export function listenForInput(canvas, engine, now) {
     if (!engine.dead) engine.call('qb_release_keys');
   }
 
+  // Where the browser will not give the mouse away for good, it works as well as it can without.
   async function lock() {
-    if (locked()) return;
-    // movement as the mouse makes it, without the system's acceleration, where the browser can
-    try { await canvas.requestPointerLock?.({ unadjustedMovement: true }); }
-    catch (error) { if (error.name === 'NotSupportedError') await canvas.requestPointerLock().catch(() => {}); }
+    try {
+      // movement as the mouse makes it, without the system's acceleration, where the browser can
+      try { await canvas.requestPointerLock({ unadjustedMovement: true }); }
+      catch (error) { if (error.name !== 'NotSupportedError') throw error; await canvas.requestPointerLock(); }
+    } catch (error) {
+      // refused for the moment, such as right after Escape, or for good?
+      if (error.name !== 'SecurityError' && error.name !== 'NotAllowedError') canLock = false;
+    }
   }
 
   canvas.addEventListener('keydown', event => {
@@ -51,13 +56,13 @@ export function listenForInput(canvas, engine, now) {
   canvas.addEventListener('mousedown', event => {
     event.preventDefault();
     canvas.focus();
-    lock();
-    key(MOUSE_BUTTONS[event.button], true);
+    // the click that catches the mouse is not a shot
+    if (canLock && !locked()) lock(); else key(MOUSE_BUTTONS[event.button], true);
   });
   addEventListener('mouseup', event => key(MOUSE_BUTTONS[event.button], false));
   canvas.addEventListener('contextmenu', event => event.preventDefault());
   canvas.addEventListener('mousemove', event => {
-    if (!engine.dead && (event.movementX || event.movementY)) engine.call('qb_mouse', Math.round(event.movementX), Math.round(event.movementY));
+    if (!engine.dead && +engine.cvar('in_mouse') && (event.movementX || event.movementY)) engine.call('qb_mouse', Math.round(event.movementX), Math.round(event.movementY));
   });
   canvas.addEventListener('wheel', event => {
     event.preventDefault();

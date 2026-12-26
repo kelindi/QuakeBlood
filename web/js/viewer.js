@@ -25,7 +25,7 @@ const video = createVideo(canvas, { onProblem: problem });
 const show = window.viewer = { ready: false, map: '', frames: 0, milliseconds: 0, work: 0, problems, video };
 
 // functions that only a running game calls
-const noGame = Object.fromEntries(['js_sound', 'js_packet', 'js_vm_address', 'js_vm_enter', 'js_vm_add', 'js_vm_release']
+const noGame = Object.fromEntries(['js_sound', 'js_packet', 'js_ask', 'js_voice', 'js_vm_address', 'js_vm_enter', 'js_vm_add', 'js_vm_release']
   .map(name => [name, () => { throw new Error(name + ' was called without a game'); }]));
 
 const keys = new Set();

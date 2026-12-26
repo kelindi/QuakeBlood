@@ -22,6 +22,60 @@ export function serverUrl(address, defaultPort = 27960) {
   return url.href;
 }
 
+// The servers of a running game. The engine thinks in addresses of four numbers, so a host name gets a made-up one.
+export function createNetwork({ onPacket, onProblem, secure = globalThis.location?.protocol === 'https:', Socket }) {
+  const hosts = new Map(), sockets = new Map();
+  let toldAboutLan = false;
+  // send() is called by the engine, which takes no calls until it has returned
+  const report = text => setTimeout(() => onProblem?.(text));
+  const urlOf = to => {
+    const colon = to.lastIndexOf(':'), ip = to.slice(0, colon), port = to.slice(colon + 1), host = hosts.get(ip) ?? ip;
+    return /^wss?:/i.test(host) ? host : (secure ? 'wss://' : 'ws://') + host + ':' + port + '/';
+  };
+  return {
+    // The address that stands for a host name, or for a whole ws:// or wss:// address.
+    addressOf(name) {
+      for (const [ip, host] of hosts) if (host === name) return ip;
+      const n = hosts.size + 1, ip = '10.200.' + (n >> 8) + '.' + (n & 255);
+      hosts.set(ip, name);
+      return ip;
+    },
+    send(to, bytes) {
+      // broadcasts have no address, and WebSocket has no broadcasts
+      if (!to) {
+        if (!toldAboutLan) report('A web page cannot look for servers on the local network. Connect to one by its address.');
+        toldAboutLan = true;
+        return;
+      }
+      let s = sockets.get(to);
+      if (s?.closedAt) {
+        // the engine repeats itself every few seconds; so do we
+        if (performance.now() - s.closedAt < 2000) return;
+        s = null;
+      }
+      if (!s) {
+        const url = urlOf(to);
+        s = { opened: false };
+        sockets.set(to, s);
+        try {
+          s.socket = new ServerSocket(url, {
+            onPacket: packet => onPacket(to, packet),
+            onOpen: () => { s.opened = true; },
+            onClose: reason => { s.closedAt = performance.now(); onProblem?.(url + ': ' + (s.opened ? reason : 'no WebSocket server answers there')); },
+          }, Socket);
+        } catch (error) {
+          // a port browsers refuse, or ws:// from a page served over https
+          s.closedAt = performance.now();
+          report(url + ': ' + error.message);
+          return;
+        }
+      }
+      s.socket.send(bytes);
+    },
+    close() { for (const s of sockets.values()) s.socket?.close(); sockets.clear(); },
+  };
+}
+
 // hooks: onPacket(bytes), onOpen(), onClose(reason). onClose comes once, and not after close().
 export class ServerSocket {
   constructor(url, hooks, Socket = WebSocket) {

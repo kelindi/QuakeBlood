@@ -11,6 +11,10 @@ pub extern service Page {
     fn image_failed(image: u32) = "js_image_failed"
     /// Geometry that stays on the graphics card.
     fn mesh(number: u32, vertices: [render.Vertex], indices: [u32]) = "js_mesh"
+    /// One of the ASK_ jobs, which the page answers when it is done.
+    fn ask(what: u32, number: i32, name: [u8], data: [u8]) = "js_ask"
+    /// Recorded voice to encode as one Opus packet: answer with qb_voice_encoded.
+    fn voice(flags: u32, pcm: [i16]) = "js_voice"
     /// Interleaved stereo; "start" counts frames since the sound began.
     fn sound(start: f64, samples: [f32]) = "js_sound"
     /// A datagram for another machine, whose address is text such as "10.0.0.1:27960".
@@ -38,8 +42,6 @@ pub const SAY_VALUE: u32 = 7u32
 pub const SAY_FORGET: u32 = 8u32
 /// The player left the game.
 pub const SAY_QUIT: u32 = 9u32
-/// A host name to look up: answer with qb_resolved.
-pub const SAY_RESOLVE: u32 = 10u32
 /// vid_restart: the r_ variables may have changed.
 pub const SAY_VIDEO: u32 = 11u32
 
@@ -48,3 +50,26 @@ pub const UPLOAD_CLAMP: u32 = 2u32
 pub const UPLOAD_HALF: u32 = 4u32
 
 pub fn print(text: str) needs { Page } { Page.say(SAY_PRINT, text) }
+
+/// Look up the host "name": answer with qb_resolved.
+pub const ASK_RESOLVE: u32 = 1u32
+/// Fetch a file for "name" from the address in "data": answer with qb_fetched.
+pub const ASK_FETCH: u32 = 2u32
+/// Decode a sound file: answer with qb_sound, repeating the number.
+pub const ASK_SOUND: u32 = 3u32
+/// Decode a music file: answer with qb_music, repeating the number.
+pub const ASK_MUSIC: u32 = 4u32
+/// Mount the game folder "name", if the page has it, and answer with qb_folder_ready, repeating the number.
+pub const ASK_GAME: u32 = 5u32
+/// Keep the file "name" for the next visit.
+pub const ASK_SAVE: u32 = 6u32
+/// Forget the file "name".
+pub const ASK_REMOVE: u32 = 7u32
+/// Offer the file to the player as a download.
+pub const ASK_GIVE: u32 = 8u32
+/// Decode the Opus packet of a sender, "number"; "name" is three numbers: VOICE_ flags, packets lost before this
+/// one, and what to repeat in qb_voice_decoded.
+pub const ASK_VOICE: u32 = 9u32
+
+/// Start the encoder or decoder afresh.
+pub const VOICE_RESET: u32 = 1u32

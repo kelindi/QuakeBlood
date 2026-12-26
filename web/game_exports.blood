@@ -10,12 +10,12 @@ priv fn stopped(move done: Result<(), q.ComError>) -> bool needs { Page } {
 
 /// Starts the client and the server over the files mounted so far. False if that is impossible.
 @export("qb_start")
-pub fn qb_start(h: u64, command_line: [u8], random: [u8], width: u32, height: u32, float_targets: bool, max_samples: u32, max_size: u32, sound_rate: u32, now: i32) -> bool needs { Page, Programs } {
+pub fn qb_start(h: u64, command_line: [u8], random: [u8], width: u32, height: u32, float_targets: bool, max_samples: u32, max_size: u32, sound_rate: u32, voice: bool, now: i32) -> bool needs { Page, Programs } {
     std.hot.with_box_mut<Engine, bool>(h) { e =>
         provide { Compiled } {
             let settings = GameSettings {
                 base_game: e.base_game.clone(), command_line: command_line.to_vec(), random: random.to_vec(), width, height
-                gpu: render.Gpu { float_targets, max_samples, max_size }, sound_rate
+                gpu: render.Gpu { float_targets, max_samples, max_size }, sound_rate, voice
             }
             let done = try e.start_game(settings, now)
             !stopped(move done)
@@ -30,8 +30,15 @@ priv fn Engine.start_game(mut e: Engine, settings: GameSettings, now: i32) needs
     e.game.push(move g)
 }
 
+/// The microphone is wanted: give its samples to qb_microphone.
+pub const FRAME_RECORDS_VOICE: i32 = 0x100i32
+/// There is a server, here or elsewhere, that expects to hear from us.
+pub const FRAME_CONNECTED: i32 = 0x200i32
+/// Frames go into a video file.
+pub const FRAME_RECORDS_VIDEO: i32 = 0x400i32
+
 /// Runs one frame and hands it to the page. "played" and "ahead" are the sound output's position and how much
-/// to mix beyond it. Gives the KEYCATCH_ bits, or -1 when the game has stopped for good.
+/// to mix beyond it. Gives the KEYCATCH_ bits and FRAME_ bits, or -1 when the game has stopped for good.
 @export("qb_frame")
 pub fn qb_frame(h: u64, now: i32, played: f64, ahead: u32, unix_time: f64, utc_offset: i32) -> i32 needs { Page, Programs } {
     std.hot.with_box_mut<Engine, i32>(h) { e =>
@@ -43,7 +50,11 @@ pub fn qb_frame(h: u64, now: i32, played: f64, ahead: u32, unix_time: f64, utc_o
             let done = try e.game[0].frame(now)
             if stopped(move done) { return -1 }
             e.game[0].send()
-            e.game[0].c.keys.catcher
+            let now_on = e.game[0].c.keys.catcher
+            if e.game[0].c.sound.is_capturing() { now_on |= FRAME_RECORDS_VOICE }
+            if e.game[0].c.conn.state >= client.CA_CONNECTING { now_on |= FRAME_CONNECTED }
+            if e.game[0].c.recording_video() { now_on |= FRAME_RECORDS_VIDEO }
+            now_on
         }
     }
 }

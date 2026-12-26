@@ -1,0 +1,58 @@
+/// IN_GamepadMove of sdl_input.c: sticks and triggers as keys, or as axes with in_joystickUseAnalog.
+namespace web
+
+/// K_PAD0_LEFTSTICK_LEFT and its followers: left, right, up, down of both sticks, then the triggers.
+const FIRST_STICK_KEY: i32 = 355i32
+const NEGATIVE: [i32; 6] = [0i32, 2, 4, 6, -1, -1]
+const POSITIVE: [i32; 6] = [1i32, 3, 5, 7, 8, 9]
+
+/// KeyToAxisAndSign: the axis that a key's command stands for, and its direction.
+priv fn Game.axis_of(g: Game, key: i32) -> Option<(u64, i32)> {
+    let bound = q.text(g.c.keys.binding(key))
+    let (variable, turn) = match bound {
+        "+forward" => ("j_forward", 1i32)
+        "+back" => ("j_forward", -1i32)
+        "+moveright" => ("j_side", 1i32)
+        "+moveleft" => ("j_side", -1i32)
+        "+lookdown" => ("j_pitch", 1i32)
+        "+lookup" => ("j_pitch", -1i32)
+        "+right" => ("j_yaw", -1i32)
+        "+left" => ("j_yaw", 1i32)
+        "+moveup" => ("j_up", 1i32)
+        "+movedown" => ("j_up", -1i32)
+        _ => { return .None }
+    }
+    let axis = g.c.vars.integer("${variable}_axis")
+    if axis < 0 || axis > 15 { return .None }
+    .Some((axis.to_u64(), if g.c.vars.value(variable) > 0.0 { turn } else { -turn }))
+}
+
+/// Where the six axes of a standard gamepad are now: left stick, right stick, triggers, each from -32768 to 32767.
+pub fn Game.gamepad(mut g: Game, axes: [i32], now: i32) needs { vm.Native } fails { q.ComError } {
+    let analog = g.c.vars.integer("in_joystickUseAnalog") != 0
+    let edge = std.f32.clamp(g.c.vars.value("in_joystickThreshold"), 0.0, 0.99)
+    let moved: [Option<i32>; 16] = [Option.None; 16]
+    for i in 0..std.num.min(axes.len(), 6) {
+        // Smoothly ramp from dead zone to maximum value
+        let f = std.f32.clamp((std.f32.abs(axes[i].to_f32()) / 32767.0 - edge) / (1.0 - edge), 0.0, 1.0)
+        let axis = (32767.0 * (if axes[i] < 0 { -f } else { f })).to_i32()
+        let old = g.pad[i]
+        if axis == old { continue }
+        g.pad[i] = axis
+        let positive = FIRST_STICK_KEY + POSITIVE[i]
+        let negative = if NEGATIVE[i] < 0 { 0i32 } else { FIRST_STICK_KEY + NEGATIVE[i] }
+        let plus: Option<(u64, i32)> = if analog { g.axis_of(positive) } else { .None }
+        let minus: Option<(u64, i32)> = if analog && negative != 0 { g.axis_of(negative) } else { .None }
+        // must be done this way to prevent a later mapped axis from zeroing out a previous one
+        if plus is .Some((a, _)) && moved[a].is_none() && old > 0 && axis <= 0 { moved[a] = .Some(0) }
+        if minus is .Some((a, _)) && moved[a].is_none() && old < 0 && axis >= 0 { moved[a] = .Some(0) }
+        if plus is .Some((a, sign)) && axis > 0 { moved[a] = .Some(axis * sign) }
+        if minus is .Some((a, sign)) && axis < 0 { moved[a] = .Some(-axis * sign) }
+        // keyups first so they get overridden by keydowns later
+        if plus.is_none() && old > 0 && axis <= 0 { g.c.key(positive, false, now)? }
+        if minus.is_none() && negative != 0 && old < 0 && axis >= 0 { g.c.key(negative, false, now)? }
+        if plus.is_none() && old <= 0 && axis > 0 { g.c.key(positive, true, now)? }
+        if minus.is_none() && negative != 0 && old >= 0 && axis < 0 { g.c.key(negative, true, now)? }
+    }
+    for a in 0..16u64 { if moved[a] is .Some(value) { g.c.joystick(a, value) } }
+}

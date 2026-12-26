@@ -14,8 +14,9 @@ async function findBrowser() {
 }
 
 // "args" adds to the command line; --use-angle=metal or --use-angle=swiftshader chooses the graphics driver.
-export async function openBrowser({ width = 1280, height = 720, args = [] } = {}) {
-  const profile = await mkdtemp(join(tmpdir(), 'quake-blood-browser-'));
+// "profile" is a folder to keep between runs; without it the profile is new and goes away again.
+export async function openBrowser({ width = 1280, height = 720, args = [], profile: kept } = {}) {
+  const profile = kept ?? await mkdtemp(join(tmpdir(), 'quake-blood-browser-'));
   const child = spawn(await findBrowser(), ['--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run',
     '--mute-audio', '--autoplay-policy=user-gesture-required', '--window-size=' + width + ',' + height, ...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const address = await new Promise((done, failed) => {
@@ -42,7 +43,7 @@ export async function openBrowser({ width = 1280, height = 720, args = [] } = {}
   async function close() {
     socket.close();
     if (child.exitCode === null) { const gone = new Promise(done => child.once('exit', done)); child.kill(); await gone; }
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    if (!kept) await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   async function openPage(url) {

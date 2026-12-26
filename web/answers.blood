@@ -1,0 +1,97 @@
+/// The page's answers to ASK_ jobs, and what else it brings while the game runs.
+namespace web
+
+@export("qb_sound")
+pub fn qb_sound(h: u64, number: i32, rate: u32, channels: u32, pcm: [u8]) needs { Page } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        let _ = stopped(try e.game[0].sound_decoded(number, rate, channels, pcm))
+    }
+}
+
+@export("qb_music")
+pub fn qb_music(h: u64, number: i32, rate: u32, channels: u32, pcm: [u8]) {
+    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].music_opened(number.to_u32(), rate, channels, pcm) } }
+}
+
+/// How much of a fetched file is here.
+@export("qb_fetch_progress")
+pub fn qb_fetch_progress(h: u64, received: f64, total: f64) needs { Page } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        let _ = stopped(try e.game[0].c.fetch_progress(received.to_u64(), total.to_u64()))
+    }
+}
+
+@export("qb_fetched")
+pub fn qb_fetched(h: u64, name: [u8], ok: bool, data: [u8]) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        let file: Option<Vec<u8>> = if ok { .Some(data.to_vec()) } else { .None }
+        provide { Compiled } { let _ = stopped(try e.game[0].c.fetched(q.text(name), file)) }
+    }
+}
+
+@export("qb_folder_ready")
+pub fn qb_folder_ready(h: u64, number: i32) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        provide { Compiled } { let _ = stopped(try e.game[0].folder_ready(number != 0)) }
+    }
+}
+
+/// Asks the page to keep the files that have changed (ASK_SAVE and ASK_REMOVE).
+@export("qb_save_files")
+pub fn qb_save_files(h: u64) needs { Page } {
+    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].save_files() } }
+}
+
+/// Puts back a file from an earlier visit, before the game starts.
+@export("qb_restore")
+pub fn qb_restore(h: u64, path: [u8], data: [u8]) {
+    std.hot.with_box_mut<Engine, ()>(h) { e => e.files.fs.restore_written(q.text(path), data.to_vec()) }
+}
+
+@export("qb_pixels")
+pub fn qb_pixels(h: u64, id: u32, width: u32, height: u32, pixels: [u8]) {
+    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].pixels(id, width, height, pixels) } }
+}
+
+@export("qb_jpeg")
+pub fn qb_jpeg(h: u64, id: u32, data: [u8]) {
+    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].jpeg(id, data) } }
+}
+
+/// One Opus packet, for js_voice.
+@export("qb_voice_encoded")
+pub fn qb_voice_encoded(h: u64, data: [u8]) {
+    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].c.voice_encoded(data) } }
+}
+
+/// 48000 samples a second, for ASK_VOICE.
+@export("qb_voice_decoded")
+pub fn qb_voice_decoded(h: u64, sender: i32, flags: u32, pcm: [i16]) {
+    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].c.voice_decoded(sender, flags, pcm) } }
+}
+
+/// 48000 samples a second, while qb_frame gives FRAME_RECORDS_VOICE.
+@export("qb_microphone")
+pub fn qb_microphone(h: u64, pcm: [i16]) {
+    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].c.sound.push_capture(pcm) } }
+}
+
+/// The axes of a standard gamepad, from -32768 to 32767.
+@export("qb_gamepad")
+pub fn qb_gamepad(h: u64, left_x: i32, left_y: i32, right_x: i32, right_y: i32, left_trigger: i32, right_trigger: i32, now: i32) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        let axes = [left_x, left_y, right_x, right_y, left_trigger, right_trigger]
+        provide { Compiled } { let _ = stopped(try e.game[0].gamepad(axes, now)) }
+    }
+}
+
+/// Prints to the game's console.
+@export("qb_print")
+pub fn qb_print(h: u64, text: [u8]) needs { Page } {
+    std.hot.with_box_mut<Engine, ()>(h) { e => if e.game.is_empty() { Page.say(SAY_PRINT, text) } else { e.game[0].c.print(q.text(text)) } }
+}

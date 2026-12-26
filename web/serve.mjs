@@ -26,7 +26,10 @@ export async function serve({ port = 8960, wasm = join(here, '../out/quake.wasm'
       if (entry.name.startsWith('.')) continue;
       const path = under ? under + '/' + entry.name : entry.name;
       if (entry.isDirectory()) out.push(...await list(folder, path));
-      else if (entry.isFile()) out.push({ path, size: (await stat(join(folder, path))).size });
+      else if (entry.isFile()) {
+        const { size, mtimeMs } = await stat(join(folder, path));
+        out.push({ path, size, time: Math.round(mtimeMs) });
+      }
     }
     return out;
   }

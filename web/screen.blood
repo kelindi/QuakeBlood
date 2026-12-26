@@ -2,6 +2,7 @@
 namespace web
 
 /// What the page has been told.
+@derive(Copy)
 pub struct Screen {
     /// Targets.version as the page knows it.
     priv targets: u32 = 0u32

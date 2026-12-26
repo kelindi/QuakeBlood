@@ -1,0 +1,118 @@
+/// Pictures of the screen: the screenshot commands of tr_init.c, and the frames of video recordings. Only the page
+/// can read the canvas, so a picture is asked for with the frame and arrives through qb_pixels or qb_jpeg.
+namespace web
+
+@derive(Copy, Eq, Show)
+pub enum ShotKind { Tga, Level, Jpeg }
+
+pub struct Shot { pub kind: ShotKind, pub path: str }
+
+pub struct Shots {
+    /// Asked for, and not yet part of a frame.
+    pub wanted: Vec<Shot> = []
+    /// Part of a frame; their pixels come in this order.
+    pub coming: Vec<Shot> = []
+    /// The next frame belongs to a video.
+    pub video: bool = false
+    priv next_tga: u32 = 0u32
+    priv next_jpeg: u32 = 0u32
+}
+
+/// Numbers for the pixels of a frame. JPEG files are made by the page.
+pub const READ_SHOT: u32 = 1u32
+pub const READ_SHOT_JPEG: u32 = 2u32
+pub const READ_VIDEO: u32 = 3u32
+pub const READ_VIDEO_JPEG: u32 = 4u32
+
+const COMMAND_SCREENSHOT: u32 = 1000 // server.HOST_COMMANDS
+const COMMAND_SCREENSHOT_JPEG: u32 = 1001
+const COMMAND_SAVE_FILE: u32 = 1002
+
+pub fn add_shot_commands(mut c: q.Commands) {
+    c.add("screenshot", COMMAND_SCREENSHOT)
+    c.add("screenshotJPEG", COMMAND_SCREENSHOT_JPEG)
+    c.add("savefile", COMMAND_SAVE_FILE)
+}
+
+/// R_ScreenShot_f, R_ScreenShotJPEG_f, and savefile, which hands a file of the game's to the player as a download.
+pub fn Game.shot_command(mut g: Game, id: u32, line: [u8]) needs { Page } {
+    let words = q.Args.new()
+    words.tokenize(line)
+    if id == COMMAND_SAVE_FILE { return g.give_file(q.text(words.argv(1))) }
+    let jpeg = id == COMMAND_SCREENSHOT_JPEG
+    let word = q.text(words.argv(1))
+    if word == "levelshot" {
+        let map = g.c.world.world.name.clone()
+        g.shots.wanted.push(Shot { kind: .Level, path: "levelshots/$map.tga" })
+        g.c.print("Wrote levelshots/$map.tga\n")
+        return
+    }
+    let silent = word == "silent"
+    let ext = if jpeg { "jpg" } else { "tga" }
+    let path = ""
+    if words.argc() == 2 && !silent {
+        path = "screenshots/$word.$ext"
+    } else {
+        let n = if jpeg { g.shots.next_jpeg } else { g.shots.next_tga }
+        while n <= 9999 && g.c.fs.exists(shot_name(n, ext)) { n += 1 }
+        if n > 9999 { return g.c.print("ScreenShot: Couldn't create a file\n") }
+        path = shot_name(n, ext)
+        if jpeg { g.shots.next_jpeg = n + 1 } else { g.shots.next_tga = n + 1 }
+    }
+    if !silent { g.c.print("Wrote $path\n") }
+    g.shots.wanted.push(Shot { kind: if jpeg { .Jpeg } else { .Tga }, path })
+}
+
+/// R_ScreenshotFilename
+priv fn shot_name(n: u32, ext: str) -> str { "screenshots/shot${n / 1000 % 10}${n / 100 % 10}${n / 10 % 10}${n % 10}.$ext" }
+
+priv fn Game.give_file(mut g: Game, name: str) needs { Page } {
+    let found = g.c.fs.read_file(name) catch { _ => .None }
+    if found is .Some(data) { Page.ask(ASK_GIVE, 0, name, data) } else { g.c.print("usage: savefile <file>, such as screenshots/shot0000.tga\n") }
+}
+
+/// Adds what has to be read from the canvas to the frame.
+pub fn Game.read_screen(mut g: Game) {
+    let box = render.Box { w: g.c.config.width.to_i32(), h: g.c.config.height.to_i32() }
+    for shot in std.mem.take(mut g.shots.wanted) {
+        g.c.shading.targets.read_canvas(mut g.c.frame, if shot.kind == .Jpeg { READ_SHOT_JPEG } else { READ_SHOT }, box)
+        g.shots.coming.push(shot.clone())
+    }
+    if g.shots.video {
+        g.shots.video = false
+        g.c.shading.targets.read_canvas(mut g.c.frame, if g.c.capture_jpeg() { READ_VIDEO_JPEG } else { READ_VIDEO }, box)
+    }
+}
+
+/// Pixels of a frame, bottom row first, for READ_SHOT and READ_VIDEO.
+pub fn Game.pixels(mut g: Game, id: u32, width: u32, height: u32, pixels: [u8]) {
+    if id == READ_VIDEO {
+        let row = width.to_u64() * 4
+        let turned: Vec<u8> = []
+        turned.reserve(pixels.len())
+        for y in 0..height.to_u64() {
+            let from = (height.to_u64() - 1 - y) * row
+            turned.push_bytes(pixels[from..from + row])
+        }
+        return g.c.captured(.Rgba(move turned))
+    }
+    let .Some(shot) = g.next_shot(false) else { return }
+    let made = if shot.kind == .Level { try render.level_shot(pixels, width, height) } else { try render.screenshot_tga(pixels, width, height) }
+    if move made is .Ok(data) { g.write_shot(shot.path, data) }
+}
+
+/// A picture the page made a JPEG file of, for READ_SHOT_JPEG and READ_VIDEO_JPEG.
+pub fn Game.jpeg(mut g: Game, id: u32, data: [u8]) {
+    if id == READ_VIDEO_JPEG { return g.c.captured(.Jpeg(data.to_vec())) }
+    if g.next_shot(true) is .Some(shot) { g.write_shot(shot.path, data) }
+}
+
+priv fn Game.next_shot(mut g: Game, jpeg: bool) -> Option<Shot> {
+    for i in 0..g.shots.coming.len() { if (g.shots.coming[i].kind == .Jpeg) == jpeg { return g.shots.coming.try_remove(i) } }
+    .None
+}
+
+priv fn Game.write_shot(mut g: Game, path: str, data: [u8]) {
+    let ok = g.c.fs.write_file(path, data) catch { _ => false }
+    if !ok { g.c.print("Couldn't write $path\n") }
+}

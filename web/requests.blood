@@ -1,0 +1,76 @@
+/// What the client asks its host for: the page answers through the exports in answers.blood.
+namespace web
+
+/// A music file the page has decoded, 16 bits a sample.
+pub struct Music { pub stream: u32, pub data: Vec<u8>, pub at: u64 = 0u64 }
+
+pub fn Game.answer_requests(mut g: Game) needs { Page, Programs, vm.Native } fails { q.ComError } {
+    for r in std.mem.take(mut g.c.requests) {
+        match r {
+            .Quit => Page.say(SAY_QUIT, "")
+            .KillServer(why) => g.kill_server(why)?
+            .Resolve(name) => Page.ask(ASK_RESOLVE, 0, name, "")
+            .RestartVideo => Page.say(SAY_VIDEO, "")
+            .Compile { module, file } => g.compile(module, file)
+            .Fetch { url, name } => Page.ask(ASK_FETCH, 0, name, url)
+            .DecodeSound { sfx, name, data } => Page.ask(ASK_SOUND, sfx, name, data)
+            .OpenMusic { stream, name, data } => Page.ask(ASK_MUSIC, stream.to_i32(), name, data)
+            .ReadMusic { stream, bytes } => g.read_music(stream, bytes.to_u64())
+            .CloseMusic(stream) => g.music.retain { m => m.stream != stream }
+            .GameChanged(folder) => Page.ask(ASK_GAME, 0, folder, "")
+            // only a client without a server beside it asks
+            .Network(_) => {}
+            .Capture => g.shots.video = true
+            .EncodeVoice(v) => Page.voice(if v.reset { VOICE_RESET } else { 0 }, v.pcm)
+            .DecodeVoice(v) => {
+                let flags = if v.reset { VOICE_RESET } else { 0u32 }
+                Page.ask(ASK_VOICE, v.sender, "${flags} ${v.lost} ${v.flags}", v.data)
+            }
+        }
+    }
+}
+
+priv fn Game.read_music(mut g: Game, stream: u32, bytes: u64) {
+    for m in mut g.music {
+        if m.stream != stream { continue }
+        let to = std.num.min(m.at + bytes, m.data.len())
+        g.c.sound.stream_data(stream, m.data[m.at..to], to == m.data.len())
+        m.at = to
+        return
+    }
+}
+
+/// The page decoded a music file; without samples, it could not.
+pub fn Game.music_opened(mut g: Game, stream: u32, rate: u32, channels: u32, data: [u8]) {
+    if data.len() == 0 { return g.c.sound.stream_failed(stream) }
+    let ok = true
+    g.c.sound.stream_opened(stream, rate, 2, channels) catch { sound.BadPcm { .. } => ok = false }
+    if ok { g.music.push(Music { stream, data: data.to_vec() }) } else { g.c.sound.stream_failed(stream) }
+}
+
+/// The page decoded a sound effect; without samples, it could not.
+pub fn Game.sound_decoded(mut g: Game, sfx: i32, rate: u32, channels: u32, data: [u8]) fails { q.ComError } {
+    let ok = data.len() > 0
+    if ok { g.c.sound.supply(sfx, rate, 2, channels, data) catch { sound.BadPcm { .. } => ok = false } }
+    if !ok { g.c.no_sound(sfx)? }
+}
+
+/// The page has fetched the files of a game folder. "for_server" repeats what ASK_GAME said.
+pub fn Game.folder_ready(mut g: Game, for_server: bool) needs { Page, Programs, vm.Native } fails { q.ComError } {
+    if for_server {
+        g.trade()
+        g.s.game_changed()
+        g.trade()
+        g.answer_notes()?
+    }
+    g.c.files_changed()?
+}
+
+/// Tells the page about files the game wrote or removed since the last call, to keep for the next visit.
+pub fn Game.save_files(mut g: Game) needs { Page } {
+    for change in g.c.fs.take_changes() {
+        if change.removed {
+            Page.ask(ASK_REMOVE, 0, change.path, "")
+        } else if g.c.fs.written_data(change.path) is .Some(data) { Page.ask(ASK_SAVE, 0, change.path, data) }
+    }
+}
