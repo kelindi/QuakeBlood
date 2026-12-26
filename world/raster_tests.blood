@@ -1,0 +1,402 @@
+/// A small software rasterizer: draws a render.Frame into a PNG so the geometry can be looked at.
+/// Colour is lightmap or entity light, times a flat tint per shader.
+namespace world
+
+/// Shader facts read straight from the game's scripts; everything else draws one plain pass.
+struct ScriptMaterials {
+    names: Map<str, u32> = Map.new()
+    infos: Vec<ShaderInfo> = [ShaderInfo { is_default: true }]
+    tints: Vec<u32> = [0xffffffu32]
+    lightmaps: Vec<i32> = [LIGHTMAP_NONE]
+    scripts: Map<str, ShaderInfo> = Map.new()
+    entity: EntityState = EntityState {}
+    /// Light for each pass, or none.
+    lit: Vec<EntityState> = []
+    views: Vec<ViewState> = []
+    view_draws: Vec<u64> = []
+}
+
+fn ScriptMaterials.read_script(mut m: ScriptMaterials, text: [u8]) {
+    let t = q.Tokens {}
+    while t.next(text, true) is .Some(name) {
+        if name.len() == 0 { break }
+        let info = ShaderInfo {}
+        let sky = false
+        let open = t.next(text, true) ?? []
+        if open.len() == 0 { break }
+        let depth: u32 = 1
+        while depth > 0 {
+            let .Some(word) = t.next(text, true) else { break }
+            if word.len() == 0 { break }
+            if word[0] == '{' { depth += 1 }
+            if word[0] == '}' { depth -= 1 }
+            if depth == 2 && word.view_of().eq(b"blendfunc") && info.sort <= SORT_OPAQUE { info.sort = 9.0 }
+            if depth != 1 { continue }
+            if same_word(word, b"skyparms") {
+                sky = true
+                let box = t.next(text, false) ?? []
+                info.sky_box = !box.view_of().eq(b"-") && box.len() > 0
+                let height = parse_float(t.next(text, false) ?? [])
+                info.cloud_height = if height == 0.0 { 512.0 } else { height }
+                info.sky_stages = 1
+            } else if same_word(word, b"cull") {
+                let how = t.next(text, false) ?? []
+                info.cull = if same_word(how, b"front") { 0 } else if same_word(how, b"back") { CULL_BACK_SIDED } else { CULL_TWO_SIDED }
+            } else if same_word(word, b"surfaceparm") {
+                let what = t.next(text, false) ?? []
+                if same_word(what, b"nodraw") { info.surface_flags |= SURF_NODRAW }
+                if same_word(what, b"nomarks") { info.surface_flags |= SURF_NOMARKS }
+            } else if same_word(word, b"sort") {
+                if same_word(t.next(text, false) ?? [], b"portal") { info.sort = SORT_PORTAL }
+            } else if same_word(word, b"portal") {
+                info.sort = SORT_PORTAL
+            }
+        }
+        info.is_sky = sky
+        m.scripts.insert(lower_text(std.text.from_utf8_slice(name) ?? ""), info)
+    }
+}
+
+impl Materials for ScriptMaterials {
+    fn register(mut m: Self, name: [u8], lightmap: i32, real_lightmap: i32, mip: bool) -> u32 {
+        let text = lower_text(std.text.from_utf8_slice(name) ?? "")
+        let (stem, _) = split_extension(text)
+        let key = "$stem@$lightmap"
+        if m.names.get_cloned(key) is .Some(found) { return found }
+        let hash: u32 = 7
+        for c in std.bytes.of_str(stem) { hash = (hash * 31 + c.to_u32()) & 0xffffff }
+        let handle = m.infos.len().to_u32()
+        let info = m.scripts.get_cloned(stem) ?? ShaderInfo {}
+        info.order = handle + (if info.sort <= SORT_PORTAL { 0u32 } else if info.sort > SORT_OPAQUE { 8000 } else { 4000 })
+        m.infos.push(info)
+        m.tints.push(hash | 0x808080)
+        m.lightmaps.push(lightmap)
+        m.names.insert(move key, handle)
+        handle
+    }
+    fn info(m: Self, shader: u32) -> ShaderInfo { m.infos[shader.to_u64()] }
+    fn remap(mut m: Self, from: [u8], to: [u8], time_offset: f32) {}
+    fn needs_vertices(m: Self, shader: u32, fog: u32, dlight_bits: u32) -> bool { false }
+    fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, fogs: [Fog], dlights: [Dlight], shadows: [PlayerShadow]) {
+        m.views.push(state.clone())
+        m.view_draws.push(frame.draws.len())
+    }
+    fn stencil_shadow(m: Self) -> u32 { 0 }
+    fn projection_shadow(m: Self) -> u32 { 0 }
+    fn begin_world(mut m: Self) {}
+    fn sky_light(m: Self) -> SkyLight { SkyLight {} }
+    fn begin_scene(mut m: Self, scene: SceneState) {}
+    fn end_scene(mut m: Self, mut frame: render.Frame) {}
+    fn end_view(mut m: Self, mut frame: render.Frame) {}
+    fn begin_entity(mut m: Self, entity: EntityState) { m.entity = entity.clone() }
+    fn add_flare(mut m: Self, surface: u32, fog: u32, point: q.Vec3, color: q.Vec3, normal: q.Vec3) {}
+    fn emit(mut m: Self, mut frame: render.Frame, batch: Batch, directions: [Directions], ranges: [IndexRange]) {
+        let shader = batch.shader.to_u64()
+        let info = m.infos[shader]
+        if (info.surface_flags & SURF_NODRAW) != 0 { return }
+        let pass = frame.passes.len().to_u32()
+        let tint = if batch.sky_side >= 0 { 0xc08040u32 } else if info.is_sky { 0xe0a060u32 } else { m.tints[shader] }
+        frame.passes.push(render.Pass { image: (m.lightmaps[shader] + 8).to_u32(), state: tint, flags: batch.draw_flags })
+        m.lit.push(m.entity.clone())
+        let flip = m.views[m.views.len() - 1].mirror != m.entity.mirrored
+        let cull = if info.is_sky || batch.special != Special.None { CULL_TWO_SIDED } else if info.cull < 2 && flip { 1 - info.cull } else { info.cull }
+        for r in ranges {
+            frame.draws.push(render.Draw { mesh: batch.mesh, first_index: r.first, index_count: r.count, first_pass: pass, pass_count: 1, matrix: batch.matrix, cull, flags: batch.draw_flags | (if batch.special == .Axis { LINES } else { 0 }) })
+        }
+    }
+}
+
+struct Picture { width: u64, height: u64, rgb: Vec<u8>, depth: Vec<f32> }
+
+@derive(Copy)
+struct ClipVert { p: [f32; 4], lm_s: f32, lm_t: f32, color: q.Vec3 }
+
+fn blend_vert(a: ClipVert, b: ClipVert, k: f32) -> ClipVert {
+    let out = a
+    for i in 0..4 { out.p[i] = a.p[i] + (b.p[i] - a.p[i]) * k }
+    out.lm_s = a.lm_s + (b.lm_s - a.lm_s) * k
+    out.lm_t = a.lm_t + (b.lm_t - a.lm_t) * k
+    out.color = a.color.ma(k, b.color.sub(a.color))
+    out
+}
+
+fn Picture.triangle(mut p: Picture, v: ViewState, corners: [ClipVert; 3], cull: u32, flags: u32, page: Option<view LightmapPage>, tint: u32) {
+    let near: [ClipVert; 8] = [corners[0]; 8]
+    let count: u64 = 0
+    for i in 0..3 {
+        let (a, b) = (corners[i], corners[(i + 1) % 3])
+        let (da, db) = (a.p[3] + a.p[2], b.p[3] + b.p[2])
+        if da > 0.0001 {
+            near[count] = a
+            count += 1
+        }
+        if (da > 0.0001) != (db > 0.0001) {
+            near[count] = blend_vert(a, b, (da - 0.0001) / (da - db))
+            count += 1
+        }
+    }
+    if count < 3 { return }
+    let (w, h) = (v.viewport.width.to_f32(), v.viewport.height.to_f32())
+    let xs: [f32; 8] = [0.0f32; 8]
+    let ys: [f32; 8] = [0.0f32; 8]
+    for i in 0..count {
+        if near[i].p[3] <= 0.0 { return }
+        xs[i] = v.viewport.x.to_f32() + (near[i].p[0] / near[i].p[3] * 0.5 + 0.5) * w
+        ys[i] = v.viewport.y.to_f32() + (near[i].p[1] / near[i].p[3] * 0.5 + 0.5) * h
+    }
+    for n in 1..count - 1 {
+        let area = (xs[n] - xs[0]) * (ys[n + 1] - ys[0]) - (xs[n + 1] - xs[0]) * (ys[n] - ys[0])
+        if area == 0.0 || (cull == 0 && area > 0.0) || (cull == 1 && area < 0.0) { continue }
+        let left = std.f32.max(std.f32.floor(std.f32.min(xs[0], std.f32.min(xs[n], xs[n + 1]))), 0.0).to_u64()
+        let right = std.f32.min(std.f32.ceil(std.f32.max(xs[0], std.f32.max(xs[n], xs[n + 1]))), p.width.to_f32()).to_u64()
+        let low = std.f32.max(std.f32.floor(std.f32.min(ys[0], std.f32.min(ys[n], ys[n + 1]))), 0.0).to_u64()
+        let high = std.f32.min(std.f32.ceil(std.f32.max(ys[0], std.f32.max(ys[n], ys[n + 1]))), p.height.to_f32()).to_u64()
+        for y in low..std.num.max(low, high) {
+            for x in left..std.num.max(left, right) {
+                let (px, py) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+                let k1 = ((px - xs[0]) * (ys[n + 1] - ys[0]) - (xs[n + 1] - xs[0]) * (py - ys[0])) / area
+                let k2 = ((xs[n] - xs[0]) * (py - ys[0]) - (px - xs[0]) * (ys[n] - ys[0])) / area
+                let k0 = 1.0f32 - k1 - k2
+                if k0 < 0.0 || k1 < 0.0 || k2 < 0.0 { continue }
+                let (a, b, c) = (near[0], near[n], near[n + 1])
+                let z = k0 * a.p[2] / a.p[3] + k1 * b.p[2] / b.p[3] + k2 * c.p[2] / c.p[3]
+                let depth = z * 0.5 + 0.5
+                if (flags & render.DRAW_SKY) != 0 { depth = 1.0 } else if (flags & render.DRAW_DEPTH_HACK) != 0 { depth *= 0.3 }
+                let at = (p.height - 1 - y) * p.width + x
+                if depth > p.depth[at] { continue }
+                p.depth[at] = depth
+                let (w0, w1, w2) = (k0 / a.p[3], k1 / b.p[3], k2 / c.p[3])
+                let sum = w0 + w1 + w2
+                let color = a.color.scale(w0).ma(w1, b.color).ma(w2, c.color).scale(1.0 / sum)
+                if page is .Some(map) {
+                    let s = (a.lm_s * w0 + b.lm_s * w1 + c.lm_s * w2) / sum * map.width.to_f32()
+                    let t = (a.lm_t * w0 + b.lm_t * w1 + c.lm_t * w2) / sum * map.height.to_f32()
+                    let texel = (std.num.min(t.to_u64(), map.height - 1) * map.width + std.num.min(s.to_u64(), map.width - 1)) * 4
+                    color = q.Vec3.new(map.rgba[texel].to_f32(), map.rgba[texel + 1].to_f32(), map.rgba[texel + 2].to_f32())
+                }
+                for i in 0..3 {
+                    let shade = color.at(i) * ((tint >> (i * 8).to_u32()) & 255).to_f32() / 255.0
+                    p.rgb[at * 3 + i] = std.num.clamp(shade, 0.0f32, 255.0f32).to_u8()
+                }
+            }
+        }
+    }
+}
+
+/// Marks a draw whose indices are pairs making lines.
+const LINES: u32 = 16u32
+
+/// Pairs of indices as lines three pixels wide, in their vertex colours.
+fn Picture.lines(mut p: Picture, frame: render.Frame, d: render.Draw, v: ViewState) {
+    for i in 0..(d.index_count / 2).to_u64() {
+        let at = d.first_index.to_u64() + i * 2
+        let (a, b) = (frame.vertices[frame.indices[at].to_u64()], frame.vertices[frame.indices[at + 1].to_u64()])
+        for step in 0..400 {
+            let xyz = a.xyz.ma(step.to_f32() / 400.0, b.xyz.sub(a.xyz))
+            let c: [f32; 4] = [0.0f32; 4]
+            for k in 0..4 {
+                let f = d.matrix.to_u64() * 16 + k
+                c[k] = frame.matrices[f] * xyz.x + frame.matrices[f + 4] * xyz.y + frame.matrices[f + 8] * xyz.z + frame.matrices[f + 12]
+            }
+            if c[3] <= 1.0 { continue }
+            let x = (c[0] / c[3] * 0.5 + 0.5) * v.viewport.width.to_f32()
+            let y = (c[1] / c[3] * 0.5 + 0.5) * v.viewport.height.to_f32()
+            if x < 1.0 || y < 1.0 || x >= p.width.to_f32() - 2.0 || y >= p.height.to_f32() - 2.0 { continue }
+            for n in 0..9u64 {
+                let spot = (p.height - 1 - (y.to_u64() + n / 3 - 1)) * p.width + x.to_u64() + n % 3 - 1
+                if c[2] / c[3] * 0.5 + 0.5 > p.depth[spot] { continue }
+                p.depth[spot] = c[2] / c[3] * 0.5 + 0.5
+                for k in 0..3 { p.rgb[spot * 3 + k] = ((b.rgba >> (k * 8).to_u32()) & 255).to_u8() }
+            }
+        }
+    }
+}
+
+fn Picture.draw(mut p: Picture, r: Renderer, m: ScriptMaterials, frame: render.Frame) {
+    let current: u64 = 0
+    for n in 0..frame.draws.len() {
+        while current < m.views.len() && m.view_draws[current] <= n {
+            if current > 0 {
+                for i in 0..p.depth.len() { p.depth[i] = 1.0 }
+            }
+            current += 1
+        }
+        let d = frame.draws[n]
+        let pass = frame.passes[d.first_pass.to_u64()]
+        let lit = m.lit[d.first_pass.to_u64()]
+        let lightmap = pass.image.to_i32() - 8
+        let page: Option<view LightmapPage> = if lightmap >= 0 && d.mesh != 0 { r.world.lightmaps.get_view(lightmap.to_u64()) } else { Option.None }
+        if (d.flags & LINES) != 0 {
+            p.lines(frame, d, m.views[current - 1])
+            continue
+        }
+        for t in 0..(d.index_count / 3).to_u64() {
+            let corners: [ClipVert; 3] = [ClipVert { p: [0.0f32; 4], lm_s: 0.0, lm_t: 0.0, color: q.Vec3.ZERO }; 3]
+            for k in 0..3 {
+                let at = d.first_index.to_u64() + t * 3 + k
+                let v = if d.mesh != 0 { r.world.mesh.vertices[r.world.mesh.indices[at].to_u64()] } else { frame.vertices[frame.indices[at].to_u64()] }
+                for i in 0..4 {
+                    let f = d.matrix.to_u64() * 16 + i
+                    corners[k].p[i] = frame.matrices[f] * v.xyz.x + frame.matrices[f + 4] * v.xyz.y + frame.matrices[f + 8] * v.xyz.z + frame.matrices[f + 12]
+                }
+                corners[k].lm_s = v.lm_s
+                corners[k].lm_t = v.lm_t
+                corners[k].color = q.Vec3.new((v.rgba & 255).to_f32(), ((v.rgba >> 8) & 255).to_f32(), ((v.rgba >> 16) & 255).to_f32())
+                if d.mesh == 0 && lit.entity.kind == .Model && lit.number != WORLD_ENTITY {
+                    corners[k].color = lit.ambient.ma(std.f32.max(v.normal.dot(lit.light_dir), 0.0), lit.directed)
+                }
+            }
+            p.triangle(m.views[current - 1], corners, d.cull, d.flags, page, pass.state)
+        }
+    }
+}
+
+@overflow(wrap)
+fn png_chunk(mut out: std.bytes.Bytes, kind: [u8], body: [u8]) {
+    out.push_u32_be(body.len().to_u32())
+    let crc: u32 = 0xffffffff
+    for part in 0..2 {
+        let bytes = if part == 0 { kind } else { body }
+        for c in bytes {
+            crc ^= c.to_u32()
+            for _ in 0..8 { crc = if (crc & 1) != 0 { (crc >> 1) ^ 0xedb88320 } else { crc >> 1 } }
+        }
+        out.push_bytes(bytes)
+    }
+    out.push_u32_be(~crc)
+}
+
+/// An uncompressed PNG.
+fn Picture.png(p: Picture) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"\x89PNG\r\n\x1a\n")
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(p.width.to_u32())
+    head.push_u32_be(p.height.to_u32())
+    head.push_bytes(b"\x08\x02\x00\x00\x00")
+    png_chunk(mut out, b"IHDR", head)
+    let body = std.bytes.Bytes.new()
+    body.push_bytes(b"\x78\x01")
+    let (low, high) = (1u32, 0u32)
+    let row = p.width * 3 + 1
+    for y in 0..p.height {
+        body.push_byte(if y + 1 == p.height { 1 } else { 0 })
+        body.push_u16_le(row.to_u16())
+        body.push_u16_le(~row.to_u16())
+        body.push_byte(0)
+        high = (high + low) % 65521
+        for c in p.rgb.view_of()[y * p.width * 3..(y + 1) * p.width * 3] {
+            body.push_byte(c)
+            low = (low + c.to_u32()) % 65521
+            high = (high + low) % 65521
+        }
+    }
+    body.push_u32_be((high << 16) | low)
+    png_chunk(mut out, b"IDAT", body)
+    png_chunk(mut out, b"IEND", [])
+    out.view_of().to_vec()
+}
+
+/// Deathmatch start points: origin and yaw.
+fn World.starts(mut w: World) -> Vec<(q.Vec3, f32)> {
+    let out: Vec<(q.Vec3, f32)> = []
+    let origin = q.Vec3.ZERO
+    let yaw: f32 = 0.0
+    let start = false
+    while w.entity_token() is .Some(key) {
+        if key.len() == 0 { break }
+        if key[0] == '{' {
+            start = false
+            yaw = 0.0
+            continue
+        }
+        if key[0] == '}' {
+            if start { out.push((origin, yaw)) }
+            continue
+        }
+        let value = w.entity_token() ?? []
+        if key.view_of().eq(b"classname") && value.view_of().starts_with(b"info_player") { start = true }
+        if key.view_of().eq(b"angle") { yaw = parse_float(value) }
+        if key.view_of().eq(b"origin") {
+            let words = q.Tokens {}
+            for i in 0..3 { origin.set(i, parse_float(words.next(value, true) ?? [])) }
+        }
+    }
+    w.parse = q.Tokens {}
+    out
+}
+
+fn facing_axis(yaw: f32, pitch: f32) -> Axis {
+    let (y, p) = (yaw.to_f64() * std.f64.PI / 180.0, pitch.to_f64() * std.f64.PI / 180.0)
+    let (sy, cy, sp, cp) = (std.f64.sin(y).to_f32(), std.f64.cos(y).to_f32(), std.f64.sin(p).to_f32(), std.f64.cos(p).to_f32())
+    Axis { forward: q.Vec3.new(cp * cy, cp * sy, -sp), left: q.Vec3.new(-sy, cy, 0.0), up: q.Vec3.new(sp * cy, sp * sy, cp) }
+}
+
+/// Hangs one model on another's tag, as cgame's CG_PositionRotatedEntityOnTag does.
+fn Renderer.attach(mut r: Renderer, parent: RefEntity, model: u32, tag: [u8]) -> RefEntity {
+    let at = r.lerp_tag(parent.model, parent.old_frame, parent.frame, 1.0 - parent.backlerp, tag) ?? Tag {}
+    RefEntity { model, origin: parent.origin.add(parent.axis.world(at.origin)), axis: multiply3(at.axis, parent.axis) }
+}
+
+/// Reads every shader script.
+fn script_materials(mut files: Paks) -> ScriptMaterials {
+    let m = ScriptMaterials {}
+    for name in files.fs.list_files("scripts", ".shader") {
+        if files.read_file("scripts/$name") is .Some(text) { m.read_script(text) }
+    }
+    m
+}
+
+test "pictures from spawn points" {
+    provide { std.sys.Host } {
+        let files = sample_paks()?
+        std.sys.Fs.make_dir_all("out")?
+        for name in ["oa_dm1", "oa_dm7", "oa_ctf2", "wrackdm17", "ce1m7", "hydronex2"] {
+            let m = script_materials(mut files)
+            let r = Renderer.new(Config {})
+            r.load_world(name, files.read_file("maps/$name.bsp") ?? [], mut files, mut m)?
+            let legs = r.register_model("models/players/sarge/lower.md3", mut files, mut m)
+            let torso = r.register_model("models/players/sarge/upper.md3", mut files, mut m)
+            let head = r.register_model("models/players/sarge/head.md3", mut files, mut m)
+            let gun = r.register_model("models/weapons2/shotgun/shotgun.md3", mut files, mut m)
+            let disc = m.register(b"railDisc", LIGHTMAP_NONE, LIGHTMAP_NONE, true)
+            let core = m.register(b"railCore", LIGHTMAP_NONE, LIGHTMAP_NONE, true)
+            let starts = r.world.starts()
+            let (origin, yaw) = starts[0]
+            let axis = facing_axis(yaw, 5.0)
+            let out = render.Frame {}
+            let rounds: u64 = 200
+            let began = std.perf.now_ns()
+            for _ in 0..rounds {
+                out = render.Frame {}
+                m.views.clear()
+                m.view_draws.clear()
+                m.lit.clear()
+                r.begin_frame()
+                r.clear_scene()
+                let turned = facing_axis(yaw + 150.0, 0.0)
+                let lower = RefEntity { model: legs, origin: origin.ma(90.0, facing_axis(yaw, 0.0).forward).ma(20.0, axis.left), axis: turned, frame: 112, old_frame: 113, backlerp: 0.5 }
+                let upper = r.attach(lower, torso, b"tag_torso")
+                upper.frame = 151
+                upper.old_frame = 151
+                r.add_entity(lower)
+                r.add_entity(upper)
+                r.add_entity(r.attach(upper, head, b"tag_head"))
+                r.add_entity(r.attach(upper, gun, b"tag_weapon"))
+                let rail = RefEntity { kind: .RailRings, custom_shader: disc, old_origin: origin.ma(60.0, axis.forward).ma(-20.0, axis.left), origin: origin.ma(260.0, axis.forward).ma(-60.0, axis.left), rgba: 0xff40ff40u32 }
+                r.add_entity(rail)
+                rail.kind = .RailCore
+                rail.custom_shader = core
+                rail.rgba = 0xff4040ff
+                r.add_entity(rail)
+                r.add_entity(RefEntity { origin: origin.ma(70.0, axis.forward).ma(45.0, axis.left), axis: test_axis(1, 1) })
+                r.render_scene(RefDef { width: 640, height: 480, origin: origin.add(q.Vec3.new(0.0, 0.0, 26.0)), axis }, mut m, mut out)?
+            }
+            let micros = (std.perf.now_ns() - began).to_f64() / rounds.to_f64() / 1000.0
+            let p = Picture { width: 640, height: 480, rgb: std.Vec.zeroed_u8(640 * 480 * 3), depth: std.Vec.filled(640 * 480, 1.0f32) }
+            p.draw(r, m, out)
+            std.sys.Fs.write("out/world-$name.png", p.png())?
+            std.sys.Stdio.eprintln("$name: ${micros} us a frame, ${r.stats.surfaces} surfaces, ${r.stats.batches} batches, ${out.draws.len()} draws, ${r.stats.leafs} leafs, ${r.stats.views} views, models $legs $torso $head $gun")
+        }
+    }
+}

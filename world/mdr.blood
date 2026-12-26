@@ -1,0 +1,206 @@
+/// MDR skeletal models: R_LoadMDR in tr_model.c and tr_animation.c.
+namespace world
+
+pub const MDR_IDENT: u32 = 0x354d4452u32
+priv const MDR_HEADER: u64 = 104
+priv const MDR_FRAME: u64 = 56
+priv const MDR_PACKED_FRAME: u64 = 40
+priv const MDR_SURFACE: u64 = 168
+
+/// mdrWeight_t: a bone's pull on a vertex, and where the vertex sits seen from that bone.
+@derive(Copy)
+pub struct MdrWeight { pub bone: u32, pub weight: f32, pub offset: q.Vec3 }
+
+/// mdrVertex_t; its weights are a run in MdrSurface.weights.
+@derive(Copy)
+pub struct MdrVert { pub normal: q.Vec3, pub s: f32, pub t: f32, pub first_weight: u32, pub weight_count: u32 }
+
+/// mdrSurface_t
+pub struct MdrSurface {
+    /// Lower case.
+    pub name: Vec<u8>
+    pub shader: u32
+    pub verts: Vec<MdrVert>
+    pub weights: Vec<MdrWeight>
+    pub indexes: Vec<u32>
+}
+
+/// mdrTag_t
+pub struct MdrTag { pub name: Vec<u8>, pub bone: u32 }
+
+/// mdrHeader_t: frames of bones shared by every level of detail.
+pub struct Mdr {
+    pub frames: Vec<ModelFrame> = []
+    pub bone_count: u64 = 0u64
+    /// bone_count bones for each frame in turn.
+    pub bones: Vec<Bone> = []
+    pub lods: Vec<Vec<MdrSurface>> = []
+    pub tags: Vec<MdrTag> = []
+}
+
+/// MC_UnCompress: twelve 16-bit numbers, the translation first.
+fn unpack_bone(d: [u8], at: u64) -> Bone {
+    let word: [f32; 12] = [0.0f32; 12]
+    for i in 0..12 { word[i] = (q.read_u16(d, at + i * 2).to_i32() - 32768).to_f32() }
+    let unit = 1.0f32 / 32766.0
+    let shift = 1.0f32 / 64.0
+    Bone { m: [word[3] * unit, word[4] * unit, word[5] * unit, word[0] * shift,
+        word[6] * unit, word[7] * unit, word[8] * unit, word[1] * shift,
+        word[9] * unit, word[10] * unit, word[11] * unit, word[2] * shift] }
+}
+
+/// R_LoadMDR. Fails instead of reading past the buffer, and on a bone or vertex number that is
+/// out of range. Surfaces may have any number of vertices and triangles.
+pub fn Mdr.load<M: Materials>(d: [u8], mut m: M) -> Mdr fails { BadModel } {
+    if d.len() < MDR_HEADER || q.read_u32(d, 0) != MDR_IDENT { fail BadModel { reason: "not an MDR file" } }
+    if q.read_i32(d, 4) != 2 { fail BadModel { reason: "wrong MDR version" } }
+    if read_i64(d, 100) > d.len().to_i64() { fail BadModel { reason: "file is shorter than its header says" } }
+    let (frame_count, bone_count, frames_at) = (read_i64(d, 72), read_i64(d, 76), read_i64(d, 80))
+    if frame_count < 1 { fail BadModel { reason: "model has no frames" } }
+    if bone_count < 0 || bone_count > 65535 || frame_count > 65535 { fail BadModel { reason: "too many frames or bones" } }
+    let model = Mdr { bone_count: bone_count.to_u64() }
+    let packed = frames_at < 0
+    let head = if packed { MDR_PACKED_FRAME } else { MDR_FRAME }
+    let bone_size: u64 = if packed { 24 } else { 48 }
+    let size = head + model.bone_count * bone_size
+    let at = model_range(if packed { -frames_at } else { frames_at }, frame_count, size.to_i64(), d.len())?
+    model.bones.reserve(frame_count.to_u64() * model.bone_count)
+    for i in 0..frame_count.to_u64() {
+        let f = at + i * size
+        model.frames.push(ModelFrame {
+            bounds: Bounds { mins: q.read_vec3(d, f), maxs: q.read_vec3(d, f + 12) }
+            origin: q.read_vec3(d, f + 24)
+            radius: q.read_f32(d, f + 36)
+        })
+        for b in 0..model.bone_count {
+            let from = f + head + b * bone_size
+            if packed {
+                model.bones.push(unpack_bone(d, from))
+            } else {
+                let bone = Bone {}
+                for n in 0..12 { bone.m[n] = q.read_f32(d, from + n * 4) }
+                model.bones.push(bone)
+            }
+        }
+    }
+    let lod_count = read_i64(d, 84)
+    if lod_count < 1 { fail BadModel { reason: "model has no levels of detail" } }
+    if lod_count > 1024 { fail BadModel { reason: "too many levels of detail" } }
+    let next = read_i64(d, 88)
+    for l in 0..lod_count {
+        let lod = model_range(next, 1, 12, d.len())?
+        model.lods.push(model.load_lod(d, lod, mut m)?)
+        next += read_i64(d, lod + 8)
+    }
+    let tag_count = read_i64(d, 92)
+    let tags = model_range(read_i64(d, 96), tag_count, 36, d.len())?
+    for i in 0..tag_count.to_u64() {
+        let bone = read_i64(d, tags + i * 36)
+        if bone < 0 || bone >= bone_count { fail BadModel { reason: "tag bone out of range" } }
+        model.tags.push(MdrTag { name: read_cstring(d, tags + i * 36 + 4, 31), bone: bone.to_u32() })
+    }
+    model
+}
+
+/// One mdrLOD_t with its surfaces.
+priv fn Mdr.load_lod<M: Materials>(model: Mdr, d: [u8], lod: u64, mut m: M) -> Vec<MdrSurface> fails { BadModel } {
+    let out: Vec<MdrSurface> = []
+    let next = lod.to_i64() + read_i64(d, lod + 4)
+    for i in 0..read_i64(d, lod) {
+        let at = model_range(next, 1, MDR_SURFACE.to_i64(), d.len())?
+        let (vert_count, triangle_count) = (read_i64(d, at + 140), read_i64(d, at + 148))
+        let s = MdrSurface { name: lower_name(d, at + 4), shader: 0, verts: [], weights: [], indexes: [] }
+        let handle = m.register(read_cstring(d, at + 68, 63), LIGHTMAP_NONE, LIGHTMAP_NONE, true)
+        if !m.info(handle).is_default { s.shader = handle }
+        let v = next + read_i64(d, at + 144)
+        if vert_count < 0 { fail BadModel { reason: "bad vertex count" } }
+        for j in 0..vert_count {
+            let vert = model_range(v, 1, 24, d.len())?
+            let weight_count = read_i64(d, vert + 20)
+            let weights = model_range(v + 24, weight_count, 20, d.len())?
+            s.verts.push(MdrVert {
+                normal: q.read_vec3(d, vert)
+                s: q.read_f32(d, vert + 12)
+                t: q.read_f32(d, vert + 16)
+                first_weight: s.weights.len().to_u32()
+                weight_count: weight_count.to_u32()
+            })
+            for k in 0..weight_count.to_u64() {
+                let w = weights + k * 20
+                let bone = q.read_u32(d, w)
+                if bone >= model.bone_count { fail BadModel { reason: "weight bone out of range" } }
+                s.weights.push(MdrWeight { bone, weight: q.read_f32(d, w + 4), offset: q.read_vec3(d, w + 8) })
+            }
+            v += 24 + weight_count * 20
+        }
+        let triangles = model_range(next + read_i64(d, at + 152), triangle_count, 12, d.len())?
+        for j in 0..triangle_count.to_u64() * 3 {
+            let index = q.read_u32(d, triangles + j * 4)
+            if index.to_i64() >= vert_count { fail BadModel { reason: "triangle index out of range" } }
+            s.indexes.push(index)
+        }
+        out.push(move s)
+        next += read_i64(d, at + 164)
+    }
+    out
+}
+
+/// The surfaces of a level of detail; C draws the last one when a model has fewer.
+@inline
+pub fn Mdr.surfaces(m: Mdr, lod: u64) -> [MdrSurface] { m.lods[std.num.min(lod, m.lods.len() - 1)] }
+
+/// The bone half of RB_MDRSurfaceAnim: blends the skeleton between two frames.
+pub fn Skinner.pose_bones(mut k: Skinner, m: Mdr, frame: u64, old_frame: u64, backlerp: f32) {
+    k.pose.clear()
+    let back: f32 = if frame == old_frame { 0.0 } else { backlerp }
+    let front = 1.0f32 - back
+    for i in 0..m.bone_count {
+        let bone = m.bones[frame * m.bone_count + i]
+        if back != 0.0 {
+            let old = m.bones[old_frame * m.bone_count + i]
+            for n in 0..12 { bone.m[n] = front * bone.m[n] + back * old.m[n] }
+        }
+        k.pose.push(bone)
+    }
+}
+
+/// The vertex half of RB_MDRSurfaceAnim: appends a surface in the pose `pose_bones` made.
+pub fn Skinner.draw_bones(k: Skinner, s: MdrSurface, mut out: render.Frame) {
+    let base = out.vertices.len().to_u32()
+    for v in s.verts {
+        let xyz = q.Vec3.ZERO
+        let normal = q.Vec3.ZERO
+        for i in v.first_weight..v.first_weight + v.weight_count {
+            let w = s.weights[i.to_u64()]
+            let b = k.pose[w.bone.to_u64()].m
+            let (o, n) = (w.offset, v.normal)
+            xyz.x += w.weight * (b[0] * o.x + b[1] * o.y + b[2] * o.z + b[3])
+            xyz.y += w.weight * (b[4] * o.x + b[5] * o.y + b[6] * o.z + b[7])
+            xyz.z += w.weight * (b[8] * o.x + b[9] * o.y + b[10] * o.z + b[11])
+            normal.x += w.weight * (b[0] * n.x + b[1] * n.y + b[2] * n.z)
+            normal.y += w.weight * (b[4] * n.x + b[5] * n.y + b[6] * n.z)
+            normal.z += w.weight * (b[8] * n.x + b[9] * n.y + b[10] * n.z)
+        }
+        out.vertices.push(render.Vertex { xyz, normal, s: v.s, t: v.t, lm_s: 0.0, lm_t: 0.0, rgba: 0xffffffffu32 })
+    }
+    for i in s.indexes { out.indices.push(base + i) }
+}
+
+/// R_GetAnimTag: a tag is a bone's place. Frames past the end read the last one.
+pub fn Mdr.tag(m: Mdr, frame: i32, name: [u8]) -> Option<Tag> {
+    let f = clamp_frame(frame, m.frames.len())
+    for t in m.tags {
+        if !t.name.view_of().eq(name) { continue }
+        let b = m.bones[f * m.bone_count + t.bone.to_u64()].m
+        return .Some(Tag {
+            origin: q.Vec3.new(b[3], b[7], b[11])
+            axis: Axis { forward: q.Vec3.new(b[0], b[4], b[8]), left: q.Vec3.new(b[1], b[5], b[9]), up: q.Vec3.new(b[2], b[6], b[10]) }
+        })
+    }
+    .None
+}
+
+/// R_MDRCullModel
+fn Mdr.cull(m: Mdr, v: View, space: Orientation, e: RefEntity, no_cull: bool) -> Cull {
+    cull_frames(m.frames[clamp_frame(e.frame, m.frames.len())], m.frames[clamp_frame(e.old_frame, m.frames.len())], v, space, e, no_cull)
+}

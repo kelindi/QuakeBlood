@@ -1,0 +1,145 @@
+/// tr_surface.c: geometry for entities that are not models: sprites, beams, rails and lightning.
+namespace world
+
+const BEAM_SIDES: u64 = 6
+
+/// RB_AddQuadStampExt with the whole image.
+fn push_quad(mut out: render.Frame, origin: q.Vec3, left: q.Vec3, up: q.Vec3, normal: q.Vec3, rgba: u32) {
+    let n = out.vertices.len().to_u32()
+    for i in [n, n + 1, n + 3, n + 3, n + 1, n + 2] { out.indices.push(i) }
+    out.vertices.push(render.Vertex { xyz: origin.add(left).add(up), normal, s: 0.0, t: 0.0, lm_s: 0.0, lm_t: 0.0, rgba })
+    out.vertices.push(render.Vertex { xyz: origin.sub(left).add(up), normal, s: 1.0, t: 0.0, lm_s: 1.0, lm_t: 0.0, rgba })
+    out.vertices.push(render.Vertex { xyz: origin.sub(left).sub(up), normal, s: 1.0, t: 1.0, lm_s: 1.0, lm_t: 1.0, rgba })
+    out.vertices.push(render.Vertex { xyz: origin.add(left).sub(up), normal, s: 0.0, t: 1.0, lm_s: 0.0, lm_t: 1.0, rgba })
+}
+
+/// RB_SurfaceSprite
+fn push_sprite(mut out: render.Frame, e: RefEntity, v: View) {
+    let radius = e.radius
+    let left = v.axis.left.scale(radius)
+    let up = v.axis.up.scale(radius)
+    if e.rotation != 0.0 {
+        let angle = (std.f64.PI * e.rotation.to_f64() / 180.0).to_f32().to_f64()
+        let (s, c) = (std.f64.sin(angle).to_f32(), std.f64.cos(angle).to_f32())
+        left = v.axis.left.scale(c * radius).ma(-s * radius, v.axis.up)
+        up = v.axis.up.scale(c * radius).ma(s * radius, v.axis.left)
+    }
+    if v.mirror { left = negated(left) }
+    push_quad(mut out, e.origin, left, up, negated(v.axis.forward), e.rgba)
+}
+
+/// RB_SurfaceBeam: a six-sided tube of radius 4 from old_origin to origin, as renderergl1 draws it.
+/// renderergl2 copies the points with a macro that advances the vertex number three times each,
+/// which scatters them ("I never tested it", says its comment).
+fn push_beam(mut out: render.Frame, e: RefEntity) {
+    let direction = e.old_origin.sub(e.origin)
+    let unit = direction
+    if normalize(mut unit) == 0.0 { return }
+    let side = perpendicular(unit).scale(4.0)
+    let base = out.vertices.len().to_u32()
+    for i in 0..BEAM_SIDES + 1 {
+        // The tube starts at the world origin, as it does in C.
+        let start = rotate_around(unit, side, 60.0 * (i % BEAM_SIDES).to_f32())
+        out.vertices.push(render.Vertex { xyz: start, normal: q.Vec3.ZERO, rgba: 0xff0000ffu32 })
+        out.vertices.push(render.Vertex { xyz: start.add(direction), normal: q.Vec3.ZERO, rgba: 0xff0000ffu32 })
+    }
+    for i in 0u32..6u32 {
+        let a = base + i * 2
+        for n in [a, a + 2, a + 1, a + 1, a + 2, a + 3] { out.indices.push(n) }
+    }
+}
+
+/// The entity's colour with full alpha; `quarter` dims it as DoRailCore dims its first corner.
+fn rail_color(rgba: u32, quarter: bool) -> u32 {
+    if !quarter { return rgba | 0xff000000u32 }
+    let out: u32 = 0xff000000u32
+    for shift in [0u32, 8, 16] {
+        let wide = (((rgba >> shift) & 255).to_f32() * 0.25 * 257.0).to_u32()
+        out |= ((wide * 255 + 32767) / 65535) << shift
+    }
+    out
+}
+
+/// DoRailCore: a flat strip from start to end.
+fn push_core(mut out: render.Frame, start: q.Vec3, end: q.Vec3, side: q.Vec3, len: i32, width: f32, rgba: u32) {
+    let t = len.to_f32() / 256.0
+    let n = out.vertices.len().to_u32()
+    let bright = rail_color(rgba, false)
+    let normal = q.Vec3.ZERO
+    out.vertices.push(render.Vertex { xyz: start.ma(width, side), normal, s: 0.0, t: 0.0, rgba: rail_color(rgba, true) })
+    out.vertices.push(render.Vertex { xyz: start.ma(-width, side), normal, s: 0.0, t: 1.0, rgba: bright })
+    out.vertices.push(render.Vertex { xyz: end.ma(width, side), normal, s: t, t: 0.0, rgba: bright })
+    out.vertices.push(render.Vertex { xyz: end.ma(-width, side), normal, s: t, t: 1.0, rgba: bright })
+    for i in [n, n + 1, n + 2, n + 2, n + 1, n + 3] { out.indices.push(i) }
+}
+
+/// The unit vector across a line as the viewer sees it.
+fn across(start: q.Vec3, end: q.Vec3, eye: q.Vec3) -> q.Vec3 {
+    normalized(normalized(start.sub(eye)).cross(normalized(end.sub(eye))))
+}
+
+/// RB_SurfaceRailCore
+fn push_rail_core(mut out: render.Frame, e: RefEntity, eye: q.Vec3, width: i32) {
+    let vec = e.origin.sub(e.old_origin)
+    let len = normalize(mut vec).to_i32()
+    push_core(mut out, e.old_origin, e.origin, across(e.old_origin, e.origin, eye), len, width.to_f32(), e.rgba)
+}
+
+/// RB_SurfaceLightningBolt: four strips turned 45 degrees apart around the line.
+fn push_lightning(mut out: render.Frame, e: RefEntity, eye: q.Vec3) {
+    let (start, end) = (e.origin, e.old_origin)
+    let vec = end.sub(start)
+    let len = normalize(mut vec).to_i32()
+    let side = across(start, end, eye)
+    for i in 0..4 {
+        push_core(mut out, start, end, side, len, 8.0, e.rgba)
+        side = rotate_around(vec, side, 45.0)
+    }
+}
+
+/// RB_SurfaceRailRings and DoRailDiscs: a row of squares facing along the line.
+fn push_rail_rings(mut out: render.Frame, e: RefEntity, width: i32, segment: i32) {
+    let vec = e.origin.sub(e.old_origin)
+    let len = normalize(mut vec).to_i32()
+    let (right, up) = normal_vectors(vec)
+    let count = (len.to_f32() / segment.to_f32()).to_i32()
+    if count <= 0 { count = 1 }
+    let step = vec.scale(segment.to_f32())
+    if count > 1 { count -= 1 }
+    let pos: [q.Vec3; 4] = [q.Vec3.ZERO; 4]
+    for i in 0..4 {
+        let angle = (45.0 + i.to_f64() * 90.0) * std.f64.PI / 180.0
+        let (c, s) = (std.f64.cos(angle).to_f32(), std.f64.sin(angle).to_f32())
+        let v = right.scale(c).add(up.scale(s)).scale(0.25).scale(width.to_f32())
+        pos[i] = e.old_origin.add(v)
+        if count > 1 { pos[i] = pos[i].add(step) }
+    }
+    let rgba = rail_color(e.rgba, false)
+    for _ in 0..count {
+        let n = out.vertices.len().to_u32()
+        for j in 0..4 {
+            out.vertices.push(render.Vertex {
+                xyz: pos[j]
+                normal: q.Vec3.ZERO
+                s: if j < 2 { 1.0 } else { 0.0 }
+                t: if j != 0 && j != 3 { 1.0 } else { 0.0 }
+                rgba
+            })
+            pos[j] = pos[j].add(step)
+        }
+        for i in [n, n + 1, n + 3, n + 3, n + 1, n + 2] { out.indices.push(i) }
+    }
+}
+
+/// RB_SurfaceAxis, which only the older C renderer still draws: lines along x, y and z in red,
+/// green and blue. Index pairs are lines, not triangles.
+pub fn push_axis(mut out: render.Frame) {
+    let base = out.vertices.len().to_u32()
+    for i in 0..3 {
+        let rgba = 0xff000000 | (255u32 << (i * 8).to_u32())
+        let tip = q.Vec3.ZERO
+        tip.set(i, 16.0)
+        for xyz in [q.Vec3.ZERO, tip] { out.vertices.push(render.Vertex { xyz, normal: q.Vec3.ZERO, s: 0.0, t: 0.0, lm_s: 0.0, lm_t: 0.0, rgba }) }
+    }
+    for i in 0u32..6u32 { out.indices.push(base + i) }
+}

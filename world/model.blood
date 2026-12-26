@@ -1,0 +1,209 @@
+/// tr_model.c: the model list, tag lookups and bounds.
+namespace world
+
+/// Where registration reads files from. Answers .None for a missing file.
+pub trait Files {
+    fn read_file(mut f: Self, name: str) -> Option<Vec<u8>>
+}
+
+/// modtype_t. A Bad model failed to load and draws as three coloured axis lines. Skeletal is
+/// IQM and Bones is MDR.
+@derive(Copy, Eq)
+pub enum ModelKind { Bad, Brush, Mesh, Skeletal, Bones }
+
+/// model_t
+pub struct Model {
+    pub name: str
+    pub kind: ModelKind = ModelKind.Bad
+    pub brush: BrushModel = BrushModel {}
+    /// Kind Mesh: the distinct meshes. `lods` says which one each level uses.
+    pub meshes: Vec<Md3> = []
+    pub lod_count: u64 = 0u64
+    pub lods: [u32; 3] = [0u32; 3]
+    /// Kind Skeletal.
+    pub iqm: Iqm = Iqm {}
+    /// Kind Bones.
+    pub mdr: Mdr = Mdr {}
+}
+
+/// The mesh for a level of detail.
+@inline
+pub fn Model.mesh(model: Model, lod: u64) -> view Md3 { model.meshes[model.lods[lod].to_u64()] }
+
+/// How many animation frames an entity may ask for.
+fn Model.frame_count(model: Model) -> u64 {
+    match model.kind {
+        .Mesh => model.mesh(0).frames.len()
+        .Bones => model.mdr.frames.len()
+        .Skeletal => model.iqm.frame_count
+        _ => 0
+    }
+}
+
+/// Every registered model. Handle 0 is the empty default.
+pub struct Models {
+    pub list: Vec<Model>
+    names: Map<str, u32>
+}
+
+pub fn Models.new() -> Models {
+    Models { list: [Model { name: "" }], names: Map.new() }
+}
+
+priv fn Models.add(mut r: Models, move model: Model) -> u32 {
+    let handle = r.list.len().to_u32()
+    r.names.insert(model.name.clone(), handle)
+    r.list.push(move model)
+    handle
+}
+
+/// R_GetModelByHandle
+pub fn Models.get(r: Models, handle: u32) -> view Model {
+    if handle < r.list.len() { r.list[handle.to_u64()] } else { r.list[0] }
+}
+
+/// The "*0", "*1", ... models of a freshly loaded map (R_LoadSubmodels). Re-registering a map
+/// replaces the old entries.
+pub fn Models.add_brush_models(mut r: Models, w: World) {
+    for i in 0..w.models.len() {
+        let model = Model { name: "*$i", kind: ModelKind.Brush, brush: w.models[i] }
+        if r.names.get_cloned(model.name) is .Some(old) {
+            r.list[old.to_u64()] = move model
+        } else {
+            r.add(move model)
+        }
+    }
+}
+
+/// RE_RegisterModel: the named file, or the same name with another model extension. Returns 0
+/// when nothing loads, and remembers the failure.
+pub fn Models.register<F: Files, M: Materials>(mut r: Models, name: str, mut files: F, mut m: M) -> u32 {
+    if name.len() == 0 || name.len() >= 64 { return 0 }
+    if r.names.get_cloned(name) is .Some(known) {
+        return if r.list[known.to_u64()].kind == ModelKind.Bad { 0 } else { known }
+    }
+    let (stem, ext) = split_extension(name)
+    let model = Model { name: name.clone() }
+    let tried = lower_text(ext)
+    let loaded = false
+    if tried == "iqm" || tried == "mdr" || tried == "md3" {
+        loaded = load_as(mut model, stem, ext, mut files, mut m)
+    } else {
+        stem = name.clone()
+        tried = ""
+    }
+    if !loaded && tried != "iqm" { loaded = load_as(mut model, stem, "iqm", mut files, mut m) }
+    if !loaded && tried != "mdr" { loaded = load_as(mut model, stem, "mdr", mut files, mut m) }
+    if !loaded && tried != "md3" { loaded = load_as(mut model, stem, "md3", mut files, mut m) }
+    let handle = r.add(move model)
+    if loaded { handle } else { 0 }
+}
+
+fn lower_text(s: str) -> str {
+    let bytes = std.bytes.of_str(s)
+    for c in mut bytes { c = lower(c) }
+    bytes.to_str() ?? ""
+}
+
+/// COM_GetExtension and COM_StripExtension: only a dot after the last slash counts.
+fn split_extension(name: str) -> (str, str) {
+    let i = name.len()
+    while i > 0 {
+        i -= 1
+        let c = name.byte(i)
+        if c == '/' { break }
+        if c == '.' { return (name[0..i].clone(), name[i + 1..].clone()) }
+    }
+    (name.clone(), "")
+}
+
+fn load_as<F: Files, M: Materials>(mut model: Model, stem: str, ext: str, mut files: F, mut m: M) -> bool {
+    if lower_text(ext) == "iqm" {
+        let .Some(data) = files.read_file("$stem.$ext") else { return false }
+        let made = try Iqm.load(data, mut m)
+        match move made {
+            .Ok(iqm) => {
+                model.kind = ModelKind.Skeletal
+                model.iqm = move iqm
+                return true
+            }
+            .Err(_) => { return false }
+        }
+    }
+    if lower_text(ext) == "mdr" {
+        let .Some(data) = files.read_file("$stem.$ext") else { return false }
+        let made = try Mdr.load(data, mut m)
+        match move made {
+            .Ok(mdr) => {
+                model.kind = ModelKind.Bones
+                model.lod_count = mdr.lods.len()
+                model.mdr = move mdr
+                return true
+            }
+            .Err(_) => { return false }
+        }
+    }
+    load_md3_lods(mut model, stem, ext, mut files, mut m)
+}
+
+/// R_RegisterMD3: levels 2, 1 and 0 live in name_2.md3, name_1.md3 and name.md3. A missing
+/// detailed level borrows the next coarser one.
+fn load_md3_lods<F: Files, M: Materials>(mut model: Model, stem: str, ext: str, mut files: F, mut m: M) -> bool {
+    let lod: i32 = 2
+    while lod >= 0 {
+        let file_name = if lod > 0 { "${stem}_$lod.$ext" } else { "$stem.$ext" }
+        if files.read_file(file_name) is .Some(data) {
+            let made = try Md3.load(data, mut m)
+            let ok = match move made {
+                .Ok(mesh) => {
+                    model.lods[lod.to_u64()] = model.meshes.len().to_u32()
+                    model.lod_count += 1
+                    model.meshes.push(move mesh)
+                    true
+                }
+                .Err(_) => false
+            }
+            if !ok { break }
+        }
+        lod -= 1
+    }
+    if model.meshes.len() == 0 { return false }
+    while lod >= 0 {
+        if lod < 2 { model.lods[lod.to_u64()] = model.lods[lod.to_u64() + 1] }
+        model.lod_count += 1
+        lod -= 1
+    }
+    model.kind = ModelKind.Mesh
+    true
+}
+
+/// R_LerpTag: where a tag is between two frames, or .None when the model lacks it.
+pub fn Model.lerp_tag(model: Model, mut k: Skinner, start: i32, end: i32, frac: f32, name: [u8]) -> Option<Tag> {
+    match model.kind {
+        .Mesh => blend_tags(model.mesh(0).tag(start, name), model.mesh(0).tag(end, name), frac)
+        .Bones => blend_tags(model.mdr.tag(start, name), model.mdr.tag(end, name), frac)
+        .Skeletal => model.iqm.tag(mut k, start, end, frac, name)
+        _ => .None
+    }
+}
+
+priv fn blend_tags(start: Option<Tag>, end: Option<Tag>, frac: f32) -> Option<Tag> {
+    let .Some(a) = start else { return .None }
+    let .Some(b) = end else { return .None }
+    let back = 1.0f32 - frac
+    let out = Tag { origin: a.origin.scale(back).add(b.origin.scale(frac)) }
+    for i in 0..3 { out.axis.set_row(i, normalized(a.axis.row(i).scale(back).add(b.axis.row(i).scale(frac)))) }
+    .Some(out)
+}
+
+/// R_ModelBounds: the first frame's box, or zeros.
+pub fn Model.bounds(model: Model) -> Bounds {
+    let none = Bounds { mins: q.Vec3.ZERO, maxs: q.Vec3.ZERO }
+    match model.kind {
+        .Brush => model.brush.bounds
+        .Mesh => model.mesh(0).frames[0].bounds
+        .Bones => model.mdr.frames[0].bounds
+        .Skeletal => if model.iqm.bounds.len() > 0 { model.iqm.bounds[0] } else { none }
+        .Bad => none
+    }
+}

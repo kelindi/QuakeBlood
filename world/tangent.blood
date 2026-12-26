@@ -1,0 +1,64 @@
+/// Tangent directions for normal maps (tr_main.c's R_Calc* functions).
+namespace world
+
+/// One number of R_VaoPackNormal or R_VaoPackTangent: rounded away from zero, 32767 is 1.
+@inline
+pub fn pack_unit(x: f32) -> i16 {
+    let v = if x > 0.0 { x * 32767.0 + 0.5 } else { x * 32767.0 - 0.5 }
+    // A degenerate triangle can give a number that is not one; C's conversion makes it 0.
+    if v != v { return 0 }
+    std.f32.clamp(v, -32768.0, 32767.0).to_i16()
+}
+
+@inline
+pub fn pack_normal(v: q.Vec3) -> [i16; 4] { [pack_unit(v.x), pack_unit(v.y), pack_unit(v.z), 0i16] }
+
+/// R_VaoUnpackNormal
+@inline
+pub fn unpack_normal(v: [i16; 4]) -> q.Vec3 { q.Vec3.new(v[0].to_f32() / 32767.0, v[1].to_f32() / 32767.0, v[2].to_f32() / 32767.0) }
+
+@inline
+priv fn pack_tangent(v: q.Vec3, side: f32) -> [i16; 4] { [pack_unit(v.x), pack_unit(v.y), pack_unit(v.z), pack_unit(side)] }
+
+/// Where the triangle's plane puts texture coordinate (s, t), as seen from `from`.
+priv fn toward(a: Vert, b: Vert, c: Vert, s: f32, t: f32, bb: f32, from: q.Vec3) -> q.Vec3 {
+    let u = ((b.s - s) * (c.t - t) - (c.s - s) * (b.t - t)) / bb
+    let v = ((c.s - s) * (a.t - t) - (a.s - s) * (c.t - t)) / bb
+    let w = ((a.s - s) * (b.t - t) - (b.s - s) * (a.t - t)) / bb
+    let p = q.Vec3.new(u * a.xyz.x + v * b.xyz.x + w * c.xyz.x, u * a.xyz.y + v * b.xyz.y + w * c.xyz.y, u * a.xyz.z + v * b.xyz.z + w * c.xyz.z)
+    normalized(p.sub(from))
+}
+
+/// R_CalcTangentVectors for every triangle in turn; the last triangle to use a vertex decides.
+pub fn add_tangents(mut verts: Vec<Vert>, indexes: [u32]) {
+    for i in 0..indexes.len() / 3 {
+        let corners: [u64; 3] = [indexes[i * 3].to_u64(), indexes[i * 3 + 1].to_u64(), indexes[i * 3 + 2].to_u64()]
+        let (a, b, c) = (verts[corners[0]], verts[corners[1]], verts[corners[2]])
+        let bb = (b.s - a.s) * (c.t - a.t) - (c.s - a.s) * (b.t - a.t)
+        if std.f64.abs(bb.to_f64()) < 0.00000001f32.to_f64() { continue }
+        for n in corners {
+            let v = verts[n]
+            let tangent = toward(a, b, c, v.s + 10.0, v.t, bb, v.xyz)
+            let bitangent = toward(a, b, c, v.s, v.t + 10.0, bb, v.xyz)
+            let side: f32 = if unpack_normal(pack_normal(v.normal)).cross(tangent).dot(bitangent) < 0.0 { -1.0 } else { 1.0 }
+            verts[n].tangent = pack_tangent(tangent, side)
+        }
+    }
+}
+
+/// R_CalcTexDirs: which way s and t grow across a triangle.
+pub fn texture_directions(a: q.Vec3, b: q.Vec3, c: q.Vec3, sa: f32, ta: f32, sb: f32, tb: f32, sc: f32, tc: f32) -> (q.Vec3, q.Vec3) {
+    let (u, v) = (b.sub(a), c.sub(a))
+    let (s1, s2, t1, t2) = (sb - sa, sc - sa, tb - ta, tc - ta)
+    let r = s1 * t2 - s2 * t1
+    if r != 0.0 { r = 1.0f32 / r }
+    (q.Vec3.new((t2 * u.x - t1 * v.x) * r, (t2 * u.y - t1 * v.y) * r, (t2 * u.z - t1 * v.z) * r),
+        q.Vec3.new((s1 * v.x - s2 * u.x) * r, (s1 * v.y - s2 * u.y) * r, (s1 * v.z - s2 * u.z) * r))
+}
+
+/// R_CalcTangentSpace, packed: the tangent at right angles to the normal, and the handedness.
+pub fn tangent_space(normal: q.Vec3, sdir: q.Vec3, tdir: q.Vec3) -> [i16; 4] {
+    let tangent = normalized(sdir.ma(-normal.dot(sdir), normal))
+    let side: f32 = if normal.cross(sdir).dot(tdir) < 0.0 { -1.0 } else { 1.0 }
+    pack_tangent(tangent, side)
+}

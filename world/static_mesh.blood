@@ -1,0 +1,125 @@
+/// Lays world surfaces out in one vertex and index buffer, uploaded once per map.
+namespace world
+
+/// The mesh number world draws carry in render.Draw.mesh.
+pub const WORLD_MESH: u32 = 1u32
+
+pub struct StaticMesh {
+    pub vertices: Vec<render.Vertex> = []
+    /// One for each vertex.
+    pub directions: Vec<Directions> = []
+    pub indices: Vec<u32> = []
+    /// Drawable surfaces of model 0 in the order they lie in the mesh.
+    pub world_order: Vec<u32> = []
+}
+
+/// Orders surfaces by brush model, shader and fog, then by the first leaf that shows them, so
+/// surfaces seen together sit together and their index ranges merge into few draws.
+fn build_static_mesh<M: Materials>(mut w: World, m: M) {
+    let count = w.surfaces.len()
+    let owner: Vec<u32> = std.Vec.filled(count, 1023u32)
+    for n in 0..w.models.len() {
+        let model = w.models[n]
+        for i in 0..model.surface_count {
+            let at = (model.first_surface + i).to_u64()
+            if owner[at] == 1023 { owner[at] = std.num.min(n, 1022).to_u32() }
+        }
+    }
+    let seen: Vec<u32> = std.Vec.filled(count, 0xfffffu32)
+    let next: u32 = 0
+    for i in w.mark_surfaces {
+        if seen[i.to_u64()] == 0xfffff && next < 0xfffff {
+            seen[i.to_u64()] = next
+            next += 1
+        }
+    }
+    let order: Vec<u32> = [i.to_u32() for i in 0..count]
+    order.sort_by_key { i =>
+        let s = w.surfaces[i.to_u64()]
+        let shader = m.info(s.shader).order.to_u64() & 0xfffff
+        (owner[i.to_u64()].to_u64() << 50) | (shader << 30) | (s.fog.to_u64() << 25) | seen[i.to_u64()].to_u64()
+    }
+    let mesh = StaticMesh {}
+    for i in order {
+        let at = i.to_u64()
+        let kind = w.surfaces[at].kind
+        if kind == SurfaceKind.Skip || kind == SurfaceKind.Flare { continue }
+        w.surfaces[at].first_vertex = mesh.vertices.len().to_u32()
+        w.surfaces[at].first_index = mesh.indices.len().to_u32()
+        for v in w.surfaces[at].verts {
+            mesh.vertices.push(v.output())
+            mesh.directions.push(Directions { tangent: v.tangent, light: v.light_dir })
+        }
+        let base = w.surfaces[at].first_vertex
+        for n in w.surfaces[at].indexes { mesh.indices.push(base + n) }
+    }
+    for i in order {
+        if w.surfaces[i.to_u64()].kind == SurfaceKind.Grid { push_grid_levels(mut w.surfaces[i.to_u64()], mut mesh.indices) }
+    }
+    for i in order {
+        let kind = w.surfaces[i.to_u64()].kind
+        if owner[i.to_u64()] == 0 && kind != SurfaceKind.Skip { mesh.world_order.push(i) }
+    }
+    w.mesh = move mesh
+}
+
+/// RB_SurfaceGrid keeps the inner columns and rows whose error is at most the view's error.
+/// Which ones survive only changes at the errors themselves, so every outcome is an index
+/// list over the same vertices and no patch has to be rebuilt while drawing. The full
+/// grid is the surface's main range; coarser lists follow all of those.
+fn push_grid_levels(mut s: Surface, mut indices: Vec<u32>) {
+    let errors: Vec<f32> = [-1.0f32]
+    for i in 1..s.grid.width - 1 { errors.push(s.grid.width_error[i]) }
+    for i in 1..s.grid.height - 1 { errors.push(s.grid.height_error[i]) }
+    errors.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    s.grid.levels.clear()
+    let columns: Vec<u64> = []
+    let rows: Vec<u64> = []
+    for n in 0..errors.len() {
+        if n > 0 && errors[n] == errors[n - 1] { continue }
+        kept_lines(s.grid.width_error, errors[n], mut columns)
+        kept_lines(s.grid.height_error, errors[n], mut rows)
+        if columns.len() == s.grid.width && rows.len() == s.grid.height {
+            s.grid.levels.push(GridLevel { error: errors[n], first_index: s.first_index, index_count: s.indexes.len().to_u32() })
+            break
+        }
+        let first = indices.len().to_u32()
+        for i in 0..rows.len() - 1 {
+            for j in 0..columns.len() - 1 {
+                let top = s.first_vertex.to_u64() + rows[i] * s.grid.width
+                let bottom = s.first_vertex.to_u64() + rows[i + 1] * s.grid.width
+                let v1 = (top + columns[j + 1]).to_u32()
+                let v2 = (top + columns[j]).to_u32()
+                let v3 = (bottom + columns[j]).to_u32()
+                let v4 = (bottom + columns[j + 1]).to_u32()
+                indices.push(v2)
+                indices.push(v3)
+                indices.push(v1)
+                indices.push(v1)
+                indices.push(v3)
+                indices.push(v4)
+            }
+        }
+        s.grid.levels.push(GridLevel { error: errors[n], first_index: first, index_count: indices.len().to_u32() - first })
+    }
+}
+
+fn kept_lines(errors: [f32], limit: f32, mut out: Vec<u64>) {
+    out.clear()
+    out.push(0)
+    for i in 1..errors.len() - 1 {
+        if errors[i] <= limit { out.push(i) }
+    }
+    out.push(errors.len() - 1)
+}
+
+/// The index range that draws a surface with the given level-of-detail error.
+pub fn Surface.range(s: Surface, error: f32) -> IndexRange {
+    if s.kind != SurfaceKind.Grid { return IndexRange { first: s.first_index, count: s.indexes.len().to_u32() } }
+    let pick = s.grid.levels[0]
+    for level in s.grid.levels {
+        if level.error > error { break }
+        pick = level
+    }
+    IndexRange { first: pick.first_index, count: pick.index_count }
+}

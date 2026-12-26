@@ -1,0 +1,203 @@
+/// Lightmap colours and the merged lightmap page (tr_bsp.c).
+namespace world
+
+pub const LIGHTMAP_SIZE: u64 = 128
+
+/// R_ColorShiftLightingBytes: brightens by the map's overbright bits, keeping the hue.
+@inline
+pub fn shift_bytes(shift: i32, red: u8, green: u8, blue: u8) -> (u8, u8, u8) {
+    let (r, g, b) = (red.to_i32() << shift, green.to_i32() << shift, blue.to_i32() << shift)
+    if (r | g | b) > 255 {
+        let max = std.num.max(std.num.max(r, g), b)
+        return ((r * 255 / max).to_u8(), (g * 255 / max).to_u8(), (b * 255 / max).to_u8())
+    }
+    (r.to_u8(), g.to_u8(), b.to_u8())
+}
+
+/// R_ColorShiftLightingFloats: 0..255 in, 0..1 out.
+@inline
+pub fn shift_floats(shift: i32, red: f32, green: f32, blue: f32) -> (f32, f32, f32) {
+    let scale = (1i32 << shift).to_f32() / 255.0
+    let (r, g, b) = (red * scale, green * scale, blue * scale)
+    if r > 1.0 || g > 1.0 || b > 1.0 {
+        let max = std.f32.max(std.f32.max(r, g), b)
+        return (r / max, g / max, b / max)
+    }
+    (r, g, b)
+}
+
+/// ColorToRGB16
+@inline
+fn to_word(x: f32) -> u16 { (x * 65535.0 + 0.5).to_u16() }
+
+/// HSVtoRGB at full saturation and half value: the colour scale of r_lightmap 2.
+fn brightness_color(intensity: f32) -> (u8, u8, u8) {
+    let h = intensity * 5.0
+    let i = std.f32.floor(h)
+    let f = h - i
+    let (v, p, down, up) = (0.5f32, 0.0f32, 0.5 * (1.0 - f), 0.5 * (1.0 - (1.0 - f)))
+    let (r, g, b) = match i.to_i32() {
+        0 => (v, up, p)
+        1 => (down, v, p)
+        2 => (p, v, up)
+        3 => (p, down, v)
+        4 => (up, p, v)
+        5 => (v, p, down)
+        _ => (0.0f32, 0.0f32, 0.0f32)
+    }
+    ((r * 255.0).to_u8(), (g * 255.0).to_u8(), (b * 255.0).to_u8())
+}
+
+/// One texture holding many lightmaps.
+pub struct LightmapPage {
+    pub width: u64
+    pub height: u64
+    /// Four bytes a texel. Empty when `rgba16` holds the picture.
+    pub rgba: Vec<u8> = []
+    /// Four 16-bit channels a texel, for maps with high-range lightmaps.
+    pub rgba16: Vec<u16> = []
+}
+
+/// How map lightmap numbers map onto merged pages (tr.fatLightmapCols and friends).
+@derive(Copy)
+pub struct Atlas {
+    pub cols: u64 = 0u64
+    pub rows: u64 = 0u64
+    /// Every second lightmap in the file is a light-direction map.
+    pub deluxe: bool = false
+    pub count: u64 = 0u64
+}
+
+/// FatLightmap: the page a lightmap number lands on; negative numbers pass through.
+pub fn Atlas.page(a: Atlas, lightmap: i32) -> i32 {
+    if lightmap < 0 { return lightmap }
+    let n = if a.deluxe { lightmap >> 1 } else { lightmap }
+    if a.cols > 0 { n / (a.cols * a.rows).to_i32() } else { n }
+}
+
+/// FatPackU and FatPackV.
+pub fn Atlas.pack(a: Atlas, s: f32, t: f32, lightmap: i32) -> (f32, f32) {
+    if lightmap < 0 || a.cols == 0 { return (s, t) }
+    let n = (if a.deluxe { lightmap >> 1 } else { lightmap }).to_u64() % (a.cols * a.rows)
+    ((s + (n % a.cols).to_f32()) / a.cols.to_f32(), (t + (n / a.cols).to_f32()) / a.rows.to_f32())
+}
+
+/// Everything R_LoadLightmaps makes.
+pub struct Lightmaps { pub atlas: Atlas, pub pages: Vec<LightmapPage>, pub deluxe: Vec<LightmapPage> }
+
+/// The pixels of a high-range lightmap: past the header, which ends one line after an empty line.
+/// C compares the size of the whole file, header included, with the size of the pixels, so it
+/// refuses every proper file; here only the pixels count.
+priv fn hdr_pixels(d: [u8]) -> [u8] fails { BadMap } {
+    let p: u64 = 0
+    while p + 1 < d.len() && !(d[p] == '\n' && d[p + 1] == '\n') { p += 1 }
+    p += 2
+    while p < d.len() && d[p] != '\n' { p += 1 }
+    p += 1
+    if p >= d.len() { fail BadMap { reason: "bad header in a high-range lightmap" } }
+    if d.len() - p != LIGHTMAP_SIZE * LIGHTMAP_SIZE * 12 { fail BadMap { reason: "bad size of a high-range lightmap" } }
+    d[p..]
+}
+
+/// Four digits, as in lm_0012.hdr.
+priv fn four_digits(n: u64) -> str {
+    let s = "$n"
+    while s.len() < 4 { s = "0$s" }
+    s
+}
+
+/// R_LoadLightmaps. Lightmaps are merged into pages unless r_mergeLightmaps is 0; unused cells stay
+/// black. With r_hdr on, maps/NAME/lm_NNNN.hdr files replace the map's own lightmaps.
+fn build_lightmaps<F: Files>(data: [u8], deluxe: bool, base_name: str, config: Config, shift: i32, mut files: F) -> Lightmaps fails { BadMap } {
+    let bytes = LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3
+    let stored = data.len() / bytes
+    let out = Lightmaps { atlas: Atlas {}, pages: [], deluxe: [] }
+    if data.len() == 0 { return out }
+    let count = if deluxe { stored / 2 } else { stored }
+    let (cols, rows): (u64, u64) = (1, 1)
+    out.atlas = Atlas { deluxe, count }
+    if config.merge_lightmaps {
+        let axis = std.num.max(config.max_texture_size / LIGHTMAP_SIZE, 4)
+        cols = 4
+        rows = 4
+        while cols * rows < count && cols * 2 <= axis { cols *= 2 }
+        while cols * rows < count && rows * 2 <= axis { rows *= 2 }
+        out.atlas.cols = cols
+        out.atlas.rows = rows
+    }
+    let first: Option<Vec<u8>> = if config.hdr { files.read_file("maps/$base_name/lm_0000.hdr") } else { .None }
+    let wide = first.is_some()
+    let (width, height) = (cols * LIGHTMAP_SIZE, rows * LIGHTMAP_SIZE)
+    for i in 0..count {
+        let cell = i % (cols * rows)
+        if cell == 0 {
+            out.pages.push(LightmapPage { width, height })
+            let page = out.pages.len() - 1
+            if wide { out.pages[page].rgba16 = std.Vec.filled(width * height * 4, 0u16) } else { out.pages[page].rgba = std.Vec.zeroed_u8(width * height * 4) }
+            if deluxe { out.deluxe.push(LightmapPage { width, height, rgba: std.Vec.zeroed_u8(width * height * 4) }) }
+        }
+        let page = out.pages.len() - 1
+        let from = (if deluxe { i * 2 } else { i }) * bytes
+        let corner = (cell / cols * LIGHTMAP_SIZE * width + cell % cols * LIGHTMAP_SIZE) * 4
+        let file: Vec<u8> = if wide { files.read_file("maps/$base_name/lm_${four_digits(if deluxe { i * 2 } else { i })}.hdr") ?? [] } else { [] }
+        if file.len() > 0 {
+            let pixels = hdr_pixels(file)?
+            for n in 0..LIGHTMAP_SIZE * LIGHTMAP_SIZE {
+                let c = q.read_vec3(pixels, n * 12)
+                let (r, g, b) = shift_floats(shift, c.x, c.y, c.z)
+                put16(mut out.pages[page].rgba16, corner + spot(n, width), to_word(r), to_word(g), to_word(b))
+            }
+        } else if wide {
+            for n in 0..LIGHTMAP_SIZE * LIGHTMAP_SIZE {
+                let c = [std.f32.max(data[from + n * 3].to_f32(), 0.499), std.f32.max(data[from + n * 3 + 1].to_f32(), 0.499), std.f32.max(data[from + n * 3 + 2].to_f32(), 0.499)]
+                if c[0] + c[1] + c[2] < 12.0 {
+                    let average = (c[0] + c[1] + c[2]) * 0.3333
+                    c = [average, average, average]
+                }
+                let (r, g, b) = shift_floats(shift, c[0], c[1], c[2])
+                put16(mut out.pages[page].rgba16, corner + spot(n, width), to_word(r), to_word(g), to_word(b))
+            }
+        } else {
+            for n in 0..LIGHTMAP_SIZE * LIGHTMAP_SIZE {
+                let src = from + n * 3
+                let (r, g, b) = if config.lightmap == 2 { brightness_color(brightness(data[src], data[src + 1], data[src + 2])) } else { shift_bytes(shift, data[src], data[src + 1], data[src + 2]) }
+                put8(mut out.pages[page].rgba, corner + spot(n, width), r, g, b)
+            }
+        }
+        if deluxe {
+            for n in 0..LIGHTMAP_SIZE * LIGHTMAP_SIZE {
+                let src = from + bytes + n * 3
+                let black = data[src] == 0 && data[src + 1] == 0 && data[src + 2] == 0
+                let (r, g, b) = if black { (127u8, 127u8, 127u8) } else { (data[src], data[src + 1], data[src + 2]) }
+                put8(mut out.deluxe[page].rgba, corner + spot(n, width), r, g, b)
+            }
+        }
+    }
+    out
+}
+
+/// Where lightmap texel n lands, from its cell's first byte.
+@inline
+priv fn spot(n: u64, width: u64) -> u64 { (n / LIGHTMAP_SIZE * width + n % LIGHTMAP_SIZE) * 4 }
+
+@inline
+priv fn put8(mut to: Vec<u8>, at: u64, r: u8, g: u8, b: u8) {
+    to[at] = r
+    to[at + 1] = g
+    to[at + 2] = b
+    to[at + 3] = 255
+}
+
+@inline
+priv fn put16(mut to: Vec<u16>, at: u64, r: u16, g: u16, b: u16) {
+    to[at] = r
+    to[at + 1] = g
+    to[at + 2] = b
+    to[at + 3] = 65535
+}
+
+/// How bright r_lightmap 2 finds a texel, 0 to 1.
+priv fn brightness(r: u8, g: u8, b: u8) -> f32 {
+    let intensity = 0.33 * r.to_f32() + 0.685 * g.to_f32() + 0.063 * b.to_f32()
+    if intensity > 255.0 { 1.0 } else { intensity / 255.0 }
+}

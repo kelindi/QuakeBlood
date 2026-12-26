@@ -1,0 +1,95 @@
+/// Drawing costs no memory once buffers have grown, and r_novis shows every leaf.
+namespace world
+
+fn busy_scene(mut r: Renderer, mut m: TestMaterials, mut out: render.Frame, models: [u32]) fails { NoWorld } {
+    let origin = middle(r.world.models[0].bounds)
+    let def = RefDef { origin, axis: test_axis(1, 3), time: 900 }
+    out.vertices.clear()
+    out.indices.clear()
+    out.passes.clear()
+    out.draws.clear()
+    out.matrices.clear()
+    m.views.clear()
+    m.matrices.clear()
+    m.emitted.clear()
+    m.scenes.clear()
+    r.begin_frame()
+    r.clear_scene()
+    for i in 0..models.len() {
+        r.add_entity(RefEntity { model: models[i], origin: origin.ma((60 + 30 * i).to_f32(), def.axis.forward), axis: test_axis(i % 6, 0), frame: 1, old_frame: 2, backlerp: 0.5 })
+    }
+    for kind in [EntityKind.Sprite, EntityKind.Beam, EntityKind.RailCore, EntityKind.RailRings, EntityKind.Lightning] {
+        r.add_entity(RefEntity { kind, origin: origin.ma(200.0, def.axis.forward), old_origin: origin.ma(40.0, def.axis.forward), radius: 8.0 })
+    }
+    r.add_light(origin, 300.0, q.Vec3.new(1.0, 1.0, 1.0), false)
+    let poly: [PolyVert; 3] = [PolyVert {}; 3]
+    r.add_poly(1, poly)
+    r.render_scene(def, mut m, mut out)?
+}
+
+test "a frame allocates nothing" {
+    provide { std.sys.Host } {
+        let files = sample_paks()?
+        for (shadows, sun, lights) in [(1i32, 0i32, 0i32), (4i32, 1i32, 2i32), (2i32, 0i32, 0i32)] {
+            let m = TestMaterials {}
+            let r = Renderer.new(Config { shadows, force_sun: sun, dlight_mode: lights, flares: true })
+            r.load_world("oa_dm1", files.read_file("maps/oa_dm1.bsp") ?? [], mut files, mut m)?
+            let models: Vec<u32> = [r.register_model("models/players/sarge/lower.md3", mut files, mut m)]
+            for name in SYNTHETIC { models.push(r.register_model(name, mut files, mut m)) }
+            let out = render.Frame {}
+            for _ in 0..3 { busy_scene(mut r, mut m, mut out, models)? }
+            let before = std.perf.heap_allocs()
+            busy_scene(mut r, mut m, mut out, models)?
+            let used = std.perf.heap_allocs() - before
+            std.sys.Stdio.eprintln("shadows $shadows sun $sun: $used allocations, ${r.stats.views} views, ${out.draws.len()} draws")
+            assert out.draws.len() > 0
+            assert used == 0
+        }
+    }
+}
+
+test "without visibility data every leaf shows" {
+    provide { std.sys.Host } {
+        let files = sample_paks()?
+        let m = TestMaterials {}
+        // renderergl1's R_MarkLeaves: r_novis marks every node that is not solid. renderergl2 never reads it.
+        let r = Renderer.new(Config { no_vis: true, no_cull: true })
+        r.load_world("oa_dm1", files.read_file("maps/oa_dm1.bsp") ?? [], mut files, mut m)?
+        r.begin_frame()
+        r.clear_scene()
+        let out = render.Frame {}
+        r.render_scene(RefDef { origin: middle(r.world.models[0].bounds) }, mut m, mut out)?
+        // No node is ever marked solid when a map loads, so that is the whole tree.
+        let open: u32 = 0
+        let todo: Vec<u64> = [0]
+        while todo.len() > 0 {
+            let at = todo.pop()?
+            if at >= r.world.decision_nodes {
+                open += 1
+                continue
+            }
+            for c in r.world.nodes[at].children { todo.push(c.to_u64()) }
+        }
+        std.sys.Stdio.eprintln("${r.stats.leafs} leafs of $open")
+        assert r.stats.leafs == open
+    }
+}
+
+test "a missing model shows three coloured lines" {
+    let m = TestMaterials {}
+    let r = Renderer.new(Config {})
+    r.begin_frame()
+    r.clear_scene()
+    r.add_entity(RefEntity { model: 12345, origin: q.Vec3.new(50.0, 0.0, 0.0) })
+    r.add_entity(RefEntity { model: 0, origin: q.Vec3.new(50.0, 0.0, 0.0), renderfx: RF_THIRD_PERSON })
+    let out = render.Frame {}
+    r.render_scene(RefDef { width: 64, height: 64, flags: RDF_NOWORLDMODEL }, mut m, mut out)?
+    assert m.emitted.len() == 1
+    assert m.emitted[0].special == .Axis
+    assert out.indices.len() == 6
+    for i in 0..3 {
+        let (from, to) = (out.vertices[i * 2], out.vertices[i * 2 + 1])
+        assert from.xyz.length() == 0.0 && to.xyz.length() == 16.0
+        assert to.rgba == 0xff000000 | (255u32 << (i * 8).to_u32())
+    }
+}

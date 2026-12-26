@@ -1,0 +1,288 @@
+/// tr_backend.c's RB_RenderDrawSurfList and tr_surface.c: turns sorted surfaces into batches.
+namespace world
+
+/// R_RenderView: gathers, sorts and emits one view, with any portal view inside it first.
+fn Renderer.render_view<M: Materials>(mut r: Renderer, start: View, mut m: M, mut out: render.Frame) {
+    if start.viewport.width <= 0 || start.viewport.height <= 0 { return }
+    let first = r.surfs.len()
+    r.walk.view_count += 1
+    r.view = start.clone()
+    r.view.rotate_for_viewer()
+    r.view.setup_projection(r.config.z_proj, r.config.stereo_separation)
+    r.add_world(m)
+    r.add_polys(m)
+    if !r.view.shadow_map { r.view.set_far_clip(r.no_world()) }
+    r.view.setup_projection_z(r.config.z_near)
+    r.add_entities(m)
+    r.finish_view(first, mut m, mut out)
+}
+
+/// R_SortDrawSurfs: sorts what the view gathered and hands it on. Shadow maps have no portals.
+fn Renderer.finish_view<M: Materials>(mut r: Renderer, first: u64, mut m: M, mut out: render.Frame) {
+    r.sort_surfs(first)
+    let through = !r.view.shadow_map && !r.view.depth_shadow && r.render_portals(first, mut m, mut out)
+    if !through || !r.config.portal_only { r.emit_view(first, mut m, mut out) }
+    if !r.keep_surfs { r.surfs.truncate(first) }
+}
+
+/// What shader stages may know about an entity; the world for WORLD_ENTITY.
+fn Renderer.entity_state(r: Renderer, number: u32) -> EntityState {
+    let v = r.view
+    if number == WORLD_ENTITY { return EntityState { view_origin: v.origin } }
+    let s = r.scene.entities[r.scene.first_entity + number.to_u64()]
+    let space = v.rotate_for_entity(s.e)
+    EntityState {
+        entity: s.e
+        number
+        ambient: s.light.ambient
+        directed: s.light.directed
+        light_dir: s.e.axis.local(s.light.dir)
+        view_origin: space.view_origin
+        axis: space.axis
+        origin: space.origin
+        mirrored: s.mirrored
+    }
+}
+
+fn push_matrix(mut out: render.Frame, model_view: [f32; 16], projection: [f32; 16]) -> u32 {
+    let at = (out.matrices.len() / 16).to_u32()
+    let m = multiply(model_view, projection)
+    for i in 0..16 { out.matrices.push(m[i]) }
+    at
+}
+
+/// The batch being filled.
+struct Open {
+    batch: Batch = Batch {}
+    info: ShaderInfo = ShaderInfo {}
+    entity: u32 = WORLD_ENTITY
+    /// The "dynamically lit" and "shadowed" bits.
+    lit: u32 = 0u32
+    live: bool = false
+    first_index: u32 = 0u32
+}
+
+/// RB_RenderDrawSurfList for the surfaces from `first` on. A batch ends when the shader, fog or
+/// lighting changes, or the entity does and the shader is not entityMergable. World geometry
+/// draws from the static mesh unless its shader has to see the vertices.
+priv fn Renderer.emit_view<M: Materials>(mut r: Renderer, first: u64, mut m: M, mut out: render.Frame) {
+    let v = r.view
+    if r.keep_surfs { r.seen.push(SeenView { view: v.clone(), first, last: r.surfs.len(), leafs: r.stats.leafs }) }
+    r.stats.views += 1
+    r.stats.surfaces += (r.surfs.len() - first).to_u32()
+    let state = ViewState {
+        purpose: v.purpose
+        target: v.target
+        side: v.side
+        eye: v.eye
+        depth_shadow: v.depth_shadow
+        shadow_map: v.shadow_map
+        depth_clamp: v.depth_clamp
+        sunlight: v.sunlight
+        no_cubemaps: v.no_cubemaps
+        z_far: v.z_far
+        projection: v.projection
+        portal_plane: v.portal_plane
+        viewport: v.viewport
+        clear_color: r.config.fast_sky && !r.no_world()
+        hyperspace: (r.refdef.flags & RDF_HYPERSPACE) != 0
+        time: r.refdef.time.to_f64() * 0.001
+        origin: v.origin
+        axis: v.axis
+        mirror: v.mirror
+        portal: v.portal
+        identity_light: r.config.identity_light()
+    }
+    let world_matrix = push_matrix(mut out, v.world.matrix, v.projection)
+    m.begin_view(mut out, state, r.world.fogs, r.lights, r.shadows)
+    let open = Open {}
+    let begun: u32 = 0xffffffff
+    let seen_entity: u32 = 0xffffffff
+    let matrix = world_matrix
+    let flags: u32 = 0
+    for i in first..r.surfs.len() {
+        let d = r.surfs[i]
+        let entity = d.entity()
+        if entity != seen_entity {
+            seen_entity = entity
+            matrix = world_matrix
+            flags = 0
+            if entity != WORLD_ENTITY {
+                let e = r.scene.entities[r.scene.first_entity + entity.to_u64()].e
+                if e.kind == EntityKind.Model { matrix = push_matrix(mut out, v.rotate_for_entity(e).matrix, v.projection) }
+                if (e.renderfx & RF_DEPTHHACK) != 0 { flags = render.DRAW_DEPTH_HACK }
+            }
+        }
+        let lit = d.sort & 3
+        let same = open.live && open.batch.shader == d.shader && open.batch.fog == d.fog() && open.lit == lit && open.batch.cubemap == d.cubemap && open.batch.draw_flags == flags && (open.entity == entity || open.info.entity_mergable && open.batch.matrix == matrix)
+        let info = if same { open.info } else { m.info(d.shader) }
+        let mesh = if d.kind == .World && !info.is_sky && !m.needs_vertices(d.shader, d.fog(), d.dlight_bits) { WORLD_MESH } else { 0u32 }
+        let special = if d.kind == .Axis { Special.Axis } else if d.kind == .Effect && r.scene.entities[r.scene.first_entity + entity.to_u64()].e.kind == .Beam { Special.Beam } else { Special.None }
+        if !same || open.batch.mesh != mesh || special != Special.None || open.batch.special != Special.None {
+            r.flush(open, mut m, mut out)
+            if begun != entity {
+                begun = entity
+                m.begin_entity(r.entity_state(entity))
+            }
+            open = Open {
+                batch: Batch {
+                    shader: d.shader
+                    mesh
+                    matrix
+                    fog: d.fog()
+                    draw_flags: flags
+                    special
+                    cubemap: d.cubemap
+                    first_vertex: out.vertices.len().to_u32()
+                }
+                info
+                entity
+                lit
+                live: true
+                first_index: out.indices.len().to_u32()
+            }
+            if info.is_sky { r.sky.clear() }
+        }
+        open.batch.dlight_bits |= d.dlight_bits
+        open.batch.shadow_bits |= d.shadow_bits
+        if d.kind == .World && r.world.surfaces[d.index.to_u64()].kind == SurfaceKind.Flare {
+            // RB_SurfaceFlare
+            let s = r.world.surfaces[d.index.to_u64()]
+            if r.config.flares { m.add_flare(d.index, d.fog(), s.flare_origin, s.flare_color, s.flare_normal) }
+        } else if d.kind == .World {
+            let range = r.world_range(d)
+            if info.is_sky {
+                if !r.config.fast_sky { r.add_sky(range) }
+            } else if mesh != 0 {
+                r.add_range(range)
+            } else {
+                r.copy_range(range, d.index.to_u64(), mut out)
+            }
+        } else {
+            r.tessellate(d, mut out)
+        }
+    }
+    r.flush(open, mut m, mut out)
+    m.end_view(mut out)
+}
+
+/// The world surface's indices at the detail this view needs (RB_SurfaceGrid's LodErrorForVolume).
+fn Renderer.world_range(r: Renderer, d: DrawSurf) -> IndexRange {
+    let s = r.world.surfaces[d.index.to_u64()]
+    if s.kind != SurfaceKind.Grid { return s.range(0.0) }
+    let entity = d.entity()
+    let space = if entity == WORLD_ENTITY { r.view.world } else { r.view.rotate_for_entity(r.scene.entities[r.scene.first_entity + entity.to_u64()].e) }
+    s.range(r.view.lod_error(space, s.grid.lod_origin, s.grid.lod_radius, r.config.lod_curve_error))
+}
+
+priv fn Renderer.add_range(mut r: Renderer, range: IndexRange) {
+    let n = r.ranges.len()
+    if n > 0 && r.ranges[n - 1].first + r.ranges[n - 1].count == range.first {
+        r.ranges[n - 1].count += range.count
+    } else {
+        r.ranges.push(range)
+    }
+}
+
+priv fn Renderer.add_sky(mut r: Renderer, range: IndexRange) {
+    let eye = r.view.origin
+    let mesh = r.world.mesh
+    for i in 0..(range.count / 3).to_u64() {
+        let at = range.first.to_u64() + i * 3
+        r.sky.add_triangle(mesh.vertices[mesh.indices[at].to_u64()].xyz, mesh.vertices[mesh.indices[at + 1].to_u64()].xyz,
+            mesh.vertices[mesh.indices[at + 2].to_u64()].xyz, eye)
+    }
+}
+
+/// RB_SurfaceVertsAndIndexes: copies a world surface to the dynamic buffers.
+fn Renderer.copy_range(mut r: Renderer, range: IndexRange, surface: u64, mut out: render.Frame) {
+    match_length(mut r.directions, out.vertices.len())
+    let from = r.world.surfaces[surface].first_vertex
+    let base = out.vertices.len().to_u32()
+    for i in from.to_u64()..from.to_u64() + r.world.surfaces[surface].verts.len() {
+        out.vertices.push(r.world.mesh.vertices[i])
+        r.directions.push(r.world.mesh.directions[i])
+    }
+    for i in range.first.to_u64()..(range.first + range.count).to_u64() { out.indices.push(base + (r.world.mesh.indices[i] - from)) }
+}
+
+/// rb_surfaceTable: appends a surface's geometry to the dynamic buffers.
+fn Renderer.tessellate(mut r: Renderer, d: DrawSurf, mut out: render.Frame) {
+    match_length(mut r.directions, out.vertices.len())
+    match d.kind {
+        .World => r.copy_range(r.world_range(d), d.index.to_u64(), mut out)
+        .Poly => {
+            let p = r.scene.polys[d.index.to_u64()]
+            let base = out.vertices.len().to_u32()
+            for i in p.first_vert..p.first_vert + p.vert_count {
+                let v = r.scene.poly_verts[i.to_u64()]
+                out.vertices.push(render.Vertex { xyz: v.xyz, normal: q.Vec3.ZERO, s: v.s, t: v.t, rgba: v.rgba })
+            }
+            for i in 0..p.vert_count - 2 {
+                out.indices.push(base)
+                out.indices.push(base + i + 1)
+                out.indices.push(base + i + 2)
+            }
+        }
+        .Mesh => {
+            let e = r.scene.entities[r.scene.first_entity + d.entity().to_u64()].e
+            let mesh = r.models.get(e.model).mesh(d.lod.to_u64())
+            let frames = mesh.frames.len()
+            mesh.draw(d.index.to_u64(), mut out, mut r.directions, r.sines, clamp_frame(e.frame, frames), clamp_frame(e.old_frame, frames), e.backlerp)
+        }
+        .Skeletal => {
+            let e = r.scene.entities[r.scene.first_entity + d.entity().to_u64()].e
+            if r.posed != d.entity() {
+                r.posed = d.entity()
+                r.skinner.pose_model(r.models.get(e.model).iqm, e.frame, e.old_frame, if e.frame == e.old_frame { 0.0 } else { e.backlerp })
+            }
+            r.skinner.draw(r.models.get(e.model).iqm, d.index.to_u64(), mut out, mut r.directions)
+        }
+        .Bones => {
+            let e = r.scene.entities[r.scene.first_entity + d.entity().to_u64()].e
+            if r.posed != d.entity() {
+                r.posed = d.entity()
+                r.skinner.pose_bones(r.models.get(e.model).mdr, e.frame.to_u64(), e.old_frame.to_u64(), e.backlerp)
+            }
+            r.skinner.draw_bones(r.models.get(e.model).mdr.surfaces(d.lod.to_u64())[d.index.to_u64()], mut out)
+        }
+        .Axis => push_axis(mut out)
+        .Effect => {
+            let e = r.scene.entities[r.scene.first_entity + d.entity().to_u64()].e
+            match e.kind {
+                .Sprite => push_sprite(mut out, e, r.view)
+                .Beam => push_beam(mut out, e)
+                .RailCore => push_rail_core(mut out, e, r.view.origin, r.config.rail_core_width)
+                .RailRings => push_rail_rings(mut out, e, r.config.rail_width, r.config.rail_segment_length)
+                .Lightning => push_lightning(mut out, e, r.view.origin)
+                _ => {}
+            }
+        }
+    }
+}
+
+/// RB_EndSurface
+priv fn Renderer.flush<M: Materials>(mut r: Renderer, open: Open, mut m: M, mut out: render.Frame) {
+    if !open.live { return }
+    if open.info.is_sky {
+        if !r.config.fast_sky {
+            r.sky.draw(Batch { sky_in_front: r.config.show_sky, ..open.batch }, open.info, r.view, mut m, mut out)
+            r.stats.batches += 1
+        }
+        return
+    }
+    let batch = open.batch
+    if batch.mesh == 0 {
+        r.ranges.clear()
+        let count = out.indices.len().to_u32() - open.first_index
+        if count > 0 { r.ranges.push(IndexRange { first: open.first_index, count }) }
+        batch.vertex_count = out.vertices.len().to_u32() - batch.first_vertex
+    }
+    if r.ranges.len() > 0 {
+        r.stats.batches += 1
+        match_length(mut r.directions, out.vertices.len())
+        let sides = if batch.mesh == 0 { r.directions.view_of()[batch.first_vertex.to_u64()..] } else { r.world.mesh.directions.view_of() }
+        m.emit(mut out, batch, sides, r.ranges)
+    }
+    r.ranges.clear()
+}

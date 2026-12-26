@@ -1,0 +1,326 @@
+/// tr_model_iqm.c: loading Inter-Quake Models, for skeletal and high-detail replacements.
+namespace world
+
+const HEADER_BYTES: u64 = 124
+const MAX_JOINTS: u32 = 128u32
+priv const ARRAY_POSITION: u32 = 0u32
+priv const ARRAY_TEXCOORD: u32 = 1u32
+priv const ARRAY_NORMAL: u32 = 2u32
+priv const ARRAY_TANGENT: u32 = 3u32
+priv const ARRAY_BLEND_INDEXES: u32 = 4u32
+priv const ARRAY_BLEND_WEIGHTS: u32 = 5u32
+priv const ARRAY_COLOR: u32 = 6u32
+priv const FORMAT_UBYTE: u32 = 1u32
+priv const FORMAT_INT: u32 = 4u32
+priv const FORMAT_FLOAT: u32 = 7u32
+
+/// A 3x4 row-major matrix.
+@derive(Copy, Eq)
+pub struct Bone { pub m: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] }
+
+/// iqmTransform_t
+@derive(Copy)
+pub struct Pose {
+    pub translate: q.Vec3
+    pub rotate: [f32; 4]
+    pub scale: q.Vec3
+}
+
+/// Up to four bones and their weights; vertices that move together share one.
+@derive(Copy, Eq, Hash)
+pub struct Influence { pub bones: [u8; 4], pub weights: [u32; 4] }
+
+pub struct IqmSurface {
+    pub name: Vec<u8>
+    pub shader: u32
+    pub first_vertex: u64
+    pub vertex_count: u64
+    /// Relative to first_vertex.
+    pub indexes: Vec<u32>
+    pub first_influence: u64
+    pub influence_count: u64
+}
+
+/// iqmData_t
+pub struct Iqm {
+    pub surfaces: Vec<IqmSurface> = []
+    pub positions: Vec<q.Vec3> = []
+    pub normals: Vec<q.Vec3> = []
+    /// Direction of growing s, and 1 or -1 for which way t grows.
+    pub tangents: Vec<[f32; 4]> = []
+    pub st: Vec<f32> = []
+    pub colors: Vec<u32> = []
+    /// Per vertex: which influence moves it.
+    pub influence_of: Vec<u32> = []
+    pub influences: Vec<Influence> = []
+    pub joint_names: Vec<Vec<u8>> = []
+    pub parents: Vec<i32> = []
+    pub bind: Vec<Bone> = []
+    pub inverse_bind: Vec<Bone> = []
+    pub frame_count: u64 = 0u64
+    pub pose_count: u64 = 0u64
+    /// pose_count poses for each frame in turn.
+    pub poses: Vec<Pose> = []
+    /// Per frame, or one entry for a still model, or empty.
+    pub bounds: Vec<Bounds> = []
+}
+
+/// Matrix34Multiply
+pub fn Bone.times(a: Bone, b: Bone) -> Bone {
+    let out = Bone {}
+    for r in 0..3 {
+        let i = r * 4
+        for c in 0..4 { out.m[i + c] = a.m[i] * b.m[c] + a.m[i + 1] * b.m[4 + c] + a.m[i + 2] * b.m[8 + c] }
+        out.m[i + 3] += a.m[i + 3]
+    }
+    out
+}
+
+/// JointToMatrix
+pub fn Pose.matrix(p: Pose) -> Bone {
+    let r = p.rotate
+    let (xx, yy, zz) = (2.0 * r[0] * r[0], 2.0 * r[1] * r[1], 2.0 * r[2] * r[2])
+    let (xy, xz, yz) = (2.0 * r[0] * r[1], 2.0 * r[0] * r[2], 2.0 * r[1] * r[2])
+    let (wx, wy, wz) = (2.0 * r[3] * r[0], 2.0 * r[3] * r[1], 2.0 * r[3] * r[2])
+    let s = p.scale
+    Bone { m: [s.x * (1.0 - (yy + zz)), s.x * (xy - wz), s.x * (xz + wy), p.translate.x,
+        s.y * (xy + wz), s.y * (1.0 - (xx + zz)), s.y * (yz - wx), p.translate.y,
+        s.z * (xz - wy), s.z * (yz + wx), s.z * (1.0 - (xx + yy)), p.translate.z] }
+}
+
+/// Matrix34Invert, for matrices made of a rotation and a scale.
+pub fn Bone.inverse(a: Bone) -> Bone {
+    let out = Bone {}
+    let trans = q.Vec3.new(a.m[3], a.m[7], a.m[11])
+    for r in 0..3 {
+        let row = q.Vec3.new(a.m[r], a.m[4 + r], a.m[8 + r])
+        row = row.scale(1.0f32 / row.dot(row))
+        out.m[r * 4] = row.x
+        out.m[r * 4 + 1] = row.y
+        out.m[r * 4 + 2] = row.z
+        out.m[r * 4 + 3] = -row.dot(trans)
+    }
+    out
+}
+
+/// QuatNormalize2; a zero quaternion becomes (0 0 0 -1).
+fn normalized_quat(v: [f32; 4]) -> [f32; 4] {
+    let length = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]
+    if length == 0.0 { return [0.0, 0.0, 0.0, -1.0] }
+    let inverse = 1.0f32 / std.f32.sqrt(length)
+    [v[0] * inverse, v[1] * inverse, v[2] * inverse, v[3] * inverse]
+}
+
+fn read_quat(d: [u8], at: u64) -> [f32; 4] {
+    [q.read_f32(d, at), q.read_f32(d, at + 4), q.read_f32(d, at + 8), q.read_f32(d, at + 12)]
+}
+
+/// The header fields this loader reads.
+struct IqmHeader {
+    text_size: i64, text: i64, meshes: i64, mesh_at: i64, arrays: i64, vertexes: i64, array_at: i64
+    triangles: i64, triangle_at: i64, joints: i64, joint_at: i64, poses: i64, pose_at: i64
+    frames: i64, channels: i64, frame_at: i64, bounds_at: i64
+}
+
+/// True for the 16-byte magic of an IQM file.
+pub fn is_iqm(d: [u8]) -> bool { d.len() >= HEADER_BYTES && d[0..16].eq(b"INTERQUAKEMODEL\0") }
+
+/// R_LoadIQM. Stricter than C, it refuses a joint that comes before its parent and a triangle
+/// outside its mesh. Integer bone numbers work here; C accepts them but reads them as bytes.
+pub fn Iqm.load<M: Materials>(d: [u8], mut m: M) -> Iqm fails { BadModel } {
+    if !is_iqm(d) { fail BadModel { reason: "not an IQM file" } }
+    if q.read_i32(d, 16) != 2 { fail BadModel { reason: "unsupported IQM version" } }
+    if q.read_u32(d, 20) > d.len() { fail BadModel { reason: "file is shorter than its header says" } }
+    let h = IqmHeader {
+        text_size: read_i64(d, 28), text: read_i64(d, 32), meshes: read_i64(d, 36), mesh_at: read_i64(d, 40)
+        arrays: read_i64(d, 44), vertexes: read_i64(d, 48), array_at: read_i64(d, 52)
+        triangles: read_i64(d, 56), triangle_at: read_i64(d, 60), joints: read_i64(d, 68), joint_at: read_i64(d, 72)
+        poses: read_i64(d, 76), pose_at: read_i64(d, 80), frames: read_i64(d, 92), channels: read_i64(d, 96)
+        frame_at: read_i64(d, 100), bounds_at: read_i64(d, 104)
+    }
+    model_range(h.text, h.text_size, 1, d.len())?
+    if h.joints > MAX_JOINTS.to_i64() { fail BadModel { reason: "more than 128 joints" } }
+    if h.poses != h.joints && h.poses != 0 { fail BadModel { reason: "poses and joints differ in number" } }
+    if h.frames < 0 || h.frames > 65535 { fail BadModel { reason: "bad frame count" } }
+    let model = Iqm { frame_count: h.frames.to_u64(), pose_count: h.poses.to_u64() }
+    if h.meshes > 0 {
+        let raw = model.load_arrays(d, h)?
+        model.load_meshes(d, h, raw, mut m)?
+    }
+    model.load_joints(d, h)?
+    model.load_poses(d, h)?
+    model.load_bounds(d, h)?
+    model
+}
+
+fn text_at(d: [u8], h: IqmHeader, offset: i64) -> Vec<u8> fails { BadModel } {
+    if offset < 0 || offset >= h.text_size { fail BadModel { reason: "name out of range" } }
+    read_cstring(d, (h.text + offset).to_u64(), std.num.min(h.text_size - offset, 63).to_u64())
+}
+
+/// Reads the vertex arrays and answers one influence per vertex (empty without joints).
+priv fn Iqm.load_arrays(mut model: Iqm, d: [u8], h: IqmHeader) -> Vec<Influence> fails { BadModel } {
+    let count = h.vertexes
+    let arrays = model_range(h.array_at, h.arrays, 20, d.len())?
+    let bones: Option<u64> = .None
+    let weights: Option<u64> = .None
+    let float_weights = false
+    let wide_bones = false
+    for i in 0..h.arrays.to_u64() {
+        let at = arrays + i * 20
+        let (kind, format, size) = (q.read_u32(d, at), q.read_u32(d, at + 8), q.read_u32(d, at + 12))
+        if size < 1 || size > 4 { fail BadModel { reason: "bad vertex array size" } }
+        let width: i64 = if format <= FORMAT_UBYTE { 1 } else if format >= FORMAT_INT && format <= 5 || format == FORMAT_FLOAT { 4 } else { fail BadModel { reason: "unsupported vertex array format" } }
+        let start = model_range(read_i64(d, at + 16), count * size.to_i64(), width, d.len())?
+        let is_float = format == FORMAT_FLOAT
+        let want: u32 = if kind == ARRAY_TEXCOORD { 2 } else if kind == ARRAY_POSITION || kind == ARRAY_NORMAL { 3 } else { 4 }
+        if kind <= ARRAY_COLOR && size != want { fail BadModel { reason: "wrong vertex array size" } }
+        if kind <= 3 && !is_float { fail BadModel { reason: "wrong vertex array format" } }
+        if kind == ARRAY_POSITION {
+            model.positions = [q.read_vec3(d, start + n * 12) for n in 0..count.to_u64()]
+        } else if kind == ARRAY_NORMAL {
+            model.normals = [q.read_vec3(d, start + n * 12) for n in 0..count.to_u64()]
+        } else if kind == ARRAY_TANGENT {
+            model.tangents = [read_quat(d, start + n * 16) for n in 0..count.to_u64()]
+        } else if kind == ARRAY_TEXCOORD {
+            model.st = [q.read_f32(d, start + n * 4) for n in 0..count.to_u64() * 2]
+        } else if kind == ARRAY_BLEND_INDEXES {
+            if format != FORMAT_INT && format != FORMAT_UBYTE { fail BadModel { reason: "wrong blend index format" } }
+            wide_bones = format == FORMAT_INT
+            bones = .Some(start)
+        } else if kind == ARRAY_BLEND_WEIGHTS {
+            if !is_float && format != FORMAT_UBYTE { fail BadModel { reason: "wrong blend weight format" } }
+            float_weights = is_float
+            weights = .Some(start)
+        } else if kind == ARRAY_COLOR {
+            if format != FORMAT_UBYTE { fail BadModel { reason: "wrong colour format" } }
+            model.colors = [q.read_u32(d, start + n * 4) for n in 0..count.to_u64()]
+        }
+    }
+    let n = count.to_u64()
+    if model.positions.len() != n || model.normals.len() != n || model.st.len() != n * 2 { fail BadModel { reason: "missing position, normal or texcoord array" } }
+    if model.tangents.len() != n { fail BadModel { reason: "missing tangent array" } }
+    let raw: Vec<Influence> = []
+    if h.joints == 0 { return raw }
+    let .Some(bone_at) = bones else { fail BadModel { reason: "missing blend index array" } }
+    let .Some(weight_at) = weights else { fail BadModel { reason: "missing blend weight array" } }
+    for v in 0..n {
+        let one = Influence { bones: [0u8; 4], weights: [0u32; 4] }
+        for k in 0..4 {
+            let bone = if wide_bones { q.read_u32(d, bone_at + (v * 4 + k) * 4) } else { d[bone_at + v * 4 + k].to_u32() }
+            let weight = if float_weights { q.read_f32(d, weight_at + (v * 4 + k) * 4) } else { d[weight_at + v * 4 + k].to_f32() / 255.0 }
+            if weight > 0.0 && bone.to_i64() >= h.joints { fail BadModel { reason: "blend index out of range" } }
+            one.bones[k] = bone.to_u8()
+            one.weights[k] = std.f32.to_bits(weight)
+        }
+        raw.push(one)
+    }
+    raw
+}
+
+priv fn Iqm.load_meshes<M: Materials>(mut model: Iqm, d: [u8], h: IqmHeader, raw: Vec<Influence>, mut m: M) fails { BadModel } {
+    let triangles = model_range(h.triangle_at, h.triangles, 12, d.len())?
+    let meshes = model_range(h.mesh_at, h.meshes, 24, d.len())?
+    model.influence_of = std.Vec.filled(raw.len(), 0u32)
+    for i in 0..h.meshes.to_u64() {
+        let at = meshes + i * 24
+        let (first, count) = (read_i64(d, at + 8), read_i64(d, at + 12))
+        let (first_triangle, triangle_count) = (read_i64(d, at + 16), read_i64(d, at + 20))
+        if first < 0 || count < 0 || first + count > h.vertexes || first_triangle < 0 || triangle_count < 0 || first_triangle + triangle_count > h.triangles {
+            fail BadModel { reason: "mesh out of range" }
+        }
+        let name = text_at(d, h, read_i64(d, at))?
+        for c in mut name { c = lower(c) }
+        let shader = m.register(text_at(d, h, read_i64(d, at + 4))?, LIGHTMAP_NONE, LIGHTMAP_NONE, true)
+        if m.info(shader).is_default { shader = 0 }
+        let s = IqmSurface {
+            name: move name
+            shader
+            first_vertex: first.to_u64()
+            vertex_count: count.to_u64()
+            indexes: []
+            first_influence: model.influences.len()
+            influence_count: 0
+        }
+        for k in 0..triangle_count.to_u64() * 3 {
+            let index = read_i64(d, triangles + (first_triangle.to_u64() * 3 + k) * 4) - first
+            if index < 0 || index >= count { fail BadModel { reason: "triangle index out of range" } }
+            s.indexes.push(index.to_u32())
+        }
+        if raw.len() > 0 {
+            let known: Map<Influence, u32> = Map.new()
+            for v in s.first_vertex..s.first_vertex + s.vertex_count {
+                if known.get_cloned(raw[v]) is .Some(found) {
+                    model.influence_of[v] = found
+                } else {
+                    let slot = model.influences.len().to_u32()
+                    known.insert(raw[v], slot)
+                    model.influences.push(raw[v])
+                    model.influence_of[v] = slot
+                }
+            }
+        }
+        s.influence_count = model.influences.len() - s.first_influence
+        model.surfaces.push(move s)
+    }
+}
+
+priv fn Iqm.load_joints(mut model: Iqm, d: [u8], h: IqmHeader) fails { BadModel } {
+    let joints = model_range(h.joint_at, h.joints, 48, d.len())?
+    for i in 0..h.joints.to_u64() {
+        let at = joints + i * 48
+        let parent = q.read_i32(d, at + 4)
+        if parent < -1 || parent.to_i64() >= i.to_i64() { fail BadModel { reason: "joint parent out of range" } }
+        model.joint_names.push(text_at(d, h, read_i64(d, at))?)
+        model.parents.push(parent)
+        let base = Pose { translate: q.read_vec3(d, at + 8), rotate: normalized_quat(read_quat(d, at + 20)), scale: q.read_vec3(d, at + 36) }.matrix()
+        let inverse = base.inverse()
+        if parent >= 0 {
+            model.bind.push(model.bind[parent.to_u64()].times(base))
+            model.inverse_bind.push(inverse.times(model.inverse_bind[parent.to_u64()]))
+        } else {
+            model.bind.push(base)
+            model.inverse_bind.push(inverse)
+        }
+    }
+}
+
+/// Unpacks every frame: each pose has ten channels, and masked ones add a scaled 16-bit value.
+priv fn Iqm.load_poses(mut model: Iqm, d: [u8], h: IqmHeader) fails { BadModel } {
+    if h.poses == 0 { return }
+    let poses = model_range(h.pose_at, h.poses, 88, d.len())?
+    let per_frame: i64 = 0
+    for i in 0..h.poses.to_u64() {
+        let mask = q.read_u32(d, poses + i * 88 + 4)
+        for c in 0u32..10u32 {
+            if (mask & (1u32 << c)) != 0 { per_frame += 1 }
+        }
+    }
+    let at = model_range(h.frame_at, h.frames * per_frame, 2, d.len())?
+    for frame in 0..h.frames {
+        for i in 0..h.poses.to_u64() {
+            let pose = poses + i * 88
+            let mask = q.read_u32(d, pose + 4)
+            let c: [f32; 10] = [0.0f32; 10]
+            for k in 0..10 {
+                c[k] = q.read_f32(d, pose + 8 + k * 4)
+                if (mask & (1u32 << k.to_u32())) != 0 {
+                    c[k] += q.read_u16(d, at).to_f32() * q.read_f32(d, pose + 48 + k * 4)
+                    at += 2
+                }
+            }
+            model.poses.push(Pose { translate: q.Vec3.new(c[0], c[1], c[2]), rotate: normalized_quat([c[3], c[4], c[5], c[6]]), scale: q.Vec3.new(c[7], c[8], c[9]) })
+        }
+    }
+}
+
+priv fn Iqm.load_bounds(mut model: Iqm, d: [u8], h: IqmHeader) fails { BadModel } {
+    if h.bounds_at != 0 {
+        let at = model_range(h.bounds_at, h.frames, 32, d.len())?
+        model.bounds = [Bounds { mins: q.read_vec3(d, at + i * 32), maxs: q.read_vec3(d, at + i * 32 + 12) } for i in 0..h.frames.to_u64()]
+    } else if h.meshes > 0 && h.frames == 0 {
+        let all = Bounds {}
+        for p in model.positions { all.add(p) }
+        model.bounds = [all]
+    }
+}

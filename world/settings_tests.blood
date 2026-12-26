@@ -1,0 +1,414 @@
+/// Compares every view a scene makes, under many settings, and the skeletal models, with what
+/// world/oracle/oracle_scenes.h printed for the C renderer.
+namespace world
+
+@overflow(wrap)
+fn view_flags(v: View) -> u32 {
+    let out: u32 = 0
+    for (bit, on) in [(1u32, v.no_view_model), (2u32, v.shadow_map), (4u32, v.depth_shadow), (8u32, v.depth_clamp), (16u32, v.orthographic), (32u32, v.sunlight), (64u32, v.far_plane), (128u32, v.no_cubemaps)] {
+        if on { out |= bit }
+    }
+    out
+}
+
+@derive(Copy)
+struct Look { key: u32, rest: [u32; 4] }
+
+fn check_look(mut x: Expected, r: Renderer, s: SeenView, leafs: u32, place: str) {
+    let world: Vec<Look> = []
+    let (others, he, hw): (u32, u32, u32) = (0, FNV, FNV)
+    for i in s.first..s.last {
+        let d = r.surfs[i]
+        let low = d.sort & 127
+        if d.kind == .World {
+            world.push(Look { key: (d.index << 12) | d.entity(), rest: [low, d.dlight_bits, d.shadow_bits, d.cubemap] })
+        } else if d.kind != .Poly {
+            others += 1
+            let part = if d.kind == .Axis || d.kind == .Effect { 0xeeeeu32 } else { (d.lod << 8) | d.index }
+            he = mix(mix(mix(mix(mix(he, d.entity()), d.shader), low), d.cubemap), part)
+        }
+    }
+    world.sort_by { a, b => a.key.cmp(b.key) }
+    for l in world {
+        hw = mix(hw, l.key)
+        for k in l.rest { hw = mix(hw, k) }
+    }
+    let words = x.words("look")
+    if words.len() == 0 {
+        x.tally("views", false, "$place has too many")
+        return
+    }
+    let v = s.view
+    let target: i32 = match v.purpose {
+        // C draws a light cube's sides on the screen and copies them off again.
+        .Scene | .LightCube => -1,
+        .PlayerShadow => v.target.to_i32(),
+        .SunShadow => 16 + v.target.to_i32(),
+        .Probe => 20,
+    }
+    let eye: i32 = match v.eye {
+        .Center => 0,
+        .Left => 1,
+        .Right => 2,
+    }
+    x.check("view leafs", "$leafs", words[1], place)
+    x.check("view world surfaces", "${world.len()} ${hex(hw)}", "${words[2]} ${words[3]}", place)
+    x.check("view entity surfaces", "$others ${hex(he)}", "${words[4]} ${words[5]}", place)
+    x.check("view flags", hex(view_flags(v)), hex(from_hex(words[6])), place)
+    x.check("view target", "$target ${if v.purpose == .Probe { v.side } else { 0u32 }} $eye ${if v.mirror { 1u32 } else { 0u32 }}", "${words[7]} ${words[8]} ${words[9]} ${words[10]}", place)
+    x.check("view port", "${v.viewport.x} ${v.viewport.y} ${v.viewport.width} ${v.viewport.height}", "${words[11]} ${words[12]} ${words[13]} ${words[14]}", place)
+    x.check("view far plane", hex(bits(v.z_far)), words[15], place)
+    x.check_near("view origin", v.origin, words, 16, 0.0, place)
+    for k in 0..3 { x.check_near("view axis", v.axis.row(k), words, 19 + k * 3, 0.0, place) }
+    let both = FNV
+    let m = multiply(v.world.matrix, v.projection)
+    for k in 0..16 { both = mixf(both, m[k]) }
+    x.check("view matrix", hex(both), words[28], place)
+}
+
+fn check_state(mut x: Expected, r: Renderer, s: SceneState, place: str) {
+    let words = x.words("state")
+    if words.len() == 0 {
+        x.tally("scene state", false, "$place has too few views")
+        return
+    }
+    x.check_near("sun direction", s.sun_direction, words, 1, 0.0, place)
+    x.check_near("sun colour", s.sun_color, words, 4, 0.0, place)
+    x.check_near("sun ambient", s.sun_ambient, words, 7, 0.0, place)
+    x.check("exposure", "${hex(bits(s.auto_exposure[0]))} ${hex(bits(s.auto_exposure[1]))}", "${words[10]} ${words[11]}", place)
+    x.check_near("tone levels", q.Vec3.new(s.tone_levels[0], s.tone_levels[1], s.tone_levels[2]), words, 12, 0.0, place)
+    x.check("blur", hex(bits(s.blur)), words[15], place)
+    for l in 0..4 {
+        let h = FNV
+        for k in 0..16 { h = mixf(h, s.sun_matrix[l][k]) }
+        x.check("sun matrix $l", hex(h), words[17 + l], place)
+    }
+    let h = FNV
+    for p in r.shadows {
+        h = mixf(mix3(h, p.origin), p.radius)
+        for k in 0..3 { h = mix3(h, p.light_axis.row(k)) }
+        h = mixf(mix3(h, p.light_origin), p.light_radius)
+        h = mixf(mix3(h, p.cull_plane.normal), p.cull_plane.dist)
+    }
+    x.check("player shadows", "${r.shadows.len()} ${hex(h)}", "${words[16]} ${words[21]}", place)
+}
+
+fn crowd(mut r: Renderer, mut m: TestMaterials, mut files: Paks, def: RefDef, i: u64) {
+    let looks: [i32; 4] = [0, RF_FIRST_PERSON, RF_THIRD_PERSON, RF_SHADOW_PLANE]
+    let names = ["models/weapons2/shotgun/shotgun.md3", "models/powerups/health/mega_sphere.md3", "models/players/sarge/lower.md3", "models/weapons2/rocketl/rocketl.md3"]
+    r.begin_frame()
+    r.clear_scene()
+    for k in 1..20 {
+        if r.models.names.get_cloned("*$k") is .Some(brush) { if k < r.world.models.len() { r.add_entity(RefEntity { model: brush, axis: test_axis(0, 0) }) } }
+    }
+    for k in 0..8 {
+        let model = r.register_model(if k < 4 { names[k] } else { SYNTHETIC[k - 4] }, mut files, mut m)
+        r.add_entity(RefEntity {
+            model
+            origin: def.origin.ma((50 + 35 * k).to_f32(), def.axis.forward).ma((15 * k.to_i32() - 40).to_f32(), def.axis.left)
+            axis: test_axis((i + k) % 6, 0)
+            frame: if k == 2 { 82 } else if k > 3 { ((i + k) % 4).to_i32() } else { 0 }
+            old_frame: if k == 2 { 83 } else if k > 3 { (i % 4).to_i32() } else { 0 }
+            backlerp: 0.25
+            renderfx: looks[(k + i) % 4]
+        })
+    }
+    let p = def.origin.ma(80.0, def.axis.forward)
+    r.add_entity(RefEntity { origin: p, axis: test_axis(1, 0) })
+    r.add_entity(RefEntity { kind: .Sprite, radius: 10.0, custom_shader: 5, origin: p })
+    for k in 0..3 { r.add_light(def.origin.ma((40 * k).to_f32(), def.axis.row(k)), (150 + 60 * k).to_f32(), q.Vec3.new(1.0, 0.5, 0.25 * k.to_f32()), false) }
+}
+
+/// Applies one name=value of the oracle's list.
+fn Config.apply(mut c: Config, name: str, value: f32) -> bool {
+    match name {
+        "r_nocull" => c.no_cull = true
+        "r_dlightMode" => c.dlight_mode = value.to_i32()
+        "r_shadows" => c.shadows = value.to_i32()
+        "r_forceSun" => c.force_sun = value.to_i32()
+        "clamp" => c.depth_clamp = false
+        "r_shadowCascadeZFar" => c.cascade_far = value
+        "r_shadowCascadeZBias" => c.cascade_bias = value
+        "r_sunlightMode" => c.sunlight_mode = value.to_i32()
+        "r_depthPrepass" => c.depth_prepass = value != 0.0
+        "r_cubeMapping" => c.cube_mapping = true
+        "r_forceToneMap" => c.force_tone_map = true
+        "r_forceAutoExposure" => c.force_auto_exposure = true
+        "r_mergeLightmaps" => c.merge_lightmaps = false
+        "r_lightmap" => c.lightmap = value.to_i32()
+        "r_fullbright" => c.full_bright = true
+        "r_singleShader" => c.single_shader = true
+        "r_subdivisions" => c.subdivisions = value
+        "r_mapOverBrightBits" => c.map_over_bright_bits = value.to_i32()
+        "r_hdr" => c.hdr = false
+        "r_lodCurveError" => c.lod_curve_error = value
+        "r_znear" => c.z_near = value
+        "r_zproj" => c.z_proj = value
+        "r_lodbias" => c.lod_bias = value.to_i32()
+        "r_lodscale" => c.lod_scale = value
+        "r_pshadowDist" => c.shadow_distance = value
+        "r_ambientScale" => c.ambient_scale = value
+        "r_directedScale" => c.directed_scale = value
+        "r_nocurves" => c.no_curves = true
+        "r_facePlaneCull" => c.face_plane_cull = false
+        "r_drawworld" => c.draw_world = false
+        "r_dynamiclight" => c.dynamic_light = false
+        "r_vertexLight" => c.vertex_light = true
+        _ => { return false }
+    }
+    true
+}
+
+/// Made-up high-range numbers, the same as the oracle's.
+@overflow(wrap)
+fn fake_floats(seed: u32, head: str, count: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str(head)
+    let s = seed
+    for _ in 0..count {
+        s = s * 1103515245u32 + 12345
+        out.push_u32_le((((s >> 8) & 0xffff).to_f32() * 0.0061).to_bits())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Moves every surface to an even lightmap, which makes the odd ones light-direction maps.
+fn fake_deluxe(mut data: Vec<u8>) {
+    let at = q.read_u32(data, 8 + LUMP_SURFACES * 8).to_u64()
+    for i in 0..q.read_u32(data, 12 + LUMP_SURFACES * 8).to_u64() / DSURFACE_BYTES {
+        let n = at + i * DSURFACE_BYTES + 28
+        if q.read_i32(data, n) > 0 { data[n] &= 254 }
+    }
+}
+
+test "every setting matches the C renderer" {
+    provide { std.sys.Host } {
+        let x = Expected { lines: std.sys.Fs.read_text("world/oracle/settings.txt")?.lines() }
+        let files = sample_paks()?
+        while x.at < x.lines.len() {
+            let words = x.words("setting")
+            assert words.len() == 3
+            let place = "${words[1]} ${words[2]}"
+            let c = Config { shadows: 0 }
+            let (lock, extra, eye, full, deluxe, vis) = (false, false, Eye.Center, false, false, false)
+            let (wide_maps, wide_verts, wide_grid) = (false, false, false)
+            for part in words[2].split(",") {
+                let pair = part.split("=")
+                let value = std.num.parse_f64(pair[1])?.to_f32()
+                match pair[0] {
+                    "lock" => lock = true
+                    "extra" => extra = true
+                    "eye" => eye = if value == 1.0 { Eye.Left } else { Eye.Right }
+                    "full" => full = true
+                    "deluxe" => deluxe = true
+                    "vis" => vis = true
+                    "widemaps" => wide_maps = true
+                    "wideverts" => wide_verts = true
+                    "widegrid" => wide_grid = true
+                    _ => { assert c.apply(pair[0], value) }
+                }
+            }
+            let m = TestMaterials {}
+            m.stencil = m.register(b"<stencil shadow>", LIGHTMAP_NONE, LIGHTMAP_NONE, true)
+            m.projection = m.register(b"projectionShadow", LIGHTMAP_NONE, LIGHTMAP_NONE, true)
+            let r = Renderer.new(c)
+            let data = files.read_file("maps/${words[1]}.bsp") ?? []
+            let folder = "maps/${words[1]}"
+            if deluxe { fake_deluxe(mut data) }
+            let made: Vec<str> = []
+            if wide_maps {
+                let n: u32 = 0
+                while n < 200 {
+                    made.push("$folder/lm_${four_digits(n.to_u64())}.hdr")
+                    files.extra.insert(made[made.len() - 1].clone(), fake_floats(9 + n, "#?RADIANCE\nFORMAT=float\n\n-Y 128 +X 128\n", 128 * 128 * 3))
+                    n += 3
+                }
+            }
+            if wide_verts {
+                made.push("$folder/vertlight.raw")
+                files.extra.insert("$folder/vertlight.raw", fake_floats(9, "", lump(data, LUMP_DRAWVERTS, 44)?.len() / 44 * 3))
+            }
+            if wide_grid {
+                made.push("$folder/lightgrid.raw")
+                files.extra.insert("$folder/lightgrid.raw", fake_floats(9, "", lump(data, LUMP_LIGHTGRID, 1)?.len() / 8 * 6))
+            }
+            if vis { r.set_world_vis_data([((i * 37 >> 3) & 255).to_u8() for i in 0..1048576u64]) }
+            r.load_world(words[1], data, mut files, mut m)?
+            for name in made { files.extra.remove(name) }
+            if full {
+                let words = x.words("map")
+                check_world(mut x, r.world, words)
+            }
+            r.keep_surfs = true
+            if c.cube_mapping {
+                let words = x.words("probes")
+                let h = FNV
+                for p in r.world.cubemaps { h = mixf(mix3(h, p.origin), p.radius) }
+                x.check("probes", "${r.world.cubemaps.len()} ${hex(h)}", "${words[1]} ${words[2]}", place)
+            }
+            let random = Lcg { seed: 777 }
+            for i in 0..4 {
+                let origin = middle(random_leaf(r, mut random).bounds)
+                let def = RefDef { x: 10, y: 20, width: 600, height: 400, fov_x: 90.0, fov_y: 73.739795, time: 5000 * i.to_i32(), origin, axis: test_axis(i % 6, i % 4), eye }
+                if extra {
+                    def.flags = RDF_EXTRA | RDF_SUNLIGHT
+                    def.blur = 0.5
+                    def.sun_direction = q.Vec3.new(0.6, 0.0, 0.8)
+                    def.sun_color = q.Vec3.new(1.0, 2.0, 3.0)
+                    def.sun_ambient = q.Vec3.new(0.1, 0.2, 0.3)
+                }
+                if lock && i == 1 { r.config.lock_pvs = true }
+                for pass in 0..2 {
+                    if pass == 0 && !c.cube_mapping { continue }
+                    crowd(mut r, mut m, mut files, def, i)
+                    r.seen.clear()
+                    let out = render.Frame {}
+                    if pass == 0 { r.render_cubemap_side((i % r.world.cubemaps.len()).to_u32(), i.to_u32() + 1, mut m, mut out)? } else { r.render_scene(def, mut m, mut out)? }
+                    let leafs: u32 = 0
+                    for n in 0..r.seen.len() {
+                        let s = r.seen[n]
+                        check_look(mut x, r, s, s.leafs - leafs, "$place $i/$n")
+                        leafs = s.leafs
+                    }
+                    if pass == 1 { check_state(mut x, r, m.scenes[m.scenes.len() - 1], "$place $i") }
+                    r.surfs.clear()
+                }
+            }
+        }
+        assert x.report()
+    }
+}
+
+/// Packed directions may round the other way when a sine differs in its last bit.
+fn Expected.check_packed(mut x: Expected, what: str, got: [i16; 4], words: [str], from: u64, count: u64, place: str) {
+    for k in 0..count {
+        let want = (std.num.parse_i64(words[from + k]) ?? 99999).to_i32()
+        x.tally(what, std.num.max(got[k].to_i32() - want, want - got[k].to_i32()) <= 1, "$place got ${got[k]} want $want")
+    }
+}
+
+/// One drawn model surface: a "skin" line and a "vert" line for each vertex.
+fn check_skin(mut x: Expected, out: render.Frame, sides: [Directions], near: f32, colored: bool, place: str) {
+    let h = FNV
+    for i in out.indices { h = mix(h, i) }
+    let words = x.words("skin")
+    x.check("skin size", "${out.vertices.len()} ${out.indices.len()} ${hex(h)}", "${words[1]} ${words[2]} ${words[3]}", place)
+    for i in 0..out.vertices.len() {
+        let v = out.vertices[i]
+        let words = x.words("vert")
+        if words.len() == 0 { break }
+        x.check_near("skin positions", v.xyz, words, 1, near, place)
+        x.check("skin texture coordinates", "${hex(bits(v.s))} ${hex(bits(v.t))}", "${words[4]} ${words[5]}", place)
+        // The synthetic bones are not rotations, and C wraps numbers past 1.
+        if std.f32.max(std.f32.abs(v.normal.x), std.f32.max(std.f32.abs(v.normal.y), std.f32.abs(v.normal.z))) < 1.0 { x.check_packed("skin normals", pack_normal(v.normal), words, 6, 3, place) }
+        // C leaves MDR tangents and the colours of all but IQM as whatever was drawn before.
+        if colored {
+            let c = v.rgba
+            x.check("skin colours", hex((c << 24) | ((c & 0xff00) << 8) | ((c >> 8) & 0xff00) | (c >> 24)), words[13], place)
+        }
+        if !place.contains(".mdr") { x.check_packed("skin tangents", sides[i].tangent, words, 9, 4, place) }
+    }
+}
+
+test "skeletal models match the C renderer" {
+    provide { std.sys.Host } {
+        let x = Expected { lines: std.sys.Fs.read_text("world/oracle/skeletons.txt")?.lines() }
+        let files = sample_paks()?
+        let m = TestMaterials {}
+        let r = Renderer.new(Config {})
+        let poses: [[i32; 2]; 5] = [[0, 0], [1, 1], [2, 1], [3, 0], [0, 3]]
+        for n in 0..4 {
+            // Sines may differ from C's in the last bits, so interpolated quaternions do too.
+            let near: f32 = if n < 2 { 0.0 } else { 0.0001 }
+            let name = SYNTHETIC[n]
+            let model = r.register_model(name, mut files, mut m)
+            let words = x.words("skeleton")
+            let kind = r.models.get(model).kind
+            x.check("skeleton kind", if kind == .Bones { "1" } else if kind == .Skeletal { "2" } else { "0" }, words[2], name)
+            let b = r.model_bounds(model)
+            x.check_near("skeleton bounds", b.mins, words, 3, 0.0, name)
+            x.check_near("skeleton bounds", b.maxs, words, 6, 0.0, name)
+            for tag in if n < 2 { ["tag_torso", "tag_head", "none"] } else { ["head", "hand", "none"] } {
+                for k in 0..5 {
+                    let got = r.lerp_tag(model, poses[k][1], if k == 4 { if n < 2 { 99i32 } else { 4i32 } } else { poses[k][0] }, 0.3, std.bytes.of_str(tag))
+                    let t = got ?? Tag {}
+                    let words = x.words("tag")
+                    x.check("skeleton tag found", if got.is_some() { "1" } else { "0" }, words[1], "$name $tag")
+                    x.check_near("skeleton tag origin", t.origin, words, 2, near, "$name $tag $k")
+                    for a in 0..3 { x.check_near("skeleton tag axis", t.axis.row(a), words, 5 + a * 3, near, "$name $tag $k") }
+                }
+            }
+            for k in 0..5 {
+                let lods: u64 = if n < 2 { 3 } else { 1 }
+                for lod in 0..lods {
+                    let parts: u64 = if n < 2 { 2 } else { 3 }
+                    for s in 0..parts {
+                        let out = render.Frame {}
+                        let sides: Vec<Directions> = []
+                        let list = r.models.get(model)
+                        if n < 2 {
+                            r.skinner.pose_bones(list.mdr, poses[k][0].to_u64(), poses[k][1].to_u64(), 0.3)
+                            r.skinner.draw_bones(list.mdr.surfaces(lod)[s], mut out)
+                            match_length(mut sides, out.vertices.len())
+                        } else {
+                            r.skinner.pose_model(list.iqm, poses[k][0], poses[k][1], 0.3)
+                            r.skinner.draw(list.iqm, s, mut out, mut sides)
+                        }
+                        check_skin(mut x, out, sides, near, n >= 2, "$name pose $k lod $lod surface $s")
+                    }
+                }
+            }
+        }
+        for n in 0..2 {
+            let name = ["models/players/sarge/lower.md3", "models/weapons2/shotgun/shotgun.md3"][n]
+            let model = r.register_model(name, mut files, mut m)
+            for k in 0..3 {
+                let frame: u64 = if n == 0 { 82 + k } else { 0 }
+                for s in 0..r.models.get(model).mesh(0).surfaces.len() {
+                    let out = render.Frame {}
+                    let sides: Vec<Directions> = []
+                    r.models.get(model).mesh(0).surfaces[s].draw(mut out, mut sides, r.sines, frame, if n == 0 { 83 } else { 0 }, 0.3)
+                    check_skin(mut x, out, sides, 0.0, false, "$name frame $frame surface $s")
+                }
+            }
+        }
+        x.check("skeleton lines used", "${x.at}", "${x.lines.len()}", "all")
+        assert x.report()
+    }
+}
+
+test "integer bone numbers work like bytes" {
+    provide { std.sys.Host } {
+        let m = TestMaterials {}
+        let a = Iqm.load(std.sys.Fs.read("world/oracle/models/floats.iqm")?, mut m)?
+        let b = Iqm.load(std.sys.Fs.read("world/oracle/models/ints.iqm")?, mut m)?
+        assert a.influences.len() > 0
+        assert a.influences == b.influences
+        assert a.positions == b.positions
+    }
+}
+
+/// Every cut-short or damaged skeletal file must be refused or load, never trap.
+test "damaged skeletal files are refused" {
+    provide { std.sys.Host } {
+        let m = TestMaterials {}
+        let refused: u64 = 0
+        for name in SYNTHETIC {
+            let whole = std.sys.Fs.read(name.replace("synthetic/", "world/oracle/models/"))?
+            let random = Lcg { seed: 5 }
+            for i in 0..600 {
+                let data = whole.clone()
+                if i % 3 == 0 {
+                    data.truncate(random.next().to_u64() % whole.len())
+                } else {
+                    // Mostly the header and tables, where the offsets and counts are.
+                    let at = random.next().to_u64() % (if i % 3 == 1 { 160 } else { whole.len() })
+                    data[at] = (random.next() & 255).to_u8()
+                }
+                let bad = if name.ends_with("iqm") { (try Iqm.load(data, mut m)).is_err() } else { (try Mdr.load(data, mut m)).is_err() }
+                if bad { refused += 1 }
+            }
+        }
+        assert refused > 800
+    }
+}

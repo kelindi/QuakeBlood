@@ -1,0 +1,163 @@
+/// tr_marks.c: clips decals to the surfaces under them.
+namespace world
+
+const MAX_MARK_POINTS: u64 = 64
+const MAX_MARK_SURFACES: u64 = 64
+
+/// markFragment_t
+@derive(Copy, Eq)
+pub struct MarkFragment { pub first_point: u32, pub point_count: u32 }
+
+/// Clipping planes and polygons, reused between calls.
+pub struct Marker {
+    planes: Vec<q.Plane> = []
+    front: Vec<q.Vec3> = []
+    back: Vec<q.Vec3> = []
+    surfaces: Vec<u32> = []
+    pub points: Vec<q.Vec3> = []
+    pub fragments: Vec<MarkFragment> = []
+}
+
+/// R_ChopPolyBehindPlane, with an epsilon of 0.5: moves the part of `from` in front of the
+/// plane to `to`.
+fn chop(from: [q.Vec3], mut to: Vec<q.Vec3>, plane: q.Plane) {
+    to.clear()
+    let n = from.len()
+    if n >= MAX_MARK_POINTS - 2 { return }
+    let dists: [f32; 64] = [0.0f32; 64]
+    let sides: [u8; 64] = [0u8; 64]
+    let in_front = false
+    let behind = false
+    for i in 0..n {
+        let d = from[i].dot(plane.normal) - plane.dist
+        dists[i] = d
+        if d > 0.5 {
+            in_front = true
+        } else if d < -0.5 {
+            sides[i] = 1
+            behind = true
+        } else {
+            sides[i] = 2
+        }
+    }
+    if !in_front { return }
+    sides[n] = sides[0]
+    dists[n] = dists[0]
+    for i in 0..n {
+        let p = from[i]
+        if !behind || sides[i] == 2 {
+            to.push(p)
+            continue
+        }
+        if sides[i] == 0 { to.push(p) }
+        if sides[i + 1] == 2 || sides[i + 1] == sides[i] { continue }
+        let next = from[(i + 1) % n]
+        let d = dists[i] - dists[i + 1]
+        let k = if d == 0.0 { 0.0f32 } else { dists[i] / d }
+        to.push(p.add(next.sub(p).scale(k)))
+    }
+}
+
+/// R_AddMarkFragments: clips one triangle; false once no more fragments fit.
+priv fn Marker.add(mut k: Marker, a: q.Vec3, b: q.Vec3, c: q.Vec3, max_points: u64, max_fragments: u64) -> bool {
+    k.front.clear()
+    k.front.push(a)
+    k.front.push(b)
+    k.front.push(c)
+    for i in 0..k.planes.len() {
+        chop(k.front, mut k.back, k.planes[i])
+        std.mem.swap(mut k.front, mut k.back)
+        if k.front.len() == 0 { return true }
+    }
+    if k.front.len() + k.points.len() > max_points { return true }
+    k.fragments.push(MarkFragment { first_point: k.points.len().to_u32(), point_count: k.front.len().to_u32() })
+    for p in k.front { k.points.push(p) }
+    k.fragments.len() < max_fragments
+}
+
+/// R_BoxSurfaces_r
+priv fn Marker.collect(mut k: Marker, w: World, mut walk: Walk, box: Bounds, dir: q.Vec3, node: u64) {
+    let n = node
+    while !w.nodes[n].leaf {
+        let side = map_box_side(box, w.planes[w.nodes[n].plane.to_u64()])
+        if side == SIDE_CROSS { k.collect(w, mut walk, box, dir, w.nodes[n].children[0].to_u64()) }
+        let next: u64 = if side == SIDE_FRONT { 0 } else { 1 }
+        n = w.nodes[n].children[next].to_u64()
+    }
+    let first = w.nodes[n].first_mark.to_u64()
+    for i in first..first + w.nodes[n].mark_count.to_u64() {
+        if k.surfaces.len() >= MAX_MARK_SURFACES { return }
+        let at = w.mark_surfaces[i]
+        if walk.first_sight(at.to_u64()) && takes_marks(w, at.to_u64(), box, dir) { k.surfaces.push(at) }
+    }
+}
+
+/// Materials that take no impacts or marks, fog, and faces turned away are skipped.
+fn takes_marks(w: World, surface: u64, box: Bounds, dir: q.Vec3) -> bool {
+    let s = w.surfaces[surface]
+    if (s.surface_flags & (SURF_NOIMPACT | SURF_NOMARKS)) != 0 || (s.content_flags & CONTENTS_FOG) != 0 { return false }
+    match s.kind {
+        .Face => map_box_side(box, s.plane) == SIDE_CROSS && !(s.plane.normal.dot(dir) > -0.5)
+        .Grid | .Triangles => true
+        _ => false
+    }
+}
+
+/// R_MarkFragments: projects a polygon along `projection` onto the world. The pieces are left in
+/// k.points and k.fragments. At most 64 surfaces are looked at.
+pub fn Marker.project(mut k: Marker, w: World, mut walk: Walk, polygon: [q.Vec3], projection: q.Vec3, max_points: u64, max_fragments: u64,
+    triangle_meshes: bool) {
+    k.points.clear()
+    k.fragments.clear()
+    if polygon.len() == 0 || max_fragments == 0 { return }
+    walk.view_count += 1
+    let dir = normalized(projection)
+    let box = Bounds {}
+    for p in polygon {
+        box.add(p)
+        box.add(p.add(projection))
+        box.add(p.ma(-20.0, dir))
+    }
+    let count = std.num.min(polygon.len(), MAX_MARK_POINTS)
+    k.planes.clear()
+    for i in 0..count {
+        let p = polygon[i]
+        let edge = polygon[(i + 1) % count].sub(p)
+        let normal = normalized_fast(edge.cross(p.sub(p.add(projection))))
+        k.planes.push(q.Plane { normal, dist: normal.dot(p) })
+    }
+    k.planes.push(q.Plane { normal: dir, dist: dir.dot(polygon[0]) - 32.0 })
+    let back = negated(dir)
+    k.planes.push(q.Plane { normal: back, dist: back.dot(polygon[0]) - 20.0 })
+    k.surfaces.clear()
+    k.collect(w, mut walk, box, dir, 0)
+    for n in 0..k.surfaces.len() {
+        let s = w.surfaces[k.surfaces[n].to_u64()]
+        if s.kind == SurfaceKind.Grid {
+            if !k.add_grid(s, dir, max_points, max_fragments) { return }
+        } else if s.kind == SurfaceKind.Face || triangle_meshes {
+            for i in 0..s.indexes.len() / 3 {
+                let (a, b, c) = (s.indexes[i * 3].to_u64(), s.indexes[i * 3 + 1].to_u64(), s.indexes[i * 3 + 2].to_u64())
+                if !k.add(s.verts[a].xyz, s.verts[b].xyz, s.verts[c].xyz, max_points, max_fragments) { return }
+            }
+        }
+    }
+}
+
+/// Curves are always clipped at full detail, two triangles to a cell.
+priv fn Marker.add_grid(mut k: Marker, s: Surface, dir: q.Vec3, max_points: u64, max_fragments: u64) -> bool {
+    let width = s.grid.width
+    for m in 0..s.grid.height - 1 {
+        for n in 0..width - 1 {
+            let at = m * width + n
+            let (a, b, c, d) = (s.verts[at].xyz, s.verts[at + width].xyz, s.verts[at + 1].xyz, s.verts[at + width + 1].xyz)
+            if facing(a, b, c, dir) < -0.1 && !k.add(a, b, c, max_points, max_fragments) { return false }
+            if facing(c, b, d, dir) < -0.05 && !k.add(c, b, d, max_points, max_fragments) { return false }
+        }
+    }
+    true
+}
+
+fn facing(a: q.Vec3, b: q.Vec3, c: q.Vec3, dir: q.Vec3) -> f64 {
+    normalized_fast(a.sub(b).cross(c.sub(b))).dot(dir).to_f64()
+}

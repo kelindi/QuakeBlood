@@ -1,0 +1,143 @@
+/// The reflection probes of tr_bsp.c and tr_main.c: where they stand and how to draw them.
+namespace world
+
+/// cubemap_t. Its picture is cubemaps/MAP/NNN.dds when that file exists, or six views from here.
+pub struct Cubemap {
+    pub name: str = ""
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub radius: f32 = 1000.0
+}
+
+/// WORLD_SIZE squared
+priv const FARTHEST: f32 = 68719476736.0
+
+/// R_CubemapForPoint: one more than the nearest probe's number, or 0 without probes.
+fn nearest_probe(probes: [Cubemap], point: q.Vec3) -> u32 {
+    let best: u32 = 0
+    let shortest = FARTHEST
+    for i in 0..probes.len() {
+        let length = length_squared(point.sub(probes[i].origin))
+        if shortest > length {
+            shortest = length
+            best = i.to_u32() + 1
+        }
+    }
+    best
+}
+
+/// The r_cubeMapping part of RE_LoadWorldMap: probes from cubemaps/MAP/env.json, or from
+/// misc_cubemap entities, or at the deathmatch spawn points.
+fn World.load_cubemaps<F: Files>(mut w: World, mut files: F) {
+    if files.read_file("cubemaps/${w.base_name()}/env.json") is .Some(text) { w.cubemaps = read_environment(text) catch { std.json.Bad { .. } => [] } }
+    if w.cubemaps.len() == 0 { w.cubemaps = w.probe_entities(b"misc_cubemap") }
+    if w.cubemaps.len() == 0 { w.cubemaps = w.probe_entities(b"info_player_deathmatch") }
+    // R_AssignCubemapsToWorldSurfaces
+    for i in 0..w.surfaces.len() {
+        let cull = w.surfaces[i].cull
+        if (cull & CULL_SPHERE) != 0 {
+            w.surfaces[i].cubemap = nearest_probe(w.cubemaps, w.surfaces[i].sphere)
+        } else if (cull & CULL_BOX) != 0 {
+            let b = w.surfaces[i].bounds
+            w.surfaces[i].cubemap = nearest_probe(w.cubemaps, b.mins.add(b.maxs).scale(0.5))
+        }
+    }
+}
+
+/// R_LoadEnvironmentJson
+fn read_environment(text: [u8]) -> Vec<Cubemap> fails { std.json.Bad } {
+    let out: Vec<Cubemap> = []
+    let list = std.json.Cursor.new(text).field("Cubemaps")?
+    while list.next_elem()? is .Some(item) {
+        let place = item.field("Position")?
+        out.push(Cubemap {
+            name: item.opt_str("Name")? ?? ""
+            origin: q.Vec3.new(place.index(0)?.as_f64()?.to_f32(), place.index(1)?.as_f64()?.to_f32(), place.index(2)?.as_f64()?.to_f32())
+            radius: item.f64_or("Radius", 1000.0)?.to_f32()
+        })
+    }
+    out
+}
+
+fn read_words(value: [u8], limit: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let words = q.Tokens {}
+    while out.len() < limit {
+        let .Some(word) = words.next(value, true) else { break }
+        out.push(parse_float(word))
+    }
+    out
+}
+
+/// R_LoadCubemapEntities. As in C, an entity of the class without an origin leaves a probe with
+/// no name, place or radius at the end of the list.
+priv fn World.probe_entities(w: World, class: [u8]) -> Vec<Cubemap> {
+    let out: Vec<Cubemap> = []
+    let homeless: u64 = 0
+    let t = q.Tokens {}
+    loop {
+        let open = t.next(w.entities, true) ?? []
+        if open.len() == 0 || open[0] != '{' { break }
+        let probe = Cubemap {}
+        let wanted = false
+        let placed = false
+        let broken = false
+        loop {
+            let key = t.next(w.entities, true) ?? []
+            if key.len() == 0 {
+                broken = true
+                break
+            }
+            if key[0] == '}' { break }
+            let .Some(value) = t.next(w.entities, true) else {
+                broken = true
+                break
+            }
+            if same_word(key, b"classname") && same_word(value, class) { wanted = true }
+            if same_word(key, b"name") { probe.name = std.text.from_utf8_slice(value) ?? "" }
+            if same_word(key, b"origin") {
+                let v = read_words(value, 3)
+                for i in 0..v.len() { probe.origin.set(i, v[i]) }
+                placed = true
+            } else if same_word(key, b"radius") {
+                let v = read_words(value, 1)
+                if v.len() > 0 { probe.radius = v[0] }
+            }
+        }
+        if broken { break }
+        if wanted && placed { out.push(move probe) } else if wanted { homeless += 1 }
+    }
+    for _ in 0..homeless { out.push(Cubemap { radius: 0.0 }) }
+    out
+}
+
+/// R_RenderCubemapSide: one face of a probe's picture, as a scene of its own. Call begin_frame
+/// first; the target is r_cubemapSize pixels square.
+pub fn Renderer.render_cubemap_side<M: Materials>(mut r: Renderer, probe: u32, side: u32, mut m: M, mut out: render.Frame) fails { NoWorld } {
+    if !r.has_world || probe >= r.world.cubemaps.len() { fail NoWorld {} }
+    let origin = r.world.cubemaps[probe.to_u64()].origin
+    let size = r.config.cubemap_size
+    r.begin_scene(RefDef { width: size, height: size, fov_x: 90.0, fov_y: 90.0, origin, axis: cube_axis(side) })
+    let s = r.scene_light()
+    m.begin_scene(s)
+    r.render_view(View {
+        origin
+        axis: cube_axis(side)
+        pvs_origin: origin
+        viewport: Viewport { width: size, height: size }
+        fov_x: 90.0
+        fov_y: 90.0
+        mirror: true
+        purpose: .Probe
+        target: probe
+        side
+        no_view_model: true
+        no_cubemaps: true
+    }, mut m, mut out)
+    r.scene.clear()
+}
+
+/// True when a probe stands outside the light grid or inside a wall, which C warns about.
+pub fn Renderer.probe_in_wall(r: Renderer, probe: u32) -> bool {
+    let .Some(s) = r.world.light_at(r.world.cubemaps[probe.to_u64()].origin, r.sines, r.config) else { return true }
+    s.directed.x + s.directed.y + s.directed.z + s.ambient.x + s.ambient.y + s.ambient.z + 1.0 < 1.0001
+}

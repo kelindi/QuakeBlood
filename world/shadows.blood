@@ -1,0 +1,324 @@
+/// tr_main.c: the views shadow maps are drawn from. Player shadows, the sun and dynamic lights.
+namespace world
+
+/// MAX_CALC_PSHADOWS and MAX_DRAWN_PSHADOWS
+priv const MAX_FOUND: u64 = 64
+pub const MAX_PLAYER_SHADOWS: u64 = 16
+/// PSHADOW_MAP_SIZE
+pub const PLAYER_SHADOW_SIZE: i32 = 512i32
+
+/// pshadow_t: a shadow map for up to eight models that stand close together.
+pub struct PlayerShadow {
+    pub entities: [u32; 8] = [0u32; 8]
+    pub entity_count: u64 = 0u64
+    entity_origins: [q.Vec3; 8] = [q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }; 8]
+    entity_radii: [f32; 8] = [0.0f32; 8]
+    sort: f32 = 0.0
+    /// The ball around the models.
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub radius: f32 = 0.0
+    pub light_origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub light_radius: f32 = 0.0
+    pub light_axis: Axis = Axis {}
+    pub cull_plane: q.Plane = q.Plane {}
+}
+
+/// SpheresIntersect
+@inline
+pub fn balls_touch(a: q.Vec3, a_radius: f32, b: q.Vec3, b_radius: f32) -> bool {
+    let reach = a_radius + b_radius
+    length_squared(a.sub(b)) <= reach * reach
+}
+
+/// Radius of the model an entity shows, or 0 when it casts no shadow map.
+priv fn Renderer.shadow_radius(r: Renderer, e: RefEntity) -> f32 {
+    let model = r.models.get(e.model)
+    match model.kind {
+        .Mesh => model.mesh(0).frames[clamp_frame(e.frame, model.mesh(0).frames.len())].radius * (if e.non_normalized { e.axis.forward.length() } else { 1.0f32 })
+        .Bones => model.mdr.frames[clamp_frame(e.frame, model.mdr.frames.len())].radius
+        .Skeletal => {
+            if model.iqm.bounds.len() == 0 { return 0.0 }
+            let b = model.iqm.bounds[clamp_frame(e.frame, model.iqm.bounds.len())]
+            0.5 * b.maxs.sub(b.mins).length()
+        }
+        _ => 0.0
+    }
+}
+
+/// The first half of R_RenderPshadowMaps: which models get a shadow map, nearest first, with
+/// models that touch sharing one, and where each map looks from.
+fn Renderer.find_player_shadows(mut r: Renderer) {
+    r.shadows.clear()
+    for i in r.scene.first_entity..r.scene.entities.len() {
+        let e = r.scene.entities[i].e
+        if (e.renderfx & (RF_FIRST_PERSON | RF_NOSHADOW)) != 0 || e.kind != EntityKind.Model { continue }
+        let radius = r.shadow_radius(e)
+        if radius == 0.0 { continue }
+        let away = e.origin.sub(r.refdef.origin)
+        if away.dot(r.refdef.axis.forward) < -r.config.shadow_distance { continue }
+        let found = PlayerShadow { entity_count: 1, origin: e.origin, radius, light_radius: r.config.shadow_distance, sort: length_squared(away) / (radius * radius) }
+        found.entities[0] = (i - r.scene.first_entity).to_u32()
+        found.entity_origins[0] = e.origin
+        found.entity_radii[0] = radius
+        for j in 0..MAX_FOUND {
+            if j == r.shadows.len() {
+                r.shadows.push(found)
+                break
+            }
+            if r.shadows[j].sort <= found.sort { continue }
+            let other = r.shadows[j]
+            r.shadows[j] = found
+            found = other
+        }
+    }
+    let i: u64 = 0
+    while i < r.shadows.len() {
+        let j = i + 1
+        while j < r.shadows.len() && r.shadows[i].entity_count < 8 {
+            if r.shadows[i].touches(r.shadows[j]) {
+                let other = r.shadows[j]
+                r.shadows[i].merge(other)
+                for k in j..r.shadows.len() - 1 { r.shadows[k] = r.shadows[k + 1] }
+                r.shadows.truncate(r.shadows.len() - 1)
+            } else {
+                j += 1
+            }
+        }
+        i += 1
+    }
+    if r.shadows.len() > MAX_PLAYER_SHADOWS { r.shadows.truncate(MAX_PLAYER_SHADOWS) }
+    for s in mut r.shadows {
+        let dir = q.Vec3.new(0.57735, 0.57735, 0.57735)
+        if r.world.light_at(s.origin, r.sines, r.config) is .Some(sample) { dir = sample.dir }
+        s.aim(dir)
+    }
+}
+
+priv fn PlayerShadow.touches(a: PlayerShadow, b: PlayerShadow) -> bool {
+    if !balls_touch(a.origin, a.radius, b.origin, b.radius) { return false }
+    for k in 0..a.entity_count {
+        if balls_touch(a.entity_origins[k], a.entity_radii[k], b.origin, b.radius) { return true }
+    }
+    false
+}
+
+/// BoundingSphereOfSpheres around both, and b's first model joins a.
+priv fn PlayerShadow.merge(mut a: PlayerShadow, b: PlayerShadow) {
+    let half = a.origin.sub(b.origin).length() * 0.5
+    a.origin = a.origin.scale(0.5).ma(0.5, b.origin)
+    a.radius = half + std.f32.max(a.radius, b.radius)
+    a.entities[a.entity_count] = b.entities[0]
+    a.entity_origins[a.entity_count] = b.origin
+    a.entity_radii[a.entity_count] = b.radius
+    a.entity_count += 1
+}
+
+/// Points the map from the light at the models.
+priv fn PlayerShadow.aim(mut s: PlayerShadow, toward_light: q.Vec3) {
+    let dir = if length_squared(toward_light) < 0.9 { q.Vec3.new(0.0, 0.0, 1.0) } else { toward_light }
+    if s.radius * 3.0 > s.light_radius { s.light_radius = s.radius * 3.0 }
+    s.light_origin = s.origin.ma(s.radius, dir)
+    let forward = dir.scale(-1.0)
+    let up = q.Vec3.new(0.0, 0.0, -1.0)
+    if std.f32.abs(up.dot(forward)) > 0.9 { up = q.Vec3.new(-1.0, 0.0, 0.0) }
+    let left = normalized(forward.cross(up))
+    s.light_axis = Axis { forward, left, up: forward.cross(left) }
+    s.cull_plane = q.Plane { normal: forward, dist: forward.dot(s.light_origin) }
+}
+
+/// The second half of R_RenderPshadowMaps.
+fn Renderer.render_player_shadows<M: Materials>(mut r: Renderer, mut m: M, mut out: render.Frame) {
+    r.find_player_shadows()
+    for n in 0..r.shadows.len() {
+        let s = r.shadows[n]
+        let first = r.surfs.len()
+        r.walk.view_count += 1
+        r.view = View {
+            origin: s.light_origin
+            axis: s.light_axis
+            viewport: Viewport { width: PLAYER_SHADOW_SIZE, height: PLAYER_SHADOW_SIZE }
+            fov_x: 90.0
+            fov_y: 90.0
+            z_far: s.light_radius
+            purpose: .PlayerShadow
+            target: n.to_u32()
+            depth_shadow: true
+            no_view_model: true
+        }
+        r.view.rotate_for_viewer()
+        r.view.setup_tube(s.radius, s.light_radius)
+        for k in 0..s.entity_count { r.add_entity_surface(m, r.scene.first_entity + s.entities[k].to_u64()) }
+        r.finish_view(first, mut m, mut out)
+    }
+}
+
+/// The direction a cube map face looks, and what is left and up of it
+/// (R_RenderDlightCubemaps, R_RenderCubemapSide).
+pub fn cube_axis(side: u32) -> Axis {
+    let v = [fn_axis(-1.0, 0.0, 0.0), fn_axis(1.0, 0.0, 0.0), fn_axis(0.0, -1.0, 0.0), fn_axis(0.0, 1.0, 0.0), fn_axis(0.0, 0.0, -1.0), fn_axis(0.0, 0.0, 1.0)]
+    match side {
+        0 => Axis { forward: v[0], left: v[4], up: v[3] }
+        1 => Axis { forward: v[1], left: v[5], up: v[3] }
+        2 => Axis { forward: v[2], left: v[1], up: v[4] }
+        3 => Axis { forward: v[3], left: v[1], up: v[5] }
+        4 => Axis { forward: v[4], left: v[1], up: v[3] }
+        _ => Axis { forward: v[5], left: v[0], up: v[3] }
+    }
+}
+
+@inline
+priv fn fn_axis(x: f32, y: f32, z: f32) -> q.Vec3 { q.Vec3.new(x, y, z) }
+
+/// R_RenderDlightCubemaps. As in C, a light is skipped when the last world view found no surface
+/// near it, and drawing one cube makes every later light of the scene look untouched: at most
+/// one light a scene gets its cube.
+fn Renderer.render_light_cubes<M: Materials>(mut r: Renderer, mut m: M, mut out: render.Frame) {
+    for i in 0..r.lights.len() {
+        if ((r.dark_lights >> i.to_u32()) & 1) != 0 { continue }
+        for side in 0u32..6u32 {
+            r.render_view(View {
+                origin: r.lights[i].origin
+                axis: cube_axis(side)
+                viewport: Viewport { x: r.refdef.x, y: r.config.screen_height - (r.refdef.y + PLAYER_SHADOW_SIZE), width: PLAYER_SHADOW_SIZE, height: PLAYER_SHADOW_SIZE }
+                fov_x: 90.0
+                fov_y: 90.0
+                z_far: r.lights[i].radius
+                mirror: true
+                purpose: .LightCube
+                target: i.to_u32()
+                side
+                shadow_map: true
+                depth_shadow: true
+                no_view_model: true
+            }, mut m, mut out)
+        }
+    }
+}
+
+/// CalcSplit: how far range `i` of `m` reaches, halfway between even and exponential steps.
+priv fn split(near: f32, far: f32, i: f32, m: f32) -> f32 {
+    ((near.to_f64() * std.f64.pow((far / near).to_f64(), (i / m).to_f64()) + ((far - near) * i / m).to_f64()) / 2.0).to_f32()
+}
+
+/// The sun half of RE_BeginScene and the start of R_RenderSunShadowMaps.
+fn Renderer.scene_light(r: Renderer) -> SceneState {
+    let c = r.config
+    let sky = r.sky_light
+    let world = !r.no_world()
+    let s = SceneState {
+        world
+        sunlight: world && c.depth_prepass && (c.force_sun != 0 || sky.shadows)
+        sun_direction: r.sun_direction
+        auto_exposure: if c.force_auto_exposure { c.force_auto_exposure_range } else { r.auto_exposure }
+    }
+    if world && c.depth_prepass {
+        let scale = (1i32 << c.map_over_bright_bits).to_f32() / 255.0
+        s.sun_color = sky.light.scale(if c.force_sun != 0 { scale * c.force_sun_light_scale } else { scale })
+        let ambient = if c.force_sun != 0 { c.force_sun_ambient_scale } else { sky.shadow_scale }
+        s.sun_ambient = if c.sunlight_mode == 1 { q.Vec3.new(ambient, ambient, ambient) } else { sky.light.scale(scale * ambient) }
+    }
+    let levels = if c.force_tone_map { c.force_tone_map_levels } else { sky.tone_levels ?? [-8.0f32, -2.0, 0.0] }
+    for i in 0..3 { s.tone_levels[i] = std.f64.pow(2.0, levels[i].to_f64()).to_f32() }
+    if (r.refdef.flags & RDF_EXTRA) != 0 {
+        s.blur = r.refdef.blur
+        if (r.refdef.flags & RDF_SUNLIGHT) != 0 {
+            s.sun_direction = r.refdef.sun_direction
+            s.sun_color = r.refdef.sun_color
+            s.sun_ambient = r.refdef.sun_ambient
+        }
+    }
+    s
+}
+
+/// r_forceSun 2: the sun crosses the sky every 32.768 seconds.
+priv fn SceneState.move_sun(mut s: SceneState, time: i32) {
+    let angle = ((time % 32768).to_f32() / 32768.0).to_f64() * std.f64.PI
+    let a = angle.to_f32().to_f64()
+    let tilt = 35.0 * std.f64.PI / 180.0
+    s.sun_direction = q.Vec3.new(std.f64.cos(a).to_f32(), std.f64.sin(tilt).to_f32(), (std.f64.sin(a) * std.f64.cos(tilt)).to_f32())
+    let level = (std.num.clamp(std.f64.sin(a) * 2.0, 0.0f64, 1.0f64) * 2.0).to_f32()
+    s.sun_color = q.Vec3.new(level, level, level)
+    s.sun_ambient = s.sun_color.scale(0.2)
+}
+
+/// The calls to R_RenderSunShadowMaps in RE_RenderScene: three ranges ahead of the viewer, and one
+/// for the whole map that is only drawn again when the sun moves.
+fn Renderer.render_sun_shadows<M: Materials>(mut r: Renderer, mut s: SceneState, mut m: M, mut out: render.Frame) {
+    if r.config.cascade_far.to_i32() != 0 {
+        for level in 0u32..3u32 { s.sun_matrix[level.to_u64()] = r.render_sun_shadow(mut s, level, mut m, mut out) }
+    }
+    if r.config.force_sun == 2 || s.sun_direction != r.last_sun {
+        r.last_sun = s.sun_direction
+        r.last_sun_matrix = r.render_sun_shadow(mut s, 3, mut m, mut out)
+    }
+    s.sun_matrix[3] = r.last_sun_matrix
+}
+
+/// R_RenderSunShadowMaps
+priv fn Renderer.render_sun_shadow<M: Materials>(mut r: Renderer, mut s: SceneState, level: u32, mut m: M, mut out: render.Frame) -> [f32; 16] {
+    if r.config.force_sun == 2 { s.move_sun(r.refdef.time) }
+    let def = r.refdef
+    let (near, far) = (r.config.cascade_near, r.config.cascade_far)
+    let from = if level == 0 { near } else { split(near, far, level.to_f32(), 3.0) + r.config.cascade_bias }
+    let to = if level == 2 { far } else { split(near, far, level.to_f32() + 1.0, 3.0) + r.config.cascade_bias }
+    let whole = level == 3
+    let origin = if whole { r.world.grid.origin } else { def.origin }
+    let forward = s.sun_direction.scale(-1.0)
+    let up = if whole { q.Vec3.new(0.0, 0.0, 1.0) } else if level == 0 { def.axis.forward.add(def.axis.left) } else { def.axis.up }
+    if std.f32.abs(up.dot(forward)) > 0.9 {
+        up = if whole { q.Vec3.new(0.0, 1.0, 0.0) } else if level == 0 { def.axis.forward.add(def.axis.up) } else { def.axis.left }
+    }
+    let left = normalized(up.cross(forward))
+    let axis = Axis { forward, left, up: forward.cross(left) }
+    let box = Bounds {}
+    if whole {
+        let g = r.world.grid
+        for i in 0..8 {
+            let p = g.origin
+            for n in 0..3 { if ((i >> n) & 1) != 0 { p.set(n, g.origin.at(n) + g.size.at(n) * g.counts[n].to_f32()) } }
+            box.add(into_view(p, origin, axis))
+        }
+    } else {
+        for depth in [from, to] {
+            let x = (depth.to_f64() * std.f64.tan(def.fov_x.to_f64() * std.f64.PI / 360.0)).to_f32()
+            let y = (depth.to_f64() * std.f64.tan(def.fov_y.to_f64() * std.f64.PI / 360.0)).to_f32()
+            let base = def.origin.ma(depth, def.axis.forward)
+            for corner in [(x, y), (-x, y), (x, -y), (-x, -y)] { box.add(into_view(base.ma(corner.0, def.axis.left).ma(corner.1, def.axis.up), origin, axis)) }
+        }
+    }
+    if !r.config.depth_clamp { box.mins.x = box.maxs.x - 8192.0 }
+    let first = r.surfs.len()
+    r.walk.view_count += 1
+    r.view = View {
+        origin
+        axis
+        pvs_origin: origin
+        viewport: Viewport { width: r.config.shadow_map_size, height: r.config.shadow_map_size }
+        fov_x: 90.0
+        fov_y: 90.0
+        z_far: box.maxs.x
+        purpose: .SunShadow
+        target: level
+        depth_shadow: true
+        depth_clamp: true
+        orthographic: true
+        no_view_model: true
+    }
+    r.view.rotate_for_viewer()
+    r.view.setup_ortho(box)
+    r.add_world(m)
+    r.add_polys(m)
+    r.add_entities(m)
+    r.finish_view(first, mut m, mut out)
+    multiply(r.view.world.matrix, r.view.projection)
+}
+
+/// Mat4Transform by Mat4View: the point seen from a place.
+priv fn into_view(p: q.Vec3, origin: q.Vec3, axis: Axis) -> q.Vec3 {
+    let out = q.Vec3.ZERO
+    for i in 0..3 {
+        let a = axis.row(i)
+        out.set(i, a.x * p.x + a.y * p.y + a.z * p.z + -origin.dot(a))
+    }
+    out
+}

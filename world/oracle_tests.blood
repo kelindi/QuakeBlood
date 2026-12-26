@@ -1,0 +1,564 @@
+/// Compares maps, lights, decals and views with what world/oracle/oracle.c printed for the C renderer.
+namespace world
+
+/// Reads models and maps out of the sample game's pk3 files.
+struct Paks { fs: assets.Vfs, extra: Map<str, Vec<u8>> = Map.new() }
+
+impl Files for Paks {
+    fn read_file(mut f: Self, name: str) -> Option<Vec<u8>> {
+        if f.extra.get_cloned(name) is .Some(data) { return .Some(data) }
+        (try f.fs.read_file(name)).ok() ?? Option.None
+    }
+}
+
+/// Skeletal models that world/oracle/make_models.c wrote.
+const SYNTHETIC: [str; 4] = ["synthetic/floats.mdr", "synthetic/packed.mdr", "synthetic/floats.iqm", "synthetic/bytes.iqm"]
+
+const PAKS: [str; 9] = ["pak0", "pak1-maps", "pak2-players", "pak2-players-mature", "pak4-textures", "pak5-TA", "pak6-misc", "pak6-patch085", "pak6-patch088"]
+
+fn sample_paks() -> Paks needs { std.sys.Fs } fails { std.sys.IoError, assets.BadPak, assets.FsError } {
+    let fs = assets.Vfs.new("baseoa")?
+    for p in PAKS { fs.mount_pak("baseoa", "$p.pk3", std.sys.Fs.read("${q.OPENARENA}/baseoa/$p.pk3")?)? }
+    let paks = Paks { fs }
+    for name in SYNTHETIC { paks.extra.insert(name.clone(), std.sys.Fs.read(name.replace("synthetic/", "world/oracle/models/"))?) }
+    paks
+}
+
+const FNV: u32 = 2166136261u32
+
+@overflow(wrap)
+fn mix(h: u32, w: u32) -> u32 { (h ^ w) * 16777619u32 }
+
+/// Bits of a float with both zeroes alike.
+fn bits(f: f32) -> u32 { if f == 0.0 { 0 } else { f.to_bits() } }
+
+fn mixf(h: u32, f: f32) -> u32 { mix(h, bits(f)) }
+fn mix3(h: u32, v: q.Vec3) -> u32 { mixf(mixf(mixf(h, v.x), v.y), v.z) }
+fn mix4(h: u32, v: [i16; 4], n: u64) -> u32 {
+    let out = h
+    for i in 0..n { out = mix(out, (v[i].to_i32() & 0xffff).to_u32()) }
+    out
+}
+
+/// The oracle's random numbers.
+@derive(Copy)
+struct Lcg { seed: u32 }
+
+@overflow(wrap)
+fn Lcg.next(mut r: Lcg) -> u32 {
+    r.seed = r.seed * 1103515245u32 + 12345
+    (r.seed >> 8) & 0xffff
+}
+
+fn Lcg.between(mut r: Lcg, lo: f32, hi: f32) -> f32 {
+    (lo.to_f64() + (hi.to_f64() - lo.to_f64()) * r.next().to_f64() / 65536.0).to_f32()
+}
+
+const YAWS: [[f32; 2]; 6] = [[1.0, 0.0], [0.6, 0.8], [-0.8, 0.6], [-0.28, -0.96], [0.0, -1.0], [0.8, -0.6]]
+const PITCHES: [[f32; 2]; 4] = [[1.0, 0.0], [0.96, 0.28], [0.8, -0.6], [0.96, -0.28]]
+
+fn test_axis(yaw: u64, pitch: u64) -> Axis {
+    let (cy, sy, cp, sp) = (YAWS[yaw][0], YAWS[yaw][1], PITCHES[pitch][0], PITCHES[pitch][1])
+    Axis { forward: q.Vec3.new(cp * cy, cp * sy, -sp), left: q.Vec3.new(-sy, cy, 0.0), up: q.Vec3.new(sp * cy, sp * sy, cp) }
+}
+
+fn hex(h: u32) -> str {
+    let out = ""
+    for i in 0u32..8u32 {
+        let digit = (h >> (28 - i * 4)) & 15
+        out.push("0123456789abcdef"[digit.to_u64()..digit.to_u64() + 1])
+    }
+    out
+}
+
+fn from_hex(text: str) -> u32 {
+    let out: u32 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        out = (out << 4) | (if c >= 'a' { c - 'a' + 10 } else { c - '0' }).to_u32()
+    }
+    out
+}
+
+/// The fixture's lines, and a tally of what differed from them.
+struct Expected {
+    lines: Vec<str>
+    at: u64 = 0u64
+    counts: Map<str, u64> = Map.new()
+    checked: Map<str, u64> = Map.new()
+    first: Map<str, str> = Map.new()
+}
+
+fn Expected.words(mut x: Expected, tag: str) -> Vec<str> {
+    if x.at >= x.lines.len() { return [] }
+    let words = x.lines[x.at].split(" ")
+    if words[0] != tag { return [] }
+    x.at += 1
+    move words
+}
+
+fn Expected.tally(mut x: Expected, what: str, same: bool, detail: str) {
+    x.checked.insert(what.clone(), (x.checked.get_cloned(what) ?? 0) + 1)
+    if same { return }
+    let n = x.counts.get_cloned(what) ?? 0
+    if n < 4 { x.first.insert(what.clone(), "${x.first.get_cloned(what) ?? ""} [$detail]") }
+    x.counts.insert(what.clone(), n + 1)
+}
+
+fn Expected.check(mut x: Expected, what: str, got: str, want: str, place: str) { x.tally(what, got == want, "$place got $got want $want") }
+
+/// Numbers that go through sin, cos or a square root of sums may differ in the last bits.
+fn Expected.check_near(mut x: Expected, what: str, got: q.Vec3, words: [str], from: u64, tolerance: f32, place: str) {
+    let want = q.Vec3.new(f32.from_bits(from_hex(words[from])), f32.from_bits(from_hex(words[from + 1])), f32.from_bits(from_hex(words[from + 2])))
+    let d = got.sub(want)
+    let same = std.f32.abs(d.x) <= tolerance && std.f32.abs(d.y) <= tolerance && std.f32.abs(d.z) <= tolerance
+    x.tally(what, same, "$place got ${got.x} ${got.y} ${got.z} want ${want.x} ${want.y} ${want.z}")
+}
+
+fn Expected.report(x: Expected) -> bool needs { std.sys.Stdio } {
+    x.checked.for_each { what, n => std.sys.Stdio.eprintln("$what: $n checked, ${x.counts.get_cloned(what) ?? 0} differ${x.first.get_cloned(what) ?? ""}") }
+    x.counts.len() == 0
+}
+
+/// One lightmap's cell of a page, as the bytes given to the graphics card.
+fn mix_cell(h: u32, page: LightmapPage, x: u64, y: u64) -> u32 {
+    let out = mix(mix(h, x.to_u32()), y.to_u32())
+    for row in 0..LIGHTMAP_SIZE {
+        let at = ((y + row) * page.width + x) * 4
+        for i in at..at + LIGHTMAP_SIZE * 4 {
+            if page.rgba.len() > 0 {
+                out = mix(out, page.rgba[i].to_u32())
+            } else {
+                out = mix(mix(out, (page.rgba16[i] & 255).to_u32()), (page.rgba16[i] >> 8).to_u32())
+            }
+        }
+    }
+    out
+}
+
+fn check_world(mut x: Expected, w: World, words: [str]) {
+    let (xyz, st, lm, col, nor, tan, idx, cull, grid, dirs) = (FNV, FNV, FNV, FNV, FNV, FNV, FNV, FNV, FNV, FNV)
+    let (vert_count, index_count): (u64, u64) = (0, 0)
+    for s in w.surfaces {
+        cull = mix(mix(cull, s.fog), s.shader)
+        if s.kind == SurfaceKind.Flare { cull = mix3(mix3(mix3(cull, s.flare_origin), s.flare_normal), s.flare_color) }
+        if s.kind == SurfaceKind.Flare || s.kind == SurfaceKind.Skip { continue }
+        vert_count += s.verts.len()
+        index_count += s.indexes.len()
+        cull = mix(cull, (if (s.cull & CULL_BOX) != 0 { 1u32 } else { 0 }) | (if (s.cull & CULL_SPHERE) != 0 { 2u32 } else { 0 }) | (if (s.cull & CULL_PLANE) != 0 { 4u32 } else { 0 }))
+        if (s.cull & CULL_BOX) != 0 { cull = mix3(mix3(cull, s.bounds.mins), s.bounds.maxs) }
+        if (s.cull & CULL_SPHERE) != 0 { cull = mixf(mix3(cull, s.sphere), s.radius) }
+        if (s.cull & CULL_PLANE) != 0 { cull = mixf(mix3(cull, s.plane.normal), s.plane.dist) }
+        for v in s.verts {
+            xyz = mix3(xyz, v.xyz)
+            st = mixf(mixf(st, v.s), v.t)
+            lm = mixf(mixf(lm, v.lm_s), v.lm_t)
+            for c in v.color { col = mix(col, c) }
+            nor = mix4(nor, pack_normal(v.normal), 3)
+            tan = mix4(tan, v.tangent, 4)
+            if w.grid.data.len() > 0 { dirs = mix4(dirs, v.light_dir, 3) }
+        }
+        for i in s.indexes { idx = mix(idx, i) }
+        if s.kind == SurfaceKind.Grid {
+            grid = mix(mix(grid, s.grid.width.to_u32()), s.grid.height.to_u32())
+            for e in s.grid.width_error { grid = mixf(grid, e) }
+            for e in s.grid.height_error { grid = mixf(grid, e) }
+            grid = mixf(mix3(grid, s.grid.lod_origin), s.grid.lod_radius)
+        }
+    }
+    let fogs = FNV
+    for i in 1..w.fogs.len() {
+        let f = w.fogs[i]
+        fogs = mix3(mix3(fogs, f.bounds.mins), f.bounds.maxs)
+        fogs = mix(mixf(mix(fogs, f.packed_color()), f.tc_scale), if f.has_surface { 1 } else { 0 })
+        if f.has_surface { fogs = mixf(mix3(fogs, f.surface.normal), f.surface.dist) }
+    }
+    let light = FNV
+    for b in w.grid.data { light = mix(light, b.to_u32()) }
+    let wide = FNV
+    for b in w.grid.wide { wide = mix(wide, b.to_u32()) }
+    let place = words[1]
+    // One stitch here reads past the end of C's error table, so its answer depends on the allocator.
+    let past_end = place == "oa_dm5"
+    x.check("map surfaces", "${w.surfaces.len()}", words[2], place)
+    x.check("map vertex count", "$vert_count", words[3], place)
+    x.check("map index count", "$index_count", words[4], place)
+    let got = [xyz, st, lm, col, nor, tan, idx, cull, grid, fogs, light]
+    let names = ["positions", "texture coordinates", "lightmap coordinates", "colours", "normals", "tangents", "indexes", "culling", "patch errors", "fogs", "light grid"]
+    for i in 0..got.len() {
+        if i == 8 && past_end { continue }
+        x.check("map ${names[i]}", hex(got[i]), words[5 + i], place)
+    }
+    let images = FNV
+    let (cols, rows) = (std.num.max(w.atlas.cols, 1), std.num.max(w.atlas.rows, 1))
+    for i in 0..w.atlas.count {
+        let cell = i % (cols * rows)
+        let corner = (cell % cols * LIGHTMAP_SIZE, cell / cols * LIGHTMAP_SIZE)
+        images = mix_cell(images, w.lightmaps[i / (cols * rows)], corner.0, corner.1)
+        if w.atlas.deluxe { images = mix_cell(images, w.deluxe_maps[i / (cols * rows)], corner.0, corner.1) }
+    }
+    x.check("map lightmap count", "${if w.atlas.deluxe { w.atlas.count * 2 } else { w.atlas.count }}", words[16], place)
+    x.check("map lightmaps", hex(images), words[17], place)
+    x.check("map light directions", hex(dirs), words[18], place)
+    x.check("map wide light grid", hex(wide), words[19], place)
+}
+
+fn check_lights(mut x: Expected, r: Renderer, mut random: Lcg, name: str) {
+    if r.world.grid.data.len() == 0 { return }
+    let box = r.world.models[0].bounds
+    for _ in 0..12 {
+        let p = q.Vec3.ZERO
+        for k in 0..3 { p.set(k, random.between(box.mins.at(k), box.maxs.at(k))) }
+        let words = x.words("light")
+        let got = r.light_for_point(p) ?? LightSample {}
+        x.check_near("light ambient", got.ambient, words, 1, 0.0, name)
+        x.check_near("light directed", got.directed, words, 4, 0.0, name)
+        x.check_near("light direction", got.dir, words, 7, 0.0, name)
+    }
+}
+
+fn middle(b: Bounds) -> q.Vec3 { q.Vec3.new((b.mins.x + b.maxs.x) * 0.5, (b.mins.y + b.maxs.y) * 0.5, (b.mins.z + b.maxs.z) * 0.5) }
+
+fn random_leaf(r: Renderer, mut random: Lcg) -> Node {
+    let leafs = r.world.nodes.len() - r.world.decision_nodes
+    r.world.nodes[r.world.decision_nodes + random.next().to_u64() % leafs]
+}
+
+fn check_marks(mut x: Expected, mut r: Renderer, mut random: Lcg, name: str) {
+    for i in 0..24 {
+        let c = middle(random_leaf(r, mut random).bounds)
+        let axis = test_axis(i % 6, i % 4)
+        let dir = axis.row(i % 3)
+        if i % 2 == 1 { dir = negated(dir) }
+        let size = (8 + i).to_f32()
+        let (u, v) = (axis.row((i % 3 + 1) % 3), axis.row((i % 3 + 2) % 3))
+        let polygon: [q.Vec3; 4] = [q.Vec3.ZERO; 4]
+        for k in 0..3 {
+            let (a, b) = (size * u.at(k), size * v.at(k))
+            polygon[0].set(k, c.at(k) - a - b)
+            polygon[1].set(k, c.at(k) + a - b)
+            polygon[2].set(k, c.at(k) + a + b)
+            polygon[3].set(k, c.at(k) - a + b)
+        }
+        let n = r.mark_fragments(polygon, dir.scale(200.0), 384, 128)
+        let h = FNV
+        let total: u32 = 0
+        for f in r.marker.fragments {
+            h = mix(mix(h, f.first_point), f.point_count)
+            total += f.point_count
+            for j in f.first_point..f.first_point + f.point_count { h = mix3(h, r.marker.points[j.to_u64()]) }
+        }
+        let words = x.words("marks")
+        x.check("marks", "$n $total ${hex(h)}", "${words[1]} ${words[2]} ${words[3]}", "$name $i")
+    }
+}
+
+/// What R_AddDrawSurfCmd in the oracle prints for the last view of a scene.
+fn check_view(mut x: Expected, r: Renderer, first: u64, place: str) {
+    let world: Vec<u32> = []
+    let brush: Vec<u32> = []
+    let (polys, poly): (u32, u32) = (0, 0)
+    for d in r.surfs {
+        if d.kind == .World {
+            let key = (d.index << 6) | (d.fog() << 1) | (d.sort & 1)
+            if d.entity() == WORLD_ENTITY { world.push(key) } else { brush.push(key) }
+        } else if d.kind == .Poly {
+            polys += 1
+            poly = (d.shader << 8) | d.fog()
+        }
+    }
+    world.sort()
+    brush.sort()
+    let (hw, hb, grid) = (FNV, FNV, FNV)
+    let grid_indexes: u32 = 0
+    for key in world {
+        hw = mix(hw, key)
+        let n = (key >> 6).to_u64()
+        if r.world.surfaces[n].kind != SurfaceKind.Grid { continue }
+        let range = r.world_range(DrawSurf { sort: WORLD_ENTITY << 7, shader: 0, kind: .World, lod: 0, index: n.to_u32(), dlight_bits: 0 })
+        grid_indexes += range.count
+        for i in range.first..range.first + range.count { grid = mix3(grid, r.world.mesh.vertices[r.world.mesh.indices[i.to_u64()].to_u64()].xyz) }
+    }
+    for key in brush { hb = mix(hb, key) }
+    let words = x.words("view")
+    x.check("view leafs", "${r.stats.leafs}", words[1], place)
+    x.check("view world surfaces", "${world.len()} ${hex(hw)}", "${words[2]} ${words[3]}", place)
+    x.check("view brush surfaces", "${brush.len()} ${hex(hb)}", "${words[4]} ${words[5]}", place)
+    x.check("view patch detail", "$grid_indexes ${hex(grid)}", "${words[6]} ${words[7]}", place)
+    x.check("view polys", "$polys ${from_hex(words[9]) == poly}", "${words[8]} true", place)
+    x.check("view far plane", hex(bits(r.view.z_far)), words[10], place)
+    let (matrix, project) = (FNV, FNV)
+    for i in 0..16 {
+        matrix = mixf(matrix, r.view.world.matrix[i])
+        project = mixf(project, r.view.projection[i])
+    }
+    x.check("view matrix", hex(matrix), words[23], place)
+    x.check("view projection", hex(project), words[24], place)
+    for e in 0..(r.scene.entities.len() - first).to_u32() {
+        let (seen, lod, fog, shaders): (u32, u32, u32, u32) = (0, 0, 0, FNV)
+        for d in r.surfs {
+            if d.kind != .Mesh || d.entity() != e { continue }
+            seen += 1
+            lod = d.lod
+            fog = d.fog()
+            shaders = mix(shaders, d.shader)
+        }
+        if seen == 0 { continue }
+        let words = x.words("entity")
+        if words.len() == 0 {
+            x.tally("view models", false, "$place has extra entity $e")
+            continue
+        }
+        x.check("view models", "$e $lod $seen $fog ${hex(shaders)}", "${words[1]} ${words[2]} ${words[3]} ${words[4]} ${words[5]}", place)
+        let s = r.scene.entities[first + e.to_u64()]
+        x.check_near("model ambient light", s.light.ambient, words, 6, 0.0, place)
+        x.check_near("model directed light", s.light.directed, words, 9, 0.0, place)
+        x.check_near("model light direction", s.e.axis.local(s.light.dir), words, 12, 0.0, place)
+    }
+    while x.words("entity").len() > 0 { x.tally("view models", false, "$place lacks an entity") }
+}
+
+fn check_views(mut x: Expected, mut r: Renderer, mut m: TestMaterials, models: [u32; 4], mut random: Lcg, name: str) {
+    for i in 0..8 {
+        let origin = middle(random_leaf(r, mut random).bounds)
+        let axis = test_axis(i % 6, i % 4)
+        let refdef = RefDef { width: 640, height: 480, fov_x: 90.0, fov_y: 73.739795, time: 1000 * i.to_i32(), origin, axis }
+        if i % 5 == 4 { refdef.area_mask[0] = 0xfe }
+        r.begin_frame()
+        r.clear_scene()
+        for k in 1..std.num.min(r.world.models.len(), 61) { r.add_entity(RefEntity { model: r.models.names.get_cloned("*$k") ?? 0, axis: test_axis(0, 0) }) }
+        for k in 0..4 {
+            let p = origin.ma((60 + 150 * k).to_f32(), axis.forward).ma((20 * k.to_i32() - 30).to_f32(), axis.left)
+            r.add_entity(RefEntity {
+                model: models[k]
+                origin: p
+                axis: test_axis((i + k) % 6, 0)
+                frame: if k == 2 { 82 + (i % 4).to_i32() } else { 0 }
+                old_frame: if k == 2 { 83 } else { 0 }
+                backlerp: 0.25
+                renderfx: if k == 3 { RF_WRAP_FRAMES } else { 0 }
+            })
+        }
+        for k in 0..3 { r.add_light(origin.ma((100 * k).to_f32(), axis.row(k)), (120 + 60 * k).to_f32(), q.Vec3.new(1.0, 0.5, 0.25 * k.to_f32()), false) }
+        let poly: [PolyVert; 4] = [PolyVert {}; 4]
+        for k in 0..4 { poly[k].xyz = origin.ma((50 + 30 * k).to_f32(), axis.row(k % 3)) }
+        r.add_poly(1, poly)
+        r.keep_surfs = true
+        let first = r.scene.first_entity
+        let out = render.Frame {}
+        if (try r.render_scene(refdef, mut m, mut out)).is_err() { return }
+        check_view(mut x, r, first, "$name $i")
+    }
+}
+
+/// One portal or mirror: the view through it, then the view it is in.
+fn check_portal(mut x: Expected, mut r: Renderer, mut m: TestMaterials, words: [str], name: str) {
+    let kind = from_hex(words[1])
+    let surface = std.num.parse_u64(words[2]) ?? 0
+    let keep = r.world.surfaces[surface].shader
+    let portal = m.infos.len().to_u32()
+    m.infos.push(ShaderInfo { sort: SORT_PORTAL, cull: CULL_TWO_SIDED })
+    r.world.surfaces[surface].shader = portal
+    let normal = r.world.surfaces[surface].plane.normal
+    let c = middle(r.world.surfaces[surface].bounds)
+    let forward = negated(normal)
+    let up = q.Vec3.new(0.0, 0.0, 1.0)
+    let refdef = RefDef { width: 640, height: 480, fov_x: 90.0, fov_y: 73.739795, time: 1500, origin: c.ma(60.0, normal), axis: Axis { forward, left: up.cross(forward), up } }
+    r.begin_frame()
+    r.clear_scene()
+    let e = RefEntity { kind: .PortalSurface, axis: test_axis(3, 1), origin: c, old_origin: c }
+    if kind > 0 { e.old_origin = middle(r.world.nodes[r.world.decision_nodes + 40].bounds) }
+    if kind == 2 || kind == 3 { e.old_frame = 1 }
+    if kind == 2 { e.frame = 20 }
+    if kind == 3 { e.skin_num = 30 }
+    if kind == 4 { e.skin_num = 45 }
+    r.add_entity(e)
+    m.views.clear()
+    m.matrices.clear()
+    let out = render.Frame {}
+    if (try r.render_scene(refdef, mut m, mut out)).is_err() { return }
+    let place = "$name portal $kind"
+    for i in 0..m.views.len() {
+        let line = x.words("view")
+        if line.len() == 0 {
+            x.tally("portal views", false, "$place has too many")
+            break
+        }
+        let v = m.views[i]
+        x.check_near("portal view origin", v.origin, line, 11, 0.0, place)
+        for k in 0..3 { x.check_near("portal view axis", v.axis.row(k), line, 14 + k * 3, 0.0, place) }
+        let both = FNV
+        for k in 0..16 { both = mixf(both, m.matrices[i * 16 + k]) }
+        x.check("portal view matrix", hex(both), line[25], place)
+    }
+    while x.words("view").len() > 0 { x.tally("portal views", false, "$place has too few") }
+    r.world.surfaces[surface].shader = keep
+}
+
+/// Compares geometry in index order: position, texture coordinates and, when asked, colour.
+priv fn check_geometry(mut x: Expected, out: render.Frame, first: u64, count: u64, tag: str, st: bool, color: bool, place: str) {
+    let words = x.words(tag)
+    x.check("effect size", "$count", if words.len() > 1 { words[1].clone() } else { "nothing" }, place)
+    if words.len() < 2 + count * 6 { return }
+    for i in 0..count {
+        let v = out.vertices[out.indices[first + i].to_u64()]
+        let at = 2 + i * 6
+        x.check_near("effect positions", v.xyz, words, at, 0.0, "$place $i")
+        if st {
+            let want = "${words[at + 3]} ${words[at + 4]}"
+            x.check("effect texture coordinates", "${hex(bits(v.s))} ${hex(bits(v.t))}", want, "$place $i")
+        }
+        if color { x.check("effect colours", hex(((v.rgba & 255) << 16) | (v.rgba & 0xff00) | ((v.rgba >> 16) & 255)), "00${words[at + 5]}", "$place $i") }
+    }
+}
+
+test "effects and sky match the C renderer" {
+    provide { std.sys.Host } {
+        let x = Expected { lines: std.sys.Fs.read_text("world/oracle/effects.txt")?.lines() }
+        let v = View { origin: q.Vec3.new(10.0, 20.0, 30.0), axis: test_axis(1, 1), z_far: 1000.0 }
+        let e = RefEntity { origin: q.Vec3.new(200.0, 40.0, 10.0), old_origin: q.Vec3.new(80.0, 120.0, 50.0), radius: 12.0, rgba: 0xff3265c8u32 }
+        for name in ["sprite", "turned", "mirrored", "beam", "core", "rings", "lightning"] {
+            if name == "beam" {
+                // C scrambles these; see push_beam.
+                x.words("draw")
+                continue
+            }
+            let out = render.Frame {}
+            let one = e
+            one.rotation = if name == "turned" { 33.0 } else { 0.0 }
+            v.mirror = name == "mirrored"
+            match name {
+                "core" => push_rail_core(mut out, one, v.origin, 6)
+                "rings" => push_rail_rings(mut out, one, 16, 32)
+                "lightning" => push_lightning(mut out, one, v.origin)
+                _ => push_sprite(mut out, one, v)
+            }
+            check_geometry(mut x, out, 0, out.indices.len(), name, true, true, name)
+        }
+        v.mirror = false
+        let corners: [q.Vec3; 6] = [q.Vec3.new(500.0, 300.0, 420.0), q.Vec3.new(480.0, 420.0, 120.0), q.Vec3.new(700.0, -100.0, 300.0), q.Vec3.new(-300.0, 80.0, 600.0), q.Vec3.new(90.0, 200.0, 700.0), q.Vec3.new(60.0, 600.0, -200.0)]
+        for height in [512.0f32, 128.0f32] {
+            x.words("sky")
+            let sky = Sky {}
+            sky.clear()
+            sky.add_triangle(corners[0], corners[1], corners[2], v.origin)
+            sky.add_triangle(corners[3], corners[4], corners[5], v.origin)
+            let m = TestMaterials {}
+            let out = render.Frame {}
+            sky.draw(Batch {}, ShaderInfo { is_sky: true, sky_box: true, sky_stages: 1, cloud_height: height }, v, mut m, mut out)
+            for i in 0..out.draws.len() {
+                let d = out.draws[i]
+                check_geometry(mut x, out, d.first_index.to_u64(), d.index_count.to_u64(), if m.emitted[i].sky_side < 0 { "clouds" } else { "draw" }, true, false, "sky $height $i")
+            }
+        }
+        x.check("effect lines used", "${x.at}", "${x.lines.len()}", "all")
+        assert x.report()
+    }
+}
+
+/// Everything a "map" fixture holds, map after map. Returns how many maps there were.
+fn compare_maps<F: Files>(mut x: Expected, mut files: F) -> u64 fails { BadMap } {
+    let maps: u64 = 0
+    while x.at < x.lines.len() {
+        let words = x.words("map")
+        if words.len() == 0 {
+            x.at += 1
+            continue
+        }
+        maps += 1
+        let name = words[1].clone()
+        let m = TestMaterials {}
+        let r = Renderer.new(Config {})
+        r.load_world(name, files.read_file("maps/$name.bsp") ?? [], mut files, mut m)?
+        check_world(mut x, r.world, words)
+        let models: [u32; 4] = [0u32; 4]
+        for i in 0..4 { models[i] = r.register_model(["models/weapons2/shotgun/shotgun.md3", "models/powerups/health/mega_sphere.md3", "models/players/sarge/lower.md3", "models/weapons2/rocketl/rocketl.md3"][i], mut files, mut m) }
+        let random = Lcg { seed: 12345 }
+        check_lights(mut x, r, mut random, name)
+        check_marks(mut x, mut r, mut random, name)
+        check_views(mut x, mut r, mut m, models, mut random, name)
+        loop {
+            let words = x.words("portal")
+            if words.len() == 0 { break }
+            check_portal(mut x, mut r, mut m, words, name)
+        }
+    }
+    maps
+}
+
+test "maps match the C renderer" {
+    provide { std.sys.Host } {
+        let x = Expected { lines: std.sys.Fs.read_text("world/oracle/maps.txt")?.lines() }
+        let files = sample_paks()?
+        let maps = compare_maps(mut x, mut files)?
+        std.sys.Stdio.eprintln("$maps maps")
+        assert x.report()
+    }
+}
+
+/// Everything a "model" fixture holds.
+fn compare_models<F: Files>(mut x: Expected, mut files: F) {
+    let m = TestMaterials {}
+    let r = Renderer.new(Config {})
+    while x.at < x.lines.len() {
+        let words = x.words("model")
+        if words.len() == 0 { break }
+        let name = words[1].clone()
+        let handle = r.register_model(name, mut files, mut m)
+        if words.len() < 4 {
+            // Too many vertices for C; this port has no such limit.
+            x.check("large model loads", if handle == 0 { "bad" } else { "good" }, "good", name)
+            continue
+        }
+        let (h, tan, bounds, tags) = (FNV, FNV, FNV, FNV)
+        let (surfaces, verts): (u64, u64) = (0, 0)
+        let lods = r.models.get(handle).lod_count
+        for l in 0..lods {
+            let mesh = r.models.get(handle).mesh(l)
+            for f in mesh.frames { bounds = mixf(mix3(mix3(mix3(bounds, f.bounds.mins), f.bounds.maxs), f.origin), f.radius) }
+            for s in mesh.surfaces {
+                surfaces += 1
+                verts += s.vert_count
+                for c in s.name { h = mix(h, c.to_u32()) }
+                h = mix(h, s.shaders.len().to_u32())
+                for i in s.indexes { h = mix(h, i) }
+                for f in s.st { h = mixf(h, f) }
+                for v in s.verts { h = mix3(h, v.xyz()) }
+                for t in s.tangents { tan = mix4(tan, t, 4) }
+            }
+        }
+        let frames = r.models.get(handle).mesh(0).frames.len().to_u32()
+        let tag_names = r.models.get(handle).mesh(0).tag_names.clone()
+        let random = Lcg { seed: 99 }
+        for tag in tag_names {
+            for _ in 0..8 {
+                let (a, b) = (random.next() % (frames + 2), random.next() % (frames + 2))
+                let t = r.lerp_tag(handle, a.to_i32(), b.to_i32(), random.between(0.0, 1.0), tag) ?? Tag {}
+                tags = mix3(mix3(mix3(mix3(tags, t.origin), t.axis.forward), t.axis.left), t.axis.up)
+            }
+        }
+        x.check("model sizes", "$lods $frames ${tag_names.len()} $surfaces $verts", "${words[2]} ${words[3]} ${words[4]} ${words[5]} ${words[6]}", name)
+        x.check("model geometry", hex(h), words[7], name)
+        x.check("model tangents", hex(tan), words[8], name)
+        x.check("model bounds", hex(bounds), words[9], name)
+        x.check("model tags", hex(tags), words[10], name)
+    }
+}
+
+test "models match the C renderer" {
+    provide { std.sys.Host } {
+        let x = Expected { lines: std.sys.Fs.read_text("world/oracle/models.txt")?.lines() }
+        let files = sample_paks()?
+        compare_models(mut x, mut files)
+        // The expansion's models, some under the same names.
+        x.lines = std.sys.Fs.read_text("world/oracle/expansion.txt")?.lines()
+        x.at = 0
+        files.fs = assets.Vfs.new("missionpack")?
+        for e in std.sys.Fs.list("${q.OPENARENA}/missionpack")? {
+            if e.name.ends_with(".pk3") { files.fs.mount_pak("missionpack", e.name, std.sys.Fs.read("${q.OPENARENA}/missionpack/${e.name}")?)? }
+        }
+        compare_models(mut x, mut files)
+        assert x.at == x.lines.len()
+        assert x.report()
+    }
+}

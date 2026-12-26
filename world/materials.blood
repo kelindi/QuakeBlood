@@ -1,0 +1,232 @@
+/// What this package needs from the material system: shader facts in, finished batches out.
+namespace world
+
+/// Lightmap numbers below zero (tr_local.h).
+pub const LIGHTMAP_2D: i32 = -4i32
+pub const LIGHTMAP_BY_VERTEX: i32 = -3i32
+pub const LIGHTMAP_WHITEIMAGE: i32 = -2i32
+pub const LIGHTMAP_NONE: i32 = -1i32
+
+pub const SORT_PORTAL: f32 = 1.0
+pub const SORT_ENVIRONMENT: f32 = 2.0
+pub const SORT_OPAQUE: f32 = 3.0
+
+pub const CULL_FRONT_SIDED: u32 = 0u32
+pub const CULL_BACK_SIDED: u32 = 1u32
+pub const CULL_TWO_SIDED: u32 = 2u32
+
+/// The shader_t fields that steer culling, sorting and geometry building.
+@derive(Copy)
+pub struct ShaderInfo {
+    pub sort: f32 = 3.0
+    /// Position in the sorted shader list; the top of every sort key.
+    pub order: u32 = 0u32
+    pub cull: u32 = 0u32
+    pub surface_flags: i32 = 0i32
+    pub content_flags: i32 = 0i32
+    /// The name was not found or its script was broken.
+    pub is_default: bool = false
+    pub is_sky: bool = false
+    pub cloud_height: f32 = 512.0
+    /// True when the sky has outer box images.
+    pub sky_box: bool = false
+    /// Number of cloud stages over the sky.
+    pub sky_stages: u32 = 0u32
+    pub portal_range: f32 = 256.0
+    pub entity_mergable: bool = false
+    /// Vertex deforms or per-vertex evaluation: geometry must be copied to the dynamic buffer.
+    pub needs_vertices: bool = false
+    /// fogParms
+    pub fog_color: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub fog_depth: f32 = 0.0
+}
+
+/// fog_t. Entry 0 of a world's list means "no fog".
+pub struct Fog {
+    pub bounds: Bounds = Bounds {}
+    pub shader: u32 = 0u32
+    pub color: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub depth: f32 = 0.0
+    pub tc_scale: f32 = 0.0
+    pub has_surface: bool = false
+    /// Points into the fog.
+    pub surface: q.Plane = q.Plane {}
+}
+
+/// fog_t's colorInt: red in the low byte, full alpha.
+pub fn Fog.packed_color(f: Fog) -> u32 {
+    let out: u32 = 0xff000000
+    for i in 0..3 { out |= (std.f32.clamp(f.color.at(i), 0.0, 1.0) * 255.0).to_u32() << (i * 8).to_u32() }
+    out
+}
+
+/// dlight_t
+@derive(Copy)
+pub struct Dlight {
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub color: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub radius: f32 = 0.0
+    pub additive: bool = false
+    /// Origin in the space of the entity being drawn.
+    pub transformed: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+/// Everything about the entity a batch belongs to that a shader stage may read.
+pub struct EntityState {
+    pub entity: RefEntity = RefEntity {}
+    /// Entity number in the scene; WORLD_ENTITY for world geometry.
+    pub number: u32 = 1023u32
+    /// Light sums in 0..255 units, and the light direction in entity space.
+    pub ambient: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub directed: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub light_dir: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// The viewer in entity space (or.viewOrigin).
+    pub view_origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Entity rotation and origin in the world (identity for world geometry).
+    pub axis: Axis = Axis {}
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// The axes are left-handed, so triangles wind the other way.
+    pub mirrored: bool = false
+}
+
+/// Entity geometry that ignores its shader.
+@derive(Copy, Eq)
+pub enum Special {
+    None
+    /// RB_SurfaceBeam: plain red, added to what is behind.
+    Beam
+    /// RB_SurfaceAxis: index pairs are lines, three pixels wide, in their vertex colours, opaque.
+    Axis
+}
+
+/// What the sky shaders of a map say about its light (tr.sunLight and friends).
+@derive(Copy)
+pub struct SkyLight {
+    /// Normalized. .None when no shader has a sun line; the reference then uses its default sun.
+    pub direction: Option<q.Vec3> = .None
+    pub light: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// A q3gl2_sun line asked for shadow maps, and r_sunShadows allows them.
+    pub shadows: bool = false
+    pub shadow_scale: f32 = 0.5
+    /// Set when a shader has a q3gl2_tonemap line.
+    pub auto_exposure: Option<[f32; 2]> = .None
+    pub tone_levels: Option<[f32; 3]> = .None
+}
+
+/// Scene-wide values of trRefdef_t for the main view and post-processing.
+pub struct SceneState {
+    pub world: bool = false
+    /// The sun's shadow maps are in use (VPF_USESUNLIGHT).
+    pub sunlight: bool = false
+    pub sun_direction: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub sun_color: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub sun_ambient: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// World to shadow map, one per range; zeros for a range that was not drawn.
+    pub sun_matrix: [[f32; 16]; 4] = [[0.0f32; 16]; 4]
+    pub auto_exposure: [f32; 2] = [-2.0, 2.0]
+    /// Linear, not powers.
+    pub tone_levels: [f32; 3] = [0.00390625, 0.25, 1.0]
+    pub blur: f32 = 0.0
+}
+
+/// One view: its place on the screen and its constants for shader stages.
+pub struct ViewState {
+    /// Which target the view lands in, and the light, range or probe it belongs to.
+    pub purpose: Purpose = Purpose.Scene
+    pub target: u32 = 0u32
+    pub side: u32 = 0u32
+    pub eye: Eye = Eye.Center
+    /// VPF_DEPTHSHADOW, VPF_SHADOWMAP, VPF_DEPTHCLAMP, VPF_USESUNLIGHT and VPF_NOCUBEMAPS.
+    pub depth_shadow: bool = false
+    pub shadow_map: bool = false
+    pub depth_clamp: bool = false
+    pub sunlight: bool = false
+    pub no_cubemaps: bool = false
+    pub z_far: f32 = 0.0
+    pub projection: [f32; 16] = IDENTITY
+    pub portal_plane: q.Plane = q.Plane {}
+    /// Every view starts by clearing depth inside this rectangle.
+    pub viewport: Viewport = Viewport {}
+    /// r_fastsky: clear colour too.
+    pub clear_color: bool = false
+    /// RDF_HYPERSPACE: the screen is a flat grey made from the time.
+    pub hyperspace: bool = false
+    /// refdef.floatTime, in seconds, before the entity's shader_time is taken off.
+    pub time: f64 = 0.0
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub axis: Axis = Axis {}
+    /// Winding is reversed: swap front and back culling.
+    pub mirror: bool = false
+    pub portal: bool = false
+    pub identity_light: f32 = 0.5
+}
+
+/// A run of indices in the batch's mesh.
+@derive(Copy, Eq)
+pub struct IndexRange { pub first: u32, pub count: u32 }
+
+/// Geometry that shares one shader, fog volume, light set, entity and matrix.
+@derive(Copy)
+pub struct Batch {
+    pub shader: u32 = 0u32
+    /// 0: the frame's own buffers; otherwise a static mesh number.
+    pub mesh: u32 = 0u32
+    /// Index into Frame.matrices.
+    pub matrix: u32 = 0u32
+    pub fog: u32 = 0u32
+    /// Bit n: dlight n touches this batch.
+    pub dlight_bits: u32 = 0u32
+    /// render.DRAW_DEPTH_HACK and render.DRAW_SKY as they apply.
+    pub draw_flags: u32 = 0u32
+    /// 0..5: draw with that outer sky box image instead of the shader's stages.
+    pub sky_side: i32 = -1i32
+    pub special: Special = Special.None
+    /// Bit n: player shadow n may fall on this batch.
+    pub shadow_bits: u32 = 0u32
+    /// One more than the reflection probe's number; 0 for none.
+    pub cubemap: u32 = 0u32
+    /// r_showsky: draw this sky in front of everything instead of behind.
+    pub sky_in_front: bool = false
+    /// The dynamic vertices of this batch in Frame.vertices (mesh 0 only).
+    pub first_vertex: u32 = 0u32
+    pub vertex_count: u32 = 0u32
+}
+
+/// The material system. The `render` package's shader code implements this.
+pub trait Materials {
+    /// R_FindShaderEx. `lightmap` is the merged page (or a LIGHTMAP_ value), `real_lightmap`
+    /// the number in the map file. Returns a handle; an unknown name gives a handle whose
+    /// info has is_default set.
+    fn register(mut m: Self, name: [u8], lightmap: i32, real_lightmap: i32, mip: bool) -> u32
+    /// Facts about a registered shader, after any remap.
+    fn info(m: Self, shader: u32) -> ShaderInfo
+    /// R_RemapShader
+    fn remap(mut m: Self, from: [u8], to: [u8], time_offset: f32)
+    /// True when stages for this shader must read vertices, given fog and dynamic lights.
+    fn needs_vertices(m: Self, shader: u32, fog: u32, dlight_bits: u32) -> bool
+    /// The material of stencil shadow volumes (tr.shadowShader).
+    fn stencil_shadow(m: Self) -> u32
+    /// The material that flattens a model onto its shadow plane (tr.projectionShadowShader).
+    fn projection_shadow(m: Self) -> u32
+    /// A map is about to load: forget the last map's sky light.
+    fn begin_world(mut m: Self)
+    /// What the sky shaders registered since begin_world said.
+    fn sky_light(m: Self) -> SkyLight
+    /// Scene values for the main view that follows and for end_scene.
+    fn begin_scene(mut m: Self, scene: SceneState)
+    /// The main view is done: post-process it (R_AddPostProcessCmd). Only for world scenes.
+    fn end_scene(mut m: Self, mut frame: render.Frame)
+    /// A new view starts; everything emitted from now on belongs to it.
+    fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, fogs: [Fog], dlights: [Dlight], shadows: [PlayerShadow])
+    /// The last batch of the view is out (stencil shadow darkening, sun rays, flares).
+    fn end_view(mut m: Self, mut frame: render.Frame)
+    /// The batches that follow belong to this entity, or to the world.
+    fn begin_entity(mut m: Self, entity: EntityState)
+    /// RB_AddFlare: a point that glows when nothing hides it. `surface` tells flares apart from
+    /// frame to frame. Called during the view the flare is seen in, when r_flares is on.
+    fn add_flare(mut m: Self, surface: u32, fog: u32, point: q.Vec3, color: q.Vec3, normal: q.Vec3)
+    /// Turns geometry already in place into passes and draws. May edit the batch's own
+    /// dynamic vertices (deforms) and may append vertices, passes and draws. `directions` goes
+    /// with the batch's vertices, or with the whole static mesh; it is empty for skies.
+    fn emit(mut m: Self, mut frame: render.Frame, batch: Batch, directions: [Directions], ranges: [IndexRange])
+}

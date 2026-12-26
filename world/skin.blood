@@ -1,0 +1,102 @@
+/// .skin files: which shader each model surface wears (tr_image.c).
+namespace world
+
+pub const MAX_SKIN_SURFACES: u64 = 256
+
+pub struct SkinSurface { pub name: Vec<u8>, pub shader: u32 }
+
+/// skin_t
+pub struct Skin {
+    pub name: str
+    pub surfaces: Vec<SkinSurface>
+}
+
+/// Every registered skin. Handle 0 is the default skin.
+pub struct Skins {
+    pub list: Vec<Skin>
+    names: Map<str, u32>
+}
+
+pub fn Skins.new() -> Skins {
+    Skins { list: [Skin { name: "<default skin>", surfaces: [SkinSurface { name: [], shader: 0 }] }], names: Map.new() }
+}
+
+/// CommaParse: like COM_Parse, but a comma ends a word and is left in place.
+fn comma_parse(d: [u8], mut at: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    loop {
+        while at < d.len() && d[at] <= 32 && d[at] != 0 { at += 1 }
+        if at >= d.len() || d[at] == 0 { return out }
+        if d[at] == '/' && at + 1 < d.len() && d[at + 1] == '/' {
+            while at < d.len() && d[at] != 0 && d[at] != '\n' { at += 1 }
+        } else if d[at] == '/' && at + 1 < d.len() && d[at + 1] == '*' {
+            at += 2
+            while at < d.len() && d[at] != 0 && !(d[at] == '*' && at + 1 < d.len() && d[at + 1] == '/') { at += 1 }
+            at = std.num.min(at + 2, d.len())
+        } else { break }
+    }
+    if d[at] == '"' {
+        at += 1
+        while at < d.len() && d[at] != 0 && d[at] != '"' {
+            out.push(d[at])
+            at += 1
+        }
+        if at < d.len() { at += 1 }
+        return out
+    }
+    out.push(d[at])
+    at += 1
+    while at < d.len() && d[at] > 32 && d[at] != ',' {
+        out.push(d[at])
+        at += 1
+    }
+    out
+}
+
+fn contains_tag(word: [u8]) -> bool {
+    loop (i: u64 = 0) {
+        if i + 4 > word.len() { break false }
+        if word[i..i + 4].eq(b"tag_") { break true }
+        continue(i + 1)
+    }
+}
+
+/// RE_RegisterSkin. A name that is not a .skin file is taken as one shader for every surface.
+/// Returns 0 for a missing or empty skin and remembers the failure.
+pub fn Skins.register<F: Files, M: Materials>(mut r: Skins, name: str, mut files: F, mut m: M) -> u32 {
+    if name.len() == 0 || name.len() >= 64 { return 0 }
+    let key = lower_text(name)
+    if r.names.get_cloned(key) is .Some(known) {
+        return if r.list[known.to_u64()].surfaces.len() == 0 { 0 } else { known }
+    }
+    let skin = Skin { name: name.clone(), surfaces: [] }
+    if !name.ends_with(".skin") {
+        skin.surfaces.push(SkinSurface { name: [], shader: m.register(std.bytes.of_str(name), LIGHTMAP_NONE, LIGHTMAP_NONE, true) })
+    } else if files.read_file(name) is .Some(text) {
+        let at: u64 = 0
+        while at < text.len() {
+            let word = comma_parse(text, mut at)
+            if word.len() == 0 { break }
+            if at < text.len() && text[at] == ',' { at += 1 }
+            if contains_tag(word) { continue }
+            let shader = comma_parse(text, mut at)
+            if skin.surfaces.len() >= MAX_SKIN_SURFACES { continue }
+            word.truncate(63)
+            for c in mut word { c = lower(c) }
+            skin.surfaces.push(SkinSurface { name: move word, shader: m.register(shader, LIGHTMAP_NONE, LIGHTMAP_NONE, true) })
+        }
+    }
+    let handle = r.list.len().to_u32()
+    let empty = skin.surfaces.len() == 0
+    r.names.insert(move key, handle)
+    r.list.push(move skin)
+    if empty { 0 } else { handle }
+}
+
+/// The shader a skin gives a surface; the default shader when it names none.
+pub fn Skin.shader_for(s: Skin, surface: [u8]) -> u32 {
+    for one in s.surfaces {
+        if one.name.view_of().eq(surface) { return one.shader }
+    }
+    0
+}

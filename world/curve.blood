@@ -1,0 +1,351 @@
+/// tr_curve.c: turns a patch's control points into a triangle grid with level-of-detail errors.
+namespace world
+
+pub const MAX_GRID_SIZE: u64 = 65
+pub const MAX_PATCH_SIZE: u64 = 32
+const STRIDE: u64 = 65
+const COLLINEAR: f32 = 999.0
+
+/// Working space for one patch at a time; keep it between patches.
+pub struct Patcher {
+    ctrl: Vec<Vert>
+    /// errorTable[0] and [1], one after the other.
+    errors: Vec<f32>
+    pub width: u64
+    pub height: u64
+}
+
+pub fn Patcher.new() -> Patcher {
+    Patcher { ctrl: std.Vec.filled(STRIDE * STRIDE, Vert {}), errors: std.Vec.filled(STRIDE * 2, 0.0f32), width: 0, height: 0 }
+}
+
+/// LerpDrawVert. The normal is left as `a`'s; every caller recomputes normals afterwards.
+fn lerp_vert(a: Vert, b: Vert) -> Vert {
+    let out = a
+    out.xyz = q.Vec3.new(0.5 * (a.xyz.x + b.xyz.x), 0.5 * (a.xyz.y + b.xyz.y), 0.5 * (a.xyz.z + b.xyz.z))
+    out.s = 0.5 * (a.s + b.s)
+    out.t = 0.5 * (a.t + b.t)
+    out.lm_s = 0.5 * (a.lm_s + b.lm_s)
+    out.lm_t = 0.5 * (a.lm_t + b.lm_t)
+    for i in 0..4 { out.color[i] = (a.color[i] + b.color[i]) >> 1 }
+    out
+}
+
+/// Transpose. Swaps whole squares, which also moves cells past the edge harmlessly.
+priv fn Patcher.transpose(mut p: Patcher) {
+    let side = std.num.max(p.width, p.height)
+    for i in 0..side {
+        for j in i + 1..side {
+            let keep = p.ctrl[j * STRIDE + i]
+            p.ctrl[j * STRIDE + i] = p.ctrl[i * STRIDE + j]
+            p.ctrl[i * STRIDE + j] = keep
+        }
+    }
+    let width = p.width
+    p.width = p.height
+    p.height = width
+}
+
+/// How far the curve strays from a straight line at column j + 1, over all rows.
+priv fn Patcher.column_error(p: Patcher, j: u64) -> f32 {
+    let max_len: f32 = 0.0
+    for i in 0..p.height {
+        let a = p.ctrl[i * STRIDE + j].xyz
+        let b = p.ctrl[i * STRIDE + j + 1].xyz
+        let c = p.ctrl[i * STRIDE + j + 2].xyz
+        let mid = q.Vec3.new((a.x + b.x * 2.0 + c.x) * 0.25, (a.y + b.y * 2.0 + c.y) * 0.25, (a.z + b.z * 2.0 + c.z) * 0.25).sub(a)
+        let dir = c.sub(a)
+        normalize(mut dir)
+        let len = length_squared(mid.sub(dir.scale(mid.dot(dir))))
+        if len > max_len { max_len = len }
+    }
+    std.f32.sqrt(max_len)
+}
+
+/// One direction of R_SubdividePatchToGrid's loop.
+priv fn Patcher.subdivide_columns(mut p: Patcher, dir: u64, subdivisions: f32) {
+    let table = dir * STRIDE
+    for j in 0..STRIDE { p.errors[table + j] = 0.0 }
+    let complete: u64 = 0
+    loop (j: u64 = 0) {
+        let max_len = p.column_error(j)
+        if max_len < 0.1 {
+            p.errors[table + j + 1] = COLLINEAR
+            complete += 1
+            if complete >= p.width { break }
+            continue((j + 2) % (p.width - 1))
+        }
+        if p.width + 2 > MAX_GRID_SIZE {
+            p.errors[table + j + 1] = 1.0f32 / max_len
+            break
+        }
+        if max_len <= subdivisions {
+            p.errors[table + j + 1] = 1.0f32 / max_len
+            complete += 1
+            if complete >= p.width { break }
+            continue((j + 2) % (p.width - 1))
+        }
+        p.errors[table + j + 2] = 1.0f32 / max_len
+        complete = 0
+        p.width += 2
+        for i in 0..p.height {
+            let row = i * STRIDE
+            let prev = lerp_vert(p.ctrl[row + j], p.ctrl[row + j + 1])
+            let next = lerp_vert(p.ctrl[row + j + 1], p.ctrl[row + j + 2])
+            let mid = lerp_vert(prev, next)
+            let k = p.width - 1
+            while k > j + 3 {
+                p.ctrl[row + k] = p.ctrl[row + k - 2]
+                k -= 1
+            }
+            p.ctrl[row + j + 1] = prev
+            p.ctrl[row + j + 2] = mid
+            p.ctrl[row + j + 3] = next
+        }
+        continue((j + 4) % (p.width - 1))
+    }
+}
+
+/// PutPointsOnCurve
+priv fn Patcher.settle(mut p: Patcher) {
+    for i in 0..p.width {
+        loop (j: u64 = 1) {
+            if j >= p.height { break }
+            let prev = lerp_vert(p.ctrl[j * STRIDE + i], p.ctrl[(j + 1) * STRIDE + i])
+            let next = lerp_vert(p.ctrl[j * STRIDE + i], p.ctrl[(j - 1) * STRIDE + i])
+            p.ctrl[j * STRIDE + i] = lerp_vert(prev, next)
+            continue(j + 2)
+        }
+    }
+    for j in 0..p.height {
+        loop (i: u64 = 1) {
+            if i >= p.width { break }
+            let prev = lerp_vert(p.ctrl[j * STRIDE + i], p.ctrl[j * STRIDE + i + 1])
+            let next = lerp_vert(p.ctrl[j * STRIDE + i], p.ctrl[j * STRIDE + i - 1])
+            p.ctrl[j * STRIDE + i] = lerp_vert(prev, next)
+            continue(i + 2)
+        }
+    }
+}
+
+/// Drops columns, then rows, that lie on a straight line. As in C, the line that slides
+/// into a removed slot is not looked at again.
+priv fn Patcher.drop_collinear(mut p: Patcher) {
+    let i: u64 = 1
+    while i + 1 < p.width {
+        if p.errors[i] == COLLINEAR {
+            for j in i + 1..p.width {
+                for k in 0..p.height { p.ctrl[k * STRIDE + j - 1] = p.ctrl[k * STRIDE + j] }
+                p.errors[j - 1] = p.errors[j]
+            }
+            p.width -= 1
+        }
+        i += 1
+    }
+    i = 1
+    while i + 1 < p.height {
+        if p.errors[STRIDE + i] == COLLINEAR {
+            for j in i + 1..p.height {
+                for k in 0..p.width { p.ctrl[(j - 1) * STRIDE + k] = p.ctrl[j * STRIDE + k] }
+                p.errors[STRIDE + j - 1] = p.errors[STRIDE + j]
+            }
+            p.height -= 1
+        }
+        i += 1
+    }
+}
+
+/// The "flip for longest tristrips" step: transpose, InvertErrorTable and InvertCtrl.
+priv fn Patcher.lay_flat(mut p: Patcher) {
+    if p.height <= p.width { return }
+    let old = p.errors.clone()
+    let (width, height) = (p.width, p.height)
+    p.transpose()
+    for i in 0..width { p.errors[STRIDE + i] = old[i] }
+    for i in 0..height { p.errors[i] = old[STRIDE + height - 1 - i] }
+    for i in 0..p.height {
+        for j in 0..p.width / 2 {
+            let a = i * STRIDE + j
+            let b = i * STRIDE + p.width - 1 - j
+            let keep = p.ctrl[a]
+            p.ctrl[a] = p.ctrl[b]
+            p.ctrl[b] = keep
+        }
+    }
+}
+
+const NEIGHBORS: [[i64; 2]; 8] = [[0, 1], [1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1]]
+
+/// MakeMeshNormals
+priv fn Patcher.make_normals(mut p: Patcher) {
+    let (width, height) = (p.width.to_i64(), p.height.to_i64())
+    let wrap_width = for i in 0..p.height {
+        if length_squared(p.ctrl[i * STRIDE].xyz.sub(p.ctrl[i * STRIDE + p.width - 1].xyz)) > 1.0 {
+            break false
+        }
+    } else { true }
+    let wrap_height = for i in 0..p.width {
+        if length_squared(p.ctrl[i].xyz.sub(p.ctrl[(p.height - 1) * STRIDE + i].xyz)) > 1.0 {
+            break false
+        }
+    } else { true }
+    for i in 0..p.width {
+        for j in 0..p.height {
+            let base = p.ctrl[j * STRIDE + i].xyz
+            let around: [q.Vec3; 8] = [q.Vec3.ZERO; 8]
+            let good: [bool; 8] = [false; 8]
+            for k in 0..8 {
+                for dist in 1..4 {
+                    let x = i.to_i64() + NEIGHBORS[k][0] * dist.to_i64()
+                    let y = j.to_i64() + NEIGHBORS[k][1] * dist.to_i64()
+                    if wrap_width {
+                        if x < 0 { x = width - 1 + x } else if x >= width { x = 1 + x - width }
+                    }
+                    if wrap_height {
+                        if y < 0 { y = height - 1 + y } else if y >= height { y = 1 + y - height }
+                    }
+                    if x < 0 || x >= width || y < 0 || y >= height { break }
+                    let step = p.ctrl[y.to_u64() * STRIDE + x.to_u64()].xyz.sub(base)
+                    if normalize(mut step) >= 0.001 {
+                        good[k] = true
+                        around[k] = step
+                        break
+                    }
+                }
+            }
+            let sum = q.Vec3.ZERO
+            for k in 0..8 {
+                let after = (k + 1) & 7
+                if good[k] && good[after] {
+                    let normal = around[after].cross(around[k])
+                    if normalize(mut normal) >= 0.001 { sum = normal.add(sum) }
+                }
+            }
+            p.ctrl[j * STRIDE + i].normal = normalized(sum)
+        }
+    }
+}
+
+/// MakeMeshIndexes plus R_CreateSurfaceGridMesh: writes the finished grid into a surface.
+/// The level-of-detail sphere is reset to the grid's own bounds, as in C.
+priv fn Patcher.finish(p: Patcher, mut out: Surface) {
+    out.verts.clear()
+    out.indexes.clear()
+    out.grid.width = p.width
+    out.grid.height = p.height
+    out.grid.width_error.clear()
+    out.grid.height_error.clear()
+    for i in 0..p.width { out.grid.width_error.push(p.errors[i]) }
+    for i in 0..p.height { out.grid.height_error.push(p.errors[STRIDE + i]) }
+    let bounds = Bounds {}
+    for j in 0..p.height {
+        for i in 0..p.width {
+            let v = p.ctrl[j * STRIDE + i]
+            bounds.add(v.xyz)
+            out.verts.push(v)
+        }
+    }
+    push_grid_indexes(mut out.indexes, p.width, p.height)
+    add_tangents(mut out.verts, out.indexes)
+    out.bounds = bounds
+    out.sphere = bounds.mins.add(bounds.maxs).scale(0.5)
+    out.radius = bounds.mins.sub(out.sphere).length()
+    out.grid.lod_origin = out.sphere
+    out.grid.lod_radius = out.radius
+}
+
+priv fn push_grid_indexes(mut out: Vec<u32>, width: u64, height: u64) {
+    for i in 0..height - 1 {
+        for j in 0..width - 1 {
+            let v2 = (i * width + j).to_u32()
+            let v1 = v2 + 1
+            let v3 = v2 + width.to_u32()
+            let v4 = v3 + 1
+            out.push(v2)
+            out.push(v3)
+            out.push(v1)
+            out.push(v1)
+            out.push(v3)
+            out.push(v4)
+        }
+    }
+}
+
+/// R_SubdividePatchToGrid. `points` holds width * height control points by rows; both sizes
+/// must be odd and at least 3 (the map loader checks).
+pub fn Patcher.subdivide(mut p: Patcher, width: u64, height: u64, points: [Vert], subdivisions: f32, mut out: Surface) {
+    p.width = width
+    p.height = height
+    for j in 0..height {
+        for i in 0..width { p.ctrl[j * STRIDE + i] = points[j * width + i].clone() }
+    }
+    for dir in 0..2 {
+        p.subdivide_columns(dir, subdivisions)
+        p.transpose()
+    }
+    p.settle()
+    p.drop_collinear()
+    p.lay_flat()
+    p.make_normals()
+    p.finish(mut out)
+}
+
+/// R_GridInsertColumn. Does nothing when the grid is already at its widest.
+pub fn Patcher.insert_column(mut p: Patcher, mut s: Surface, column: u64, row: u64, point: q.Vec3, error: f32) {
+    let old = s.grid.width
+    if old + 1 > MAX_GRID_SIZE { return }
+    p.width = old + 1
+    p.height = s.grid.height
+    for i in 0..p.width {
+        for j in 0..p.height {
+            p.ctrl[j * STRIDE + i] = if i < column {
+                s.verts[j * old + i]
+            } else if i > column {
+                s.verts[j * old + i - 1]
+            } else {
+                lerp_vert(s.verts[j * old + i - 1], s.verts[j * old + i])
+            }
+        }
+        p.errors[i] = if i < column { s.grid.width_error[i] } else if i > column { s.grid.width_error[i - 1] } else { error }
+    }
+    p.ctrl[row * STRIDE + column].xyz = point
+    for j in 0..p.height { p.errors[STRIDE + j] = s.grid.height_error[j] }
+    p.rebuild(mut s)
+}
+
+/// R_GridInsertRow. Does nothing when the grid is already at its tallest.
+pub fn Patcher.insert_row(mut p: Patcher, mut s: Surface, row: u64, column: u64, point: q.Vec3, error: f32) {
+    let old = s.grid.height
+    if old + 1 > MAX_GRID_SIZE { return }
+    let width = s.grid.width
+    p.width = width
+    p.height = old + 1
+    for i in 0..p.height {
+        for j in 0..width {
+            p.ctrl[i * STRIDE + j] = if i < row {
+                s.verts[i * width + j]
+            } else if i > row {
+                s.verts[(i - 1) * width + j]
+            } else {
+                lerp_vert(s.verts[(i - 1) * width + j], s.verts[i * width + j])
+            }
+        }
+        p.errors[STRIDE + i] = if i < row { s.grid.height_error[i] } else if i > row { s.grid.height_error[i - 1] } else { error }
+    }
+    p.ctrl[row * STRIDE + column].xyz = point
+    for j in 0..width { p.errors[j] = s.grid.width_error[j] }
+    p.rebuild(mut s)
+}
+
+/// Normals and mesh again after an insert, keeping the culling and level-of-detail spheres.
+priv fn Patcher.rebuild(mut p: Patcher, mut s: Surface) {
+    p.make_normals()
+    let (bounds, sphere, radius) = (s.bounds, s.sphere, s.radius)
+    let (lod_origin, lod_radius) = (s.grid.lod_origin, s.grid.lod_radius)
+    p.finish(mut s)
+    s.bounds = bounds
+    s.sphere = sphere
+    s.radius = radius
+    s.grid.lod_origin = lod_origin
+    s.grid.lod_radius = lod_radius
+}

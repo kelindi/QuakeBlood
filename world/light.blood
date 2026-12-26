@@ -1,0 +1,125 @@
+/// tr_light.c: light grid samples and the light on an entity.
+namespace world
+
+/// What the light grid says about a point. Colours are 0..255 or a little more.
+@derive(Copy, Eq)
+pub struct LightSample {
+    pub ambient: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub directed: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Unit vector towards the light, or zero where the grid is empty.
+    pub dir: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+/// R_SetupEntityLightingGrid: blends the eight grid points around `point`, leaving out points
+/// inside walls. .None when the map has no light grid.
+pub fn World.light_at(w: World, point: q.Vec3, sines: [f32], config: Config) -> Option<LightSample> {
+    let g = w.grid
+    if g.data.len() == 0 { return .None }
+    let local = point.sub(g.origin)
+    let pos: [i32; 3] = [0i32; 3]
+    let frac: [f32; 3] = [0.0f32; 3]
+    for i in 0..3 {
+        let v = local.at(i) * g.inverse.at(i)
+        pos[i] = std.f32.floor(v).to_i32()
+        frac[i] = v - pos[i].to_f32()
+        pos[i] = std.num.clamp(pos[i], 0i32, g.counts[i] - 1)
+    }
+    let step: [u64; 3] = [8, 8 * g.counts[0].to_u64(), 8 * g.counts[0].to_u64() * g.counts[1].to_u64()]
+    let base = pos[0].to_u64() * step[0] + pos[1].to_u64() * step[1] + pos[2].to_u64() * step[2]
+    let out = LightSample {}
+    let direction = q.Vec3.ZERO
+    let total: f32 = 0.0
+    for i in 0..8 {
+        let factor: f32 = 1.0
+        let at = base
+        let inside = for j in 0..3 {
+            if ((i >> j) & 1) != 0 {
+                if pos[j] + 1 > g.counts[j] - 1 {
+                    break false
+                }
+                factor *= frac[j]
+                at += step[j]
+            } else {
+                factor *= 1.0f32 - frac[j]
+            }
+        } else { true }
+        if !inside { continue }
+        let d = g.data
+        let ambient = q.Vec3.ZERO
+        let directed = q.Vec3.ZERO
+        if g.wide.len() > 0 {
+            let cell = at / 8 * 6
+            for n in 0..3 {
+                ambient.set(n, factor * g.wide[cell + n].to_f32() / 257.0)
+                directed.set(n, factor * g.wide[cell + 3 + n].to_f32() / 257.0)
+            }
+            if g.wide[cell] == 0 && g.wide[cell + 1] == 0 && g.wide[cell + 2] == 0 && g.wide[cell + 3] == 0 && g.wide[cell + 4] == 0 && g.wide[cell + 5] == 0 { continue }
+        } else {
+            if d[at] == 0 && d[at + 1] == 0 && d[at + 2] == 0 && d[at + 3] == 0 && d[at + 4] == 0 && d[at + 5] == 0 { continue }
+            ambient = q.Vec3.new(d[at].to_f32(), d[at + 1].to_f32(), d[at + 2].to_f32()).scale(factor)
+            directed = q.Vec3.new(d[at + 3].to_f32(), d[at + 4].to_f32(), d[at + 5].to_f32()).scale(factor)
+        }
+        total += factor
+        out.ambient = out.ambient.add(ambient)
+        out.directed = out.directed.add(directed)
+        direction = direction.ma(factor, decode_normal(sines, d[at + 7], d[at + 6]))
+    }
+    if total > 0.0 && total.to_f64() < 0.99 {
+        let scale = 1.0f32 / total
+        out.ambient = out.ambient.scale(scale)
+        out.directed = out.directed.scale(scale)
+    }
+    out.ambient = out.ambient.scale(config.ambient_scale)
+    out.directed = out.directed.scale(config.directed_scale)
+    out.dir = normalized(direction)
+    .Some(out)
+}
+
+const DLIGHT_AT_RADIUS: f32 = 16.0
+const DLIGHT_MINIMUM_RADIUS: f32 = 16.0
+
+fn capped(v: q.Vec3) -> q.Vec3 {
+    let top = std.f32.max(std.f32.max(v.x, v.y), v.z)
+    if top > 255.0 { v.scale(255.0f32 / top) } else { v }
+}
+
+/// R_SetupEntityLighting: grid light (or `fallback` without one), a little extra ambient, and the
+/// dynamic lights. The answer's direction is still in world space.
+pub fn entity_light(fallback: LightSample, sample: Option<LightSample>, origin: q.Vec3, lights: [Dlight], identity: f32) -> LightSample {
+    let out = sample ?? fallback
+    let extra = identity * 32.0
+    out.ambient = q.Vec3.new(out.ambient.x + extra, out.ambient.y + extra, out.ambient.z + extra)
+    let dir = out.dir.scale(out.directed.length())
+    for l in lights {
+        let toward = l.origin.sub(origin)
+        let d = normalize(mut toward)
+        let power = DLIGHT_AT_RADIUS * (l.radius * l.radius)
+        if d < DLIGHT_MINIMUM_RADIUS { d = DLIGHT_MINIMUM_RADIUS }
+        d = power / (d * d)
+        out.directed = out.directed.ma(d, l.color)
+        dir = dir.ma(d, toward)
+    }
+    out.ambient = capped(out.ambient)
+    out.directed = capped(out.directed)
+    normalize(mut dir)
+    out.dir = dir
+    out
+}
+
+/// R_LightDirForPoint: the baked light's direction, or the normal where that light comes from the
+/// side or behind. .None without a light grid.
+pub fn World.light_dir_at(w: World, point: q.Vec3, normal: q.Vec3, sines: [f32], config: Config) -> Option<q.Vec3> {
+    let .Some(sample) = w.light_at(point, sines, config) else { return .None }
+    .Some(if sample.dir.dot(normal) > 0.2 { sample.dir } else { normal })
+}
+
+/// R_CalcVertexLightDirs
+fn World.add_light_dirs(mut w: World, sines: [f32], config: Config) {
+    if w.grid.data.len() == 0 { return }
+    for i in 0..w.surfaces.len() {
+        for n in 0..w.surfaces[i].verts.len() {
+            let v = w.surfaces[i].verts[n]
+            if w.light_dir_at(v.xyz, unpack_normal(pack_normal(v.normal)), sines, config) is .Some(dir) { w.surfaces[i].verts[n].light_dir = pack_normal(dir) }
+        }
+    }
+}

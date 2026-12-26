@@ -1,0 +1,225 @@
+/// tr_model.c: MD3 meshes. Vertices stay in their packed 8-byte form and are decoded when drawn,
+/// and there is no limit on vertices or triangles per surface.
+namespace world
+
+pub const MD3_IDENT: u32 = 0x33504449u32
+const SURFACE_HEADER: u64 = 108
+const FRAME_BYTES: u64 = 56
+const TAG_BYTES: u64 = 112
+
+/// mdvFrame_t
+@derive(Copy)
+pub struct ModelFrame {
+    pub bounds: Bounds
+    pub origin: q.Vec3
+    pub radius: f32
+}
+
+/// orientation_t: what a tag lookup answers.
+@derive(Copy, Eq)
+pub struct Tag {
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub axis: Axis = Axis {}
+}
+
+/// mdvVertex_t as stored in the file: 1/64 unit positions and a latitude/longitude normal.
+@derive(Copy)
+pub struct PackedVert { pub x: i16, pub y: i16, pub z: i16, pub lat: u8, pub lng: u8 }
+
+/// mdvSurface_t
+pub struct Md3Surface {
+    /// Lower case, without a trailing _1 or _2.
+    pub name: Vec<u8>
+    /// Material handles, one per skin number.
+    pub shaders: Vec<u32>
+    pub indexes: Vec<u32>
+    /// Two floats per vertex.
+    pub st: Vec<f32>
+    pub vert_count: u64
+    /// vert_count vertices for each frame in turn.
+    pub verts: Vec<PackedVert>
+    /// One packed tangent per entry of `verts`.
+    pub tangents: Vec<[i16; 4]>
+}
+
+/// mdvModel_t: one level of detail.
+pub struct Md3 {
+    pub frames: Vec<ModelFrame>
+    pub tag_names: Vec<Vec<u8>>
+    /// All tags of frame 0, then frame 1, ...
+    pub tags: Vec<Tag>
+    pub surfaces: Vec<Md3Surface>
+}
+
+/// Why a model file was refused.
+pub struct BadModel { pub reason: str }
+
+/// Checks that `count` records of `size` bytes at `offset` lie inside a file part.
+fn model_range(offset: i64, count: i64, size: i64, limit: u64) -> u64 fails { BadModel } {
+    if offset < 0 || count < 0 || count > 0x7fffffff || offset + count * size > limit.to_i64() { fail BadModel { reason: "model data runs past the end of the file" } }
+    offset.to_u64()
+}
+
+@inline
+fn read_i64(d: [u8], at: u64) -> i64 { q.read_i32(d, at).to_i64() }
+
+/// Q_strlwr on a name of at most 63 bytes.
+fn lower_name(d: [u8], at: u64) -> Vec<u8> {
+    let out = read_cstring(d, at, 63)
+    for c in mut out { c = lower(c) }
+    out
+}
+
+/// R_LoadMD3. Fails instead of reading past the buffer on broken offsets.
+pub fn Md3.load<M: Materials>(d: [u8], mut m: M) -> Md3 fails { BadModel } {
+    if d.len() < 108 || q.read_u32(d, 0) != MD3_IDENT { fail BadModel { reason: "not an MD3 file" } }
+    if q.read_i32(d, 4) != 15 { fail BadModel { reason: "wrong MD3 version" } }
+    let (frame_count, tag_count, surface_count) = (read_i64(d, 76), read_i64(d, 80), read_i64(d, 84))
+    if frame_count < 1 { fail BadModel { reason: "model has no frames" } }
+    if tag_count < 0 || tag_count > 65535 || frame_count > 65535 { fail BadModel { reason: "too many frames or tags" } }
+    let model = Md3 { frames: [], tag_names: [], tags: [], surfaces: [] }
+    let at = model_range(read_i64(d, 92), frame_count, FRAME_BYTES.to_i64(), d.len())?
+    for i in 0..frame_count.to_u64() {
+        let f = at + i * FRAME_BYTES
+        model.frames.push(ModelFrame {
+            bounds: Bounds { mins: q.read_vec3(d, f), maxs: q.read_vec3(d, f + 12) }
+            origin: q.read_vec3(d, f + 24)
+            radius: q.read_f32(d, f + 36)
+        })
+    }
+    at = model_range(read_i64(d, 96), tag_count * frame_count, TAG_BYTES.to_i64(), d.len())?
+    for i in 0..(tag_count * frame_count).to_u64() {
+        let t = at + i * TAG_BYTES
+        if i < tag_count.to_u64() { model.tag_names.push(read_cstring(d, t, 63)) }
+        model.tags.push(Tag { origin: q.read_vec3(d, t + 64), axis: read_axis(d, t + 76) })
+    }
+    let next = read_i64(d, 100)
+    for i in 0..surface_count {
+        let start = model_range(next, 1, SURFACE_HEADER.to_i64(), d.len())?
+        let length = read_i64(d, start + 104)
+        if length < SURFACE_HEADER.to_i64() || next + length > d.len().to_i64() { fail BadModel { reason: "surface runs past the end of the file" } }
+        model.surfaces.push(load_surface(d[start..], frame_count, mut m)?)
+        next += length
+    }
+    model
+}
+
+/// One md3Surface_t; offsets are from its own header.
+fn load_surface<M: Materials>(d: [u8], frame_count: i64, mut m: M) -> Md3Surface fails { BadModel } {
+    let (shader_count, vert_count, triangle_count) = (read_i64(d, 76), read_i64(d, 80), read_i64(d, 84))
+    if read_i64(d, 72) != frame_count { fail BadModel { reason: "surface frame count differs from the model's" } }
+    let s = Md3Surface { name: lower_name(d, 4), shaders: [], indexes: [], st: [], vert_count: 0, verts: [], tangents: [] }
+    let len = s.name.len()
+    if len > 2 && s.name[len - 2] == '_' { s.name.truncate(len - 2) }
+    let shaders = model_range(read_i64(d, 92), shader_count, 68, d.len())?
+    for i in 0..shader_count.to_u64() {
+        let handle = m.register(read_cstring(d, shaders + i * 68, 63), LIGHTMAP_NONE, LIGHTMAP_NONE, true)
+        s.shaders.push(if m.info(handle).is_default { 0u32 } else { handle })
+    }
+    let triangles = model_range(read_i64(d, 88), triangle_count, 12, d.len())?
+    s.indexes.reserve(triangle_count.to_u64() * 3)
+    for i in 0..triangle_count.to_u64() * 3 {
+        let index = q.read_u32(d, triangles + i * 4)
+        if index.to_i64() >= vert_count { fail BadModel { reason: "triangle index out of range" } }
+        s.indexes.push(index)
+    }
+    let st = model_range(read_i64(d, 96), vert_count, 8, d.len())?
+    s.vert_count = vert_count.to_u64()
+    s.st.reserve(s.vert_count * 2)
+    for i in 0..s.vert_count * 2 { s.st.push(q.read_f32(d, st + i * 4)) }
+    let verts = model_range(read_i64(d, 100), vert_count * frame_count, 8, d.len())?
+    s.verts.reserve((vert_count * frame_count).to_u64())
+    for i in 0..(vert_count * frame_count).to_u64() {
+        let v = verts + i * 8
+        s.verts.push(PackedVert {
+            x: q.read_u16(d, v).to_i16()
+            y: q.read_u16(d, v + 2).to_i16()
+            z: q.read_u16(d, v + 4).to_i16()
+            lng: d[v + 6]
+            lat: d[v + 7]
+        })
+    }
+    s.add_tangents(sine_table(), frame_count.to_u64())
+    s
+}
+
+/// The "calc tangent spaces" part of R_LoadMD3: averaged over the triangles around each vertex.
+priv fn Md3Surface.add_tangents(mut s: Md3Surface, sines: [f32], frames: u64) {
+    let sdirs: Vec<q.Vec3> = std.Vec.filled(s.vert_count, q.Vec3.ZERO)
+    let tdirs: Vec<q.Vec3> = std.Vec.filled(s.vert_count, q.Vec3.ZERO)
+    s.tangents.reserve(s.verts.len())
+    for f in 0..frames {
+        let base = f * s.vert_count
+        for i in 0..s.vert_count {
+            sdirs[i] = q.Vec3.ZERO
+            tdirs[i] = q.Vec3.ZERO
+        }
+        for t in 0..s.indexes.len() / 3 {
+            let (a, b, c) = (s.indexes[t * 3].to_u64(), s.indexes[t * 3 + 1].to_u64(), s.indexes[t * 3 + 2].to_u64())
+            let (sdir, tdir) = texture_directions(s.verts[base + a].xyz(), s.verts[base + b].xyz(), s.verts[base + c].xyz(),
+                s.st[a * 2], s.st[a * 2 + 1], s.st[b * 2], s.st[b * 2 + 1], s.st[c * 2], s.st[c * 2 + 1])
+            for n in [a, b, c] {
+                sdirs[n] = sdir.add(sdirs[n])
+                tdirs[n] = tdir.add(tdirs[n])
+            }
+        }
+        for i in 0..s.vert_count {
+            let v = s.verts[base + i]
+            let normal = unpack_normal(pack_normal(decode_normal(sines, v.lat, v.lng)))
+            s.tangents.push(tangent_space(normal, normalized(sdirs[i]), normalized(tdirs[i])))
+        }
+    }
+}
+
+@inline
+pub fn PackedVert.xyz(v: PackedVert) -> q.Vec3 {
+    q.Vec3.new(v.x.to_f32() * 0.015625, v.y.to_f32() * 0.015625, v.z.to_f32() * 0.015625)
+}
+
+/// The shader an entity's skin number picks for surface `n` from the file's list.
+fn Md3.shader(m: Md3, n: u64, skin: i32) -> u32 {
+    let count = m.surfaces[n].shaders.len()
+    if count == 0 { return 0 }
+    m.surfaces[n].shaders[if skin < 0 { 0 } else { skin.to_u64() % count }]
+}
+
+/// Appends surface `n` between two frames; see Md3Surface.draw.
+pub fn Md3.draw(m: Md3, n: u64, mut out: render.Frame, mut sides: Vec<Directions>, sines: [f32], frame: u64, old_frame: u64, backlerp: f32) {
+    m.surfaces[n].draw(mut out, mut sides, sines, frame, old_frame, backlerp)
+}
+
+/// LerpMeshVertexes and RB_SurfaceMesh: appends the surface between two frames to the
+/// dynamic buffers, and its tangents to `sides`. The caller guarantees both frames exist.
+pub fn Md3Surface.draw(s: Md3Surface, mut out: render.Frame, mut sides: Vec<Directions>, sines: [f32], frame: u64, old_frame: u64, backlerp: f32) {
+    let base = out.vertices.len().to_u32()
+    let new_at = frame * s.vert_count
+    let old_at = old_frame * s.vert_count
+    let still = frame == old_frame || backlerp == 0.0
+    let front = 1.0f32 - backlerp
+    for i in 0..s.vert_count {
+        let a = s.verts[new_at + i]
+        let xyz = a.xyz()
+        let normal = decode_normal(sines, a.lat, a.lng)
+        let tangent = s.tangents[new_at + i]
+        if !still {
+            let b = s.verts[old_at + i]
+            xyz = xyz.scale(front).add(b.xyz().scale(backlerp))
+            normal = normal.scale(front).add(decode_normal(sines, b.lat, b.lng).scale(backlerp))
+            let old = s.tangents[old_at + i]
+            for n in 0..3 { tangent[n] = (tangent[n].to_f32() * front + old[n].to_f32() * backlerp).to_i16() }
+        }
+        out.vertices.push(render.Vertex { xyz, normal, s: s.st[i * 2], t: s.st[i * 2 + 1], lm_s: 0.0, lm_t: 0.0, rgba: 0xffffffffu32 })
+        sides.push(Directions { tangent })
+    }
+    for i in s.indexes { out.indices.push(base + i) }
+}
+
+/// R_GetTag: frames past the end read the last one.
+pub fn Md3.tag(m: Md3, frame: i32, name: [u8]) -> Option<Tag> {
+    let last = m.frames.len() - 1
+    let f = if frame < 0 { 0 } else { std.num.min(frame.to_u64(), last) }
+    for i in 0..m.tag_names.len() {
+        if m.tag_names[i].view_of().eq(name) { return .Some(m.tags[f * m.tag_names.len() + i]) }
+    }
+    .None
+}

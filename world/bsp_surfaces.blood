@@ -1,0 +1,145 @@
+/// tr_bsp.c: faces, patches, triangle soups and flares.
+namespace world
+
+priv const PLANAR: i32 = 1i32
+priv const PATCH: i32 = 2i32
+priv const TRIANGLE_SOUP: i32 = 3i32
+priv const FLARE: i32 = 4i32
+
+/// Lumps and settings every surface parser reads.
+struct SurfaceSource {
+    verts: [u8]
+    indexes: [u8]
+    shift: i32
+    atlas: Atlas
+    hdr: bool
+    /// maps/NAME/vertlight.raw: three floats for each vertex of the map. Empty without the file.
+    colors: [u8]
+}
+
+/// LoadDrawVertToSrfVert. With r_hdr on, black vertex colours are raised a little.
+fn read_vert(src: SurfaceSource, n: u64, lightmap: i32) -> Vert {
+    let d = src.verts
+    let at = n * DRAW_VERT_BYTES
+    let v = Vert { xyz: q.read_vec3(d, at), s: q.read_f32(d, at + 12), t: q.read_f32(d, at + 16), normal: q.read_vec3(d, at + 28) }
+    let (lm_s, lm_t) = src.atlas.pack(q.read_f32(d, at + 20), q.read_f32(d, at + 24), lightmap)
+    v.lm_s = lm_s
+    v.lm_t = lm_t
+    let raw = if src.colors.len() > 0 { q.read_vec3(src.colors, n * 12) } else { q.Vec3.new(src.raise(d[at + 40]), src.raise(d[at + 41]), src.raise(d[at + 42])) }
+    let (r, g, b) = shift_floats(src.shift, raw.x, raw.y, raw.z)
+    v.color = [pack_channel(r), pack_channel(g), pack_channel(b), pack_channel(d[at + 43].to_f32() / 255.0)]
+    v
+}
+
+@inline
+fn SurfaceSource.raise(src: SurfaceSource, c: u8) -> f32 { if c == 0 && src.hdr { 0.499 } else { c.to_f32() } }
+
+@inline
+priv fn pack_channel(x: f32) -> u32 { (x * 65535.0 + 0.5).to_u32() }
+
+/// R_LoadSurfaces
+fn load_surfaces<M: Materials>(mut w: World, d: [u8], verts: [u8], indexes: [u8], colors: [u8], config: Config, mut m: M) fails { BadMap } {
+    let src = SurfaceSource {
+        verts
+        indexes
+        shift: std.num.max(config.map_over_bright_bits - config.overbright(), 0i32)
+        atlas: w.atlas
+        hdr: config.hdr
+        colors
+    }
+    let patcher = Patcher.new()
+    for i in 0..d.len() / DSURFACE_BYTES {
+        let at = i * DSURFACE_BYTES
+        let kind = q.read_i32(d, at + 8)
+        let shader_num = q.read_u32(d, at)
+        if shader_num >= w.shaders.len() { fail BadMap { reason: "ShaderForShaderNum: bad num $shader_num" } }
+        let fog = q.read_i32(d, at + 4) + 1
+        if fog < 0 || fog.to_u64() >= w.fogs.len() { fail BadMap { reason: "surface fog out of range" } }
+        let lightmap = q.read_i32(d, at + 28)
+        let real = if config.full_bright { LIGHTMAP_WHITEIMAGE } else if config.vertex_light || kind == TRIANGLE_SOUP || kind == FLARE { LIGHTMAP_BY_VERTEX } else { lightmap }
+        let s = Surface { shader_num, fog: fog.to_u32() }
+        s.shader = m.register(w.shaders[shader_num.to_u64()].name, w.atlas.page(real), real, true)
+        let info = m.info(s.shader)
+        if info.is_default || (config.single_shader && !info.is_sky) { s.shader = 0 }
+        s.surface_flags = info.surface_flags
+        s.content_flags = info.content_flags
+        match kind {
+            1 => parse_face(src, d, at, lightmap, mut s)?,
+            2 => if (w.shaders[shader_num.to_u64()].surface_flags & SURF_NODRAW) == 0 { parse_patch(src, d, at, lightmap, config.subdivisions, mut patcher, mut s)? },
+            3 => parse_triangles(src, d, at, mut s)?,
+            4 => parse_flare(d, at, mut s),
+            _ => fail BadMap { reason: "Bad surfaceType" },
+        }
+        w.surfaces.push(move s)
+    }
+    w.stitches = stitch_patches(mut w.surfaces, mut patcher)
+    share_edge_errors(mut w.surfaces)
+}
+
+fn read_range(d: [u8], at: u64, limit: u64) -> (u64, u64) fails { BadMap } {
+    let first = q.read_i32(d, at)
+    let count = q.read_i32(d, at + 4)
+    if first < 0 || count < 0 || first.to_u64() + count.to_u64() > limit { fail BadMap { reason: "surface vertices or indexes out of range" } }
+    (first.to_u64(), count.to_u64())
+}
+
+/// The vertex and index half shared by ParseFace and ParseTriSurf.
+fn read_mesh(src: SurfaceSource, d: [u8], at: u64, lightmap: i32, mut s: Surface) fails { BadMap } {
+    let (first_vert, vert_count) = read_range(d, at + 12, src.verts.len() / DRAW_VERT_BYTES)?
+    for i in 0..vert_count {
+        let v = read_vert(src, first_vert + i, lightmap)
+        s.bounds.add(v.xyz)
+        s.verts.push(v)
+    }
+    let (first_index, index_count) = read_range(d, at + 20, src.indexes.len() / 4)?
+    for i in 0..index_count / 3 {
+        let base = (first_index + i * 3) * 4
+        let (a, b, c) = (q.read_u32(src.indexes, base), q.read_u32(src.indexes, base + 4), q.read_u32(src.indexes, base + 8))
+        if a >= vert_count || b >= vert_count || c >= vert_count { fail BadMap { reason: "Bad index in face surface" } }
+        if a == b || b == c || a == c { continue }
+        s.indexes.push(a)
+        s.indexes.push(b)
+        s.indexes.push(c)
+    }
+    add_tangents(mut s.verts, s.indexes)
+}
+
+/// ParseFace. C cuts faces off at 64 vertices and then refuses their indexes; this port has no limit.
+fn parse_face(src: SurfaceSource, d: [u8], at: u64, lightmap: i32, mut s: Surface) fails { BadMap } {
+    s.kind = .Face
+    s.cull = CULL_PLANE | CULL_BOX
+    read_mesh(src, d, at, lightmap, mut s)?
+    s.plane.normal = q.read_vec3(d, at + 84)
+    if s.verts.len() > 0 { s.plane.dist = s.verts[0].xyz.dot(s.plane.normal) }
+}
+
+/// ParseTriSurf
+fn parse_triangles(src: SurfaceSource, d: [u8], at: u64, mut s: Surface) fails { BadMap } {
+    s.kind = .Triangles
+    s.cull = CULL_BOX
+    read_mesh(src, d, at, -1i32, mut s)?
+}
+
+/// ParseMesh
+fn parse_patch(src: SurfaceSource, d: [u8], at: u64, lightmap: i32, subdivisions: f32, mut p: Patcher, mut s: Surface) fails { BadMap } {
+    let (width, height) = (q.read_i32(d, at + 96), q.read_i32(d, at + 100))
+    if width < 3 || width > 32 || height < 3 || height > 32 || (width & 1) == 0 || (height & 1) == 0 { fail BadMap { reason: "ParseMesh: bad size" } }
+    let first = q.read_i32(d, at + 12)
+    if first < 0 || (first + width * height).to_u64() > src.verts.len() / DRAW_VERT_BYTES { fail BadMap { reason: "patch vertices out of range" } }
+    let points = [read_vert(src, first.to_u64() + i, lightmap) for i in 0..(width * height).to_u64()]
+    s.kind = .Grid
+    s.cull = CULL_BOX | CULL_SPHERE
+    p.subdivide(width.to_u64(), height.to_u64(), points, subdivisions, mut s)
+    let lo = q.read_vec3(d, at + 60)
+    let hi = q.read_vec3(d, at + 72)
+    s.grid.lod_origin = lo.add(hi).scale(0.5)
+    s.grid.lod_radius = lo.sub(s.grid.lod_origin).length()
+}
+
+/// ParseFlare
+fn parse_flare(d: [u8], at: u64, mut s: Surface) {
+    s.kind = .Flare
+    s.flare_origin = q.read_vec3(d, at + 48)
+    s.flare_color = q.read_vec3(d, at + 60)
+    s.flare_normal = q.read_vec3(d, at + 84)
+}

@@ -1,0 +1,304 @@
+/// tr_main.c: view setup, projection, frustum and entity rotation.
+namespace world
+
+/// orientationr_t: a space, the matrix into the eye's space, and the viewer seen from it.
+pub struct Orientation {
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub axis: Axis = Axis {}
+    pub view_origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Column-major model-view matrix.
+    pub matrix: [f32; 16] = IDENTITY
+}
+
+/// R_LocalPointToWorld
+@inline
+pub fn Orientation.point_to_world(o: Orientation, p: q.Vec3) -> q.Vec3 {
+    let a = o.axis
+    q.Vec3.new(p.x * a.forward.x + p.y * a.left.x + p.z * a.up.x + o.origin.x,
+        p.x * a.forward.y + p.y * a.left.y + p.z * a.up.y + o.origin.y,
+        p.x * a.forward.z + p.y * a.left.z + p.z * a.up.z + o.origin.z)
+}
+
+/// Viewport in window pixels, origin at the lower left as in OpenGL.
+@derive(Copy, Eq)
+pub struct Viewport {
+    pub x: i32 = 0i32
+    pub y: i32 = 0i32
+    pub width: i32 = 640i32
+    pub height: i32 = 480i32
+}
+
+/// What a view is drawn for, and so where it lands (viewParms_t.targetFbo and friends).
+@derive(Copy, Eq)
+pub enum Purpose {
+    /// The screen, portals included.
+    Scene
+    /// A dynamic light's shadow cube: `target` is the light, `side` the face.
+    LightCube
+    /// Player shadow number `target`.
+    PlayerShadow
+    /// The sun's shadow map for distance range `target`; 3 covers the whole map.
+    SunShadow
+    /// Reflection probe `target`, face `side`.
+    Probe
+}
+
+/// stereoFrame_t
+@derive(Copy, Eq)
+pub enum Eye { Center, Left, Right }
+
+/// viewParms_t
+pub struct View {
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub axis: Axis = Axis {}
+    /// World space as the eye sees it.
+    pub world: Orientation = Orientation {}
+    /// Where visibility is taken from; differs from `origin` through a portal.
+    pub pvs_origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub portal: bool = false
+    pub mirror: bool = false
+    /// Hide first-person models (VPF_NOVIEWMODEL).
+    pub no_view_model: bool = false
+    pub portal_plane: q.Plane = q.Plane {}
+    pub viewport: Viewport = Viewport {}
+    pub fov_x: f32 = 90.0
+    pub fov_y: f32 = 73.739795
+    pub projection: [f32; 16] = IDENTITY
+    /// Left, right, bottom, top and, when `far_plane` is set, far.
+    pub frustum: [q.Plane; 5] = [q.Plane {}; 5]
+    pub z_far: f32 = 0.0
+    pub purpose: Purpose = Purpose.Scene
+    pub target: u32 = 0u32
+    pub side: u32 = 0u32
+    pub eye: Eye = Eye.Center
+    /// The frustum has its fifth plane (VPF_FARPLANEFRUSTUM).
+    pub far_plane: bool = false
+    /// VPF_SHADOWMAP
+    pub shadow_map: bool = false
+    /// VPF_DEPTHSHADOW: only depth counts, and hidden parts of the map cast shadows too.
+    pub depth_shadow: bool = false
+    /// VPF_DEPTHCLAMP
+    pub depth_clamp: bool = false
+    /// VPF_ORTHOGRAPHIC
+    pub orthographic: bool = false
+    /// VPF_USESUNLIGHT
+    pub sunlight: bool = false
+    /// VPF_NOCUBEMAPS
+    pub no_cubemaps: bool = false
+    /// Box around every visible leaf.
+    pub vis_bounds: Bounds = Bounds { mins: q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, maxs: q.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+}
+
+/// Looks down +x with z up, into OpenGL's -z forward (s_flipMatrix).
+const FLIP: [f32; 16] = [0.0, 0.0, -1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+/// R_RotateForViewer
+pub fn View.rotate_for_viewer(mut v: View) {
+    let o = v.origin
+    let m = IDENTITY
+    for i in 0..3 {
+        let row = v.axis.row(i)
+        m[i] = row.x
+        m[4 + i] = row.y
+        m[8 + i] = row.z
+        m[12 + i] = -o.x * row.x + -o.y * row.y + -o.z * row.z
+    }
+    v.world = Orientation { view_origin: o, matrix: multiply(m, FLIP) }
+}
+
+/// R_RotateForEntity. Only models have their own space.
+pub fn View.rotate_for_entity(v: View, e: RefEntity) -> Orientation {
+    if e.kind != EntityKind.Model { return v.world }
+    let m = IDENTITY
+    for i in 0..3 {
+        let row = e.axis.row(i)
+        m[i * 4] = row.x
+        m[i * 4 + 1] = row.y
+        m[i * 4 + 2] = row.z
+    }
+    m[12] = e.origin.x
+    m[13] = e.origin.y
+    m[14] = e.origin.z
+    let scale: f32 = 1.0
+    if e.non_normalized {
+        scale = e.axis.forward.length()
+        if scale != 0.0 { scale = 1.0f32 / scale }
+    }
+    let seen = e.axis.local(v.origin.sub(e.origin))
+    Orientation { origin: e.origin, axis: e.axis, view_origin: seen.scale(scale), matrix: multiply(m, v.world.matrix) }
+}
+
+/// R_SetupProjection and R_SetupFrustum. `separation` is r_stereoSeparation; it moves the
+/// picture only for a left or right eye. A view that starts with `z_far` set gets a far plane.
+pub fn View.setup_projection(mut v: View, z_proj: f32, separation: f32) {
+    let shift: f32 = 0.0
+    if separation != 0.0 {
+        if v.eye == Eye.Left { shift = z_proj / separation }
+        if v.eye == Eye.Right { shift = z_proj / -separation }
+    }
+    let ymax = (z_proj.to_f64() * std.f64.tan(v.fov_y.to_f64() * std.f64.PI / 360.0)).to_f32()
+    let xmax = (z_proj.to_f64() * std.f64.tan(v.fov_x.to_f64() * std.f64.PI / 360.0)).to_f32()
+    let xmin = -xmax
+    let width = xmax - xmin
+    let height = ymax + ymax
+    v.projection = [0.0f32; 16]
+    v.projection[0] = 2.0 * z_proj / width
+    v.projection[5] = 2.0 * z_proj / height
+    v.projection[8] = (xmax + xmin + 2.0 * shift) / width
+    v.projection[11] = -1.0
+    v.projection[12] = 2.0 * z_proj * shift / width
+    let a = v.axis
+    let from = v.origin
+    if shift == 0.0 {
+        let length = std.f32.sqrt(xmax * xmax + z_proj * z_proj)
+        let (opposite, adjacent) = (xmax / length, z_proj / length)
+        v.frustum[0].normal = a.forward.scale(opposite).ma(adjacent, a.left)
+        v.frustum[1].normal = a.forward.scale(opposite).ma(-adjacent, a.left)
+    } else {
+        from = v.origin.ma(shift, a.left)
+        let opposite = xmax + shift
+        let length = std.f32.sqrt(opposite * opposite + z_proj * z_proj)
+        v.frustum[0].normal = a.forward.scale(opposite / length).ma(z_proj / length, a.left)
+        opposite = xmin + shift
+        length = std.f32.sqrt(opposite * opposite + z_proj * z_proj)
+        v.frustum[1].normal = a.forward.scale(-opposite / length).ma(-z_proj / length, a.left)
+    }
+    let length = std.f32.sqrt(ymax * ymax + z_proj * z_proj)
+    let (opposite, adjacent) = (ymax / length, z_proj / length)
+    v.frustum[2].normal = a.forward.scale(opposite).ma(adjacent, a.up)
+    v.frustum[3].normal = a.forward.scale(opposite).ma(-adjacent, a.up)
+    for i in 0..4 { v.frustum[i].dist = from.dot(v.frustum[i].normal) }
+    if v.z_far != 0.0 {
+        v.frustum[4].normal = negated(a.forward)
+        v.frustum[4].dist = from.ma(v.z_far, a.forward).dot(v.frustum[4].normal)
+        v.far_plane = true
+    }
+}
+
+/// One frustum plane of a box-shaped view: facing `normal`, `distance` along it from the origin.
+priv fn View.side_plane(v: View, normal: q.Vec3, distance: f32) -> q.Plane { q.Plane { normal, dist: v.origin.ma(distance, normal).dot(normal) } }
+
+/// R_SetupProjectionOrtho: a box in the view's own space, x forward, y left, z up.
+pub fn View.setup_ortho(mut v: View, box: Bounds) {
+    let (xmin, xmax) = (box.mins.y, box.maxs.y)
+    let (ymin, ymax) = (-box.maxs.z, -box.mins.z)
+    let (near, far) = (box.mins.x, box.maxs.x)
+    v.projection = [0.0f32; 16]
+    v.projection[0] = 2.0 / (xmax - xmin)
+    v.projection[12] = (xmax + xmin) / (xmax - xmin)
+    v.projection[5] = 2.0 / (ymax - ymin)
+    v.projection[13] = (ymax + ymin) / (ymax - ymin)
+    v.projection[10] = -2.0 / (far - near)
+    v.projection[14] = -(far + near) / (far - near)
+    v.projection[15] = 1.0
+    v.frustum[0] = v.side_plane(v.axis.left, box.mins.y)
+    v.frustum[1] = v.side_plane(negated(v.axis.left), -box.maxs.y)
+    v.frustum[2] = v.side_plane(v.axis.up, box.mins.z)
+    v.frustum[3] = v.side_plane(negated(v.axis.up), -box.maxs.z)
+    v.frustum[4] = v.side_plane(negated(v.axis.forward), -box.maxs.x)
+    v.far_plane = true
+}
+
+/// The projection R_RenderPshadowMaps writes in place: a square tube of `radius`, `depth` long.
+pub fn View.setup_tube(mut v: View, radius: f32, depth: f32) {
+    v.projection = [0.0f32; 16]
+    v.projection[0] = 2.0 / (radius + radius)
+    v.projection[5] = 2.0 / (radius + radius)
+    v.projection[10] = 2.0 / depth
+    v.projection[15] = 1.0
+    v.frustum[0] = v.side_plane(v.axis.left, -radius)
+    v.frustum[1] = v.side_plane(negated(v.axis.left), -radius)
+    v.frustum[2] = v.side_plane(v.axis.up, -radius)
+    v.frustum[3] = v.side_plane(negated(v.axis.up), -radius)
+    v.frustum[4] = v.side_plane(negated(v.axis.forward), -depth)
+    v.far_plane = true
+}
+
+/// R_SetFarClip: the far plane just reaches the farthest corner of what is visible.
+pub fn View.set_far_clip(mut v: View, no_world: bool) {
+    if no_world {
+        v.z_far = 2048.0
+        return
+    }
+    let farthest: f32 = 0.0
+    for i in 0..8 {
+        let distance = length_squared(v.vis_bounds.corner(i).sub(v.origin))
+        if distance > farthest { farthest = distance }
+    }
+    v.z_far = std.f32.sqrt(farthest)
+}
+
+@inline
+priv fn sign(x: f32) -> f32 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 } }
+
+/// R_SetupProjectionZ, with the oblique near plane that clips a portal view at its surface.
+pub fn View.setup_projection_z(mut v: View, z_near: f32) {
+    let depth = v.z_far - z_near
+    v.projection[2] = 0.0
+    v.projection[6] = 0.0
+    v.projection[10] = -(v.z_far + z_near) / depth
+    v.projection[14] = -2.0 * v.z_far * z_near / depth
+    if !v.portal { return }
+    let n = v.portal_plane.normal
+    let (px, py, pz) = (-v.axis.left.dot(n), v.axis.up.dot(n), -v.axis.forward.dot(n))
+    let pw = n.dot(v.origin) - v.portal_plane.dist
+    let qx = (sign(px) + v.projection[8]) / v.projection[0]
+    let qy = (sign(py) + v.projection[9]) / v.projection[5]
+    let qw = (1.0 + v.projection[10]) / v.projection[14]
+    let scale = 2.0f32 / (px * qx + py * qy + pz * -1.0 + pw * qw)
+    v.projection[2] = px * scale
+    v.projection[6] = py * scale
+    v.projection[10] = pz * scale + 1.0
+    v.projection[14] = pw * scale
+}
+
+@derive(Copy, Eq)
+pub enum Cull { In, Clip, Out }
+
+/// R_CullBox on world-space bounds.
+pub fn View.cull_box(v: View, b: Bounds) -> Cull {
+    let clipped = false
+    for i in 0..if v.far_plane { 5u64 } else { 4u64 } {
+        let side = box_side(b, v.frustum[i])
+        if side == SIDE_BACK { return .Out }
+        if side == SIDE_CROSS { clipped = true }
+    }
+    if clipped { .Clip } else { .In }
+}
+
+/// R_CullLocalBox: culls the world box around a rotated local box.
+pub fn View.cull_local_box(v: View, o: Orientation, b: Bounds, no_cull: bool) -> Cull {
+    if no_cull { return .Clip }
+    let around = Bounds {}
+    for i in 0..8 { around.add(o.point_to_world(b.corner(i))) }
+    v.cull_box(around)
+}
+
+/// R_CullPointAndRadius
+pub fn View.cull_sphere(v: View, p: q.Vec3, radius: f32, no_cull: bool) -> Cull {
+    if no_cull { return .Clip }
+    let clipped = false
+    for i in 0..if v.far_plane { 5u64 } else { 4u64 } {
+        let dist = p.dot(v.frustum[i].normal) - v.frustum[i].dist
+        if dist < -radius { return .Out }
+        if dist <= radius { clipped = true }
+    }
+    if clipped { .Clip } else { .In }
+}
+
+/// Clip-space position of a world point.
+pub fn View.to_clip(v: View, p: q.Vec3) -> [f32; 4] {
+    let (m, pr) = (v.world.matrix, v.projection)
+    let eye: [f32; 4] = [0.0f32; 4]
+    for i in 0..4 { eye[i] = p.x * m[i] + p.y * m[i + 4] + p.z * m[i + 8] + m[i + 12] }
+    let out: [f32; 4] = [0.0f32; 4]
+    for i in 0..4 { out[i] = eye[0] * pr[i] + eye[1] * pr[i + 4] + eye[2] * pr[i + 8] + eye[3] * pr[i + 12] }
+    out
+}
+
+/// LodErrorForVolume: how coarse a patch may be, from the distance to its sphere.
+pub fn View.lod_error(v: View, o: Orientation, center: q.Vec3, radius: f32, curve_error: f32) -> f32 {
+    if curve_error < 0.0 { return 0.0 }
+    let d = std.f32.abs(o.point_to_world(center).sub(v.origin).dot(v.axis.forward)) - radius
+    curve_error / (if d < 1.0 { 1.0f32 } else { d })
+}

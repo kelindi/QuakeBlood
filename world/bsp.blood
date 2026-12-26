@@ -1,0 +1,410 @@
+/// tr_bsp.c: loads every lump of an IBSP 46 map the renderer uses.
+namespace world
+
+/// Lump numbers in file order.
+priv const LUMP_ENTITIES: u64 = 0
+priv const LUMP_SHADERS: u64 = 1
+priv const LUMP_PLANES: u64 = 2
+priv const LUMP_NODES: u64 = 3
+priv const LUMP_LEAFS: u64 = 4
+priv const LUMP_LEAFSURFACES: u64 = 5
+priv const LUMP_MODELS: u64 = 7
+priv const LUMP_BRUSHES: u64 = 8
+priv const LUMP_BRUSHSIDES: u64 = 9
+priv const LUMP_DRAWVERTS: u64 = 10
+priv const LUMP_DRAWINDEXES: u64 = 11
+priv const LUMP_FOGS: u64 = 12
+priv const LUMP_SURFACES: u64 = 13
+priv const LUMP_LIGHTMAPS: u64 = 14
+priv const LUMP_LIGHTGRID: u64 = 15
+priv const LUMP_VISIBILITY: u64 = 16
+
+const DRAW_VERT_BYTES: u64 = 44
+const DSURFACE_BYTES: u64 = 104
+
+/// Why a map was refused.
+pub struct BadMap { pub reason: str }
+
+/// dshader_t
+pub struct MapShader {
+    pub name: Vec<u8>
+    pub surface_flags: i32
+    pub content_flags: i32
+}
+
+/// mnode_t: decision nodes first, then leafs.
+@derive(Copy)
+pub struct Node {
+    pub leaf: bool = false
+    pub bounds: Bounds = Bounds {}
+    pub plane: u32 = 0u32
+    pub children: [u32; 2] = [0u32; 2]
+    /// -1 at the root.
+    pub parent: i32 = -1i32
+    pub cluster: i32 = 0i32
+    pub area: i32 = 0i32
+    pub first_mark: u32 = 0u32
+    pub mark_count: u32 = 0u32
+}
+
+/// bmodel_t
+@derive(Copy)
+pub struct BrushModel {
+    pub bounds: Bounds = Bounds {}
+    pub first_surface: u32 = 0u32
+    pub surface_count: u32 = 0u32
+}
+
+/// The light grid as the renderer samples it: colours already brightened.
+pub struct LightGrid {
+    pub size: q.Vec3 = q.Vec3 { x: 64.0, y: 64.0, z: 128.0 }
+    pub inverse: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub counts: [i32; 3] = [0i32; 3]
+    /// Eight bytes per point: ambient, directed, longitude, latitude. Empty without a grid.
+    pub data: Vec<u8> = []
+    /// Six 16-bit colour numbers per point from maps/NAME/lightgrid.raw, used instead of the bytes.
+    pub wide: Vec<u16> = []
+}
+
+/// world_t plus the static mesh built from it.
+pub struct World {
+    pub name: str = ""
+    pub shaders: Vec<MapShader> = []
+    pub planes: Vec<q.Plane> = []
+    pub fogs: Vec<Fog> = []
+    pub surfaces: Vec<Surface> = []
+    pub mark_surfaces: Vec<u32> = []
+    pub nodes: Vec<Node> = []
+    pub decision_nodes: u64 = 0u64
+    pub models: Vec<BrushModel> = []
+    pub cluster_count: i32 = 0i32
+    pub cluster_bytes: i32 = 0i32
+    /// Empty when the map was not vised: everything is visible.
+    pub vis: Vec<u8> = []
+    pub grid: LightGrid = LightGrid {}
+    pub atlas: Atlas = Atlas {}
+    pub lightmaps: Vec<LightmapPage> = []
+    /// Light directions, page for page beside `lightmaps`. Empty for most maps.
+    pub deluxe_maps: Vec<LightmapPage> = []
+    pub cubemaps: Vec<Cubemap> = []
+    /// The worldspawn key autoExposureMinMax.
+    pub auto_exposure: Option<[f32; 2]> = .None
+    pub entities: Vec<u8> = []
+    pub mesh: StaticMesh = StaticMesh {}
+    /// Vertices added to close cracks between patches.
+    pub stitches: u64 = 0u64
+    priv parse: q.Tokens = q.Tokens {}
+}
+
+fn lump(d: [u8], n: u64, record: u64) -> [u8] fails { BadMap } {
+    let offset = q.read_u32(d, 8 + n * 8).to_u64()
+    let len = q.read_u32(d, 12 + n * 8).to_u64()
+    if offset > d.len() || len > d.len() - offset { fail BadMap { reason: "lump $n runs past the end of the file" } }
+    if len % record != 0 { fail BadMap { reason: "funny lump size in lump $n" } }
+    d[offset..offset + len]
+}
+
+fn read_cstring(d: [u8], at: u64, limit: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in at..at + limit {
+        if d[i] == 0 { break }
+        out.push(d[i])
+    }
+    out
+}
+
+/// The map's name without folders and extension (world_t.baseName).
+pub fn World.base_name(w: World) -> str { map_name(w.name) }
+
+fn map_name(path: str) -> str {
+    let first: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { first = i + 1 } }
+    let file = path[first..].clone()
+    split_extension(file).0
+}
+
+/// RE_LoadWorldMap: parses `data`, registers its shaders and builds the static mesh. `vis` replaces
+/// the map's own visibility data when it is not empty.
+pub fn World.load<F: Files, M: Materials>(name: str, data: [u8], config: Config, vis: [u8], sines: [f32], mut files: F, mut m: M) -> World fails { BadMap } {
+    if data.len() < 144 { fail BadMap { reason: "file is shorter than its header" } }
+    if q.read_u32(data, 0) != 0x50534249 { fail BadMap { reason: "not an IBSP file" } }
+    let version = q.read_i32(data, 4)
+    if version != 46 { fail BadMap { reason: "wrong version number ($version should be 46)" } }
+    let shift = std.num.max(config.map_over_bright_bits - config.overbright(), 0i32)
+    let w = World { name: name.clone() }
+    w.load_entities(lump(data, LUMP_ENTITIES, 1)?, config, mut m)
+    w.load_shaders(lump(data, LUMP_SHADERS, 72)?)
+    let surfaces = lump(data, LUMP_SURFACES, DSURFACE_BYTES)?
+    let maps = lump(data, LUMP_LIGHTMAPS, 1)?
+    let base = map_name(name)
+    let made = build_lightmaps(maps, is_deluxe(maps, surfaces), base, config, shift, mut files)?
+    w.atlas = made.atlas
+    w.lightmaps = std.mem.take(mut made.pages)
+    w.deluxe_maps = std.mem.take(mut made.deluxe)
+    w.load_planes(lump(data, LUMP_PLANES, 16)?)
+    w.load_fogs(lump(data, LUMP_FOGS, 72)?, lump(data, LUMP_BRUSHES, 12)?, lump(data, LUMP_BRUSHSIDES, 8)?, mut m)?
+    let verts = lump(data, LUMP_DRAWVERTS, DRAW_VERT_BYTES)?
+    let colors: Vec<u8> = if config.hdr { files.read_file("maps/$base/vertlight.raw") ?? [] } else { [] }
+    if colors.len() > 0 && colors.len() != verts.len() / DRAW_VERT_BYTES * 12 { fail BadMap { reason: "bad size of vertlight.raw" } }
+    load_surfaces(mut w, surfaces, verts, lump(data, LUMP_DRAWINDEXES, 4)?, colors, config, mut m)?
+    let marks = lump(data, LUMP_LEAFSURFACES, 4)?
+    for i in 0..marks.len() / 4 {
+        let n = q.read_u32(marks, i * 4)
+        if n >= w.surfaces.len() { fail BadMap { reason: "leaf surface out of range" } }
+        w.mark_surfaces.push(n)
+    }
+    let visibility = lump(data, LUMP_VISIBILITY, 1)?
+    w.load_nodes(lump(data, LUMP_NODES, 36)?, lump(data, LUMP_LEAFS, 48)?)?
+    w.load_models(lump(data, LUMP_MODELS, 40)?)?
+    w.load_visibility(visibility, vis)?
+    let grid: Vec<u8> = if config.hdr { files.read_file("maps/$base/lightgrid.raw") ?? [] } else { [] }
+    w.load_light_grid(lump(data, LUMP_LIGHTGRID, 1)?, grid, shift)?
+    w.add_light_dirs(sines, config)
+    if config.cube_mapping { w.load_cubemaps(mut files) }
+    build_static_mesh(mut w, m)
+    w
+}
+
+/// R_LoadLightmaps' test: a light-direction map follows each colour map when no surface uses
+/// an odd lightmap number.
+fn is_deluxe(maps: [u8], surfaces: [u8]) -> bool {
+    if maps.len() / (LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3) <= 1 { return false }
+    for i in 0..surfaces.len() / DSURFACE_BYTES {
+        let n = q.read_i32(surfaces, i * DSURFACE_BYTES + 28)
+        if n >= 0 && (n & 1) != 0 { return false }
+    }
+    true
+}
+
+fn same_word(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if lower(a[i]) != lower(b[i]) { return false }
+    }
+    true
+}
+
+@inline
+fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+fn parse_float(word: [u8]) -> f32 {
+    let text = std.text.from_utf8_slice(word) ?? "0"
+    (std.num.parse_f64(text) ?? 0.0).to_f32()
+}
+
+/// R_LoadEntities: keeps the entity text and applies the worldspawn keys the renderer knows.
+priv fn World.load_entities<M: Materials>(mut w: World, text: [u8], config: Config, mut m: M) {
+    for c in text {
+        if c == 0 { break }
+        w.entities.push(c)
+    }
+    let t = q.Tokens {}
+    let open = t.next(text, true) ?? []
+    if open.len() == 0 || open[0] != '{' { return }
+    loop {
+        let key = t.next(text, true) ?? []
+        if key.len() == 0 || key[0] == '}' { break }
+        let value = t.next(text, true) ?? []
+        if value.len() == 0 || value[0] == '}' { break }
+        let vertex_only = key.view_of().starts_with(b"vertexremapshader")
+        if vertex_only || key.view_of().starts_with(b"remapshader") {
+            let split = value.len()
+            for i in 0..value.len() {
+                if value[i] == ';' {
+                    split = i
+                    break
+                }
+            }
+            if split == value.len() { break }
+            if !vertex_only || config.vertex_light { m.remap(value.view_of()[0..split], value.view_of()[split + 1..], 0.0) }
+        } else if same_word(key, b"gridsize") {
+            let words = q.Tokens {}
+            for axis in 0..3 {
+                if words.next(value, true) is .Some(word) { w.grid.size.set(axis, parse_float(word)) }
+            }
+        } else if same_word(key, b"autoExposureMinMax") {
+            let range = read_words(value, 2)
+            if range.len() == 2 { w.auto_exposure = .Some([range[0], range[1]]) }
+        }
+    }
+}
+
+/// R_GetEntityToken: the next token of the entity text; .None once at the end, then it restarts.
+pub fn World.entity_token(mut w: World) -> Option<Vec<u8>> {
+    let token = w.parse.next(w.entities, true)
+    if token.is_none() { w.parse = q.Tokens {} }
+    token
+}
+
+priv fn World.load_shaders(mut w: World, d: [u8]) {
+    for i in 0..d.len() / 72 {
+        w.shaders.push(MapShader {
+            name: read_cstring(d, i * 72, 64)
+            surface_flags: q.read_i32(d, i * 72 + 64)
+            content_flags: q.read_i32(d, i * 72 + 68)
+        })
+    }
+}
+
+priv fn World.load_planes(mut w: World, d: [u8]) {
+    for i in 0..d.len() / 16 {
+        w.planes.push(q.Plane { normal: q.read_vec3(d, i * 16), dist: q.read_f32(d, i * 16 + 12) })
+    }
+}
+
+/// R_LoadFogs. A fog's box comes from the first six sides of its brush, which are axial.
+priv fn World.load_fogs<M: Materials>(mut w: World, d: [u8], brushes: [u8], sides: [u8], mut m: M) fails { BadMap } {
+    w.fogs.push(Fog {})
+    for i in 0..d.len() / 72 {
+        let brush = q.read_u32(d, i * 72 + 64).to_u64()
+        if brush >= brushes.len() / 12 { fail BadMap { reason: "fog brushNumber out of range" } }
+        let first = q.read_u32(brushes, brush * 12).to_u64()
+        if first + 6 > sides.len() / 8 { fail BadMap { reason: "fog brush sideNumber out of range" } }
+        let fog = Fog {}
+        for axis in 0..3 {
+            fog.bounds.mins.set(axis, -w.side_plane(sides, first + axis * 2)?.dist)
+            fog.bounds.maxs.set(axis, w.side_plane(sides, first + axis * 2 + 1)?.dist)
+        }
+        fog.shader = m.register(read_cstring(d, i * 72, 64), LIGHTMAP_NONE, LIGHTMAP_NONE, true)
+        let info = m.info(fog.shader)
+        fog.color = info.fog_color
+        fog.depth = info.fog_depth
+        let depth = if info.fog_depth < 1.0 { 1.0f32 } else { info.fog_depth }
+        fog.tc_scale = 1.0f32 / (depth * 8.0)
+        let visible = q.read_i32(d, i * 72 + 68)
+        if visible != -1 {
+            if visible < 0 || visible > 65535 { fail BadMap { reason: "fog visible side out of range" } }
+            let plane = w.side_plane(sides, first + visible.to_u64())?
+            fog.has_surface = true
+            fog.surface = q.Plane { normal: q.Vec3.ZERO.sub(plane.normal), dist: -plane.dist }
+        }
+        w.fogs.push(fog)
+    }
+}
+
+priv fn World.side_plane(w: World, sides: [u8], side: u64) -> q.Plane fails { BadMap } {
+    if side >= sides.len() / 8 { fail BadMap { reason: "brush side out of range" } }
+    let plane = q.read_u32(sides, side * 8).to_u64()
+    if plane >= w.planes.len() { fail BadMap { reason: "brush plane out of range" } }
+    w.planes[plane]
+}
+
+fn int_bounds(d: [u8], at: u64) -> Bounds {
+    Bounds {
+        mins: q.Vec3.new(q.read_i32(d, at).to_f32(), q.read_i32(d, at + 4).to_f32(), q.read_i32(d, at + 8).to_f32())
+        maxs: q.Vec3.new(q.read_i32(d, at + 12).to_f32(), q.read_i32(d, at + 16).to_f32(), q.read_i32(d, at + 20).to_f32())
+    }
+}
+
+/// R_LoadNodesAndLeafs and R_SetParent. Also proves the tree is a tree, so walks always end.
+priv fn World.load_nodes(mut w: World, nodes: [u8], leafs: [u8]) fails { BadMap } {
+    let node_count = nodes.len() / 36
+    let leaf_count = leafs.len() / 48
+    if node_count == 0 || leaf_count == 0 { fail BadMap { reason: "map has no nodes or leafs" } }
+    w.decision_nodes = node_count
+    for i in 0..node_count {
+        let at = i * 36
+        let node = Node { bounds: int_bounds(nodes, at + 12), plane: q.read_u32(nodes, at) }
+        if node.plane >= w.planes.len() { fail BadMap { reason: "node plane out of range" } }
+        for side in 0..2 {
+            let child = q.read_i32(nodes, at + 4 + side * 4)
+            let target = if child >= 0 { child.to_u64() } else { node_count + (-(child + 1)).to_u64() }
+            if target >= node_count + leaf_count || (child >= 0 && target >= node_count) { fail BadMap { reason: "node child out of range" } }
+            node.children[side] = target.to_u32()
+        }
+        w.nodes.push(node)
+    }
+    for i in 0..leaf_count {
+        let at = i * 48
+        let node = Node {
+            leaf: true
+            cluster: q.read_i32(leafs, at)
+            area: q.read_i32(leafs, at + 4)
+            bounds: int_bounds(leafs, at + 8)
+            first_mark: q.read_u32(leafs, at + 32)
+            mark_count: q.read_u32(leafs, at + 36)
+        }
+        if node.first_mark.to_u64() + node.mark_count.to_u64() > w.mark_surfaces.len() { fail BadMap { reason: "leaf surfaces out of range" } }
+        if node.cluster >= w.cluster_count { w.cluster_count = node.cluster + 1 }
+        w.nodes.push(node)
+    }
+    let open: Vec<u32> = [0u32]
+    let seen: Vec<bool> = std.Vec.filled(w.nodes.len(), false)
+    seen[0] = true
+    while (try open.pop()).ok() is .Some(n) {
+        if w.nodes[n.to_u64()].leaf { continue }
+        for side in 0..2 {
+            let child = w.nodes[n.to_u64()].children[side].to_u64()
+            if seen[child] && !w.nodes[child].leaf { fail BadMap { reason: "node tree loops" } }
+            seen[child] = true
+            w.nodes[child].parent = n.to_i32()
+            open.push(child.to_u32())
+        }
+    }
+}
+
+/// R_LoadSubmodels
+priv fn World.load_models(mut w: World, d: [u8]) fails { BadMap } {
+    for i in 0..d.len() / 40 {
+        let model = BrushModel {
+            bounds: Bounds { mins: q.read_vec3(d, i * 40), maxs: q.read_vec3(d, i * 40 + 12) }
+            first_surface: q.read_u32(d, i * 40 + 24)
+            surface_count: q.read_u32(d, i * 40 + 28)
+        }
+        if model.first_surface.to_u64() + model.surface_count.to_u64() > w.surfaces.len() { fail BadMap { reason: "model surfaces out of range" } }
+        w.models.push(model)
+    }
+    if w.models.len() == 0 { fail BadMap { reason: "map has no models" } }
+}
+
+/// R_LoadVisibility
+priv fn World.load_visibility(mut w: World, d: [u8], external: [u8]) fails { BadMap } {
+    if d.len() == 0 { return }
+    if d.len() < 8 { fail BadMap { reason: "visibility lump is too short" } }
+    let leaf_clusters = w.cluster_count
+    w.cluster_count = q.read_i32(d, 0)
+    w.cluster_bytes = q.read_i32(d, 4)
+    let (clusters, bytes) = (w.cluster_count.to_i64(), w.cluster_bytes.to_i64())
+    let vis = if external.len() > 0 { external } else { d[8..] }
+    if clusters < leaf_clusters.to_i64() || bytes < (clusters + 7) / 8 || clusters * bytes > vis.len().to_i64() {
+        fail BadMap { reason: "visibility lump does not cover every cluster" }
+    }
+    w.vis = vis.to_vec()
+}
+
+/// R_LoadLightGrid. A size that does not match the map's bounds leaves the grid empty, as in C.
+priv fn World.load_light_grid(mut w: World, d: [u8], floats: [u8], shift: i32) fails { BadMap } {
+    let bounds = w.models[0].bounds
+    let points: i64 = 1
+    for i in 0..3 {
+        let size = w.grid.size.at(i)
+        if !(size > 0.0) { return }
+        w.grid.inverse.set(i, 1.0f32 / size)
+        let origin = size * std.f32.ceil(bounds.mins.at(i) / size)
+        let last = size * std.f32.floor(bounds.maxs.at(i) / size)
+        w.grid.origin.set(i, origin)
+        w.grid.counts[i] = ((last - origin) / size + 1.0).to_i32()
+        if w.grid.counts[i] < 1 || w.grid.counts[i] > 65536 { return }
+        points *= w.grid.counts[i].to_i64()
+    }
+    if d.len().to_i64() != points * 8 { return }
+    w.grid.data = d.to_vec()
+    for i in 0..points.to_u64() {
+        for half in 0..2 {
+            let at = i * 8 + half * 3
+            let (r, g, b) = shift_bytes(shift, d[at], d[at + 1], d[at + 2])
+            w.grid.data[at] = r
+            w.grid.data[at + 1] = g
+            w.grid.data[at + 2] = b
+        }
+    }
+    if floats.len() == 0 { return }
+    if floats.len().to_i64() != points * 24 { fail BadMap { reason: "bad size of lightgrid.raw" } }
+    w.grid.wide.reserve(points.to_u64() * 6)
+    for i in 0..points.to_u64() * 2 {
+        let c = q.read_vec3(floats, i * 12)
+        let (r, g, b) = shift_floats(shift, c.x, c.y, c.z)
+        for x in [r, g, b] { w.grid.wide.push(to_word(x)) }
+    }
+}

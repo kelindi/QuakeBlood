@@ -1,0 +1,108 @@
+/// World surfaces as loaded from a map, before they are laid out in the static mesh.
+namespace world
+
+/// srfVert_t. Colours keep the 16-bit scale the map loader works in.
+pub struct Vert {
+    pub xyz: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub normal: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub s: f32 = 0.0
+    pub t: f32 = 0.0
+    pub lm_s: f32 = 0.0
+    pub lm_t: f32 = 0.0
+    pub color: [u32; 4] = [0u32; 4]
+    /// Packed as the vertex buffer takes it; the last number is the handedness.
+    pub tangent: [i16; 4] = [0i16; 4]
+    /// Towards the baked light (srfVert_t.lightdir); zero without a light grid.
+    pub light_dir: [i16; 4] = [0i16; 4]
+}
+
+/// R_VaoPackColor's 16-bit channels as RGBA8, red in the low byte.
+pub fn Vert.rgba(v: Vert) -> u32 {
+    let out: u32 = 0
+    for i in 0..4 {
+        let byte = (std.num.min(v.color[i], 65535u32) * 255 + 32767) / 65535
+        out |= byte << (i * 8).to_u32()
+    }
+    out
+}
+
+/// The directions normal mapping needs, beside a render.Vertex of the same number.
+@derive(Copy, Eq)
+pub struct Directions {
+    /// Where s grows; the last number is 1 or -1 for which way t grows. 32767 is 1.
+    pub tangent: [i16; 4] = [0i16; 4]
+    /// Towards the light that made the vertex colour or lightmap (world surfaces only).
+    pub light: [i16; 4] = [0i16; 4]
+}
+
+/// Makes `list` exactly `count` long: vertices that came without directions get zeros.
+fn match_length(mut list: Vec<Directions>, count: u64) {
+    if list.len() > count { list.truncate(count) }
+    if count <= list.len() { return }
+    list.reserve(count - list.len())
+    while list.len() < count { list.push(Directions {}) }
+}
+
+pub fn Vert.output(v: Vert) -> render.Vertex {
+    render.Vertex { xyz: v.xyz, normal: v.normal, s: v.s, t: v.t, lm_s: v.lm_s, lm_t: v.lm_t, rgba: v.rgba() }
+}
+
+@derive(Copy, Eq)
+pub enum SurfaceKind { Face, Grid, Triangles, Flare, Skip }
+
+pub const CULL_PLANE: u32 = 1u32
+pub const CULL_BOX: u32 = 2u32
+pub const CULL_SPHERE: u32 = 4u32
+
+/// One precomputed level of detail of a patch: valid while the view's error is at least `error`.
+@derive(Copy)
+pub struct GridLevel {
+    pub error: f32
+    pub first_index: u32
+    pub index_count: u32
+}
+
+/// The curved half of srfBspSurface_t.
+pub struct Grid {
+    pub width: u64 = 0u64
+    pub height: u64 = 0u64
+    pub width_error: Vec<f32> = []
+    pub height_error: Vec<f32> = []
+    pub lod_origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub lod_radius: f32 = 0.0
+    pub lod_fixed: u32 = 0u32
+    pub lod_stitched: bool = false
+    /// Ascending by error; filled by the static mesh builder.
+    pub levels: Vec<GridLevel> = []
+}
+
+/// msurface_t with its cullinfo_t and surface data.
+pub struct Surface {
+    pub kind: SurfaceKind = SurfaceKind.Skip
+    /// Material handle.
+    pub shader: u32 = 0u32
+    /// One more than the nearest reflection probe's number; 0 without probes.
+    pub cubemap: u32 = 0u32
+    /// Index in the map's own shader lump.
+    pub shader_num: u32 = 0u32
+    /// The material's surfaceparm flags when the map was loaded.
+    pub surface_flags: i32 = 0i32
+    pub content_flags: i32 = 0i32
+    /// 0 for none, else an index into World.fogs.
+    pub fog: u32 = 0u32
+    pub cull: u32 = 0u32
+    pub bounds: Bounds = Bounds {}
+    pub plane: q.Plane = q.Plane {}
+    pub sphere: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub radius: f32 = 0.0
+    pub verts: Vec<Vert> = []
+    pub indexes: Vec<u32> = []
+    pub grid: Grid = Grid {}
+    /// Flares: where, which colour and which way.
+    pub flare_origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub flare_color: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub flare_normal: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Place in the static mesh.
+    pub first_vertex: u32 = 0u32
+    pub first_index: u32 = 0u32
+}

@@ -1,0 +1,26 @@
+namespace world
+
+test "rotation and perpendicular" {
+    let r = rotate_around(q.Vec3.new(0.0, 0.0, 1.0), q.Vec3.new(1.0, 0.0, 0.0), 90.0)
+    assert std.f32.abs(r.x) < 0.0001 && std.f32.abs(r.y - 1.0) < 0.0001
+    let p = perpendicular(q.Vec3.new(0.6, 0.8, 0.0))
+    assert p == q.Vec3.new(0.0, 0.0, 1.0)
+    let (right, up) = normal_vectors(q.Vec3.new(1.0, 0.0, 0.0))
+    assert std.f32.abs(right.dot(up)) < 0.0001
+}
+
+test "box against plane" {
+    let b = Bounds { mins: q.Vec3.new(-1.0, -1.0, -1.0), maxs: q.Vec3.new(1.0, 1.0, 1.0) }
+    assert box_side(b, q.Plane { normal: q.Vec3.new(1.0, 0.0, 0.0), dist: -2.0 }) == SIDE_FRONT
+    assert box_side(b, q.Plane { normal: q.Vec3.new(-0.6, 0.8, 0.0), dist: 2.0 }) == SIDE_BACK
+    assert box_side(b, q.Plane { normal: q.Vec3.new(-0.6, 0.8, 0.0), dist: 0.5 }) == SIDE_CROSS
+}
+
+test "matrix order" {
+    let move_x = IDENTITY
+    move_x[12] = 5.0
+    let scale = IDENTITY
+    scale[0] = 2.0
+    let both = multiply(move_x, scale)
+    assert both[12] == 10.0
+}

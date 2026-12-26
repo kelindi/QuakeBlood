@@ -1,0 +1,152 @@
+/// tr_scene.c: what cgame asked to have drawn, and tr_mesh.c's culling and level of detail.
+namespace world
+
+/// trRefEntity_t
+pub struct SceneEntity {
+    pub e: RefEntity = RefEntity {}
+    lit: bool = false
+    light: LightSample = LightSample {}
+    mirrored: bool = false
+    needs_dlights: bool = false
+}
+
+/// srfPoly_t
+@derive(Copy)
+pub struct Poly { pub shader: u32, pub first_vert: u32, pub vert_count: u32, pub fog: u32 }
+
+/// The lists scenes are built from. A frame may hold several scenes; each starts where the
+/// last one ended, and the limits count the whole frame.
+pub struct Scene {
+    pub entities: Vec<SceneEntity> = []
+    pub polys: Vec<Poly> = []
+    pub poly_verts: Vec<PolyVert> = []
+    pub lights: Vec<Dlight> = []
+    first_entity: u64 = 0u64
+    first_poly: u64 = 0u64
+    first_light: u64 = 0u64
+}
+
+/// R_InitNextFrame
+pub fn Scene.next_frame(mut s: Scene) {
+    s.entities.clear()
+    s.polys.clear()
+    s.poly_verts.clear()
+    s.lights.clear()
+    s.clear()
+}
+
+/// RE_ClearScene, and RE_EndScene's bookkeeping: later additions belong to a new scene.
+pub fn Scene.clear(mut s: Scene) {
+    s.first_entity = s.entities.len()
+    s.first_poly = s.polys.len()
+    s.first_light = s.lights.len()
+}
+
+/// RE_AddRefEntityToScene. False when it was dropped: 1023 entities already, or a NaN origin.
+pub fn Scene.add_entity(mut s: Scene, e: RefEntity) -> bool {
+    if s.entities.len() >= MAX_REF_ENTITIES { return false }
+    if std.f32.is_nan(e.origin.x) || std.f32.is_nan(e.origin.y) || std.f32.is_nan(e.origin.z) { return false }
+    s.entities.push(SceneEntity { e: e.clone(), mirrored: e.axis.up.dot(e.axis.forward.cross(e.axis.left)) < 0.0 })
+    true
+}
+
+/// RE_AddPolyToScene for one polygon. False when it was dropped.
+pub fn Scene.add_poly(mut s: Scene, w: World, shader: u32, verts: [PolyVert]) -> bool {
+    if verts.len() < 3 || s.poly_verts.len() + verts.len() > MAX_POLY_VERTS || s.polys.len() >= MAX_POLYS { return false }
+    let first_vert = s.poly_verts.len().to_u32()
+    let box = Bounds { mins: verts[0].xyz, maxs: verts[0].xyz }
+    for v in verts {
+        s.poly_verts.push(v)
+        box.add(v.xyz)
+    }
+    let fog: u32 = 0
+    for i in 1..w.fogs.len() {
+        let f = w.fogs[i].bounds
+        if box.maxs.x >= f.mins.x && box.maxs.y >= f.mins.y && box.maxs.z >= f.mins.z && box.mins.x <= f.maxs.x && box.mins.y <= f.maxs.y && box.mins.z <= f.maxs.z {
+            fog = i.to_u32()
+            break
+        }
+    }
+    s.polys.push(Poly { shader, first_vert, vert_count: verts.len().to_u32(), fog })
+    true
+}
+
+/// RE_AddDynamicLightToScene. False when it was dropped.
+pub fn Scene.add_light(mut s: Scene, origin: q.Vec3, intensity: f32, color: q.Vec3, additive: bool) -> bool {
+    if s.lights.len() >= MAX_DLIGHTS || !(intensity > 0.0) { return false }
+    s.lights.push(Dlight { origin, color, radius: intensity, additive })
+    true
+}
+
+/// R_ComputeFogNum and R_SpriteFogNum: the first fog a ball touches.
+fn World.fog_at(w: World, center: q.Vec3, radius: f32) -> u32 {
+    for i in 1..w.fogs.len() {
+        let b = w.fogs[i].bounds
+        if center.x - radius < b.maxs.x && center.x + radius > b.mins.x && center.y - radius < b.maxs.y && center.y + radius > b.mins.y && center.z - radius < b.maxs.z && center.z + radius > b.mins.z {
+            return i.to_u32()
+        }
+    }
+    0
+}
+
+/// ProjectRadius: how much of the screen's height a ball covers, at most 1.
+priv fn View.project_radius(v: View, r: f32, location: q.Vec3) -> f32 {
+    let dist = v.axis.forward.dot(location) - v.axis.forward.dot(v.origin)
+    if dist <= 0.0 { return 0.0 }
+    let (up, depth) = (std.f32.abs(r), -dist)
+    let m = v.projection
+    std.f32.min((up * m[5] + depth * m[9] + m[13]) / (up * m[7] + depth * m[11] + m[15]), 1.0)
+}
+
+/// R_ComputeLOD
+pub fn Model.level_for(model: Model, v: View, e: RefEntity, config: Config) -> u64 {
+    if model.lod_count < 2 { return 0 }
+    let count = model.lod_count.to_i32()
+    let frame = if model.kind == ModelKind.Bones { model.mdr.frames[e.frame.to_u64()] } else { model.mesh(0).frames[e.frame.to_u64()] }
+    let projected = v.project_radius(frame.bounds.radius(), e.origin)
+    let detail = if projected != 0.0 { 1.0f32 - projected * std.f32.min(config.lod_scale, 20.0) } else { 0.0f32 }
+    let lod = std.num.clamp(std.f32.round_ties_even(detail * count.to_f32()).to_i32(), 0i32, count - 1)
+    std.num.clamp(lod.to_i64() + config.lod_bias.to_i64(), 0i64, count.to_i64() - 1).to_u64()
+}
+
+/// The box around two frames' boxes.
+fn joined(a: Bounds, b: Bounds) -> Bounds {
+    Bounds {
+        mins: q.Vec3.new(std.f32.min(a.mins.x, b.mins.x), std.f32.min(a.mins.y, b.mins.y), std.f32.min(a.mins.z, b.mins.z))
+        maxs: q.Vec3.new(std.f32.max(a.maxs.x, b.maxs.x), std.f32.max(a.maxs.y, b.maxs.y), std.f32.max(a.maxs.z, b.maxs.z))
+    }
+}
+
+/// R_CullModel
+pub fn Md3.cull(m: Md3, v: View, o: Orientation, e: RefEntity, no_cull: bool) -> Cull {
+    cull_frames(m.frames[clamp_frame(e.frame, m.frames.len())], m.frames[clamp_frame(e.old_frame, m.frames.len())], v, o, e, no_cull)
+}
+
+/// The test R_CullModel and R_MDRCullModel share: the frames' balls, then the box around both.
+fn cull_frames(now: ModelFrame, old: ModelFrame, v: View, o: Orientation, e: RefEntity, no_cull: bool) -> Cull {
+    if !e.non_normalized {
+        let a = v.cull_sphere(o.point_to_world(now.origin), now.radius, no_cull)
+        let b = if e.frame == e.old_frame { a } else { v.cull_sphere(o.point_to_world(old.origin), old.radius, no_cull) }
+        if a == b && a != Cull.Clip { return a }
+    }
+    v.cull_local_box(o, joined(old.bounds, now.bounds), no_cull)
+}
+
+/// A frame number inside the model; coarser levels may have fewer frames than the first.
+@inline
+fn clamp_frame(frame: i32, count: u64) -> u64 {
+    if frame < 0 { 0 } else { std.num.min(frame.to_u64(), count - 1) }
+}
+
+/// Wraps or resets frame numbers the model does not have (R_AddMD3Surfaces).
+fn fix_frames(mut e: RefEntity, frame_count: u64) {
+    let count = frame_count.to_i32()
+    if (e.renderfx & RF_WRAP_FRAMES) != 0 && count > 0 {
+        e.frame %= count
+        e.old_frame %= count
+    }
+    if e.frame >= count || e.frame < 0 || e.old_frame >= count || e.old_frame < 0 {
+        e.frame = 0
+        e.old_frame = 0
+    }
+}

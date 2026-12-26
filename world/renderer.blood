@@ -1,0 +1,209 @@
+/// The renderer's public face, in the order of refexport_t (tr_public.h). One Renderer holds
+/// everything: the map, models, skins and the scene being built.
+///
+/// A frame goes: begin_frame, then for each scene clear_scene, add_*, render_scene. Drawing lands
+/// in a render.Frame through the material system.
+namespace world
+
+/// What the last render_scene did, portal views included.
+@derive(Copy, Eq)
+pub struct Stats {
+    pub views: u32 = 0u32
+    pub leafs: u32 = 0u32
+    pub surfaces: u32 = 0u32
+    pub batches: u32 = 0u32
+}
+
+/// One emitted view, remembered for tests: its surfaces are surfs[first..last].
+struct SeenView { view: View, first: u64, last: u64, leafs: u32 }
+
+pub struct Renderer {
+    pub config: Config
+    /// Light direction on models where there is no light grid (tr.sunDirection).
+    pub sun_direction: q.Vec3
+    pub world: World = World {}
+    pub has_world: bool = false
+    pub models: Models
+    pub skins: Skins
+    pub scene: Scene = Scene {}
+    pub stats: Stats = Stats {}
+    sines: Vec<f32>
+    walk: Walk = Walk {}
+    marker: Marker = Marker {}
+    skinner: Skinner = Skinner {}
+    sky: Sky = Sky {}
+    /// The scene being rendered.
+    refdef: RefDef = RefDef {}
+    area_mask: [u8; 32] = [0u8; 32]
+    areas_changed: bool = false
+    lights: Vec<Dlight> = []
+    pub shadows: Vec<PlayerShadow> = []
+    /// Bit n: the last world view found no surface near light n (refdef.dlightMask).
+    dark_lights: u32 = 0u32
+    sky_light: SkyLight = SkyLight {}
+    auto_exposure: [f32; 2] = [-2.0, 2.0]
+    /// Where the sun stood when its whole-map shadow map was drawn, and that map's matrix.
+    last_sun: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    last_sun_matrix: [f32; 16] = [0.0f32; 16]
+    vis_data: Vec<u8> = []
+    /// r_showcluster: the viewer's cluster and area, after each view.
+    pub seen_cluster: Option<(i32, i32)> = .None
+    /// r_debugLight: ambient and directed light on the first-person model.
+    pub light_log: Option<(i32, i32)> = .None
+    pub view: View = View {}
+    pub surfs: Vec<DrawSurf> = []
+    sorting: Vec<DrawSurf> = []
+    ranges: Vec<IndexRange> = []
+    /// One for each vertex of the frame being filled.
+    directions: Vec<Directions> = []
+    /// Tests look at the sorted surfaces after a scene.
+    keep_surfs: bool = false
+    seen: Vec<SeenView> = []
+    /// The entity whose skeleton the skinner holds.
+    posed: u32 = 0xffffffffu32
+}
+
+/// R_Init and RE_BeginRegistration
+pub fn Renderer.new(config: Config) -> Renderer {
+    Renderer {
+        config: config.clone()
+        sun_direction: default_sun()
+        models: Models.new()
+        skins: Skins.new()
+        sines: sine_table()
+    }
+}
+
+/// RE_SetWorldVisData: visibility from the collision map, used by the next load_world instead of
+/// the map file's own. Empty turns that off.
+pub fn Renderer.set_world_vis_data(mut r: Renderer, move vis: Vec<u8>) { r.vis_data = move vis }
+
+/// RE_LoadWorldMap. `data` is the .bsp file; `files` finds the optional high-range light files,
+/// and the probe list, that belong to the map `name`. Upload `world.mesh` as mesh WORLD_MESH and
+/// `world.lightmaps` and `world.deluxe_maps` afterwards, and draw every probe of
+/// `world.cubemaps` that has no picture. The old map is dropped only when the new one loads.
+pub fn Renderer.load_world<F: Files, M: Materials>(mut r: Renderer, name: str, data: [u8], mut files: F, mut m: M) fails { BadMap } {
+    m.begin_world()
+    let w = World.load(name, data, r.config, r.vis_data, r.sines, mut files, mut m)?
+    r.sky_light = m.sky_light()
+    r.sun_direction = r.sky_light.direction ?? default_sun()
+    r.auto_exposure = r.sky_light.auto_exposure ?? (w.auto_exposure ?? [-2.0f32, 2.0])
+    r.last_sun = q.Vec3.ZERO
+    r.models.add_brush_models(w)
+    r.walk.reset(w)
+    r.world = move w
+    r.has_world = true
+    r.area_mask = [0u8; 32]
+}
+
+priv fn default_sun() -> q.Vec3 { normalized(q.Vec3.new(0.45, 0.3, 0.9)) }
+
+/// RE_RegisterModel: 0 when the model cannot be loaded.
+pub fn Renderer.register_model<F: Files, M: Materials>(mut r: Renderer, name: str, mut files: F, mut m: M) -> u32 {
+    r.models.register(name, mut files, mut m)
+}
+
+/// RE_RegisterSkin: 0 when the skin cannot be loaded.
+pub fn Renderer.register_skin<F: Files, M: Materials>(mut r: Renderer, name: str, mut files: F, mut m: M) -> u32 {
+    r.skins.register(name, mut files, mut m)
+}
+
+/// RE_BeginFrame's scene half (R_InitNextFrame): empties every scene list.
+pub fn Renderer.begin_frame(mut r: Renderer) { r.scene.next_frame() }
+
+/// RE_ClearScene
+pub fn Renderer.clear_scene(mut r: Renderer) { r.scene.clear() }
+
+/// RE_AddRefEntityToScene. False when it was dropped.
+pub fn Renderer.add_entity(mut r: Renderer, e: RefEntity) -> bool { r.scene.add_entity(e) }
+
+/// RE_AddPolyToScene for one polygon. False when it was dropped.
+pub fn Renderer.add_poly(mut r: Renderer, shader: u32, verts: [PolyVert]) -> bool { r.scene.add_poly(r.world, shader, verts) }
+
+/// RE_AddLightToScene and RE_AddAdditiveLightToScene. False when it was dropped.
+pub fn Renderer.add_light(mut r: Renderer, origin: q.Vec3, intensity: f32, color: q.Vec3, additive: bool) -> bool {
+    r.scene.add_light(origin, intensity, color, additive)
+}
+
+/// R_LightForPoint. .None without a light grid.
+pub fn Renderer.light_for_point(r: Renderer, point: q.Vec3) -> Option<LightSample> { r.world.light_at(point, r.sines, r.config) }
+
+/// R_MarkFragments: how many pieces were made. They are in `marks` until the next call.
+pub fn Renderer.mark_fragments(mut r: Renderer, polygon: [q.Vec3], projection: q.Vec3, max_points: u64, max_fragments: u64) -> u64 {
+    if !r.has_world { return 0 }
+    r.marker.project(r.world, mut r.walk, polygon, projection, max_points, max_fragments, r.config.marks_on_triangle_meshes)
+    r.marker.fragments.len()
+}
+
+/// The pieces of the last mark_fragments: .points and .fragments.
+pub fn Renderer.marks(r: Renderer) -> view Marker { r.marker }
+
+/// R_LerpTag. .None when the model has no such tag; C then answers an identity tag at the origin.
+pub fn Renderer.lerp_tag(mut r: Renderer, model: u32, start: i32, end: i32, frac: f32, name: [u8]) -> Option<Tag> {
+    r.posed = 0xffffffff
+    r.models.get(model).lerp_tag(mut r.skinner, start, end, frac, name)
+}
+
+/// R_ModelBounds
+pub fn Renderer.model_bounds(r: Renderer, model: u32) -> Bounds { r.models.get(model).bounds() }
+
+/// R_inPVS
+pub fn Renderer.in_pvs(r: Renderer, a: q.Vec3, b: q.Vec3) -> bool { r.has_world && r.world.in_pvs(a, b) }
+
+/// R_GetEntityToken
+pub fn Renderer.entity_token(mut r: Renderer) -> Option<Vec<u8>> { r.world.entity_token() }
+
+/// A scene of the world was asked for with no map loaded.
+@derive(Copy)
+pub struct NoWorld {}
+
+/// RE_BeginScene, apart from the sun.
+fn Renderer.begin_scene(mut r: Renderer, refdef: RefDef) {
+    r.refdef = refdef.clone()
+    r.areas_changed = false
+    if !r.no_world() {
+        r.areas_changed = r.area_mask != refdef.area_mask
+        r.area_mask = refdef.area_mask
+    }
+    r.lights.clear()
+    if r.config.dynamic_light && !r.config.vertex_light {
+        for i in r.scene.first_light..r.scene.lights.len() { r.lights.push(r.scene.lights[i]) }
+    }
+    r.shadows.clear()
+    r.stats = Stats {}
+    r.surfs.clear()
+    r.posed = 0xffffffff
+}
+
+/// RE_RenderScene: draws the current scene and starts a new one. Shadow maps come first, then the
+/// main view. With r_norefresh nothing happens at all.
+pub fn Renderer.render_scene<M: Materials>(mut r: Renderer, refdef: RefDef, mut m: M, mut out: render.Frame) fails { NoWorld } {
+    if r.config.no_refresh { return }
+    let no_world = (refdef.flags & RDF_NOWORLDMODEL) != 0
+    if !r.has_world && !no_world { fail NoWorld {} }
+    r.begin_scene(refdef)
+    let s = r.scene_light()
+    if !no_world {
+        if r.lights.len() > 0 && r.config.dlight_mode >= 2 { r.render_light_cubes(mut m, mut out) }
+        if r.config.shadows == 4 { r.render_player_shadows(mut m, mut out) }
+        if r.config.sunlight_mode != 0 && (r.config.force_sun != 0 || r.sky_light.shadows) { r.render_sun_shadows(mut s, mut m, mut out) }
+    }
+    m.begin_scene(s)
+    r.render_view(View {
+        origin: refdef.origin
+        axis: refdef.axis
+        pvs_origin: refdef.origin
+        viewport: Viewport {
+            x: refdef.x
+            y: r.config.screen_height - (refdef.y + refdef.height)
+            width: refdef.width
+            height: refdef.height
+        }
+        fov_x: refdef.fov_x
+        fov_y: refdef.fov_y
+        eye: refdef.eye
+        sunlight: s.sunlight
+    }, mut m, mut out)
+    if !no_world { m.end_scene(mut out) }
+    r.scene.clear()
+}

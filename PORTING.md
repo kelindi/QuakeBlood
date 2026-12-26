@@ -29,8 +29,8 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | wip | |
 | tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | wip | WebGL2 back end |
 | tr_postprocess, tr_flares, tr_shadows, sun shadows, SSAO, HDR tonemap, bokeh, cubemaps, normal/parallax/specular/PBR modes | render + world | wip | |
-| tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | wip | |
-| tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | wip | |
+| tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | part | merged and compared with C; adapter to render in progress |
+| tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | done | MDR and IQM compared on synthetic models only |
 | common | server | todo | Com_Frame, journal, error recovery, com_ cvars |
 | sv_* | server | todo | |
 | sv_rankings | - | out | needs the closed GRank library, which no longer exists; not compiled by ioquake3 either |

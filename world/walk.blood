@@ -1,0 +1,240 @@
+/// tr_world.c: which leafs and surfaces a view can see.
+namespace world
+
+const VIS_SLOTS: u64 = 10
+
+/// Visibility state kept between views (tr.visCounts, surfacesViewCount and friends).
+pub struct Walk {
+    /// For each node, the stamp of each slot.
+    marks: Vec<[u32; 10]> = []
+    stamps: [u32; 10] = [0u32; 10]
+    clusters: [i32; 10] = [-2i32; 10]
+    slot: u64 = 0u64
+    pub view_count: u32 = 0u32
+    surface_view: Vec<u32> = []
+    surface_lights: Vec<u32> = []
+    surface_shadows: Vec<u32> = []
+    novis: bool = false
+    pub leafs: u32 = 0u32
+}
+
+/// Forgets the old map.
+pub fn Walk.reset(mut k: Walk, w: World) {
+    k.marks = std.Vec.filled(w.nodes.len(), [0u32; 10])
+    k.stamps = [0u32; 10]
+    k.clusters = [-2i32; 10]
+    k.slot = 0
+    k.view_count = 0
+    k.surface_view = std.Vec.filled(w.surfaces.len(), 0u32)
+    k.surface_lights = std.Vec.filled(w.surfaces.len(), 0u32)
+    k.surface_shadows = std.Vec.filled(w.surfaces.len(), 0u32)
+}
+
+/// Marks a surface seen in this view; false when it already was.
+fn Walk.first_sight(mut k: Walk, surface: u64) -> bool {
+    if k.surface_view[surface] == k.view_count { return false }
+    k.surface_view[surface] = k.view_count
+    true
+}
+
+/// R_PointInLeaf: index into World.nodes.
+pub fn World.leaf_at(w: World, p: q.Vec3) -> u64 {
+    let n: u64 = 0
+    while !w.nodes[n].leaf {
+        let plane = w.planes[w.nodes[n].plane.to_u64()]
+        let side: u64 = if p.dot(plane.normal) - plane.dist > 0.0 { 0 } else { 1 }
+        n = w.nodes[n].children[side].to_u64()
+    }
+    n
+}
+
+/// Whether cluster `to` can be seen from cluster `from` (R_ClusterPVS and its bit test).
+/// A viewer outside every cluster, or a map without visibility data, sees everything.
+@inline
+fn World.cluster_visible(w: World, from: i32, to: i32) -> bool {
+    if w.vis.len() == 0 || from < 0 || from >= w.cluster_count { return true }
+    if to < 0 || to >= w.cluster_count { return false }
+    let at = from.to_u64() * w.cluster_bytes.to_u64() + (to >> 3).to_u64()
+    (w.vis[at].to_u32() & (1u32 << (to & 7).to_u32())) != 0
+}
+
+/// R_inPVS
+pub fn World.in_pvs(w: World, a: q.Vec3, b: q.Vec3) -> bool {
+    let to = w.nodes[w.leaf_at(b)].cluster
+    to >= 0 && w.cluster_visible(w.nodes[w.leaf_at(a)].cluster, to)
+}
+
+/// Drops the remembered viewer clusters, as a changed area mask must.
+fn Walk.forget(mut k: Walk) {
+    for c in mut k.clusters { c = -2 }
+}
+
+/// R_MarkLeaves: stamps every visible leaf and the nodes above it. Ten viewer clusters are
+/// remembered until `forget`. With `no_vis` (r_novis, which only the older C
+/// renderer obeys) everything is visible, closed areas included.
+pub fn Walk.mark_leafs(mut k: Walk, w: World, origin: q.Vec3, area_mask: [u8; 32], no_vis: bool) {
+    if no_vis != k.novis { k.forget() }
+    k.novis = no_vis
+    let cluster = w.nodes[w.leaf_at(origin)].cluster
+    for i in 0..VIS_SLOTS {
+        if k.clusters[i] == cluster {
+            k.slot = i
+            return
+        }
+    }
+    k.slot = (k.slot + 1) % VIS_SLOTS
+    k.stamps[k.slot] += 1
+    k.clusters[k.slot] = cluster
+    let (slot, stamp) = (k.slot, k.stamps[k.slot])
+    if no_vis {
+        for m in mut k.marks { m[slot] = stamp }
+        return
+    }
+    for i in w.decision_nodes..w.nodes.len() {
+        let leaf = w.nodes[i]
+        if leaf.cluster < 0 || leaf.cluster >= w.cluster_count || !w.cluster_visible(cluster, leaf.cluster) { continue }
+        if leaf.area >= 0 && leaf.area < 256 && (area_mask[(leaf.area >> 3).to_u64()].to_u32() & (1u32 << (leaf.area & 7).to_u32())) != 0 { continue }
+        let n = i.to_i32()
+        while n >= 0 && k.marks[n.to_u64()][slot] != stamp {
+            k.marks[n.to_u64()][slot] = stamp
+            n = w.nodes[n.to_u64()].parent
+        }
+    }
+}
+
+/// R_RecursiveWorldNode: walks marked nodes inside the frustum, grows the view's bounds and
+/// stamps the surfaces of the leafs it reaches with the lights and player shadows that can touch
+/// them. A depth view ignores the marks.
+pub fn Walk.visit(mut k: Walk, w: World, mut v: View, lights: [Dlight], shadows: [PlayerShadow], no_cull: bool, node: u64, plane_bits: u32, light_bits: u32, shadow_bits: u32) {
+    let n = node
+    let planes = plane_bits
+    let bits = light_bits
+    let shaded = shadow_bits
+    loop {
+        if !v.depth_shadow && k.marks[n][k.slot] != k.stamps[k.slot] { return }
+        if !no_cull {
+            for i in 0..5 {
+                let bit = 1u32 << i.to_u32()
+                if (planes & bit) == 0 { continue }
+                let side = box_side(w.nodes[n].bounds, v.frustum[i])
+                if side == SIDE_BACK { return }
+                if side == SIDE_FRONT { planes &= ~bit }
+            }
+        }
+        if w.nodes[n].leaf { break }
+        let front: u32 = 0
+        let back: u32 = 0
+        if bits != 0 {
+            let plane = w.planes[w.nodes[n].plane.to_u64()]
+            for i in 0..lights.len() {
+                let bit = 1u32 << i.to_u32()
+                if (bits & bit) == 0 { continue }
+                let dist = lights[i].origin.dot(plane.normal) - plane.dist
+                if dist > -lights[i].radius { front |= bit }
+                if dist < lights[i].radius { back |= bit }
+            }
+        }
+        let front_shaded: u32 = 0
+        let back_shaded: u32 = 0
+        if shaded != 0 {
+            let plane = w.planes[w.nodes[n].plane.to_u64()]
+            for i in 0..shadows.len() {
+                let bit = 1u32 << i.to_u32()
+                if (shaded & bit) == 0 { continue }
+                let dist = shadows[i].light_origin.dot(plane.normal) - plane.dist
+                if dist > -shadows[i].light_radius { front_shaded |= bit }
+                if dist < shadows[i].light_radius { back_shaded |= bit }
+            }
+        }
+        k.visit(w, mut v, lights, shadows, no_cull, w.nodes[n].children[0].to_u64(), planes, front, front_shaded)
+        n = w.nodes[n].children[1].to_u64()
+        bits = back
+        shaded = back_shaded
+    }
+    let leaf = w.nodes[n]
+    k.leafs += 1
+    v.vis_bounds.add(leaf.bounds.mins)
+    v.vis_bounds.add(leaf.bounds.maxs)
+    let first = leaf.first_mark.to_u64()
+    for i in first..first + leaf.mark_count.to_u64() {
+        let surface = w.mark_surfaces[i].to_u64()
+        if k.surface_view[surface] != k.view_count {
+            k.surface_view[surface] = k.view_count
+            k.surface_lights[surface] = bits
+            k.surface_shadows[surface] = shaded
+        } else {
+            k.surface_lights[surface] |= bits
+            k.surface_shadows[surface] |= shaded
+        }
+    }
+}
+
+/// R_CullSurface. `o` is the space of the entity owning the surface; `in_world` skips its transform.
+pub fn Surface.culled(s: Surface, v: View, o: Orientation, in_world: bool, cull_type: u32, config: Config) -> bool {
+    if config.no_cull || s.cull == 0 { return false }
+    if config.no_curves && s.kind == SurfaceKind.Grid { return true }
+    if (s.cull & CULL_PLANE) != 0 {
+        if !config.face_plane_cull || cull_type == CULL_TWO_SIDED { return false }
+        // Shadow maps are drawn from back faces.
+        let front = (cull_type == CULL_FRONT_SIDED) != (v.shadow_map || v.depth_shadow)
+        if v.orthographic {
+            let slope = v.axis.forward.dot(s.plane.normal)
+            return if front { slope > 0.0 } else { slope < 0.0 }
+        }
+        let d = o.view_origin.dot(s.plane.normal)
+        return if front { d < s.plane.dist - 8.0 } else { d > s.plane.dist + 8.0 }
+    }
+    if (s.cull & CULL_SPHERE) != 0 {
+        let center = if in_world { s.sphere } else { o.point_to_world(s.sphere) }
+        if v.cull_sphere(center, s.radius, false) == Cull.Out { return true }
+    }
+    if (s.cull & CULL_BOX) != 0 {
+        let side = if in_world { v.cull_box(s.bounds) } else { v.cull_local_box(o, s.bounds, false) }
+        if side == Cull.Out { return true }
+    }
+    false
+}
+
+/// R_DlightSurface: drops the lights that cannot reach the surface.
+pub fn Surface.lit_by(s: Surface, lights: [Dlight], light_bits: u32) -> u32 {
+    let bits = light_bits
+    if bits == 0 || s.kind == SurfaceKind.Flare || s.kind == SurfaceKind.Skip { return 0 }
+    for i in 0..lights.len() {
+        let bit = 1u32 << i.to_u32()
+        if (bits & bit) == 0 { continue }
+        let (o, r) = (lights[i].origin, lights[i].radius)
+        if (s.cull & CULL_PLANE) != 0 {
+            let d = o.dot(s.plane.normal) - s.plane.dist
+            if d < -r || d > r { bits &= ~bit }
+        }
+        if (s.cull & CULL_BOX) != 0 && outside(s.bounds, o, r) { bits &= ~bit }
+        if (s.cull & CULL_SPHERE) != 0 {
+            let reach = r + s.radius
+            if length_squared(o.sub(s.sphere)) > reach * reach { bits &= ~bit }
+        }
+    }
+    bits
+}
+
+/// R_PshadowSurface: drops the player shadows that cannot reach the surface.
+pub fn Surface.shadowed_by(s: Surface, shadows: [PlayerShadow], shadow_bits: u32) -> u32 {
+    let bits = shadow_bits
+    if bits == 0 || s.kind == SurfaceKind.Flare || s.kind == SurfaceKind.Skip { return 0 }
+    for i in 0..shadows.len() {
+        let bit = 1u32 << i.to_u32()
+        if (bits & bit) == 0 { continue }
+        let p = shadows[i]
+        if (s.cull & CULL_PLANE) != 0 {
+            let d = p.light_origin.dot(s.plane.normal) - s.plane.dist
+            if d < -p.light_radius || d > p.light_radius { bits &= ~bit }
+        }
+        if (s.cull & CULL_BOX) != 0 && (outside(s.bounds, p.light_origin, p.light_radius) || box_side(s.bounds, p.cull_plane) == SIDE_BACK) { bits &= ~bit }
+        if (s.cull & CULL_SPHERE) != 0 && (!balls_touch(p.origin, p.radius, s.sphere, s.radius) || s.sphere.dot(p.cull_plane.normal) - p.cull_plane.dist < -s.radius) { bits &= ~bit }
+    }
+    bits
+}
+
+/// True when a ball's box misses the bounds.
+fn outside(b: Bounds, o: q.Vec3, r: f32) -> bool {
+    o.x - r > b.maxs.x || o.x + r < b.mins.x || o.y - r > b.maxs.y || o.y + r < b.mins.y || o.z - r > b.maxs.z || o.z + r < b.mins.z
+}

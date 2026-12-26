@@ -1,0 +1,267 @@
+/// The structs cgame hands the renderer (tr_types.h), and readers for their exact C layout.
+namespace world
+
+pub const MAX_DLIGHTS: u64 = 32
+/// The entity number world geometry carries (REFENTITYNUM_WORLD).
+pub const WORLD_ENTITY: u32 = 1023u32
+pub const MAX_REF_ENTITIES: u64 = 1023
+pub const MAX_POLYS: u64 = 600
+pub const MAX_POLY_VERTS: u64 = 3000
+
+pub const RF_MINLIGHT: i32 = 0x0001i32
+pub const RF_THIRD_PERSON: i32 = 0x0002i32
+pub const RF_FIRST_PERSON: i32 = 0x0004i32
+pub const RF_DEPTHHACK: i32 = 0x0008i32
+pub const RF_CROSSHAIR: i32 = 0x0010i32
+pub const RF_NOSHADOW: i32 = 0x0040i32
+pub const RF_LIGHTING_ORIGIN: i32 = 0x0080i32
+pub const RF_SHADOW_PLANE: i32 = 0x0100i32
+pub const RF_WRAP_FRAMES: i32 = 0x0200i32
+
+pub const RDF_NOWORLDMODEL: i32 = 1i32
+pub const RDF_HYPERSPACE: i32 = 4i32
+pub const RDF_NOFOG: i32 = 8i32
+/// A refdefex_t follows the refdef_t.
+pub const RDF_EXTRA: i32 = 16i32
+/// The sun in the refdefex_t replaces the map's.
+pub const RDF_SUNLIGHT: i32 = 32i32
+
+pub const SURF_NODRAW: i32 = 0x80i32
+pub const SURF_SKY: i32 = 0x4i32
+pub const SURF_NOIMPACT: i32 = 0x10i32
+pub const SURF_NOMARKS: i32 = 0x20i32
+pub const CONTENTS_FOG: i32 = 64i32
+
+/// refEntityType_t
+@derive(Copy, Eq)
+pub enum EntityKind { Model, Poly, Sprite, Beam, RailCore, RailRings, Lightning, PortalSurface }
+
+/// refEntity_t
+pub struct RefEntity {
+    pub kind: EntityKind = EntityKind.Model
+    pub renderfx: i32 = 0i32
+    pub model: u32 = 0u32
+    pub lighting_origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub shadow_plane: f32 = 0.0
+    pub axis: Axis = Axis {}
+    pub non_normalized: bool = false
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub frame: i32 = 0i32
+    pub old_origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub old_frame: i32 = 0i32
+    pub backlerp: f32 = 0.0
+    pub skin_num: i32 = 0i32
+    pub custom_skin: u32 = 0u32
+    pub custom_shader: u32 = 0u32
+    pub rgba: u32 = 0xffffffffu32
+    pub tex_s: f32 = 0.0
+    pub tex_t: f32 = 0.0
+    pub shader_time: f32 = 0.0
+    pub radius: f32 = 0.0
+    pub rotation: f32 = 0.0
+}
+
+pub const REF_ENTITY_BYTES: u64 = 140
+
+/// refdef_t
+pub struct RefDef {
+    pub x: i32 = 0i32
+    pub y: i32 = 0i32
+    pub width: i32 = 640i32
+    pub height: i32 = 480i32
+    pub fov_x: f32 = 90.0
+    pub fov_y: f32 = 73.739795
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub axis: Axis = Axis {}
+    /// Milliseconds.
+    pub time: i32 = 0i32
+    pub flags: i32 = 0i32
+    /// One bit per area; a set bit hides that area.
+    pub area_mask: [u8; 32] = [0u8; 32]
+    /// refdefex_t, read only when flags has RDF_EXTRA.
+    pub blur: f32 = 0.0
+    pub sun_direction: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub sun_color: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub sun_ambient: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// The eye this picture is for (stereoFrame, which RE_BeginFrame sets in C).
+    pub eye: Eye = Eye.Center
+}
+
+pub const REF_DEF_BYTES: u64 = 368
+/// refdefex_t
+pub const REF_DEF_EXTRA_BYTES: u64 = 40
+
+/// polyVert_t
+@derive(Copy)
+pub struct PolyVert {
+    pub xyz: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub s: f32 = 0.0
+    pub t: f32 = 0.0
+    pub rgba: u32 = 0xffffffffu32
+}
+
+pub const POLY_VERT_BYTES: u64 = 24
+
+/// The caller's memory did not hold the struct it promised.
+pub struct BadRecord { pub what: str }
+
+fn read_axis(d: [u8], at: u64) -> Axis {
+    Axis { forward: q.read_vec3(d, at), left: q.read_vec3(d, at + 12), up: q.read_vec3(d, at + 24) }
+}
+
+/// Reads one refEntity_t from game memory. Fails on a short slice or an unknown reType
+/// (RE_AddRefEntityToScene: bad reType).
+pub fn RefEntity.read(d: [u8], at: u64) -> RefEntity fails { BadRecord } {
+    if at > d.len() || d.len() - at < REF_ENTITY_BYTES { fail BadRecord { what: "refEntity_t" } }
+    let kind = match q.read_i32(d, at) {
+        0 => EntityKind.Model,
+        1 => EntityKind.Poly,
+        2 => EntityKind.Sprite,
+        3 => EntityKind.Beam,
+        4 => EntityKind.RailCore,
+        5 => EntityKind.RailRings,
+        6 => EntityKind.Lightning,
+        7 => EntityKind.PortalSurface,
+        _ => fail BadRecord { what: "bad reType" },
+    }
+    RefEntity {
+        kind
+        renderfx: q.read_i32(d, at + 4)
+        model: q.read_u32(d, at + 8)
+        lighting_origin: q.read_vec3(d, at + 12)
+        shadow_plane: q.read_f32(d, at + 24)
+        axis: read_axis(d, at + 28)
+        non_normalized: q.read_i32(d, at + 64) != 0
+        origin: q.read_vec3(d, at + 68)
+        frame: q.read_i32(d, at + 80)
+        old_origin: q.read_vec3(d, at + 84)
+        old_frame: q.read_i32(d, at + 96)
+        backlerp: q.read_f32(d, at + 100)
+        skin_num: q.read_i32(d, at + 104)
+        custom_skin: q.read_u32(d, at + 108)
+        custom_shader: q.read_u32(d, at + 112)
+        rgba: q.read_u32(d, at + 116)
+        tex_s: q.read_f32(d, at + 120)
+        tex_t: q.read_f32(d, at + 124)
+        shader_time: q.read_f32(d, at + 128)
+        radius: q.read_f32(d, at + 132)
+        rotation: q.read_f32(d, at + 136)
+    }
+}
+
+/// Reads one refdef_t from game memory, and the refdefex_t after it when RDF_EXTRA is set. The
+/// unused text field is skipped.
+pub fn RefDef.read(d: [u8], at: u64) -> RefDef fails { BadRecord } {
+    if at > d.len() || d.len() - at < REF_DEF_BYTES { fail BadRecord { what: "refdef_t" } }
+    let mask: [u8; 32] = [0u8; 32]
+    for i in 0..32 { mask[i] = d[at + 80 + i] }
+    let def = RefDef {
+        x: q.read_i32(d, at)
+        y: q.read_i32(d, at + 4)
+        width: q.read_i32(d, at + 8)
+        height: q.read_i32(d, at + 12)
+        fov_x: q.read_f32(d, at + 16)
+        fov_y: q.read_f32(d, at + 20)
+        origin: q.read_vec3(d, at + 24)
+        axis: read_axis(d, at + 36)
+        time: q.read_i32(d, at + 72)
+        flags: q.read_i32(d, at + 76)
+        area_mask: mask
+    }
+    if (def.flags & RDF_EXTRA) != 0 {
+        let extra = at + REF_DEF_BYTES
+        if d.len() < extra + REF_DEF_EXTRA_BYTES { fail BadRecord { what: "refdefex_t" } }
+        def.blur = q.read_f32(d, extra)
+        def.sun_direction = q.read_vec3(d, extra + 4)
+        def.sun_color = q.read_vec3(d, extra + 16)
+        def.sun_ambient = q.read_vec3(d, extra + 28)
+    }
+    def
+}
+
+/// Reads one polyVert_t from game memory.
+pub fn PolyVert.read(d: [u8], at: u64) -> PolyVert fails { BadRecord } {
+    if at > d.len() || d.len() - at < POLY_VERT_BYTES { fail BadRecord { what: "polyVert_t" } }
+    PolyVert { xyz: q.read_vec3(d, at), s: q.read_f32(d, at + 12), t: q.read_f32(d, at + 16), rgba: q.read_u32(d, at + 20) }
+}
+
+/// The cvars this package reads, with the reference engine's defaults.
+pub struct Config {
+    pub over_bright_bits: i32 = 1i32
+    pub map_over_bright_bits: i32 = 2i32
+    pub hdr: bool = true
+    pub flares: bool = false
+    pub vertex_light: bool = false
+    /// Largest side of a merged lightmap page, in texels.
+    pub max_texture_size: u64 = 4096
+    pub subdivisions: f32 = 4.0
+    pub lod_curve_error: f32 = 250.0
+    pub lod_bias: i32 = 0i32
+    pub lod_scale: f32 = 5.0
+    pub z_near: f32 = 4.0
+    pub z_proj: f32 = 64.0
+    pub rail_width: i32 = 16i32
+    pub rail_core_width: i32 = 6i32
+    pub rail_segment_length: i32 = 32i32
+    pub ambient_scale: f32 = 0.6
+    pub directed_scale: f32 = 1.0
+    pub no_cull: bool = false
+    pub no_portals: bool = false
+    /// r_portalOnly: when a portal is in sight, draw only what it shows.
+    pub portal_only: bool = false
+    pub no_curves: bool = false
+    pub fast_sky: bool = false
+    pub show_sky: bool = false
+    pub no_refresh: bool = false
+    pub lock_pvs: bool = false
+    pub no_vis: bool = false
+    pub show_cluster: bool = false
+    pub debug_light: bool = false
+    /// Read when a map loads: every material but the sky becomes the default one.
+    pub single_shader: bool = false
+    /// Read when a map loads: white lightmaps.
+    pub full_bright: bool = false
+    /// r_lightmap; 2 paints lightmaps by brightness when a map loads. Other values are the material system's.
+    pub lightmap: i32 = 0i32
+    pub merge_lightmaps: bool = true
+    /// cg_shadows: 2 stencil volumes, 3 flat copies on the ground, 4 shadow maps for models.
+    pub shadows: i32 = 1i32
+    pub shadow_distance: f32 = 128.0
+    /// 2 draws a shadow cube for a dynamic light.
+    pub dlight_mode: i32 = 0i32
+    pub depth_prepass: bool = true
+    pub sunlight_mode: i32 = 1i32
+    /// 1 gives every map a sun, 2 moves it across the sky.
+    pub force_sun: i32 = 0i32
+    pub force_sun_light_scale: f32 = 1.0
+    pub force_sun_ambient_scale: f32 = 0.5
+    pub shadow_map_size: i32 = 1024i32
+    pub cascade_near: f32 = 8.0
+    pub cascade_far: f32 = 1024.0
+    pub cascade_bias: f32 = 0.0
+    /// The graphics card can clamp depth (glRefConfig.depthClamp).
+    pub depth_clamp: bool = true
+    pub force_auto_exposure: bool = false
+    pub force_auto_exposure_range: [f32; 2] = [-2.0, 2.0]
+    pub force_tone_map: bool = false
+    /// Darkest, average and brightest level, as powers of two.
+    pub force_tone_map_levels: [f32; 3] = [-8.0, -2.0, 0.0]
+    pub cube_mapping: bool = false
+    pub cubemap_size: i32 = 128i32
+    pub stereo_separation: f32 = 64.0
+    pub face_plane_cull: bool = true
+    pub dynamic_light: bool = true
+    pub draw_entities: bool = true
+    pub draw_world: bool = true
+    pub marks_on_triangle_meshes: bool = false
+    /// glConfig.vidHeight: refdefs count rows from the top, viewports from the bottom.
+    pub screen_height: i32 = 480i32
+}
+
+/// tr.overbrightBits after R_SetColorMappings.
+pub fn Config.overbright(c: Config) -> i32 {
+    std.num.min(std.num.clamp(c.over_bright_bits, 0i32, 2i32), std.num.max(c.map_over_bright_bits, 0i32))
+}
+
+/// tr.identityLight
+pub fn Config.identity_light(c: Config) -> f32 { 1.0f32 / (1i32 << c.overbright()).to_f32() }

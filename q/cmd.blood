@@ -25,6 +25,9 @@ pub struct Args {
     priv spans: Vec<(u32, u32)> = []
 }
 
+/// No words.
+pub fn Args.new() -> Args { Args {} }
+
 /// Signed C chars: white space includes every byte above 127.
 @inline
 priv fn is_blank(c: u8) -> bool { c <= 32 || c > 127 }

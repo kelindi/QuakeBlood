@@ -2,5 +2,5 @@ Package {
     name: "world"
     caps: []
     test_caps: [.Fs, .Env, .Stdio, .Clock]
-    deps: [Dep { name: "q" }, Dep { name: "render" }]
+    deps: [Dep { name: "q" }, Dep { name: "render" }, Dep { name: "assets" }]
 }

@@ -1,0 +1,152 @@
+/// tr_model_iqm.c: posing and skinning.
+namespace world
+
+/// Reused between surfaces so animating allocates nothing.
+pub struct Skinner {
+    pose: Vec<Bone> = []
+    blend: Vec<Bone> = []
+}
+
+/// QuatSlerp
+fn slerp(from: [f32; 4], target: [f32; 4], fraction: f32) -> [f32; 4] {
+    let to = target
+    let cosine = from[0] * to[0] + from[1] * to[1] + from[2] * to[2] + from[3] * to[3]
+    if cosine < 0.0 {
+        cosine = -cosine
+        for i in 0..4 { to[i] = -to[i] }
+    }
+    let backlerp = 1.0f32 - fraction
+    let lerp = fraction
+    if cosine < 0.999999 {
+        let angle = std.f32.acos(cosine)
+        let sine = std.f32.sin(angle)
+        backlerp = std.f32.sin((1.0 - fraction) * angle) / sine
+        lerp = std.f32.sin(fraction * angle) / sine
+    }
+    let out: [f32; 4] = [0.0f32; 4]
+    for i in 0..4 { out[i] = from[i] * backlerp + to[i] * lerp }
+    out
+}
+
+/// ComputePoseMats: how far each joint has moved from its bind pose.
+priv fn Skinner.compute_pose(mut k: Skinner, m: Iqm, frame: u64, old_frame: u64, backlerp: f32) {
+    k.pose.clear()
+    let lerp = 1.0f32 - backlerp
+    for i in 0..m.pose_count {
+        let joint = m.poses[frame * m.pose_count + i]
+        if frame != old_frame {
+            let old = m.poses[old_frame * m.pose_count + i]
+            joint = Pose {
+                translate: old.translate.scale(backlerp).add(joint.translate.scale(lerp))
+                scale: old.scale.scale(backlerp).add(joint.scale.scale(lerp))
+                rotate: slerp(old.rotate, joint.rotate, lerp)
+            }
+        }
+        let local = joint.matrix()
+        if m.parents[i] >= 0 {
+            let parent = m.parents[i].to_u64()
+            let moved = m.bind[parent].times(local).times(m.inverse_bind[i])
+            k.pose.push(k.pose[parent].times(moved))
+        } else {
+            k.pose.push(local.times(m.inverse_bind[i]))
+        }
+    }
+}
+
+/// Frame numbers wrap as in RB_IQMSurfaceAnim; .None for a model without animation.
+fn Iqm.wrap(m: Iqm, frame: i32) -> Option<u64> {
+    if m.pose_count == 0 || m.frame_count == 0 { return .None }
+    .Some(if frame < 0 { 0 } else { frame.to_u64() % m.frame_count })
+}
+
+/// Poses the skeleton once for an entity; draw its surfaces afterwards.
+pub fn Skinner.pose_model(mut k: Skinner, m: Iqm, frame: i32, old_frame: i32, backlerp: f32) {
+    k.pose.clear()
+    if m.wrap(frame) is .Some(now) {
+        if m.wrap(old_frame) is .Some(old) { k.compute_pose(m, now, old, backlerp) }
+    }
+}
+
+/// A direction through the matrix that keeps normals at right angles to the skinned surface.
+@inline
+priv fn cofactors(b: [f32; 12], n: q.Vec3) -> q.Vec3 {
+    q.Vec3.new((b[5] * b[10] - b[6] * b[9]) * n.x + (b[6] * b[8] - b[4] * b[10]) * n.y + (b[4] * b[9] - b[5] * b[8]) * n.z,
+        (b[2] * b[9] - b[1] * b[10]) * n.x + (b[0] * b[10] - b[2] * b[8]) * n.y + (b[1] * b[8] - b[0] * b[9]) * n.z,
+        (b[1] * b[6] - b[2] * b[5]) * n.x + (b[2] * b[4] - b[0] * b[6]) * n.y + (b[0] * b[5] - b[1] * b[4]) * n.z)
+}
+
+/// RB_IQMSurfaceAnim: appends a skinned surface to the dynamic buffers, and its tangents to `sides`. Without a pose the
+/// bind-pose mesh is drawn as it is.
+pub fn Skinner.draw(mut k: Skinner, m: Iqm, surface: u64, mut out: render.Frame, mut sides: Vec<Directions>) {
+    let s = m.surfaces[surface]
+    let posed = k.pose.len() > 0 && m.influence_of.len() > 0
+    k.blend.clear()
+    if posed {
+        for i in s.first_influence..s.first_influence + s.influence_count {
+            let one = m.influences[i]
+            let first = std.f32.from_bits(one.weights[0])
+            let mat = Bone {}
+            if first > 0.0 {
+                let from = k.pose[one.bones[0].to_u64()]
+                for n in 0..12 { mat.m[n] = first * from.m[n] }
+                for j in 1..4 {
+                    let weight = std.f32.from_bits(one.weights[j])
+                    if weight <= 0.0 { break }
+                    let more = k.pose[one.bones[j].to_u64()]
+                    for n in 0..12 { mat.m[n] += weight * more.m[n] }
+                }
+            }
+            k.blend.push(mat)
+        }
+    }
+    let base = out.vertices.len().to_u32()
+    for v in s.first_vertex..s.first_vertex + s.vertex_count {
+        let p = m.positions[v]
+        let n = m.normals[v]
+        let t = m.tangents[v]
+        let along = q.Vec3.new(t[0], t[1], t[2])
+        if posed {
+            let b = k.blend[m.influence_of[v].to_u64() - s.first_influence].m
+            p = q.Vec3.new(b[0] * p.x + b[1] * p.y + b[2] * p.z + b[3], b[4] * p.x + b[5] * p.y + b[6] * p.z + b[7],
+                b[8] * p.x + b[9] * p.y + b[10] * p.z + b[11])
+            n = cofactors(b, n)
+            along = cofactors(b, along)
+        }
+        sides.push(Directions { tangent: [pack_unit(along.x), pack_unit(along.y), pack_unit(along.z), pack_unit(t[3])] })
+        out.vertices.push(render.Vertex {
+            xyz: p
+            normal: n
+            s: m.st[v * 2]
+            t: m.st[v * 2 + 1]
+            lm_s: 0.0
+            lm_t: 0.0
+            rgba: if m.colors.len() > 0 { m.colors[v] } else { 0u32 }
+        })
+    }
+    for i in s.indexes { out.indices.push(base + i) }
+}
+
+/// R_IQMLerpTag: a joint's place by name. Frames past the end read the last one.
+pub fn Iqm.tag(m: Iqm, mut k: Skinner, start: i32, end: i32, frac: f32, name: [u8]) -> Option<Tag> {
+    let joint = m.joint_names.len()
+    for i in 0..m.joint_names.len() {
+        if m.joint_names[i].view_of().eq(name) {
+            joint = i
+            break
+        }
+    }
+    if joint == m.joint_names.len() { return .None }
+    let mat = m.bind[joint]
+    if m.pose_count > 0 && m.frame_count > 0 {
+        let last = m.frame_count - 1
+        let from = if start < 0 { 0 } else { std.num.min(start.to_u64(), last) }
+        let to = if end < 0 { 0 } else { std.num.min(end.to_u64(), last) }
+        k.compute_pose(m, from, to, frac)
+        mat = k.pose[joint].times(m.bind[joint])
+    }
+    let b = mat.m
+    .Some(Tag {
+        origin: q.Vec3.new(b[3], b[7], b[11])
+        axis: Axis { forward: q.Vec3.new(b[0], b[4], b[8]), left: q.Vec3.new(b[1], b[5], b[9]), up: q.Vec3.new(b[2], b[6], b[10]) }
+    })
+}

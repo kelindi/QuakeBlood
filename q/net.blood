@@ -23,6 +23,9 @@ pub struct Packet {
     priv release: i32 = 0i32
 }
 
+/// An empty packet, to be filled by Net.take_outgoing.
+pub fn Packet.new() -> Packet { Packet {} }
+
 /// Packets in order, keeping their buffers for reuse.
 priv struct PacketQueue {
     priv packets: Vec<Packet> = []

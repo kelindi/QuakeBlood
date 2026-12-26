@@ -1,0 +1,175 @@
+/// tr_bsp.c's patch stitching: closes cracks where neighbouring patches were split differently,
+/// then makes shared edge points agree on when they disappear with distance.
+namespace world
+
+/// One border of a grid: vertices start, start + step, ... and the errors along it.
+@derive(Copy)
+struct Edge { start: u64, step: u64, count: u64, vertical: bool }
+
+/// Horizontal borders are the first and last rows; vertical ones the first and last columns.
+priv fn edge_of(g: Grid, vertical: bool, far: bool) -> Edge {
+    if vertical {
+        Edge { start: if far { g.width - 1 } else { 0 }, step: g.width, count: g.height, vertical }
+    } else {
+        Edge { start: if far { (g.height - 1) * g.width } else { 0 }, step: 1, count: g.width, vertical }
+    }
+}
+
+@inline
+fn edge_point(s: Surface, e: Edge, i: u64) -> q.Vec3 { s.verts[e.start + i * e.step].xyz }
+
+@inline
+fn edge_error(s: Surface, e: Edge, i: u64) -> f32 {
+    if e.vertical { s.grid.height_error[i] } else { s.grid.width_error[i] }
+}
+
+/// Every axis within the given distance; C compares in double precision.
+@inline
+fn close_to(a: q.Vec3, b: q.Vec3) -> bool {
+    !(std.f32.abs(a.x - b.x).to_f64() > 0.1 || std.f32.abs(a.y - b.y).to_f64() > 0.1 || std.f32.abs(a.z - b.z).to_f64() > 0.1)
+}
+
+@inline
+fn coincide(a: q.Vec3, b: q.Vec3) -> bool {
+    std.f32.abs(a.x - b.x).to_f64() < 0.01 && std.f32.abs(a.y - b.y).to_f64() < 0.01 && std.f32.abs(a.z - b.z).to_f64() < 0.01
+}
+
+/// R_MergedWidthPoints and R_MergedHeightPoints: two inner points of the border coincide.
+fn has_merged_points(s: Surface, e: Edge) -> bool {
+    loop (i: u64 = 1) {
+        if i + 1 >= e.count { break false }
+        let a = edge_point(s, e, i)
+        for j in i + 1..e.count - 1 {
+            if close_to(a, edge_point(s, e, j)) { return true }
+        }
+        continue(i + 1)
+    }
+}
+
+/// Same patch group: q3map gives neighbours one shared level-of-detail sphere.
+fn same_group(a: Surface, b: Surface) -> bool {
+    a.grid.lod_radius == b.grid.lod_radius && a.grid.lod_origin == b.grid.lod_origin
+}
+
+/// A vertex to add to a border.
+@derive(Copy)
+struct Insertion { vertical: bool, at: u64, border: u64, point: q.Vec3, error: f32 }
+
+/// The search half of R_StitchPatches: a segment of `b`'s border that spans two of `a`'s.
+/// Walking backwards, C takes the error two entries too far along; at the very end that read
+/// is past the array, and this port uses the matching entry instead.
+fn find_stitch(a: Surface, b: Surface) -> Option<Insertion> {
+    for pass in 0..4 {
+        let backwards = pass >= 2
+        for far in 0..2 {
+            let ea = edge_of(a.grid, (pass & 1) == 1, far == 1)
+            if has_merged_points(a, ea) { continue }
+            loop (step: u64 = 0) {
+                if step + 2 >= ea.count { break }
+                let k = if backwards { ea.count - 1 - step } else { step }
+                let mid = if backwards { k - 1 } else { k + 1 }
+                let end = if backwards { k - 2 } else { k + 2 }
+                let error_at = if backwards && k + 1 < ea.count { k + 1 } else { mid }
+                let from = edge_point(a, ea, k)
+                let to = edge_point(a, ea, end)
+                for side in 0..4 {
+                    let eb = edge_of(b.grid, side >= 2, (side & 1) == 1)
+                    if eb.count >= MAX_GRID_SIZE { continue }
+                    for l in 0..eb.count - 1 {
+                        let p = edge_point(b, eb, l)
+                        if !close_to(from, p) { continue }
+                        let after = edge_point(b, eb, l + 1)
+                        if !close_to(to, after) || coincide(p, after) { continue }
+                        return .Some(Insertion {
+                            vertical: eb.vertical
+                            at: l + 1
+                            border: if (side & 1) == 0 { 0 } else if eb.vertical { b.grid.width - 1 } else { b.grid.height - 1 }
+                            point: edge_point(a, ea, mid)
+                            error: edge_error(a, ea, error_at)
+                        })
+                    }
+                }
+                continue(step + 2)
+            }
+        }
+    }
+    .None
+}
+
+/// R_StitchAllPatches. Returns how many vertices were added.
+pub fn stitch_patches(mut surfaces: Vec<Surface>, mut p: Patcher) -> u64 {
+    let grids = [i for i in 0..surfaces.len() if surfaces[i].kind == SurfaceKind.Grid]
+    let stitches: u64 = 0
+    let again = true
+    while again {
+        again = false
+        for i in grids {
+            if surfaces[i].grid.lod_stitched { continue }
+            surfaces[i].grid.lod_stitched = true
+            again = true
+            for j in grids {
+                if !same_group(surfaces[i], surfaces[j]) { continue }
+                while find_stitch(surfaces[i], surfaces[j]) is .Some(add) {
+                    if add.vertical {
+                        p.insert_row(mut surfaces[j], add.at, add.border, add.point, add.error)
+                    } else {
+                        p.insert_column(mut surfaces[j], add.at, add.border, add.point, add.error)
+                    }
+                    surfaces[j].grid.lod_stitched = false
+                    stitches += 1
+                }
+            }
+        }
+    }
+    stitches
+}
+
+/// R_FixSharedVertexLodError
+pub fn share_edge_errors(mut surfaces: Vec<Surface>) {
+    let grids = [i for i in 0..surfaces.len() if surfaces[i].kind == SurfaceKind.Grid]
+    for n in 0..grids.len() {
+        if surfaces[grids[n]].grid.lod_fixed != 0 { continue }
+        surfaces[grids[n]].grid.lod_fixed = 2
+        spread_errors(mut surfaces, grids, n + 1, grids[n])
+    }
+}
+
+/// R_FixSharedVertexLodError_r
+fn spread_errors(mut surfaces: Vec<Surface>, grids: [u64], start: u64, one: u64) {
+    for n in start..grids.len() {
+        let two = grids[n]
+        if surfaces[two].grid.lod_fixed == 2 || !same_group(surfaces[one], surfaces[two]) { continue }
+        if copy_errors(mut surfaces, one, two) {
+            surfaces[two].grid.lod_fixed = 2
+            spread_errors(mut surfaces, grids, start, two)
+        }
+    }
+}
+
+/// Copies grid `one`'s border errors to the points grid `two` shares with it.
+fn copy_errors(mut surfaces: Vec<Surface>, one: u64, two: u64) -> bool {
+    let touch = false
+    for side in 0..4 {
+        let ea = edge_of(surfaces[one].grid, side >= 2, (side & 1) == 1)
+        if has_merged_points(surfaces[one], ea) { continue }
+        loop (k: u64 = 1) {
+            if k + 1 >= ea.count { break }
+            let from = edge_point(surfaces[one], ea, k)
+            let error = edge_error(surfaces[one], ea, k)
+            for other in 0..4 {
+                let eb = edge_of(surfaces[two].grid, other >= 2, (other & 1) == 1)
+                if has_merged_points(surfaces[two], eb) { continue }
+                loop (l: u64 = 1) {
+                    if l + 1 >= eb.count { break }
+                    if close_to(from, edge_point(surfaces[two], eb, l)) {
+                        if eb.vertical { surfaces[two].grid.height_error[l] = error } else { surfaces[two].grid.width_error[l] = error }
+                        touch = true
+                    }
+                    continue(l + 1)
+                }
+            }
+            continue(k + 1)
+        }
+    }
+    touch
+}

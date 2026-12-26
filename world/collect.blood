@@ -1,0 +1,312 @@
+/// tr_main.c, tr_world.c and tr_mesh.c: gathers and sorts everything one view draws.
+namespace world
+
+@derive(Copy, Eq)
+pub enum DrawKind { World, Poly, Mesh, Skeletal, Bones, Effect, Axis }
+
+/// drawSurf_t
+@derive(Copy, Eq)
+pub struct DrawSurf {
+    /// Shader order, entity number, fog, "shadowed" and "dynamically lit", from the top bit down.
+    pub sort: u32 = 0u32
+    pub shader: u32
+    pub kind: DrawKind
+    /// Level of detail for Mesh.
+    pub lod: u32 = 0u32
+    /// Which surface: of the world, the scene's polys or the entity's model.
+    pub index: u32 = 0u32
+    pub dlight_bits: u32 = 0u32
+    /// Player shadows that may fall on a world surface.
+    pub shadow_bits: u32 = 0u32
+    /// One more than the reflection probe's number; 0 for none.
+    pub cubemap: u32 = 0u32
+}
+
+const ORDER_SHIFT: u32 = 17u32
+const ENTITY_SHIFT: u32 = 7u32
+const FOG_SHIFT: u32 = 2u32
+
+@inline
+pub fn DrawSurf.entity(d: DrawSurf) -> u32 { (d.sort >> ENTITY_SHIFT) & 1023 }
+
+@inline
+pub fn DrawSurf.fog(d: DrawSurf) -> u32 { (d.sort >> FOG_SHIFT) & 31 }
+
+/// R_AddDrawSurf
+fn Renderer.add_surf(mut r: Renderer, info: ShaderInfo, entity: u32, fog: u32, surf: DrawSurf) {
+    let d = surf
+    let lit: u32 = if d.dlight_bits != 0 { 1 } else { 0 }
+    let shadowed: u32 = if d.shadow_bits != 0 { 2 } else { 0 }
+    d.sort = ((info.order & 0x7fff) << ORDER_SHIFT) | (entity << ENTITY_SHIFT) | ((fog & 31) << FOG_SHIFT) | shadowed | lit
+    r.surfs.push(d)
+}
+
+/// All bits below `count`.
+@inline
+fn low_bits(count: u64) -> u32 { if count >= 32 { 0xffffffff } else { (1u32 << count.to_u32()) - 1 } }
+
+/// R_AddWorldSurfaces, but in static mesh order so that neighbours merge.
+fn Renderer.add_world<M: Materials>(mut r: Renderer, m: M) {
+    if !r.config.draw_world || r.no_world() { return }
+    if !r.view.depth_shadow { r.mark_leafs() }
+    r.view.vis_bounds = Bounds {}
+    let light_bits: u32 = if r.view.depth_shadow { 0 } else { low_bits(r.lights.len()) }
+    let shadow_bits: u32 = if r.view.depth_shadow || r.view.shadow_map { 0 } else { low_bits(r.shadows.len()) }
+    r.walk.leafs = 0
+    r.walk.visit(r.world, mut r.view, r.lights, r.shadows, r.config.no_cull, 0, if r.view.far_plane { 31 } else { 15 }, light_bits, shadow_bits)
+    r.stats.leafs += r.walk.leafs
+    let space = r.view.world
+    let touched: u32 = 0
+    for n in 0..r.world.mesh.world_order.len() {
+        let i = r.world.mesh.world_order[n].to_u64()
+        if r.walk.surface_view[i] != r.walk.view_count { continue }
+        touched |= r.walk.surface_lights[i]
+        r.add_world_surface(m, i, space, WORLD_ENTITY, r.walk.surface_lights[i], r.walk.surface_shadows[i])
+    }
+    r.dark_lights = ~touched
+}
+
+/// R_MarkLeaves with r_lockpvs, r_novis and r_showcluster.
+priv fn Renderer.mark_leafs(mut r: Renderer) {
+    if r.config.lock_pvs { return }
+    if r.areas_changed { r.walk.forget() }
+    r.walk.mark_leafs(r.world, r.view.pvs_origin, r.area_mask, r.config.no_vis)
+    if r.config.show_cluster {
+        let leaf = r.world.nodes[r.world.leaf_at(r.view.pvs_origin)]
+        r.seen_cluster = .Some((leaf.cluster, leaf.area))
+    }
+}
+
+/// R_AddWorldSurface
+priv fn Renderer.add_world_surface<M: Materials>(mut r: Renderer, m: M, surface: u64, space: Orientation, entity: u32, light_bits: u32, shadow_bits: u32) {
+    let shader = r.world.surfaces[surface].shader
+    let info = m.info(shader)
+    if r.world.surfaces[surface].culled(r.view, space, entity == WORLD_ENTITY, info.cull, r.config) { return }
+    r.add_surf(info, entity, r.world.surfaces[surface].fog, DrawSurf {
+        shader
+        kind: .World
+        index: surface.to_u32()
+        dlight_bits: r.world.surfaces[surface].lit_by(r.lights, light_bits)
+        shadow_bits: r.world.surfaces[surface].shadowed_by(r.shadows, shadow_bits)
+        cubemap: r.world.surfaces[surface].cubemap
+    })
+}
+
+/// R_AddPolygonSurfaces
+fn Renderer.add_polys<M: Materials>(mut r: Renderer, m: M) {
+    let fogged = (r.refdef.flags & RDF_NOFOG) == 0
+    for i in r.scene.first_poly..r.scene.polys.len() {
+        let p = r.scene.polys[i]
+        r.add_surf(m.info(p.shader), WORLD_ENTITY, if fogged { p.fog } else { 0 }, DrawSurf { shader: p.shader, kind: .Poly, index: i.to_u32() })
+    }
+}
+
+/// R_AddEntitySurfaces
+fn Renderer.add_entities<M: Materials>(mut r: Renderer, m: M) {
+    if !r.config.draw_entities { return }
+    for i in r.scene.first_entity..r.scene.entities.len() { r.add_entity_surface(m, i) }
+}
+
+/// R_AddEntitySurface
+fn Renderer.add_entity_surface<M: Materials>(mut r: Renderer, m: M, i: u64) {
+    let e = r.scene.entities[i].e
+    let number = (i - r.scene.first_entity).to_u32()
+    if (e.renderfx & RF_FIRST_PERSON) != 0 && r.view.no_view_model { return }
+    let personal = (e.renderfx & RF_THIRD_PERSON) != 0 && !r.view.portal
+    match e.kind {
+        .Model => {
+            if r.models.get(e.model).kind != ModelKind.Bad {
+                r.add_model(m, i, number, personal && !r.view.shadow_map && !r.view.depth_shadow)
+            } else if !personal {
+                r.add_surf(m.info(0), number, 0, DrawSurf { shader: 0, kind: .Axis })
+            }
+        }
+        .Sprite | .Beam | .RailCore | .RailRings | .Lightning => {
+            if personal { return }
+            let fogless = r.no_world() || (e.renderfx & RF_CROSSHAIR) != 0
+            let fog = if fogless { 0u32 } else { r.world.fog_at(e.origin, e.radius) }
+            r.add_surf(m.info(e.custom_shader), number, fog, DrawSurf { shader: e.custom_shader, kind: .Effect })
+        }
+        .Poly | .PortalSurface => {}
+    }
+}
+
+@inline
+fn Renderer.no_world(r: Renderer) -> bool { (r.refdef.flags & RDF_NOWORLDMODEL) != 0 }
+
+/// R_SetupEntityLighting, once per entity and scene.
+priv fn Renderer.light_entity(mut r: Renderer, i: u64) {
+    if r.scene.entities[i].lit { return }
+    let e = r.scene.entities[i].e
+    let origin = if (e.renderfx & RF_LIGHTING_ORIGIN) != 0 { e.lighting_origin } else { e.origin }
+    let identity = r.config.identity_light()
+    let plain = identity * 150.0
+    let fallback = LightSample { ambient: q.Vec3.new(plain, plain, plain), directed: q.Vec3.new(plain, plain, plain), dir: r.sun_direction }
+    let sample: Option<LightSample> = if r.no_world() { .None } else { r.world.light_at(origin, r.sines, r.config) }
+    r.scene.entities[i].light = entity_light(fallback, sample, origin, r.lights, identity)
+    if r.config.debug_light && (e.renderfx & RF_FIRST_PERSON) != 0 {
+        let light = r.scene.entities[i].light
+        r.light_log = .Some((loudest(light.ambient), loudest(light.directed)))
+    }
+    r.scene.entities[i].lit = true
+}
+
+/// LogLight's idea of the strongest channel.
+priv fn loudest(v: q.Vec3) -> i32 {
+    let max = v.x.to_i32().to_f32()
+    if v.y > max { v.y.to_i32() } else if v.z > max { v.z.to_i32() } else { v.x.to_i32() }
+}
+
+/// The RT_MODEL half of R_AddEntitySurface. `own_body` is the viewer's own model, which is not
+/// drawn itself but may still cast a shadow.
+priv fn Renderer.add_model<M: Materials>(mut r: Renderer, m: M, i: u64, number: u32, own_body: bool) {
+    let e = r.scene.entities[i].e
+    let space = r.view.rotate_for_entity(e)
+    let kind = r.models.get(e.model).kind
+    if kind == ModelKind.Brush {
+        r.add_brush_model(m, i, number, space)
+        return
+    }
+    fix_frames(mut e, r.models.get(e.model).frame_count())
+    r.scene.entities[i].e = e.clone()
+    let place = Placed { number, own_body, lod: 0u32, fog: 0u32, cubemap: 0u32 }
+    let center = e.origin
+    let radius: f32 = 0.0
+    let culled = Cull.In
+    match kind {
+        .Mesh => {
+            let lod = r.models.get(e.model).level_for(r.view, e, r.config)
+            let mesh = r.models.get(e.model).mesh(lod)
+            culled = mesh.cull(r.view, space, e, r.config.no_cull)
+            let frame = mesh.frames[clamp_frame(e.frame, mesh.frames.len())]
+            place.lod = lod.to_u32()
+            center = e.origin.add(frame.origin)
+            radius = frame.radius
+        }
+        .Bones => {
+            if r.models.get(e.model).mdr.lods.len() == 0 { return }
+            culled = r.models.get(e.model).mdr.cull(r.view, space, e, r.config.no_cull)
+            place.lod = r.models.get(e.model).level_for(r.view, e, r.config).to_u32()
+            let frame = r.models.get(e.model).mdr.frames[e.frame.to_u64()]
+            center = e.origin.add(frame.origin)
+            radius = frame.radius
+        }
+        _ => {
+            let around = Bounds { mins: q.Vec3.new(-8.0, -8.0, -8.0), maxs: q.Vec3.new(8.0, 8.0, 8.0) }
+            let boxes = r.models.get(e.model).iqm.bounds.len()
+            if boxes > 0 {
+                around = r.models.get(e.model).iqm.bounds[clamp_frame(e.frame, boxes)]
+                let old = r.models.get(e.model).iqm.bounds[clamp_frame(e.old_frame, boxes)]
+                culled = r.view.cull_local_box(space, joined(old, around), r.config.no_cull)
+            }
+            let across = around.maxs.sub(around.mins)
+            center = e.origin.add(around.mins.ma(0.5, across))
+            radius = 0.5 * across.length()
+        }
+    }
+    if culled == Cull.Out { return }
+    if !own_body || r.config.shadows > 1 { r.light_entity(i) }
+    if !r.no_world() { place.fog = r.world.fog_at(center, radius) }
+    place.cubemap = r.cubemap_for(e.origin)
+    let count = match kind {
+        .Mesh => r.models.get(e.model).mesh(place.lod.to_u64()).surfaces.len()
+        .Bones => r.models.get(e.model).mdr.surfaces(place.lod.to_u64()).len()
+        _ => r.models.get(e.model).iqm.surfaces.len()
+    }
+    let drawn = match kind {
+        .Mesh => DrawKind.Mesh
+        .Bones => DrawKind.Bones
+        _ => DrawKind.Skeletal
+    }
+    for n in 0..count { r.add_part(m, e, place, r.part_shader(e, kind, place.lod.to_u64(), n), drawn, n) }
+}
+
+/// The shader of surface `n` of an entity's model: the entity's own, its skin's or the model's.
+priv fn Renderer.part_shader(r: Renderer, e: RefEntity, kind: ModelKind, lod: u64, n: u64) -> u32 {
+    if e.custom_shader != 0 { return e.custom_shader }
+    let skinned = e.custom_skin > 0 && e.custom_skin < r.skins.list.len()
+    let skin = if skinned { e.custom_skin.to_u64() } else { 0u64 }
+    let model = r.models.get(e.model)
+    match kind {
+        .Mesh => {
+            if skinned { return r.skins.list[skin].shader_for(model.mesh(lod).surfaces[n].name) }
+            model.mesh(lod).shader(n, e.skin_num)
+        }
+        .Bones => if skinned { r.skins.list[skin].shader_for(model.mdr.surfaces(lod)[n].name) } else { model.mdr.surfaces(lod)[n].shader }
+        _ => if skinned { r.skins.list[skin].shader_for(model.iqm.surfaces[n].name) } else { model.iqm.surfaces[n].shader }
+    }
+}
+
+/// What every surface of one model entity shares.
+@derive(Copy)
+struct Placed { number: u32, own_body: bool, lod: u32, fog: u32, cubemap: u32 }
+
+/// One model surface, and its stencil volume (r_shadows 2) or flattened copy (r_shadows 3).
+priv fn Renderer.add_part<M: Materials>(mut r: Renderer, m: M, e: RefEntity, p: Placed, shader: u32, kind: DrawKind, n: u64) {
+    let info = m.info(shader)
+    let part = DrawSurf { shader, kind, lod: p.lod, index: n.to_u32(), cubemap: p.cubemap }
+    if r.config.shadows > 1 && p.fog == 0 && info.sort == SORT_OPAQUE {
+        let volume = r.config.shadows == 2 && !p.own_body && (e.renderfx & (RF_NOSHADOW | RF_DEPTHHACK)) == 0
+        let flat = r.config.shadows == 3 && (e.renderfx & RF_SHADOW_PLANE) != 0
+        if volume || flat {
+            let shadow = part
+            shadow.shader = if volume { m.stencil_shadow() } else { m.projection_shadow() }
+            shadow.cubemap = 0
+            r.add_surf(m.info(shadow.shader), p.number, 0, shadow)
+        }
+    }
+    if !p.own_body { r.add_surf(info, p.number, p.fog, part) }
+}
+
+/// R_CubemapForPoint: one more than the nearest reflection probe's number, or 0.
+fn Renderer.cubemap_for(r: Renderer, point: q.Vec3) -> u32 { if r.config.cube_mapping { nearest_probe(r.world.cubemaps, point) } else { 0 } }
+
+/// R_AddBrushModelSurfaces and R_DlightBmodel. As in C, a brush model near any light tests only
+/// the scene's first light against its surfaces, in world space.
+priv fn Renderer.add_brush_model<M: Materials>(mut r: Renderer, m: M, i: u64, number: u32, space: Orientation) {
+    let model = r.models.get(r.scene.entities[i].e.model).brush
+    if r.no_world() || r.view.cull_local_box(space, model.bounds, r.config.no_cull) == Cull.Out { return }
+    r.light_entity(i)
+    let near = for l in r.lights {
+        let p = space.axis.local(l.origin.sub(space.origin))
+        if !(p.x - model.bounds.maxs.x > l.radius || model.bounds.mins.x - p.x > l.radius || p.y - model.bounds.maxs.y > l.radius || model.bounds.mins.y - p.y > l.radius || p.z - model.bounds.maxs.z > l.radius || model.bounds.mins.z - p.z > l.radius) {
+            break true
+        }
+    } else { false }
+    r.scene.entities[i].needs_dlights = near
+    for n in model.first_surface..model.first_surface + model.surface_count {
+        let kind = r.world.surfaces[n.to_u64()].kind
+        if kind == SurfaceKind.Skip { continue }
+        if r.walk.first_sight(n.to_u64()) { r.add_world_surface(m, n.to_u64(), space, number, if near { 1 } else { 0 }, 0) }
+    }
+}
+
+/// R_RadixSort over the surfaces from `first` on. Equal keys keep their order.
+fn Renderer.sort_surfs(mut r: Renderer, first: u64) {
+    let count = r.surfs.len() - first
+    if count < 2 { return }
+    r.sorting.clear()
+    for i in 0..count { r.sorting.push(r.surfs[first + i]) }
+    for pass in 0u32..4u32 {
+        let starts: [u32; 256] = [0u32; 256]
+        let shift = pass * 8
+        let forward = (pass & 1) == 0
+        for i in 0..count {
+            let key = if forward { r.surfs[first + i].sort } else { r.sorting[i].sort }
+            starts[((key >> shift) & 255).to_u64()] += 1
+        }
+        let sum: u32 = 0
+        for i in 0..256 {
+            let n = starts[i]
+            starts[i] = sum
+            sum += n
+        }
+        for i in 0..count {
+            let d = if forward { r.surfs[first + i] } else { r.sorting[i] }
+            let slot = ((d.sort >> shift) & 255).to_u64()
+            let to = starts[slot].to_u64()
+            starts[slot] += 1
+            if forward { r.sorting[to] = d } else { r.surfs[first + to] = d }
+        }
+    }
+}

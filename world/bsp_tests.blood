@@ -1,0 +1,93 @@
+namespace world
+
+/// A material system for tests: remembers names, and derives culling from them the way the
+/// C oracle's stand-in shader system does, so both make the same decisions.
+struct TestMaterials {
+    names: Map<str, u32> = Map.new()
+    infos: Vec<ShaderInfo> = [ShaderInfo { is_default: true }]
+    views: Vec<ViewState> = []
+    flares: u64 = 0u64
+    /// The projection and model-view product each view starts with.
+    matrices: Vec<f32> = []
+    emitted: Vec<Batch> = []
+    /// What sky_light answers, and the scenes begun.
+    sky: SkyLight = SkyLight {}
+    stencil: u32 = 0u32
+    projection: u32 = 0u32
+    scenes: Vec<SceneState> = []
+}
+
+impl Materials for TestMaterials {
+    fn register(mut m: Self, name: [u8], lightmap: i32, real_lightmap: i32, mip: bool) -> u32 {
+        let text = std.text.from_utf8_slice(name) ?? ""
+        let key = "$text@$lightmap"
+        if m.names.get_cloned(key) is .Some(found) { return found }
+        let sum: u32 = 0
+        for c in name { sum += c.to_u32() }
+        let handle = m.infos.len().to_u32()
+        m.infos.push(ShaderInfo { order: handle, cull: sum % 3, fog_color: q.Vec3.new(0.5, 0.0, 0.0), fog_depth: 300.0 })
+        m.names.insert(move key, handle)
+        handle
+    }
+    fn info(m: Self, shader: u32) -> ShaderInfo { m.infos[shader.to_u64()] }
+    fn remap(mut m: Self, from: [u8], to: [u8], time_offset: f32) {}
+    fn needs_vertices(m: Self, shader: u32, fog: u32, dlight_bits: u32) -> bool { m.infos[shader.to_u64()].needs_vertices }
+    fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, fogs: [Fog], dlights: [Dlight], shadows: [PlayerShadow]) {
+        m.views.push(state.clone())
+        for i in frame.matrices.len() - 16..frame.matrices.len() { m.matrices.push(frame.matrices[i]) }
+    }
+    fn stencil_shadow(m: Self) -> u32 { m.stencil }
+    fn projection_shadow(m: Self) -> u32 { m.projection }
+    fn begin_world(mut m: Self) {}
+    fn sky_light(m: Self) -> SkyLight { m.sky }
+    fn begin_scene(mut m: Self, scene: SceneState) { m.scenes.push(scene.clone()) }
+    fn end_scene(mut m: Self, mut frame: render.Frame) {}
+    fn end_view(mut m: Self, mut frame: render.Frame) {}
+    fn begin_entity(mut m: Self, entity: EntityState) {}
+    fn add_flare(mut m: Self, surface: u32, fog: u32, point: q.Vec3, color: q.Vec3, normal: q.Vec3) { m.flares += 1 }
+    fn emit(mut m: Self, mut frame: render.Frame, batch: Batch, directions: [Directions], ranges: [IndexRange]) {
+        m.emitted.push(batch)
+        if (batch.draw_flags & render.DRAW_SKY) == 0 && batch.mesh == 0 { assert directions.len() == batch.vertex_count.to_u64() }
+        let pass = frame.passes.len().to_u32()
+        frame.passes.push(render.Pass {})
+        for r in ranges {
+            frame.draws.push(render.Draw {
+                mesh: batch.mesh
+                first_index: r.first
+                index_count: r.count
+                first_pass: pass
+                pass_count: 1
+                matrix: batch.matrix
+                cull: m.infos[batch.shader.to_u64()].cull
+                flags: batch.draw_flags
+            })
+        }
+    }
+}
+
+@derive(Copy)
+struct NoFiles {}
+
+impl Files for NoFiles {
+    fn read_file(mut f: Self, name: str) -> Option<Vec<u8>> { .None }
+}
+
+test "every map loads" {
+    provide { std.sys.Host } {
+        for entry in std.sys.Fs.list("${q.GAME_DATA}/maps")? {
+            if !entry.name.ends_with(".bsp") { continue }
+            let name = entry.name
+            let data = std.sys.Fs.read("${q.GAME_DATA}/maps/$name")?
+            let m = TestMaterials {}
+            let files = NoFiles {}
+            let w = World.load(name, data, Config {}, [], sine_table(), mut files, mut m)?
+            let grids: u64 = 0
+            for s in w.surfaces {
+                if s.kind == SurfaceKind.Grid { grids += 1 }
+            }
+            assert w.surfaces.len() > 0
+            assert w.lightmaps.len() > 0
+            std.sys.Stdio.eprintln("$name: ${w.surfaces.len()} surfaces, $grids grids, ${w.stitches} stitches, ${w.mesh.vertices.len()} verts, ${w.mesh.indices.len()} indices, grid ${w.grid.data.len()}, fogs ${w.fogs.len() - 1}, lightmaps ${w.atlas.count}, clusters ${w.cluster_count}")
+        }
+    }
+}

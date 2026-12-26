@@ -1,0 +1,221 @@
+/// tr_sky.c: finds which parts of the sky are visible and builds the box and cloud layers there.
+namespace world
+
+const HALF_STEPS: i32 = 4i32
+const SIDE_POINTS: u64 = 9
+const CLOUD_RADIUS: f32 = 4096.0
+
+/// How much of each cube side shows, and the cloud coordinates for one cloud height.
+pub struct Sky {
+    mins: [[f32; 6]; 2] = [[9999.0f32; 6]; 2]
+    maxs: [[f32; 6]; 2] = [[-9999.0f32; 6]; 2]
+    cloud_height: f32 = -1.0
+    /// s and t for 6 sides of 9 by 9 points.
+    clouds: Vec<f32> = []
+}
+
+/// ClearSkyBox
+fn Sky.clear(mut s: Sky) {
+    s.mins = [[9999.0f32; 6]; 2]
+    s.maxs = [[-9999.0f32; 6]; 2]
+}
+
+@inline
+priv fn signed(v: q.Vec3, code: i32) -> f32 { if code > 0 { v.at((code - 1).to_u64()) } else { -v.at((-code - 1).to_u64()) } }
+
+priv const VEC_TO_ST: [[i32; 3]; 6] = [[-2, 3, 1], [2, 3, -1], [1, 3, 2], [-1, 3, -2], [-2, -1, 3], [-2, 1, -3]]
+priv const ST_TO_VEC: [[i32; 3]; 6] = [[3, -1, 2], [-3, 1, 2], [1, 3, 2], [-1, -3, 2], [-2, -1, 3], [2, -1, -3]]
+priv const SKY_CLIP: [[f32; 3]; 6] = [[1.0, 1.0, 0.0], [1.0, -1.0, 0.0], [0.0, -1.0, 1.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]]
+/// Which outer box image each side shows (sky_texorder).
+priv const IMAGE_ORDER: [i32; 6] = [0, 2, 1, 3, 4, 5]
+
+/// AddSkyPolygon: a piece that lies on one side of the cube widens that side's visible area.
+priv fn Sky.widen(mut s: Sky, points: [q.Vec3; 12], count: u64) {
+    let v = q.Vec3.ZERO
+    for i in 0..count { v = points[i].add(v) }
+    let (ax, ay, az) = (std.f32.abs(v.x), std.f32.abs(v.y), std.f32.abs(v.z))
+    let side: u64 = if ax > ay && ax > az { if v.x < 0.0 { 1 } else { 0 } } else if ay > az && ay > ax { if v.y < 0.0 { 3 } else { 2 } } else if v.z < 0.0 { 5 } else { 4 }
+    let map = VEC_TO_ST[side]
+    for i in 0..count {
+        let depth = signed(points[i], map[2])
+        if depth.to_f64() < 0.001 { continue }
+        for k in 0..2 {
+            let x = signed(points[i], map[k]) / depth
+            if x < s.mins[k][side] { s.mins[k][side] = x }
+            if x > s.maxs[k][side] { s.maxs[k][side] = x }
+        }
+    }
+}
+
+/// ClipSkyPolygon: splits a polygon by the planes between cube sides. Points are relative to the
+/// viewer; a triangle never grows past nine corners.
+fn Sky.clip(mut s: Sky, points: [q.Vec3; 12], count: u64, stage: u64) {
+    if stage == 6 {
+        s.widen(points, count)
+        return
+    }
+    let plane = SKY_CLIP[stage]
+    let normal = q.Vec3.new(plane[0], plane[1], plane[2])
+    let dists: [f32; 13] = [0.0f32; 13]
+    let sides: [u8; 13] = [2u8; 13]
+    let front = false
+    let back = false
+    for i in 0..count {
+        let d = points[i].dot(normal)
+        if d > 0.1 {
+            front = true
+            sides[i] = 0
+        } else if d < -0.1 {
+            back = true
+            sides[i] = 1
+        }
+        dists[i] = d
+    }
+    if !front || !back {
+        s.clip(points, count, stage + 1)
+        return
+    }
+    sides[count] = sides[0]
+    dists[count] = dists[0]
+    let halves: [[q.Vec3; 12]; 2] = [[q.Vec3.ZERO; 12]; 2]
+    let sizes: [u64; 2] = [0u64; 2]
+    for i in 0..count {
+        let p = points[i]
+        for half in 0..2 {
+            if sides[i].to_u64() == half || sides[i] == 2 {
+                if sizes[half] < 12 {
+                    halves[half][sizes[half]] = p
+                    sizes[half] += 1
+                }
+            }
+        }
+        if sides[i] == 2 || sides[i + 1] == 2 || sides[i + 1] == sides[i] { continue }
+        let next = points[(i + 1) % count]
+        let mid = p.add(next.sub(p).scale(dists[i] / (dists[i] - dists[i + 1])))
+        for half in 0..2 {
+            if sizes[half] < 12 {
+                halves[half][sizes[half]] = mid
+                sizes[half] += 1
+            }
+        }
+    }
+    s.clip(halves[0], sizes[0], stage + 1)
+    s.clip(halves[1], sizes[1], stage + 1)
+}
+
+/// RB_ClipSkyPolygons for one triangle.
+fn Sky.add_triangle(mut s: Sky, a: q.Vec3, b: q.Vec3, c: q.Vec3, eye: q.Vec3) {
+    let points: [q.Vec3; 12] = [q.Vec3.ZERO; 12]
+    points[0] = a.sub(eye)
+    points[1] = b.sub(eye)
+    points[2] = c.sub(eye)
+    s.clip(points, 3, 0)
+}
+
+/// MakeSkyVec's position: a point of a cube side, -1 to 1 each way.
+fn sky_point(s: f32, t: f32, side: u64, z_far: f32) -> q.Vec3 {
+    let size = (z_far.to_f64() / 1.75).to_f32()
+    let b = q.Vec3.new(s * size, t * size, size)
+    let map = ST_TO_VEC[side]
+    q.Vec3.new(signed(b, map[0]), signed(b, map[1]), signed(b, map[2]))
+}
+
+fn safe_acos(x: f32) -> f32 { std.f64.acos(x.to_f64()).to_f32() }
+
+/// R_InitSkyTexCoords: where the view ray through each grid point meets the cloud dome.
+fn Sky.set_cloud_height(mut k: Sky, height: f32) {
+    if k.cloud_height == height && k.clouds.len() > 0 { return }
+    k.cloud_height = height
+    k.clouds.clear()
+    let r = CLOUD_RADIUS
+    for side in 0..6 {
+        for t in 0..SIDE_POINTS {
+            for s in 0..SIDE_POINTS {
+                let v = sky_point((s.to_i32() - HALF_STEPS).to_f32() / 4.0, (t.to_i32() - HALF_STEPS).to_f32() / 4.0, side, 1024.0)
+                let (xx, yy, zz, hh) = (v.x * v.x, v.y * v.y, v.z * v.z, height * height)
+                let under = zz * (r * r) + 2.0 * xx * r * height + xx * hh + 2.0 * yy * r * height + yy * hh + 2.0 * zz * r * height + zz * hh
+                let p = ((1.0f32 / (2.0 * v.dot(v))).to_f64() * ((-2.0 * v.z * r).to_f64() + 2.0 * std.f64.sqrt(under.to_f64()))).to_f32()
+                let hit = v.scale(p)
+                hit.z += r
+                normalize(mut hit)
+                k.clouds.push(safe_acos(hit.x))
+                k.clouds.push(safe_acos(hit.y))
+            }
+        }
+    }
+}
+
+/// The visible part of a side in whole grid steps, or .None when nothing shows.
+priv fn Sky.area(s: Sky, side: u64) -> Option<[i32; 4]> {
+    let low_s = std.f32.floor(s.mins[0][side] * 4.0)
+    let low_t = std.f32.floor(s.mins[1][side] * 4.0)
+    let high_s = std.f32.ceil(s.maxs[0][side] * 4.0)
+    let high_t = std.f32.ceil(s.maxs[1][side] * 4.0)
+    if low_s >= high_s || low_t >= high_t { return .None }
+    .Some([std.num.clamp(low_s.to_i32(), -HALF_STEPS, HALF_STEPS), std.num.clamp(low_t.to_i32(), -HALF_STEPS, HALF_STEPS),
+        std.num.clamp(high_s.to_i32(), -HALF_STEPS, HALF_STEPS), std.num.clamp(high_t.to_i32(), -HALF_STEPS, HALF_STEPS)])
+}
+
+/// DrawSkySide and FillCloudySkySide: appends one side's grid around the viewer. Box images use
+/// plain 0..1 coordinates, clouds the dome's.
+priv fn Sky.push_side(k: Sky, side: u64, area: [i32; 4], clouds: bool, eye: q.Vec3, z_far: f32, mut out: render.Frame) {
+    let base = out.vertices.len().to_u32()
+    for t in area[1]..area[3] + 1 {
+        for s in area[0]..area[2] + 1 {
+            let (x, y) = (s.to_f32() / 4.0, t.to_f32() / 4.0)
+            let v = render.Vertex { xyz: sky_point(x, y, side, z_far).add(eye), normal: q.Vec3.ZERO, rgba: 0xffffffffu32 }
+            if clouds {
+                let at = (side * 81 + (t + HALF_STEPS).to_u64() * SIDE_POINTS + (s + HALF_STEPS).to_u64()) * 2
+                v.s = k.clouds[at]
+                v.t = k.clouds[at + 1]
+            } else {
+                v.s = (x + 1.0) * 0.5
+                v.t = 1.0 - (y + 1.0) * 0.5
+            }
+            out.vertices.push(v)
+        }
+    }
+    let row = (area[2] - area[0] + 1).to_u32()
+    for t in 0..(area[3] - area[1]).to_u32() {
+        for s in 0..row - 1 {
+            let a = base + t * row + s
+            for i in [a, a + row, a + 1] { out.indices.push(i) }
+            // The two loops in C split their squares in a different order.
+            if clouds {
+                for i in [a + row, a + row + 1, a + 1] { out.indices.push(i) }
+            } else {
+                for i in [a + 1, a + row, a + row + 1] { out.indices.push(i) }
+            }
+        }
+    }
+}
+
+/// RB_StageIteratorSky: emits the outer box and then the cloud layers of `batch`'s shader over
+/// whatever area the added triangles covered.
+fn Sky.draw<M: Materials>(mut k: Sky, batch: Batch, info: ShaderInfo, v: View, mut m: M, mut out: render.Frame) {
+    let one = Batch { mesh: 0, draw_flags: render.DRAW_SKY, ..batch }
+    if info.sky_box {
+        for side in 0..6 {
+            if k.area(side) is .Some(area) {
+                one.sky_side = IMAGE_ORDER[side]
+                one.first_vertex = out.vertices.len().to_u32()
+                let first = out.indices.len().to_u32()
+                k.push_side(side, area, false, v.origin, v.z_far, mut out)
+                one.vertex_count = out.vertices.len().to_u32() - one.first_vertex
+                m.emit(mut out, one, [], [IndexRange { first, count: out.indices.len().to_u32() - first }])
+            }
+        }
+    }
+    if info.sky_stages == 0 || info.cloud_height == 0.0 { return }
+    k.set_cloud_height(info.cloud_height)
+    one.sky_side = -1
+    one.first_vertex = out.vertices.len().to_u32()
+    let first = out.indices.len().to_u32()
+    // The underside has no clouds.
+    for side in 0..5 {
+        if k.area(side) is .Some(area) { k.push_side(side, area, true, v.origin, v.z_far, mut out) }
+    }
+    let count = out.indices.len().to_u32() - first
+    one.vertex_count = out.vertices.len().to_u32() - one.first_vertex
+    if count > 0 { m.emit(mut out, one, [], [IndexRange { first, count }]) }
+}
