@@ -2,5 +2,6 @@ Package {
     name: "client"
     caps: []
     test_caps: [.Fs, .Env, .Stdio, .Clock]
+    test_deps: [Dep { name: "server" }]
     deps: [Dep { name: "q" }, Dep { name: "assets" }, Dep { name: "vm" }, Dep { name: "cm" }, Dep { name: "render" }, Dep { name: "world" }, Dep { name: "sound" }, Dep { name: "bot" }]
 }

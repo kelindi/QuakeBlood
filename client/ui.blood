@@ -111,7 +111,7 @@ const UIMENU_MAIN: i32 = 1
 const UIMENU_INGAME: i32 = 2
 
 /// VM_Call for ui; 0 when it is not running. See Client.call_cgame.
-fn Client.call_ui(mut c: Client, args: [i32]) -> i32 fails { q.ComError } {
+fn Client.call_ui(mut c: Client, args: [i32]) -> i32 needs { vm.Native } fails { q.ComError } {
     if c.ui.is_empty() { return 0 }
     let held = std.mem.take(mut c.ui)
     let done = try c.run_ui(mut held, args)
@@ -119,10 +119,10 @@ fn Client.call_ui(mut c: Client, args: [i32]) -> i32 fails { q.ComError } {
     done?
 }
 
-fn Client.run_ui(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 fails { q.ComError } {
+fn Client.run_ui(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 needs { vm.Native } fails { q.ComError } {
     held[0].call(args)
     loop {
-        match held[0].run_module(.Ui) {
+        match held[0].run_module_native(.Ui) {
             .Done { value } => return value
             .Fault { kind } => fail program_fault("ui", held[0], kind)
             .Syscall { number } => {
@@ -151,7 +151,7 @@ fn Client.run_ui(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 fails 
 }
 
 /// Cbuf_ExecuteText for the menus. Commands that would end the program that asks for them wait.
-fn Client.execute_text(mut c: Client, clear_keys: bool, when: i32, text: [u8]) fails { q.ComError } {
+fn Client.execute_text(mut c: Client, clear_keys: bool, when: i32, text: [u8]) needs { vm.Native } fails { q.ComError } {
     if clear_keys { return c.clear_key_states()? }
     match when {
         0 => {
@@ -171,12 +171,12 @@ fn Client.execute_text(mut c: Client, clear_keys: bool, when: i32, text: [u8]) f
 }
 
 /// Cbuf_Execute from inside a program. The host's own commands stay at the front of the buffer.
-fn Client.run_all_commands_now(mut c: Client) fails { q.ComError } {
+fn Client.run_all_commands_now(mut c: Client) needs { vm.Native } fails { q.ComError } {
     while c.cmds.next_line() is .Some(line) { c.run_line(line)? }
 }
 
 /// CL_UISystemCalls
-fn Client.ui_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 fails { q.ComError } {
+fn Client.ui_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 needs { vm.Native } fails { q.ComError } {
     match number {
         UI_ERROR => fail drop_error(m.text(m.arg(1)))
         UI_PRINT => c.print_bytes(m.cstr(m.arg(1)))
@@ -364,8 +364,8 @@ fn Client.ui_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 fails { q.Com
 }
 
 /// CL_InitUI
-fn Client.init_ui(mut c: Client) fails { q.ComError } {
-    let program = c.load_program("ui") catch { q.ComError { message, .. } => fail fatal_error(message) }
+fn Client.init_ui(mut c: Client) needs { vm.Native } fails { q.ComError } {
+    let program = c.load_program("ui", .Ui) catch { q.ComError { message, .. } => fail fatal_error(message) }
     c.ui.clear()
     c.ui.push(move program)
     let v = c.call_ui([UI_GETAPIVERSION])?
@@ -378,7 +378,7 @@ fn Client.init_ui(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_ShutdownUI
-fn Client.shutdown_ui(mut c: Client) fails { q.ComError } {
+fn Client.shutdown_ui(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.set_catcher(c.keys.catcher & ~KEYCATCH_UI)?
     c.ui_started = false
     if c.ui.is_empty() { return }
@@ -387,4 +387,4 @@ fn Client.shutdown_ui(mut c: Client) fails { q.ComError } {
 }
 
 /// Opens one of the menus the engine knows of, or closes them all.
-fn Client.set_active_menu(mut c: Client, menu: i32) fails { q.ComError } { let _ = c.call_ui([UI_SET_ACTIVE_MENU, menu])? }
+fn Client.set_active_menu(mut c: Client, menu: i32) needs { vm.Native } fails { q.ComError } { let _ = c.call_ui([UI_SET_ACTIVE_MENU, menu])? }

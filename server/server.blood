@@ -66,10 +66,14 @@ pub enum Note {
     Input(Event)
     /// Open or close sockets, as [[NetSettings.read]] says, and set `open4` and `open6` in `net`.
     Network(q.NetChange)
-    /// A command given to [[Commands.add]] by the host, with an id from HOST_COMMANDS up.
-    Command(u32)
+    /// A command given to [[Commands.add]] by the host, with an id from HOST_COMMANDS up, and the whole line it came
+    /// in. By the time the host reads the note, `commands.args` may hold a later line: tokenize this one.
+    Command { id: u32, line: Vec<u8> }
     /// Look up a name and answer with [[Server.resolved]].
     Resolve { name: str, family: q.NetFamily }
+    /// The game's program was loaded anew and is interpreted: the host may call [[Server.compile_game]], and may
+    /// release the module it made for the one before. A map_restart keeps the program and its module.
+    GameLoaded
     /// Read a pak and answer with [[Server.provide_file]]: a client is downloading it.
     NeedFile(str)
     /// FS_Restart with another fs_game: mount that folder's files, then call [[Server.game_changed]].
@@ -142,6 +146,8 @@ pub struct Server {
     pub time: i32 = 0i32
     pub snap_flag: i32 = 0i32
     pub clients: Vec<Client> = []
+    /// The voice part of each client_t
+    pub voice: sound.VoipServer = sound.VoipServer.new(q.MAX_CLIENTS)
     /// The ring of entities sent to clients. It grows to `snapshot_capacity`, then wraps.
     pub sent_entities: Vec<q.EntityState> = []
     pub snapshot_capacity: i32 = 0i32
@@ -263,6 +269,10 @@ priv fn print_logs(mut s: Server) {
         let text = std.mem.take(mut s.stage.field.log)
         s.print_long(text)
     }
+    if s.voice.log.len() > 0 {
+        let text = std.mem.take(mut s.voice.log)
+        s.print_long(text)
+    }
     if s.net.log.len() > 0 {
         let text = std.mem.take(mut s.net.log)
         s.print_long(text)
@@ -317,11 +327,11 @@ priv fn pad_right(s: [u8], width: u64) -> Vec<u8> {
 }
 
 /// VM_Call: runs one of the game's functions to its end, answering every system call on the way.
-pub fn Server.call_game(mut s: Server, args: [i32]) -> i32 fails { q.ComError } {
+pub fn Server.call_game(mut s: Server, args: [i32]) -> i32 needs { vm.Native } fails { q.ComError } {
     if !s.stage.field.loaded { fail q.ComError { fatal: true, message: "VM_Call with NULL vm" } }
     s.stage.field.vm.call(args)
     loop {
-        match s.stage.field.vm.run_module(.Game) {
+        match s.stage.field.vm.run_module_native(.Game) {
             .Syscall(number) => {
                 let answer = game_syscall(mut s, number)?
                 s.stage.field.vm.set_result(answer)
@@ -334,6 +344,36 @@ pub fn Server.call_game(mut s: Server, args: [i32]) -> i32 fails { q.ComError } 
 
 /// Console text since the last call.
 pub fn Server.take_console(mut s: Server) -> Vec<u8> { std.mem.take(mut s.console.text) }
+
+/// For a host that compiles no programs: the game is always interpreted, so [[Server.use_compiled_game]] must
+/// not be called.
+pub layer Interpreted: vm.Native {
+    fn enter(handle: u32, mut mem: [u8]) -> u32 { vm.NATIVE_NO_STACK }
+}
+
+/// The game's memory. Its address is what [[Server.compile_game]] needs.
+pub fn Server.game_memory(s: Server) -> [u8] { s.stage.field.vm.whole_memory() }
+
+/// The loaded game as a WebAssembly module, for the host to start after a [[Note.GameLoaded]] and hand back
+/// with [[Server.use_compiled_game]]. `address` is where [[Server.game_memory]] lies. Without a loaded game, with
+/// vm_game set to 1, or if the program can't be compiled there is none, and the game goes on interpreted.
+pub fn Server.compile_game(mut s: Server, address: u32) -> Option<Vec<u8>> {
+    if !s.stage.field.loaded || !vm.wants_compiled(s.vars, .Game) { return .None }
+    let file: Option<Option<Vec<u8>>> = try s.fs.read_file(GAME_PROGRAM)
+    let .Some(.Some(bytes)) = file else { return .None }
+    let made = try s.stage.field.vm.compile(bytes, .Some(.Game), address)
+    match move made {
+        .Ok(module) => .Some(module)
+        .Err(_) => {
+            s.print("The game can't be compiled, so it is interpreted.\n")
+            .None
+        }
+    }
+}
+
+/// Runs the game in the host's module `handle` from the next step on, or with .None in the interpreter again.
+/// Call it between steps. A module of the game loaded before is out of use as soon as [[Note.GameLoaded]] comes.
+pub fn Server.use_compiled_game(mut s: Server, handle: Option<u32>) { s.stage.field.vm.use_compiled(handle) }
 
 /// Requests to the host since the last call.
 pub fn Server.take_notes(mut s: Server) -> Vec<Note> { std.mem.take(mut s.notes) }

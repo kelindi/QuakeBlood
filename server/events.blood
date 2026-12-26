@@ -112,7 +112,7 @@ priv fn milliseconds(mut s: Server) -> i32 fails { q.ComError } {
 }
 
 /// Com_EventLoop: deals with everything that has happened, and returns the time.
-priv fn event_loop(mut s: Server) -> i32 fails { q.ComError } {
+priv fn event_loop(mut s: Server) -> i32 needs { vm.Native } fails { q.ComError } {
     loop {
         let e = if s.com.pushed.len() > 0 { (try s.com.pushed.remove(0)).ok() ?? Event {} } else { real_event(mut s)? }
         match e.kind {

@@ -25,7 +25,7 @@ fn Client.stop_voip(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_CaptureVoip
-fn Client.capture_voice(mut c: Client) fails { q.ComError } {
+fn Client.capture_voice(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if !c.sync_voip() { return }
     if c.conn.voip.wants_targets(c.vars) && !c.cgame.is_empty() {
         c.conn.voip.last_attacker = c.call_cgame([CG_LAST_ATTACKER])?

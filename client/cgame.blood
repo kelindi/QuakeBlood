@@ -106,7 +106,7 @@ const CG_EVENT_HANDLING: i32 = 8
 const MAX_ENTITIES_IN_SNAPSHOT: i32 = 256
 
 /// VM_Call for cgame; 0 when it is not running.
-fn Client.call_cgame(mut c: Client, args: [i32]) -> i32 fails { q.ComError } {
+fn Client.call_cgame(mut c: Client, args: [i32]) -> i32 needs { vm.Native } fails { q.ComError } {
     if c.cgame.is_empty() { return 0 }
     let held = std.mem.take(mut c.cgame)
     let done = try c.run_cgame(mut held, args)
@@ -116,10 +116,10 @@ fn Client.call_cgame(mut c: Client, args: [i32]) -> i32 fails { q.ComError } {
 
 /// Runs a call to its end. The program is out of Client meanwhile, so that its memory and the client can
 /// both be written to; it goes back for the calls that may run it again.
-fn Client.run_cgame(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 fails { q.ComError } {
+fn Client.run_cgame(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 needs { vm.Native } fails { q.ComError } {
     held[0].call(args)
     loop {
-        match held[0].run_module(.Cgame) {
+        match held[0].run_module_native(.Cgame) {
             .Done { value } => return value
             .Fault { kind } => fail program_fault("cgame", held[0], kind)
             .Syscall { number } => {
@@ -141,7 +141,7 @@ fn Client.run_cgame(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 fai
 }
 
 /// The calls either program can make that may lead back into it.
-fn Client.reentrant_call(mut c: Client, screen: bool, catcher: bool, name: str, a: [i32; 6]) -> i32 fails { q.ComError } {
+fn Client.reentrant_call(mut c: Client, screen: bool, catcher: bool, name: str, a: [i32; 6]) -> i32 needs { vm.Native } fails { q.ComError } {
     if screen {
         c.update_screen()?
     } else if catcher {
@@ -160,7 +160,7 @@ fn program_fault(name: str, m: vm.Vm, kind: vm.FaultKind) -> q.ComError {
 }
 
 /// CL_CgameSystemCalls
-fn Client.cgame_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 fails { q.ComError } {
+fn Client.cgame_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 needs { vm.Native } fails { q.ComError } {
     match number {
         CG_PRINT => c.print_bytes(m.cstr(m.arg(1)))
         CG_ERROR => fail drop_error(m.text(m.arg(1)))
@@ -422,7 +422,7 @@ fn Client.trap_user_cmd(c: Client, mut m: vm.Vm) -> i32 fails { q.ComError } {
 }
 
 /// CL_GetServerCommand: makes a command from the server the current one. False when it was dealt with here.
-fn Client.server_command(mut c: Client, number: i32) -> bool fails { q.ComError } {
+fn Client.server_command(mut c: Client, number: i32) -> bool needs { vm.Native } fails { q.ComError } {
     if number <= c.conn.server_command - RELIABLE {
         // When a demo record was started after the client got a gamestate, the server's sequence can be
         // ahead of the demo's, so there it is not an error.
@@ -502,11 +502,11 @@ fn Client.config_string_modified(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_InitCGame
-fn Client.start_cgame(mut c: Client) fails { q.ComError } {
+fn Client.start_cgame(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.close_console()?
     let map = q.text(q.info_value(c.active.config_string(q.CS_SERVERINFO), b"mapname")?)
     c.active.map_name = "maps/$map.bsp"
-    let program = c.load_program("cgame")?
+    let program = c.load_program("cgame", .Cgame)?
     c.cgame.clear()
     c.cgame.push(move program)
     c.conn.state = CA_LOADING
@@ -521,15 +521,27 @@ fn Client.start_cgame(mut c: Client) fails { q.ComError } {
 }
 
 /// VM_Create: a program from the game's files.
-fn Client.load_program(mut c: Client, name: str) -> vm.Vm fails { q.ComError } {
+fn Client.load_program(mut c: Client, name: str, module: vm.Module) -> vm.Vm fails { q.ComError } {
     let path = "vm/$name.qvm"
     c.dprint("Loading vm file $path...\n")
     let .Some(d) = c.read_file(path) else { fail drop_error("VM_Create on $name failed") }
-    vm.Vm.load(d) catch { e => fail drop_error("VM_Create on $name failed: $e") }
+    let m = vm.Vm.load(d) catch { e => fail drop_error("VM_Create on $name failed: $e") }
+    // One asked for before was for a program that is gone.
+    let waiting = std.mem.take(mut c.requests)
+    for r in move waiting { if !is_compile(r, module) { c.requests.push(move r) } }
+    if vm.wants_compiled(c.vars, module) { c.requests.push(.Compile { module, file: move d }) }
+    move m
+}
+
+fn is_compile(r: Request, wanted: vm.Module) -> bool {
+    match r {
+        .Compile { module, .. } => module == wanted
+        _ => false
+    }
 }
 
 /// CL_ShutdownCGame
-fn Client.shutdown_cgame(mut c: Client) fails { q.ComError } {
+fn Client.shutdown_cgame(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.set_catcher(c.keys.catcher & ~KEYCATCH_CGAME)?
     if c.cgame.is_empty() { return }
     let _ = c.call_cgame([CG_SHUTDOWN])?
@@ -537,6 +549,6 @@ fn Client.shutdown_cgame(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_CGameRendering
-fn Client.draw_game(mut c: Client) fails { q.ComError } {
+fn Client.draw_game(mut c: Client) needs { vm.Native } fails { q.ComError } {
     let _ = c.call_cgame([CG_DRAW_ACTIVE_FRAME, c.active.server_time, 0, truth(c.conn.playing)])?
 }

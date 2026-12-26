@@ -90,7 +90,8 @@ priv fn navigation_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError
         310 => return s.stage.nav.next_bsp_entity(a)
         311 => {
             let value = s.stage.nav.value_for_bsp_epair_key(a, q.text(arg_text(s, 2)))
-            s.stage.field.vm.write_cstr(c, value ?? "", arg(s, 4))
+            s.stage.field.vm.store_u8(c, 0)
+            if value is .Some(v) { copy_text(mut s, c, v, arg(s, 4))? }
             return yes(value.is_some())
         }
         312 => {

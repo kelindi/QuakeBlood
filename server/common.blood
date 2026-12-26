@@ -119,7 +119,7 @@ priv fn add_startup_commands(mut s: Server) {
 
 /// Com_Init. The command line is what follows the program's name, such as "+set sv_pure 0 +map q3dm1". Mount
 /// the game's files and set the time in [[Server.net]] first.
-pub fn Server.init(mut s: Server, command_line: [u8]) {
+pub fn Server.init(mut s: Server, command_line: [u8]) needs { vm.Native } {
     let done = try start(mut s, command_line)
     print_logs(mut s)
     if done is .Err(e) {
@@ -129,7 +129,7 @@ pub fn Server.init(mut s: Server, command_line: [u8]) {
     }
 }
 
-priv fn start(mut s: Server, command_line: [u8]) fails { q.ComError } {
+priv fn start(mut s: Server, command_line: [u8]) needs { vm.Native } fails { q.ComError } {
     s.print("${s.settings.version}\n")
     parse_command_line(mut s, command_line)
     startup_variable(mut s, "")?
@@ -236,7 +236,7 @@ priv fn configure_net(mut s: Server) fails { q.ComError } {
 }
 
 /// Com_ExecuteCfg
-priv fn run_configs(mut s: Server) fails { q.ComError } {
+priv fn run_configs(mut s: Server) needs { vm.Native } fails { q.ComError } {
     run_line(mut s, "exec default.cfg")?
     run_buffer(mut s)?
     if safe_mode(mut s) { return }
@@ -248,7 +248,7 @@ priv fn run_configs(mut s: Server) fails { q.ComError } {
 }
 
 /// Com_GameRestart: changes to the folder in fs_game. The host mounts its files, then calls [[Server.game_changed]].
-pub fn Server.restart_game_folder(mut s: Server) fails { q.ComError } {
+pub fn Server.restart_game_folder(mut s: Server) needs { vm.Native } fails { q.ComError } {
     if s.com.game_restarting || !s.com.fully_initialized { return }
     s.com.game_restarting = true
     s.shutdown_server("Game directory changed")
@@ -257,13 +257,13 @@ pub fn Server.restart_game_folder(mut s: Server) fails { q.ComError } {
 }
 
 /// Answers [[Note.GameChanged]]: the files are in place, so settings are read again.
-pub fn Server.game_changed(mut s: Server) {
+pub fn Server.game_changed(mut s: Server) needs { vm.Native } {
     if !s.com.game_restarting { return }
     guard(mut s, try finish_game_change(mut s))
     s.com.game_restarting = false
 }
 
-priv fn finish_game_change(mut s: Server) fails { q.ComError } {
+priv fn finish_game_change(mut s: Server) needs { vm.Native } fails { q.ComError } {
     s.vars.restart(true)?
     run_configs(mut s)?
     configure_net(mut s)?
@@ -272,17 +272,17 @@ priv fn finish_game_change(mut s: Server) fails { q.ComError } {
 // ---- running console commands ----
 
 /// Cbuf_Execute
-priv fn run_buffer(mut s: Server) fails { q.ComError } {
+priv fn run_buffer(mut s: Server) needs { vm.Native } fails { q.ComError } {
     while !s.com.stopped && s.commands.next_line() is .Some(line) { run_line(mut s, line)? }
 }
 
 /// Cmd_ExecuteString
-priv fn run_line(mut s: Server, line: [u8]) fails { q.ComError } {
+priv fn run_line(mut s: Server, line: [u8]) needs { vm.Native } fails { q.ComError } {
     let run = s.commands.execute(mut s.vars, line)?
     print_logs(mut s)
     match move run {
         .Done => {}
-        .Host(id) => if id < HOST_COMMANDS { server_command(mut s, id)? } else { s.notes.push(.Command(id)) }
+        .Host(id) => if id < HOST_COMMANDS { server_command(mut s, id)? } else { s.notes.push(.Command { id, line: line.to_vec() }) }
         .Exec { path, quiet } => {
             if read_config(mut s, q.text(path))? is .Some(script) {
                 s.commands.exec_text(path, quiet, script)
@@ -301,20 +301,20 @@ priv fn run_line(mut s: Server, line: [u8]) fails { q.ComError } {
 }
 
 /// Runs a console line right away, as the local client's menus and game do.
-pub fn Server.run_command(mut s: Server, line: [u8]) { guard(mut s, try run_line(mut s, line)) }
+pub fn Server.run_command(mut s: Server, line: [u8]) needs { vm.Native } { guard(mut s, try run_line(mut s, line)) }
 
 // ---- errors ----
 
 /// What Com_Frame does where C's longjmp lands.
-priv fn guard(mut s: Server, result: Result<(), q.ComError>) {
+priv fn guard(mut s: Server, result: Result<(), q.ComError>) needs { vm.Native } {
     print_logs(mut s)
     if result is .Err(e) { handle_error(mut s, if e.fatal { .Fatal } else { .Drop }, e.message) }
 }
 
 /// Com_Error, for the local client's errors.
-pub fn Server.error(mut s: Server, level: ErrorLevel, message: str) { handle_error(mut s, level, message) }
+pub fn Server.error(mut s: Server, level: ErrorLevel, message: str) needs { vm.Native } { handle_error(mut s, level, message) }
 
-priv fn handle_error(mut s: Server, asked: ErrorLevel, message: str) {
+priv fn handle_error(mut s: Server, asked: ErrorLevel, message: str) needs { vm.Native } {
     if s.com.stopped { return }
     let level = asked
     s.com.in_error = true
@@ -369,7 +369,7 @@ priv fn stop(mut s: Server) {
 }
 
 /// Com_Quit_f
-priv fn quit(mut s: Server) fails { q.ComError } {
+priv fn quit(mut s: Server) needs { vm.Native } fails { q.ComError } {
     let reason = s.commands.args.args()
     s.com.in_error = true
     s.shutdown_server(if reason.len() > 0 { q.text(reason) } else { "Server quit" })
@@ -382,7 +382,7 @@ priv fn quit(mut s: Server) fails { q.ComError } {
 // ---- frames ----
 
 /// Hands over a packet from another machine. It is dealt with at once.
-pub fn Server.receive(mut s: Server, from: q.NetAdr, data: [u8]) {
+pub fn Server.receive(mut s: Server, from: q.NetAdr, data: [u8]) needs { vm.Native } {
     if s.com.stopped || !s.com.started { return }
     let .Some(sender) = s.net.accept(from, data, mut s.packet) else { return }
     if int_of(s, s.cv.server_running) == 0 { return }
@@ -391,7 +391,7 @@ pub fn Server.receive(mut s: Server, from: q.NetAdr, data: [u8]) {
 
 /// Com_Frame, cut where C sleeps. "now" is a millisecond clock. Runs a frame and returns 0 if it is time for one;
 /// if not, sends what can go out between frames and returns how long to wait, unless a packet comes first.
-pub fn Server.step(mut s: Server, now: i32) -> i32 {
+pub fn Server.step(mut s: Server, now: i32) -> i32 needs { vm.Native } {
     s.net.now = now
     if s.com.stopped || !s.com.fully_initialized || s.com.game_restarting { return IDLE_MSEC }
     let wait: i32 = 0
@@ -407,7 +407,7 @@ pub fn Server.step(mut s: Server, now: i32) -> i32 {
 
 priv const IDLE_MSEC: i32 = 100
 
-priv fn advance(mut s: Server) -> i32 fails { q.ComError } {
+priv fn advance(mut s: Server) -> i32 needs { vm.Native } fails { q.ComError } {
     if !s.com.planned {
         write_configuration(mut s)
         s.net.sync(s.vars)
@@ -454,7 +454,7 @@ priv fn time_left(s: Server) -> i32 {
 }
 
 /// Com_Frame from its first events on.
-priv fn run_frame(mut s: Server) fails { q.ComError } {
+priv fn run_frame(mut s: Server) needs { vm.Native } fails { q.ComError } {
     s.com.last_time = s.com.frame_time
     s.com.frame_time = event_loop(mut s)?
     let passed = std.i32.wrapping_sub(s.com.frame_time, s.com.last_time)

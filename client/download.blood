@@ -2,7 +2,7 @@
 namespace client
 
 /// CL_InitDownloads: after a game state. Compares the server's list of paks with ours.
-fn Client.init_downloads(mut c: Client) fails { q.ComError } {
+fn Client.init_downloads(mut c: Client) needs { vm.Native } fails { q.ComError } {
     let missing = c.fs.missing_paks()
     let allow = c.vars.integer(b"cl_allowDownload")
     if missing.len() > 0 && (allow & DOWNLOAD_ENABLE) == 0 {
@@ -25,7 +25,7 @@ fn Client.init_downloads(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_NextDownload: a download completed or failed; start the next one.
-fn Client.next_download(mut c: Client) fails { q.ComError } {
+fn Client.next_download(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if !c.conn.download.name.is_empty() {
         let name = c.conn.download.name.clone()
         if !c.downloaded_pak_is_right(name) { fail drop_error("Incorrect checksum for file: $name") }
@@ -75,7 +75,7 @@ fn Client.set_download(mut c: Client, local: str) fails { q.ComError } {
 }
 
 /// The host's answer to Request.Fetch: the file, or .None when it could not be had.
-pub fn Client.fetched(mut c: Client, name: str, data: Option<Vec<u8>>) fails { q.ComError } {
+pub fn Client.fetched(mut c: Client, name: str, data: Option<Vec<u8>>) needs { vm.Native } fails { q.ComError } {
     if c.conn.download.name != name { return }
     let .Some(d) = data else { fail drop_error("Download Error: could not fetch $name") }
     let handle = open_path(mut c.fs, name)
@@ -114,7 +114,7 @@ fn split_path(name: str) -> (str, str) {
 }
 
 /// CL_DownloadsComplete: everything needed is here; load the map.
-fn Client.downloads_complete(mut c: Client) fails { q.ComError } {
+fn Client.downloads_complete(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if c.conn.download.restart {
         c.conn.download.restart = false
         c.mount_downloads()?

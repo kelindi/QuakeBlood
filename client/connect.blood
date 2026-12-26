@@ -38,7 +38,7 @@ pub fn Client.forward_command(mut c: Client) fails { q.ComError } {
 
 /// CL_Disconnect: leaves the server or ends the demo, telling the server so. Called for every way out
 /// of a game; also before every way in.
-pub fn Client.disconnect(mut c: Client, show_main_menu: bool) fails { q.ComError } {
+pub fn Client.disconnect(mut c: Client, show_main_menu: bool) needs { vm.Native } fails { q.ComError } {
     if !c.running { return }
     c.vars.set(b"r_uiFullScreen", b"1")?
     if c.conn.recording { c.stop_record() }
@@ -114,7 +114,7 @@ fn Client.disconnect_command(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_Connect_f: connect [-4|-6] server
-fn Client.connect_command(mut c: Client) fails { q.ComError } {
+fn Client.connect_command(mut c: Client) needs { vm.Native } fails { q.ComError } {
     let n = c.cmds.args.argc()
     if n != 2 && n != 3 {
         c.print("usage: connect [-4|-6] server\n")
@@ -129,7 +129,7 @@ fn Client.connect_command(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_Connect_f from code: starts connecting to a server by name or address.
-pub fn Client.connect(mut c: Client, server: str) fails { q.ComError } {
+pub fn Client.connect(mut c: Client, server: str) needs { vm.Native } fails { q.ComError } {
     c.vars.set(b"ui_singlePlayerActive", b"0")?
     c.conn.server_message_text.clear()
     if server != "localhost" || c.vars.integer(b"sv_running") == 0 {
@@ -159,7 +159,7 @@ pub fn Client.connect(mut c: Client, server: str) fails { q.ComError } {
     }
 }
 
-fn Client.start_connecting(mut c: Client) fails { q.ComError } {
+fn Client.start_connecting(mut c: Client) needs { vm.Native } fails { q.ComError } {
     let text = c.conn.server_address.to_text_with_port()
     c.print("${c.conn.server_name} resolved to $text\n")
     if c.vars.integer(b"cl_guidServerUniq") != 0 { c.update_guid(text)? } else { c.update_guid(b"")? }
@@ -178,7 +178,7 @@ fn Client.start_connecting(mut c: Client) fails { q.ComError } {
 }
 
 /// The host's answer to Request.Resolve: the addresses of a name, none when it has none.
-pub fn Client.resolved(mut c: Client, name: str, found: [q.NetAdr]) fails { q.ComError } {
+pub fn Client.resolved(mut c: Client, name: str, found: [q.NetAdr]) needs { vm.Native } fails { q.ComError } {
     let addr = q.choose_address(found, .Any, c.net.enabled)
     c.master_resolved(name, addr)
     let waiting = std.mem.take(mut c.pending_connect)
@@ -204,8 +204,15 @@ fn Client.random_i32(mut c: Client) -> i32 {
 }
 
 /// CL_MapLoading: a server in this same program is starting a map; keep the screen going and be ready to
-/// join it. The host calls this before it spawns the server.
-pub fn Client.map_loading(mut c: Client) fails { q.ComError } {
+/// join it. The server may have started by the time the host calls this, so its choice about cheats stays.
+pub fn Client.map_loading(mut c: Client) needs { vm.Native } fails { q.ComError } {
+    let cheats = c.vars.string(b"sv_cheats").to_vec()
+    let done = try c.join_local()
+    c.vars.set(b"sv_cheats", cheats)?
+    c.settle(move done)?
+}
+
+fn Client.join_local(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if !c.running { return }
     c.close_console()?
     c.set_catcher(0)?
@@ -258,7 +265,7 @@ fn Client.check_for_resend(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_PacketEvent
-fn Client.packet_event(mut c: Client, from: q.NetAdr, mut msg: q.Msg) fails { q.ComError } {
+fn Client.packet_event(mut c: Client, from: q.NetAdr, mut msg: q.Msg) needs { vm.Native } fails { q.ComError } {
     c.conn.last_packet_time = c.real_time
     if msg.cur_size >= 4 && q.read_i32(msg.data, 0) == -1 { return c.connectionless_packet(from, mut msg)? }
     if c.conn.state < CA_CONNECTED { return }
@@ -384,7 +391,7 @@ fn Client.connect_response(mut c: Client, from: q.NetAdr, a: q.Args) fails { q.C
 }
 
 /// CL_CheckTimeout
-fn Client.check_timeout(mut c: Client) fails { q.ComError } {
+fn Client.check_timeout(mut c: Client) needs { vm.Native } fails { q.ComError } {
     let paused = c.is_paused() && c.vars.integer(b"sv_paused") != 0
     let limit = c.vars.value(b"cl_timeout") * 1000.0
     if !paused && c.conn.state >= CA_CONNECTED && c.conn.state != CA_CINEMATIC && (c.real_time - c.conn.last_packet_time).to_f32() > limit {

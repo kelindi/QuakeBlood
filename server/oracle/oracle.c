@@ -87,7 +87,8 @@ static struct {
 	int challenge, server_id, feed, sequence, commands, snapshot, reliable, acked, frame, count;
 	char server_commands[64][MAX_STRING_CHARS], mine[64][MAX_STRING_CHARS];
 	usercmd_t last;
-	u64 wire;
+	u64 wire, download;
+	int downloaded;
 } cl;
 
 static void client_connect(const char *info) {
@@ -95,11 +96,46 @@ static void client_connect(const char *info) {
 	memset(&to, 0, sizeof to); to.type = NA_LOOPBACK;
 	u64 wire = cl.wire;
 	memset(&cl, 0, sizeof cl);
-	cl.wire = wire;
+	cl.wire = wire; cl.download = START;
 	cl.state = 1;
 	Q_strncpyz(cl.info, info, sizeof cl.info);
 	Com_sprintf(line, sizeof line, "connect \"%s\\protocol\\71\\qport\\77\\challenge\\0\"", info);
 	NET_OutOfBandData(NS_CLIENT, to, (byte *)line, strlen(line));
+}
+
+static void client_command(const char *s);
+static void read_download(msg_t *m) {
+	static byte data[MAX_MSGLEN]; int size, block = MSG_ReadShort(m);
+	if (!block && (size = MSG_ReadLong(m)) < 0) { printf("download refused: %s\n", MSG_ReadString(m)); return; }
+	size = MSG_ReadShort(m);
+	MSG_ReadData(m, data, size);
+	cl.download = hash(cl.download, data, size); cl.downloaded += size;
+	client_command(va("nextdl %d", block));
+	if (!size) { client_command("donedl"); printf("downloaded %d %llx\n", cl.downloaded, cl.download); }
+}
+
+/* What a real client says to a pure server. */
+static void client_pure(void) {
+	int cgame = 0, ui = 0, sum = sv.checksumFeed, n = 0; char paks[BIG_INFO_STRING], out[MAX_STRING_CHARS], *p;
+	FS_FileIsInPAK("vm/cgame.qvm", &cgame); FS_FileIsInPAK("vm/ui.qvm", &ui);
+	Q_strncpyz(paks, FS_LoadedPakPureChecksums(), sizeof paks);
+	Com_sprintf(out, sizeof out, "cp %d %d %d @", cl.server_id, cgame, ui);
+	for (p = strtok(paks, " "); p; p = strtok(NULL, " ")) { sum ^= atoi(p); n++; Q_strcat(out, sizeof out, va(" %s", p)); }
+	Q_strcat(out, sizeof out, va(" %d", sum ^ n));
+	printf("pure %s\n", out);
+	client_command(out);
+}
+
+/* A message of nonsense after a proper header. */
+static void client_noise(const char *s) {
+	msg_t m; byte data[MAX_MSGLEN]; unsigned x = atoi(s); int n = atoi(strchr(s, ' ')), bits = atoi(strrchr(s, ' '));
+	if (cl.state < 2) return;
+	MSG_Init(&m, data, sizeof data); MSG_Bitstream(&m);
+	MSG_WriteLong(&m, cl.server_id); MSG_WriteLong(&m, cl.sequence); MSG_WriteLong(&m, cl.commands);
+	if (bits) MSG_WriteByte(&m, bits);
+	while (n--) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; MSG_WriteByte(&m, x >> 24); }
+	Netchan_Transmit(&cl.chan, m.cursize, m.data);
+	while (cl.chan.unsentFragments) Netchan_TransmitNextFragment(&cl.chan);
 }
 
 void oracle_client_packet(netadr_t from, msg_t *m) {
@@ -136,6 +172,7 @@ void oracle_client_packet(netadr_t from, msg_t *m) {
 			cl.server_id = sv.serverId; cl.feed = sv.checksumFeed;
 			cl.state = 3;
 		} else if (c == svc_snapshot) cl.snapshot = 1;
+		else if (c == svc_download) read_download(m);
 		break;
 	}
 }
@@ -187,6 +224,19 @@ static void client_frame(void) {
 }
 
 static void write_handles(void);
+/* QB_TRACE=CLOCK lists every call of the game at that moment, with its answer and the game's memory after it. */
+intptr_t real_game_calls(intptr_t *args);
+static u64 memory_hash(void);
+intptr_t SV_GameSystemCalls(intptr_t *args) {
+	static int at = -2; intptr_t r; int number = args[0], a[4], i;
+	if (at == -2) at = getenv("QB_TRACE") ? atoi(getenv("QB_TRACE")) : -1;
+	for (i = 0; i < 4; i++) a[i] = args[i + 1];
+	r = real_game_calls(args);
+	if (at == clock_ms) printf("  call %d %x %x %x %x = %x %llx\n", number, a[0], a[1], a[2], a[3], (int)r, memory_hash());
+	if (at == clock_ms && getenv("QB_STACK") && atoi(getenv("QB_STACK")) == number)
+		for (i = gvm->dataMask + 1 - 0x10000; i <= gvm->dataMask; i += 4) printf("  stack %x %x\n", i, *(int *)(gvm->dataBase + i));
+	return r;
+}
 /* ---- the script ---- */
 static char *script;
 
@@ -203,6 +253,8 @@ static void run_script(void) {
 		if (!strcmp(what, "console")) { char *b = Z_Malloc(strlen(rest) + 1); strcpy(b, rest); Com_QueueEvent(0, SE_CONSOLE, 0, 0, strlen(rest) + 1, b); }
 		else if (!strcmp(what, "connect")) client_connect(rest);
 		else if (!strcmp(what, "client")) client_command(rest);
+		else if (!strcmp(what, "pure")) client_pure();
+		else if (!strcmp(what, "noise")) client_noise(rest);
 		else if (!strcmp(what, "udp")) {
 			netadr_t from; msg_t m; byte data[MAX_MSGLEN];
 			char *text = strchr(rest, ' '); *text++ = 0;

@@ -1,0 +1,100 @@
+/// A match against bots with the server in the same program, as a page would run it.
+namespace client
+
+priv struct Both {
+    c: Client
+    s: server.Server
+    now: i32 = 1000i32
+}
+
+/// Hands what the two share to the other one.
+fn Both.trade(mut b: Both) {
+    std.mem.swap(mut b.c.vars, mut b.s.vars)
+    std.mem.swap(mut b.c.cmds, mut b.s.commands)
+    std.mem.swap(mut b.c.fs, mut b.s.fs)
+    std.mem.swap(mut b.c.net, mut b.s.net)
+}
+
+/// Does what the server asks of the local client. The client holds the shared parts.
+fn Both.notes(mut b: Both) needs { vm.Native } fails { q.ComError } {
+    for note in b.s.take_notes() {
+        match note {
+            .MapLoading => b.c.map_loading()?
+            .Disconnect { flush } => b.c.server_stopped(flush)?
+            .Unclaimed(line) => b.c.run_unclaimed(line)?
+            .Command { id, line } => if id >= FIRST_COMMAND {
+                b.c.cmds.args.tokenize(line)
+                b.c.run_command(id)?
+            }
+            _ => {}
+        }
+    }
+}
+
+fn Both.frame(mut b: Both, msec: i32) needs { vm.Native } fails { q.ComError } {
+    b.now += msec
+    b.c.begin_frame(b.now)?
+    loop {
+        match b.c.run_commands()? {
+            .None => break
+            .Command(_) | .Game => {
+                let line = b.c.cmds.args.line.clone()
+                b.trade()
+                b.s.run_command(line)
+                b.trade()
+                b.notes()?
+            }
+        }
+    }
+    b.trade()
+    let _ = b.s.step(b.now)
+    b.trade()
+    b.notes()?
+    b.c.output.push_bytes(b.s.take_console())
+    b.c.sound_played += (msec * 48).to_i64()
+    b.c.finish_frame()?
+    b.c.shading.registry.images.uploads.clear()
+    for r in std.mem.take(mut b.c.requests) {
+        if r is .KillServer(why) {
+            b.trade()
+            b.s.shutdown_server(why)
+            b.trade()
+            b.notes()?
+        }
+    }
+}
+
+fn sample_both() -> Both needs { vm.Native, std.sys.Fs } fails { TestError, q.ComError } {
+    let fs = assets.Vfs.new("baseoa") catch { _ => fail TestError { what: "no file system" } }
+    for name in PAKS { mount_one(mut fs, name)? }
+    let s = server.Server.new(server.Settings { base_game: "baseoa" }, move fs)?
+    s.net.now = 1000
+    s.init("+set s_initsound 1 +set sv_pure 0")
+    let none = assets.Vfs.new("none") catch { _ => fail TestError { what: "no file system" } }
+    let spare = q.Cvars.new()
+    let net = q.Net.new(mut spare, 0)?
+    let c = Client.beside(sample_config(), std.mem.replace(mut s.vars, move spare), std.mem.replace(mut s.commands, q.Commands.new()), std.mem.replace(mut s.fs, move none), std.mem.replace(mut s.net, move net), 1000)?
+    c.output.push_bytes(s.take_console())
+    c.run_config()
+    let b = Both { c: move c, s: move s }
+    b.frame(16)?
+    b.c.start(b"0123456789abcdef")?
+    b
+}
+
+test "a local match with bots" {
+    provide { std.sys.Host, Interpreted } {
+        let b = sample_both()?
+        b.frame(16)?
+        b.c.cmds.add_text("devmap oa_dm3\n")
+        for _ in 0..200 { b.frame(16)? }
+        b.c.cmds.add_text("addbot sarge 3\naddbot grism 3\n")
+        for i in 0..1500 {
+            if i == 300 { b.c.cmds.add_text("team free\n+forward\n+attack\n") }
+            b.frame(16)?
+        }
+        std.sys.Stdio.eprintln("state ${b.c.conn.state} snap ${b.c.active.snap.message} draws ${b.c.frame.draws.len()} health ${b.c.active.snap.player.stats[0]}")
+        std.sys.Stdio.eprintln(q.text(b.c.output))
+        assert b.c.conn.state == CA_ACTIVE
+    }
+}

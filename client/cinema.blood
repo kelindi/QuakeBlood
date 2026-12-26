@@ -62,7 +62,7 @@ fn Videos.set_extents(mut v: Videos, handle: i32, x: i32, y: i32, w: i32, h: i32
 fn Client.video_time(c: Client) -> i32 { (c.now.to_f32() * c.vars.value(b"timescale")).to_i32() }
 
 /// CIN_PlayCinematic: the video's handle, or -1 when there is no such file.
-fn Client.play_cinematic(mut c: Client, arg: str, x: i32, y: i32, w: i32, h: i32, bits: i32) -> i32 fails { q.ComError } {
+fn Client.play_cinematic(mut c: Client, arg: str, x: i32, y: i32, w: i32, h: i32, bits: i32) -> i32 needs { vm.Native } fails { q.ComError } {
     let name = if arg.contains("/") || arg.contains("\\") { arg.clone() } else { "video/$arg" }
     let system = (bits & CIN_SYSTEM) != 0
     if !system { for i in 0..c.videos.list.len() { if c.videos.list[i].name == name { return i.to_i32() } } }
@@ -186,7 +186,7 @@ fn Client.draw_cinematic(mut c: Client, handle: i32) {
 
 /// R_BindAnimatedImage and CIN_UploadCinematic: brings the videos in the shaders up to date. They play
 /// whether or not they are in sight.
-fn Client.upload_videos(mut c: Client) fails { q.ComError } {
+fn Client.upload_videos(mut c: Client) needs { vm.Native } fails { q.ComError } {
     for i in 0..std.num.min(c.shading.registry.videos.len(), MAX_VIDEOS) {
         while c.videos.of_shaders.len() <= i { c.videos.of_shaders.push(-2) }
         if c.videos.of_shaders[i] == -2 {
@@ -220,7 +220,7 @@ fn Client.upload_video(mut c: Client, at: u64, scratch: u64) {
 }
 
 /// CL_PlayCinematic_f
-fn Client.cinematic_command(mut c: Client) fails { q.ComError } {
+fn Client.cinematic_command(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if c.conn.state == CA_CINEMATIC { c.stop_screen_cinematic()? }
     let name = q.text(c.cmds.args.argv(1))
     let how: u8 = if c.cmds.args.argv(2).len() > 0 { c.cmds.args.argv(2)[0] } else { 0 }

@@ -1,11 +1,9 @@
 /// Building and sending what each client sees (sv_snapshot.c), and the reliable command queue of sv_main.c.
 namespace server
 
-priv const VOICE_FLAG_BITS: i32 = 2
-priv const MAX_VOICE_QUEUE: u64 = 64
 
 /// SV_AddServerCommand: queues a command for one client. It arrives before any later snapshot.
-priv fn add_server_command(mut s: Server, i: u64, command: [u8]) fails { q.ComError } {
+priv fn add_server_command(mut s: Server, i: u64, command: [u8]) needs { vm.Native } fails { q.ComError } {
     let state = s.clients[i].state
     if state != .Primed && state != .Active { return }
     s.clients[i].reliable_sequence += 1
@@ -36,7 +34,7 @@ priv fn add_server_command(mut s: Server, i: u64, command: [u8]) fails { q.ComEr
 
 /// SV_SendServerCommand: a command for the client's game code, such as "cp", "print" or "chat". `to` of
 /// .None sends it to everyone.
-pub fn Server.send_command(mut s: Server, to: Option<u64>, command: [u8]) fails { q.ComError } {
+pub fn Server.send_command(mut s: Server, to: Option<u64>, command: [u8]) needs { vm.Native } fails { q.ComError } {
     let text = q.cstr(command)
     if text.len() > 1022 { return }
     if to is .Some(i) {
@@ -285,28 +283,6 @@ priv fn named(name: [u8], text: str) -> Vec<u8> {
     out
 }
 
-/// SV_WriteVoipToClient: as much queued speech as fits in half the space left.
-priv fn write_voices(mut s: Server, i: u64) {
-    let total: u64 = 0
-    let sent: u64 = 0
-    for v in s.clients[i].voices {
-        if s.clients[i].download.name.len() == 0 {
-            total += v.data.len()
-            if total > (s.msg.max_size - s.msg.cur_size) / 2 { break }
-            s.msg.write_byte(q.SVC_VOIP_OPUS)
-            s.msg.write_short(v.sender)
-            s.msg.write_byte(v.generation & 255)
-            s.msg.write_long(v.sequence)
-            s.msg.write_byte(v.frames)
-            s.msg.write_short(v.data.len().to_i32())
-            s.msg.write_bits(v.flags, VOICE_FLAG_BITS)
-            s.msg.write_data(v.data)
-        }
-        sent += 1
-    }
-    for _ in 0..sent { let _ = try s.clients[i].voices.remove(0) }
-}
-
 /// SV_SendMessageToClient: sends `s.msg`, noting its size and time for rates and pings.
 priv fn send_message(mut s: Server, i: u64) fails { q.ComError } {
     let frame = (s.clients[i].link.chan.outgoing_sequence & 31).to_u64()
@@ -326,7 +302,8 @@ priv fn send_snapshot(mut s: Server, i: u64) fails { q.ComError } {
     s.msg.write_long(s.clients[i].last_command)
     write_server_commands(mut s, i)
     write_snapshot(mut s, i)?
-    write_voices(mut s, i)
+    s.voice.clients[i].downloading = s.clients[i].download.name.len() > 0
+    s.voice.write_to_client(i, mut s.msg)
     if s.msg.overflowed {
         let text: Vec<u8> = b"WARNING: msg overflowed for "
         text.push_bytes(s.clients[i].name)

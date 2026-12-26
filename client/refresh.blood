@@ -106,7 +106,7 @@ fn Client.write_glconfig(c: Client, mut d: [u8], at: u64) {
 }
 
 /// RE_RenderScene
-fn Client.render_scene(mut c: Client, d: [u8], at: u64) fails { q.ComError } {
+fn Client.render_scene(mut c: Client, d: [u8], at: u64) needs { vm.Native } fails { q.ComError } {
     let refdef = world.RefDef.read(d, at) catch { world.BadRecord { what } => fail drop_error("RE_RenderScene: bad $what") }
     c.upload_videos()?
     c.world.render_scene(refdef, mut c.shading, mut c.frame) catch { world.NoWorld { .. } => fail drop_error("R_RenderScene: NULL worldmodel") }

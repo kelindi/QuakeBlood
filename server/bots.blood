@@ -52,7 +52,7 @@ priv fn init_bots(mut s: Server) fails { q.ComError } {
 }
 
 /// SV_BotFrame
-priv fn bot_frame(mut s: Server, time: i32) fails { q.ComError } {
+priv fn bot_frame(mut s: Server, time: i32) needs { vm.Native } fails { q.ComError } {
     if !s.bots.enabled || !s.stage.field.loaded { return }
     let _ = s.call_game([BOTAI_START_FRAME, time])?
 }
@@ -121,7 +121,7 @@ priv fn delete_polygon(mut s: Server, id: i32) {
 }
 
 /// Deals with what the library wanted done during a call: print, run commands as bots, and write files.
-priv fn finish_bot_call(mut s: Server) fails { q.ComError } {
+priv fn finish_bot_call(mut s: Server) needs { vm.Native } fails { q.ComError } {
     if s.stage.nav.messages.len() > 0 { tell(mut s.stage.nav, mut s.bots.lib.core) }
     if s.bots.lib.core.messages.len() > 0 {
         for m in std.mem.take(mut s.bots.lib.core.messages) {
@@ -293,6 +293,9 @@ impl bot.Nav for Stage {
         let file = std.mem.take(mut n.map_file)
         let entities = n.field.map.entity_string.clone()
         let bytes = if file is .Some(f) { f.view_of() } else { b"" }
+        core.print(bot.PRT_MESSAGE, "trying to load maps/$map.aas\n")
+        // C keeps the file's lumps in the memory it takes the routing cache from
+        n.nav.options.other_bytes = bytes.len().to_i64()
         let loaded = try n.nav.load_map(mut n.field, map, bytes, entities, n.checksum)
         tell(mut n.nav, mut core)
         if loaded is .Err(e) {

@@ -3,7 +3,7 @@
 namespace client
 
 /// Con_ToggleConsole_f
-fn Client.toggle_console(mut c: Client) fails { q.ComError } {
+fn Client.toggle_console(mut c: Client) needs { vm.Native } fails { q.ComError } {
     // Can't toggle the console when it's the only thing available.
     if c.conn.state == CA_DISCONNECTED && c.keys.catcher == KEYCATCH_CONSOLE { return }
     if c.vars.integer(b"con_autoclear") != 0 { c.line.clear() }
@@ -13,7 +13,7 @@ fn Client.toggle_console(mut c: Client) fails { q.ComError } {
 }
 
 /// Con_Close
-fn Client.close_console(mut c: Client) fails { q.ComError } {
+fn Client.close_console(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if !c.running { return }
     c.line.clear()
     c.console.clear_notify()
@@ -23,13 +23,13 @@ fn Client.close_console(mut c: Client) fails { q.ComError } {
 }
 
 /// Con_ToggleMenu_f
-fn Client.toggle_menu(mut c: Client) fails { q.ComError } {
+fn Client.toggle_menu(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.key_event(K_ESCAPE, true, c.now)?
     c.key_event(K_ESCAPE, false, c.now)?
 }
 
 /// Con_MessageMode_f and Con_MessageMode2_f: opens the chat line.
-fn Client.message_mode(mut c: Client, player: i32, team: bool, width: u64) fails { q.ComError } {
+fn Client.message_mode(mut c: Client, player: i32, team: bool, width: u64) needs { vm.Native } fails { q.ComError } {
     c.chat_player = player
     c.chat_team = team
     c.chat.clear()
@@ -38,7 +38,7 @@ fn Client.message_mode(mut c: Client, player: i32, team: bool, width: u64) fails
 }
 
 /// Con_MessageMode3_f and Con_MessageMode4_f: talk to whoever cgame names.
-fn Client.message_to(mut c: Client, export: i32) fails { q.ComError } {
+fn Client.message_to(mut c: Client, export: i32) needs { vm.Native } fails { q.ComError } {
     let player = if c.cgame.is_empty() { -1 } else { c.call_cgame([export])? }
     if player < 0 || player >= MAX_CLIENTS {
         c.chat_player = -1

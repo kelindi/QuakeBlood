@@ -5,6 +5,11 @@ namespace client
 const STOCK_CGAME: str = ".reference/build/Release/baseq3/vm/cgame.qvm"
 
 /// The sample game: a client over its archives, as a host would make it.
+/// A host that compiles no programs.
+layer Interpreted: vm.Native {
+    fn enter(handle: u32, mut mem: [u8]) -> u32 { vm.NATIVE_NO_STACK }
+}
+
 priv struct Rig {
     c: Client
     now: i32 = 1000i32
@@ -17,16 +22,19 @@ priv struct Rig {
     empty_frames: i32 = 0i32
 }
 
-/// `cgame` replaces the archives' newest cgame, for demos made with another.
-fn sample_client(cgame: str) -> Client needs { std.sys.Fs } fails { TestError, q.ComError } {
-    let fs = assets.Vfs.new("baseoa") catch { _ => fail TestError { what: "no file system" } }
-    for name in PAKS { mount_one(mut fs, name)? }
-    if !cgame.is_empty() { fs.put_loose("baseoa/vm/cgame.qvm", load_file(cgame)?) }
-    let config = Config {
+fn sample_config() -> Config {
+    Config {
         base_game: "baseoa"
         game_vars: [("name", "UnnamedPlayer", q.CVAR_USERINFO | q.CVAR_ARCHIVE), ("model", "sarge", q.CVAR_USERINFO | q.CVAR_ARCHIVE), ("headmodel", "sarge", q.CVAR_USERINFO | q.CVAR_ARCHIVE)]
     }
-    let c = Client.new(move config, move fs, 1000)?
+}
+
+/// `cgame` replaces the archives' newest cgame, for demos made with another.
+fn sample_client(cgame: str) -> Client needs { vm.Native, std.sys.Fs } fails { TestError, q.ComError } {
+    let fs = assets.Vfs.new("baseoa") catch { _ => fail TestError { what: "no file system" } }
+    for name in PAKS { mount_one(mut fs, name)? }
+    if !cgame.is_empty() { fs.put_loose("baseoa/vm/cgame.qvm", load_file(cgame)?) }
+    let c = Client.new(sample_config(), move fs, 1000)?
     c.vars.set("s_initsound", "1")?
     c.run_config()
     c.run_all_commands()?
@@ -35,7 +43,7 @@ fn sample_client(cgame: str) -> Client needs { std.sys.Fs } fails { TestError, q
 }
 
 /// One frame of a host with no screen and no speakers.
-fn Rig.frame(mut r: Rig, msec: i32) fails { q.ComError } {
+fn Rig.frame(mut r: Rig, msec: i32) needs { vm.Native } fails { q.ComError } {
     r.now += msec
     r.played += (msec * 48).to_i64()
     r.c.sound_played = r.played
@@ -53,7 +61,7 @@ fn Rig.frame(mut r: Rig, msec: i32) fails { q.ComError } {
 }
 
 /// Plays one demo to its end; what the client printed goes to the terminal when it goes wrong.
-fn Rig.play(mut r: Rig, name: str) -> bool needs { std.sys.Stdio } fails { q.ComError } {
+fn Rig.play(mut r: Rig, name: str) -> bool needs { vm.Native, std.sys.Stdio } fails { q.ComError } {
     r.c.cmds.add_text("demo $name\n")
     r.frame(16)?
     while r.c.conn.playing && r.frames < 40000 { r.frame(16)? }
@@ -65,7 +73,7 @@ fn Rig.play(mut r: Rig, name: str) -> bool needs { std.sys.Stdio } fails { q.Com
 const OLD_DEMOS: [str; 9] = ["flyby_compromise", "flyby_hydronex", "flyby_oaspirit", "flyby_oa_dm3", "flyby_suspended", "stress_bases3", "stress_q3dm6ishv2", "stress_sago", "stress_schism"]
 
 test "old demos play from start to end" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Interpreted } {
         for name in OLD_DEMOS {
             let r = Rig { c: sample_client(STOCK_CGAME)? }
             r.frame(16)?
@@ -75,7 +83,7 @@ test "old demos play from start to end" {
 }
 
 test "a new demo plays from start to end" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Interpreted } {
         let r = Rig { c: sample_client("")? }
         r.frame(16)?
         assert r.play("demo088-test1")?

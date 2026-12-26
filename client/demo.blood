@@ -135,7 +135,7 @@ fn digits4(n: i32) -> str {
 }
 
 /// CL_ReadDemoMessage: one message of the demo being played.
-fn Client.read_demo_message(mut c: Client) fails { q.ComError } {
+fn Client.read_demo_message(mut c: Client) needs { vm.Native } fails { q.ComError } {
     let at = c.conn.demo_at
     let left = c.conn.demo.len() - at
     if left < 8 { return c.demo_completed()? }
@@ -159,7 +159,7 @@ fn Client.read_demo_message(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_DemoCompleted: prints how fast it went, disconnects, and starts the next demo.
-fn Client.demo_completed(mut c: Client) fails { q.ComError } {
+fn Client.demo_completed(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if c.vars.integer(b"timedemo") != 0 {
         let time = c.now - c.conn.time_demo_start
         if time > 0 {
@@ -234,7 +234,7 @@ fn Client.load_demo(mut c: Client, path: str) -> bool {
 }
 
 /// CL_PlayDemo_f: demo name[.dm_N]. The first messages are read here, up to the start of cgame.
-pub fn Client.play_demo(mut c: Client) fails { q.ComError } {
+pub fn Client.play_demo(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if c.cmds.args.argc() != 2 {
         c.print("demo <demoname>\n")
         return
@@ -282,7 +282,7 @@ fn last_dot(s: str) -> u64 {
     s.len()
 }
 /// The part of CL_Frame that records every game with cl_autoRecordDemo.
-fn Client.auto_record(mut c: Client) fails { q.ComError } {
+fn Client.auto_record(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if c.vars.integer(b"cl_autoRecordDemo") == 0 { return }
     if c.conn.state == CA_ACTIVE && !c.conn.recording && !c.conn.playing {
         let t = calendar(c.unix_time + c.utc_offset.to_i64())

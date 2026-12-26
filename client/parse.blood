@@ -22,7 +22,7 @@ fn pad3(n: i64) -> str {
 }
 
 /// CL_ParseServerMessage
-pub fn Client.parse_server_message(mut c: Client, mut msg: q.Msg) fails { q.ComError } {
+pub fn Client.parse_server_message(mut c: Client, mut msg: q.Msg) needs { vm.Native } fails { q.ComError } {
     c.shownet = c.vars.integer(b"cl_shownet")
     if c.shownet == 1 {
         c.print("${msg.cur_size} ")
@@ -182,7 +182,7 @@ fn Active.keep_entity(mut a: Active, mut frame: Snapshot, e: q.EntityState) {
 }
 
 /// CL_ParseGamestate: everything about a new map, after which the files are checked and cgame starts.
-fn Client.parse_gamestate(mut c: Client, mut msg: q.Msg) fails { q.ComError } {
+fn Client.parse_gamestate(mut c: Client, mut msg: q.Msg) needs { vm.Native } fails { q.ComError } {
     c.close_console()?
     c.conn.connect_packets = 0
     c.active = Active.new()
@@ -279,7 +279,7 @@ fn bad_game_dir(dir: [u8]) -> bool {
 }
 
 /// CL_ParseDownload: the next block of a file. An empty block is its end.
-fn Client.parse_download(mut c: Client, mut msg: q.Msg) fails { q.ComError } {
+fn Client.parse_download(mut c: Client, mut msg: q.Msg) needs { vm.Native } fails { q.ComError } {
     if c.conn.download.temp_name.is_empty() {
         c.print("Server sending download, but no download was requested\n")
         c.add_reliable_command(b"stopdl", false)?

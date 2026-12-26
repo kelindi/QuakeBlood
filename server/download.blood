@@ -17,7 +17,7 @@ priv fn close_download(mut s: Server, i: u64) {
 }
 
 /// SV_NextDownload_f: the client got block n.
-priv fn next_download(mut s: Server, i: u64) fails { q.ComError } {
+priv fn next_download(mut s: Server, i: u64) needs { vm.Native } fails { q.ComError } {
     let block = q.atoi(s.commands.args.argv(1))
     if block != s.clients[i].download.client_block {
         drop_client(mut s, i, "broken download")?

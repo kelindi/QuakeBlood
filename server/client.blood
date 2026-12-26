@@ -34,16 +34,6 @@ pub struct Snapshot {
     pub message_size: i32 = 0i32
 }
 
-/// voipServerPacket_t
-pub struct Voice {
-    pub generation: i32
-    pub sequence: i32
-    pub frames: i32
-    pub sender: i32
-    pub flags: i32
-    pub data: Vec<u8>
-}
-
 /// The file a client is being sent. `name` empty means none.
 pub struct Download {
     pub name: Vec<u8> = []
@@ -98,10 +88,6 @@ pub struct Client {
     pub got_checksums: bool = false
     /// The connection, with the last command received and the messages that wait their turn.
     pub link: q.ServerChan = q.ServerChan.new(q.NetChan.new(.Server, .Bad, 0, 0, false))
-    pub has_voice: bool = false
-    pub mute_all: bool = false
-    pub muted: [bool; 64] = [false; 64]
-    pub voices: Vec<Voice> = []
     pub old_server_time: i32 = 0i32
     /// Configstrings that changed since the gamestate was sent.
     pub changed_strings: Vec<bool> = []

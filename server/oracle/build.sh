@@ -22,6 +22,7 @@ done
 # time stands still except where Com_Frame sleeps
 perl -0pi -e 's/if\(com_busyWait->integer \|\| timeVal < 1\)\s*NET_Sleep\(0\);\s*else\s*NET_Sleep\(timeVal - 1\);/oracle_sleep(timeVal, Com_TimeVal(minMsec));/ or die; s/^void Com_Frame/void oracle_sleep(int, int);\nvoid Com_Frame/m' qcommon/common.c
 sed -i '' 's/va("%s %s %s", Q3_VERSION, PLATFORM_STRING, PRODUCT_DATE )/"ioq3 1.36 oracle"/' qcommon/common.c
+sed -i '' 's/^intptr_t SV_GameSystemCalls(/intptr_t SV_GameSystemCalls(intptr_t *);\nintptr_t real_game_calls(/' server/sv_game.c
 sed -i '' 's/^void Sys_SendPacket(/void unused_send(/' qcommon/net_ip.c
 sed -i '' 's/^void CL_PacketEvent(/void unused_packet(/' null/null_client.c
 perl -0pi -e 's/^int Sys_Milliseconds/int unused_ms/m; s/^qboolean Sys_RandomBytes/qboolean unused_random/m; s/^void Sys_Sleep/void unused_sleep/m; s/^(char ?\*\s*)Sys_(\w*Home\w*Path|SteamPath|GogPath|MicrosoftStorePath)\(/$1unused_$2(/mg; s/^qboolean Sys_MigrateToXDG/qboolean unused_xdg/m' sys/sys_unix.c

@@ -137,7 +137,7 @@ priv fn same_client(s: Server, from: q.NetAdr, qport: i32) -> Option<u64> {
 }
 
 /// SV_DirectConnect: a "connect" request.
-priv fn direct_connect(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+priv fn direct_connect(mut s: Server, from: q.NetAdr) needs { vm.Native } fails { q.ComError } {
     debug_print(mut s, "SVC_DirectConnect ()\n")
     if is_banned(s, from) {
         s.net.out_of_band_print(.Server, from, "print\nYou are banned from this server.\n")
@@ -211,6 +211,7 @@ priv fn direct_connect(mut s: Server, from: q.NetAdr) fails { q.ComError } {
     }
     close_download(mut s, slot)
     s.clients[slot] = Client.new()
+    s.voice.reset_client(slot)
     s.clients[slot].in_game = true
     s.clients[slot].challenge = challenge
     s.clients[slot].compat = compat
@@ -244,7 +245,7 @@ priv fn connected_clients(s: Server) -> u64 {
 }
 
 /// Finds a slot for a new client. Slots below sv_privateClients need the password.
-priv fn free_slot(mut s: Server, from: q.NetAdr, info: [u8]) -> Option<u64> fails { q.ComError } {
+priv fn free_slot(mut s: Server, from: q.NetAdr, info: [u8]) -> Option<u64> needs { vm.Native } fails { q.ComError } {
     let password = q.info_value(info, "password")?
     let private = password.len() > 0 && password.eq(str_of(s, s.cv.private_password))
     let start: u64 = if private { 0 } else { std.num.max(int_of(s, s.cv.private_clients), 0).to_u64() }
@@ -273,7 +274,7 @@ priv fn set_info(mut s: Server, mut info: Vec<u8>, key: str, value: [u8]) fails 
 
 /// SV_DropClient: removes a client from the game and tells everyone why. The slot stays taken for a while, so that
 /// the client's last packets don't look like a new connection.
-priv fn drop_client(mut s: Server, i: u64, reason: str) fails { q.ComError } {
+priv fn drop_client(mut s: Server, i: u64, reason: str) needs { vm.Native } fails { q.ComError } {
     if s.clients[i].state == .Zombie { return }
     let bot = s.clients[i].is_bot()
     if !bot {
@@ -285,7 +286,7 @@ priv fn drop_client(mut s: Server, i: u64, reason: str) fails { q.ComError } {
             }
         }
     }
-    s.clients[i].voices.clear()
+    s.voice.reset_client(i)
     s.clients[i].link.free_queue()
     close_download(mut s, i)
     // these two keep add_server_command from dropping the client a second time
@@ -306,7 +307,7 @@ priv fn drop_client(mut s: Server, i: u64, reason: str) fails { q.ComError } {
 }
 
 /// SV_UserinfoChanged: reads what the server itself needs from a client's settings.
-priv fn userinfo_changed(mut s: Server, i: u64) fails { q.ComError } {
+priv fn userinfo_changed(mut s: Server, i: u64) needs { vm.Native } fails { q.ComError } {
     let info = s.clients[i].userinfo.clone()
     s.clients[i].name = clipped(q.info_value(info, "name")?, q.MAX_NAME_LENGTH).to_vec()
     let remote = s.clients[i].link.chan.remote
@@ -338,7 +339,7 @@ priv fn userinfo_changed(mut s: Server, i: u64) fails { q.ComError } {
         s.clients[i].last_snapshot_time = 0
         s.clients[i].snapshot_msec = msec
     }
-    s.clients[i].has_voice = !s.clients[i].compat && q.same_name(q.info_value(info, "cl_voipProtocol")?, "opus")
+    s.voice.set_protocol(i, q.info_value(info, "cl_voipProtocol")?, s.clients[i].compat)
     // the address is kept in the userinfo for the game's own ban list
     let ip = if remote == .Loopback { "localhost" } else { remote.to_text() }
     let old = q.info_value(s.clients[i].userinfo, "ip")?.len()

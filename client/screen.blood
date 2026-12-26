@@ -15,7 +15,7 @@ const PM_INTERMISSION: i32 = 5
 const MAX_SCREEN_DEPTH: i32 = 3
 
 /// SCR_UpdateScreen: makes the picture in Client.frame.
-fn Client.update_screen(mut c: Client) fails { q.ComError } {
+fn Client.update_screen(mut c: Client) needs { vm.Native } fails { q.ComError } {
     // SCR_UpdateScreen does nothing without a menu.
     if c.ui.is_empty() && c.screen_depth == 0 && !c.ui_started { return }
     if c.screen_depth >= MAX_SCREEN_DEPTH { fail drop_error("SCR_UpdateScreen: recursively called") }
@@ -30,7 +30,7 @@ fn Client.update_screen(mut c: Client) fails { q.ComError } {
 }
 
 /// SCR_DrawScreenField
-fn Client.draw_screen(mut c: Client) fails { q.ComError } {
+fn Client.draw_screen(mut c: Client) needs { vm.Native } fails { q.ComError } {
     // Each picture starts without a colour.
     c.draw.set_color(.None)
     let full = !c.ui.is_empty() && c.call_ui([UI_IS_FULLSCREEN])? != 0
@@ -52,7 +52,7 @@ fn Client.draw_screen(mut c: Client) fails { q.ComError } {
 }
 
 /// What is under the menu, by how far the connection has come.
-fn Client.draw_state(mut c: Client) fails { q.ComError } {
+fn Client.draw_state(mut c: Client) needs { vm.Native } fails { q.ComError } {
     match c.conn.state {
         CA_CINEMATIC => c.draw_screen_cinematic()
         CA_DISCONNECTED => {

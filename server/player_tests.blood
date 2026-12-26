@@ -45,6 +45,9 @@ pub struct Player {
     /// The first thing that made no sense.
     fault: str = ""
     downloaded: Vec<u8> = []
+    download_hash: u64 = HASH_START
+    /// What the C client reports too.
+    events: Vec<str> = []
     /// Out of band answers
     answers: Vec<Vec<u8>> = []
 }
@@ -228,14 +231,44 @@ pub fn Player.read_download(mut p: Player, mut m: q.Msg) {
     if block == 0 {
         let size = m.read_long()
         if size < 0 {
-            p.answers.push(m.read_string())
+            let why = m.read_string()
+            p.events.push("download refused: ${q.text(why)}")
+            p.answers.push(move why)
             return
         }
     }
     let size = m.read_short()
-    p.downloaded.push_bytes(m.read_data(size.to_u64()))
+    let data = m.read_data(size.to_u64())
+    p.download_hash = hash_bytes(p.download_hash, data)
+    p.downloaded.push_bytes(data)
     p.command("nextdl $block")
-    if size == 0 { p.command("donedl") }
+    if size == 0 {
+        p.command("donedl")
+        p.events.push("downloaded ${p.downloaded.len()} ${hex(p.download_hash)}")
+    }
+}
+
+/// "noise SEED LENGTH FIRST": a message of nonsense after a proper header.
+@overflow(wrap)
+pub fn Player.noise(mut p: Player, mut s: Server, parts: [str]) fails { q.ComError } {
+    let .Some(chan) = p.chan.take() else { return }
+    let m = q.Msg.new(q.MAX_MSGLEN)
+    m.bitstream()
+    m.write_long(p.server_id)
+    m.write_long(p.sequence)
+    m.write_long(p.commands)
+    let x = q.atoi(parts[2]).to_u32()
+    let first = q.atoi(parts[4])
+    if first != 0 { m.write_byte(first) }
+    for _ in 0..q.atoi(parts[3]) {
+        x ^= x << 13
+        x ^= x >> 17
+        x ^= x << 5
+        m.write_byte((x >> 24).to_i32())
+    }
+    chan.transmit(mut s.net, m.bytes())?
+    while chan.unsent_fragments { chan.send_next_fragment(mut s.net) }
+    p.chan = .Some(move chan)
 }
 
 @overflow(wrap)

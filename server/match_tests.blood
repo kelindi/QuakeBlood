@@ -14,7 +14,7 @@ priv fn sample_files() -> assets.Vfs needs { std.sys.Fs } fails { std.sys.IoErro
 }
 
 priv fn sample_server(command_line: str) -> Server
-    needs { std.sys.Fs } fails { std.sys.IoError, assets.FsError, assets.BadPak, q.ComError } {
+    needs { std.sys.Fs, vm.Native } fails { std.sys.IoError, assets.FsError, assets.BadPak, q.ComError } {
     let s = Server.new(Settings { dedicated: 1, base_game: "baseoa", standalone: true, version: "ioq3 1.36 oracle" }, sample_files()?)?
     s.net.now = CLOCK_START
     s.net.open4 = true
@@ -52,7 +52,7 @@ priv fn hex(v: u64) -> str {
     out
 }
 
-priv fn Match.run_script(mut m: Match) {
+priv fn Match.run_script(mut m: Match) needs { vm.Native } fails { q.ComError } {
     while m.next < m.lines.len() {
         let line = m.lines[m.next].clone()
         if line.len() == 0 || line.starts_with("#") {
@@ -71,6 +71,10 @@ priv fn Match.run_script(mut m: Match) {
             m.p.connect(mut m.s, rest)
         } else if what == "client" {
             m.p.command(rest)
+        } else if what == "pure" {
+            m.pure()
+        } else if what == "noise" {
+            m.p.noise(mut m.s, parts)?
         } else if what == "udp" {
             let adr = parts[2].clone()
             let packet: Vec<u8> = b"\xff\xff\xff\xff"
@@ -82,6 +86,21 @@ priv fn Match.run_script(mut m: Match) {
             return
         }
     }
+}
+
+/// What a real client says to a pure server.
+priv fn Match.pure(mut m: Match) {
+    let (sum, n) = (m.s.level.checksum_feed, 0i32)
+    let out: str = "cp ${m.p.server_id} ${m.s.fs.pak_checksum_of("vm/cgame.qvm") ?? 0} ${m.s.fs.pak_checksum_of("vm/ui.qvm") ?? 0} @"
+    for part in m.s.fs.loaded_pak_pure_checksums().split(" ") {
+        if part.len() == 0 { continue }
+        out.push(" $part")
+        sum ^= q.atoi(part)
+        n += 1
+    }
+    out.push(" ${sum ^ n}")
+    m.report.push("pure $out")
+    m.p.command(out)
 }
 
 priv fn Match.packets(mut m: Match) {
@@ -178,14 +197,14 @@ priv fn state_number(s: ClientState) -> u64 {
 }
 
 /// Plays a script to its end.
-priv fn play(name: str, full_from: Option<str>, dump: Option<str>) -> Match
-    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, assets.FsError, assets.BadPak, q.ComError } {
-    let lines = std.sys.Fs.read_text("server/oracle/scripts/$name.txt")?.split("\n")
+priv fn play(path: str, full_from: Option<str>, dump: Option<str>) -> Match
+    needs { std.sys.Fs, vm.Native } fails { std.sys.IoError, std.Malformed, assets.FsError, assets.BadPak, q.ComError } {
+    let lines = std.sys.Fs.read_text(path)?.split("\n")
     let m = Match { s: sample_server(lines[0])?, lines, next: 1 }
     for line in std.sys.Fs.read_text("server/oracle/fixtures/handles.txt")?.split("\n") { if line.len() > 0 { m.handles.push(q.atoi(line)) } }
     if dump is .Some(d) { m.dump = .Some(d.split(":").map { x => q.atoi(x) }) }
     while !m.ended && !m.s.com.stopped {
-        m.run_script()
+        m.run_script()?
         m.packets()
         if m.ended { break }
         loop {
@@ -199,6 +218,8 @@ priv fn play(name: str, full_from: Option<str>, dump: Option<str>) -> Match
         m.p.run(mut m.s)?
         if m.full { for line in m.p.log { m.report.push(line.clone()) } }
         m.p.log.clear()
+        for line in m.p.events { m.report.push(line.clone()) }
+        m.p.events.clear()
         m.observe()
     }
     m
@@ -206,10 +227,10 @@ priv fn play(name: str, full_from: Option<str>, dump: Option<str>) -> Match
 
 /// Plays a script and compares it with the C server, line by line. QB_FULL=folder writes everything to files
 /// there, with a line for every frame, entity and packet from the clock QB_FROM on.
-priv fn check_script(name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+priv fn check_script(name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, vm.Native }
     fails { std.sys.IoError, std.Malformed, assets.FsError, assets.BadPak, q.ComError } {
     let folder = std.sys.Env.var("QB_FULL")
-    let m = play(name, if folder.is_some() { .Some(std.sys.Env.var("QB_FROM") ?? "0") } else { .None }, std.sys.Env.var("QB_DUMP"))?
+    let m = play("server/oracle/scripts/$name.txt", if folder.is_some() { .Some(std.sys.Env.var("QB_FROM") ?? "0") } else { .None }, std.sys.Env.var("QB_DUMP"))?
     if folder is .Some(dir) {
         std.sys.Fs.write("$dir/$name.b.console", m.s.take_console())?
         std.sys.write_text("$dir/$name.b.txt", std.text.join(m.report, "\n"))?
@@ -233,15 +254,45 @@ priv fn check_script(name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
     assert m.p.fault.len() == 0
 }
 
-test "oa_dm1 with three bots and a player" { provide { std.sys.Host } { check_script("oa_dm1")? } }
+test "a host's commands keep their own words" {
+    let s = Server.new(Settings { dedicated: 1, base_game: "baseoa" }, assets.Vfs.new("baseoa")?)?
+    s.commands.add("first", HOST_COMMANDS)
+    s.commands.add("second", HOST_COMMANDS + 1)
+    provide { Interpreted } {
+        s.run_command("first a \"b c\"")
+        s.run_command("second d")
+    }
+    let got: Vec<str> = []
+    for note in s.take_notes() { if note is .Command { id, line } { got.push("$id ${q.text(line)}") } }
+    assert got == ["1000 first a \"b c\"", "1001 second d"]
+}
+
+/// Plays every script of the folder QB_SCRIPTS and writes NAME.b.txt and NAME.b.console beside it, to compare
+/// with what the C server writes for the same script.
+test "scripts of a folder" {
+    provide { std.sys.Host, Interpreted } {
+        if std.sys.Env.var("QB_SCRIPTS") is .Some(dir) {
+            for entry in std.sys.Fs.list(dir)? {
+                if !entry.name.ends_with(".txt") || entry.name.contains(".b.") || entry.name.contains(".c.") { continue }
+                let name = entry.name[0..entry.name.len() - 4].clone()
+                let m = play("$dir/$name.txt", std.sys.Env.var("QB_FROM"), std.sys.Env.var("QB_DUMP"))?
+                std.sys.Fs.write("$dir/$name.b.console", m.s.take_console())?
+                if m.p.fault.len() > 0 { m.report.push("client fault: ${m.p.fault}") }
+                std.sys.write_text("$dir/$name.b.txt", std.text.join(m.report, "\n"))?
+            }
+        }
+    }
+}
+
+test "oa_dm1 with three bots and a player" { provide { std.sys.Host, Interpreted } { check_script("oa_dm1")? } }
 
 /// Ten minutes with eight bots and a player take a while, so they are played only when QB_LONG is set.
-priv fn check_long(name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+priv fn check_long(name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, vm.Native }
     fails { std.sys.IoError, std.Malformed, assets.FsError, assets.BadPak, q.ComError } {
     if std.sys.Env.var("QB_LONG") is .Some(_) { check_script(name)? }
 }
 
-test "ten minutes of long_oa_ctf2" { provide { std.sys.Host } { check_long("long_oa_ctf2")? } }
-test "ten minutes of long_oa_dm6" { provide { std.sys.Host } { check_long("long_oa_dm6")? } }
-test "ten minutes of long_delta" { provide { std.sys.Host } { check_long("long_delta")? } }
-test "ten minutes of long_am_galmevish2" { provide { std.sys.Host } { check_long("long_am_galmevish2")? } }
+test "ten minutes of long_oa_ctf2" { provide { std.sys.Host, Interpreted } { check_long("long_oa_ctf2")? } }
+test "ten minutes of long_oa_dm6" { provide { std.sys.Host, Interpreted } { check_long("long_oa_dm6")? } }
+test "ten minutes of long_delta" { provide { std.sys.Host, Interpreted } { check_long("long_delta")? } }
+test "ten minutes of long_am_galmevish2" { provide { std.sys.Host, Interpreted } { check_long("long_am_galmevish2")? } }

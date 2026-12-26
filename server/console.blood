@@ -89,7 +89,7 @@ priv fn add_common_commands(mut s: Server) {
 }
 
 /// Runs one of the commands above. Its words are in commands.args.
-priv fn server_command(mut s: Server, id: u32) fails { q.ComError } {
+priv fn server_command(mut s: Server, id: u32) needs { vm.Native } fails { q.ComError } {
     match id {
         CMD_HEARTBEAT => { s.next_heartbeat = -9999999 }
         CMD_KILLSERVER => s.shutdown_server("killserver")
@@ -114,7 +114,7 @@ priv fn server_command(mut s: Server, id: u32) fails { q.ComError } {
 }
 
 /// The commands that need a running server.
-priv fn running_command(mut s: Server, id: u32) fails { q.ComError } {
+priv fn running_command(mut s: Server, id: u32) needs { vm.Native } fails { q.ComError } {
     match id {
         CMD_KICK => kick(mut s)?
         CMD_KICKNUM => kick_number(mut s)?
@@ -225,7 +225,7 @@ pub fn Server.player_names(s: Server) -> Vec<Vec<u8>> {
 // ---- maps ----
 
 /// SV_Map_f: map, devmap, spmap and spdevmap.
-priv fn map_command(mut s: Server) fails { q.ComError } {
+priv fn map_command(mut s: Server) needs { vm.Native } fails { q.ComError } {
     let name = q.text(clipped(s.commands.args.argv(1), q.MAX_QPATH))
     let path = q.text(clipped("maps/$name.bsp", q.MAX_QPATH))
     if s.fs.file_length(path).is_none() {
@@ -248,7 +248,7 @@ priv fn map_command(mut s: Server) fails { q.ComError } {
 }
 
 /// SV_MapRestart_f: starts the level over without loading it again.
-priv fn map_restart(mut s: Server) fails { q.ComError } {
+priv fn map_restart(mut s: Server) needs { vm.Native } fails { q.ComError } {
     // not twice in a frame
     if s.com.frame_time == s.level.server_id { return }
     if int_of(s, s.cv.server_running) == 0 {
@@ -296,14 +296,14 @@ priv fn map_restart(mut s: Server) fails { q.ComError } {
 
 // ---- kicking ----
 
-priv fn kick_client(mut s: Server, i: u64) fails { q.ComError } {
+priv fn kick_client(mut s: Server, i: u64) needs { vm.Native } fails { q.ComError } {
     drop_client(mut s, i, "was kicked")?
     // in case there is a funny zombie
     s.clients[i].last_packet_time = s.time
 }
 
 /// Kicks a player, unless they play on this machine.
-priv fn kick_visitor(mut s: Server, i: u64) fails { q.ComError } {
+priv fn kick_visitor(mut s: Server, i: u64) needs { vm.Native } fails { q.ComError } {
     if s.clients[i].link.chan.remote == .Loopback {
         s.print("Cannot kick host player\n")
         return
@@ -312,7 +312,7 @@ priv fn kick_visitor(mut s: Server, i: u64) fails { q.ComError } {
 }
 
 /// SV_KickBots_f and SV_KickAll_f
-priv fn kick_each(mut s: Server, bots: bool) fails { q.ComError } {
+priv fn kick_each(mut s: Server, bots: bool) needs { vm.Native } fails { q.ComError } {
     for i in 0..max_clients(s) {
         if s.clients[i].state == .Free { continue }
         let wanted = if bots { s.clients[i].is_bot() } else { s.clients[i].link.chan.remote != .Loopback }
@@ -321,7 +321,7 @@ priv fn kick_each(mut s: Server, bots: bool) fails { q.ComError } {
 }
 
 /// SV_Kick_f
-priv fn kick(mut s: Server) fails { q.ComError } {
+priv fn kick(mut s: Server) needs { vm.Native } fails { q.ComError } {
     if s.commands.args.argc() != 2 {
         s.print("Usage: kick <player name>\nkick all = kick everyone\nkick allbots = kick all bots\n")
         return
@@ -337,7 +337,7 @@ priv fn kick(mut s: Server) fails { q.ComError } {
 }
 
 /// SV_KickNum_f
-priv fn kick_number(mut s: Server) fails { q.ComError } {
+priv fn kick_number(mut s: Server) needs { vm.Native } fails { q.ComError } {
     if s.commands.args.argc() != 2 {
         s.print(join3("Usage: ", s.commands.args.argv(0), " <client number>\n"))
         return
@@ -418,7 +418,7 @@ priv fn print_info(mut s: Server, info: [u8]) {
 }
 
 /// Says the arguments from "first" on to one client or all of them.
-priv fn say(mut s: Server, who: str, first: u64, to: Option<u64>) fails { q.ComError } {
+priv fn say(mut s: Server, who: str, first: u64, to: Option<u64>) needs { vm.Native } fails { q.ComError } {
     let words = s.commands.args.args_from(first)
     if words.len() > 0 && words[0] == '"' { words = words.view_of()[1..std.num.max(words.len() - 1, 1)].to_vec() }
     let text = join3(who, clipped(words, q.MAX_STRING_CHARS - who.len()), "")
@@ -427,7 +427,7 @@ priv fn say(mut s: Server, who: str, first: u64, to: Option<u64>) fails { q.ComE
 }
 
 /// SV_ConSayto_f
-priv fn say_to(mut s: Server) fails { q.ComError } {
+priv fn say_to(mut s: Server) needs { vm.Native } fails { q.ComError } {
     if s.commands.args.argc() < 3 {
         s.print("Usage: sayto <player name> <text>\n")
         return
@@ -444,7 +444,7 @@ priv fn say_to(mut s: Server) fails { q.ComError } {
 
 // ---- commands of common.c and files.c ----
 
-priv fn common_command(mut s: Server, id: u32) fails { q.ComError } {
+priv fn common_command(mut s: Server, id: u32) needs { vm.Native } fails { q.ComError } {
     match id {
         CMD_QUIT => quit(mut s)?
         CMD_ERROR => {

@@ -19,8 +19,16 @@ priv fn arg_text(s: Server, i: u64) -> Vec<u8> {
     if at == 0 { [] } else { s.stage.field.vm.cstr(at).to_vec() }
 }
 
-priv fn store_text(mut s: Server, address: i32, text: Option<Vec<u8>>, size: i32) {
-    if text is .Some(t) { s.stage.field.vm.write_cstr(address, t, size) }
+/// Q_strncpyz into the program's memory. It fills the whole buffer with zeros, which shows where the game reads
+/// variables it never set.
+priv fn copy_text(mut s: Server, address: i32, text: [u8], size: i32) fails { q.ComError } {
+    if size < 1 { fail q.ComError { fatal: true, message: "Q_strncpyz: destsize < 1" } }
+    s.stage.field.vm.fill(address, 0, size.to_u64())
+    s.stage.field.vm.write_cstr(address, text, size)
+}
+
+priv fn store_text(mut s: Server, address: i32, text: Option<Vec<u8>>, size: i32) fails { q.ComError } {
+    if text is .Some(t) { copy_text(mut s, address, t, size)? }
 }
 
 priv fn arg_goal(s: Server, i: u64) -> Option<bot.Goal> fails { q.ComError } {
@@ -51,7 +59,7 @@ priv fn arg_texts(s: Server, first: u64) -> Vec<Option<Vec<u8>>> {
     out
 }
 
-priv fn bot_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+priv fn bot_syscall(mut s: Server, number: i32) -> i32 needs { vm.Native } fails { q.ComError } {
     let answer: i32 = match number {
         200 | 204 | 500 | 522 | 543 | 560 | 578 | 580 => bot_file_syscall(mut s, number)?
         575 | 576 | 577 => navigation_syscall(mut s, number)?
@@ -107,13 +115,13 @@ priv fn reading_syscall(mut s: Server, number: i32) -> i32 needs { bot.Files } f
 }
 
 /// BOTLIB_SHUTDOWN to BOTLIB_USER_COMMAND
-priv fn library_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+priv fn library_syscall(mut s: Server, number: i32) -> i32 needs { vm.Native } fails { q.ComError } {
     match number {
         201 => return s.bots.lib.shutdown(mut s.stage)
         202 => s.bots.lib.set_variable(arg_text(s, 1), arg_text(s, 2))
         203 => {
             let text = s.bots.lib.variable(arg_text(s, 1), std.num.max(arg(s, 3), 0).to_u64())
-            s.stage.field.vm.write_cstr(arg(s, 2), text, arg(s, 3))
+            copy_text(mut s, arg(s, 2), text, arg(s, 3))?
         }
         205 => {
             let code = s.bots.lib.start_frame(mut s.stage, arg_f(s, 1))
@@ -140,7 +148,7 @@ priv fn library_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } 
         210 => {
             let text = bot_console_message(mut s, arg(s, 1))
             let found = text.is_some()
-            store_text(mut s, arg(s, 2), text, arg(s, 3))
+            store_text(mut s, arg(s, 2), text, arg(s, 3))?
             return yes(found)
         }
         _ => {
@@ -202,7 +210,7 @@ priv fn chat_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
         505 => return s.bots.lib.characteristic_bounded_integer(a, b, c, arg(s, 4))
         506 => {
             let text = s.bots.lib.characteristic_string(a, b)
-            store_text(mut s, c, text, arg(s, 4))
+            store_text(mut s, c, text, arg(s, 4))?
         }
         507 => return s.bots.lib.alloc_chat_state()
         508 => s.bots.lib.free_chat_state(a)
@@ -248,7 +256,7 @@ priv fn chat_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
         569 => return s.bots.lib.num_initial_chats(a, arg_text(s, 2))
         _ => {
             let text = s.bots.lib.get_chat_message(a, std.num.max(c, 0).to_u64())
-            store_text(mut s, b, text, c)
+            store_text(mut s, b, text, c)?
         }
     }
     0
@@ -271,7 +279,7 @@ priv fn goal_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
         531 => s.bots.lib.dump_goal_stack(a)
         532 => {
             let name = s.bots.lib.goal_name(a, std.num.max(arg(s, 3), 0).to_u64())
-            store_text(mut s, b, name, arg(s, 3))
+            store_text(mut s, b, name, arg(s, 3))?
         }
         533 => {
             let goal = s.bots.lib.top_goal(a)

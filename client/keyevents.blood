@@ -14,20 +14,20 @@ struct History {
 }
 
 /// CL_KeyEvent: a key went down or up. time is when, in the milliseconds of begin_frame.
-pub fn Client.key(mut c: Client, key: i32, down: bool, time: i32) fails { q.ComError } {
+pub fn Client.key(mut c: Client, key: i32, down: bool, time: i32) needs { vm.Native } fails { q.ComError } {
     if !c.running || key < 0 || key >= MAX_KEYS { return }
     let done = try c.key_event(key, down, time)
     c.settle(move done)?
 }
 
 /// CL_CharEvent: a character was typed.
-pub fn Client.character(mut c: Client, ch: i32) fails { q.ComError } {
+pub fn Client.character(mut c: Client, ch: i32) needs { vm.Native } fails { q.ComError } {
     if !c.running || ch == 127 { return }
     let done = try c.char_event(ch)
     c.settle(move done)?
 }
 
-fn Client.char_event(mut c: Client, ch: i32) fails { q.ComError } {
+fn Client.char_event(mut c: Client, ch: i32) needs { vm.Native } fails { q.ComError } {
     if (c.keys.catcher & KEYCATCH_CONSOLE) != 0 {
         field_char(mut c.line, ch, c.keys.overstrike, c.clipboard)
     } else if (c.keys.catcher & KEYCATCH_UI) != 0 {
@@ -39,10 +39,10 @@ fn Client.char_event(mut c: Client, ch: i32) fails { q.ComError } {
     }
 }
 
-fn Client.key_event(mut c: Client, key: i32, down: bool, time: i32) fails { q.ComError } { if down { c.key_down_event(key, time)? } else { c.key_up_event(key, time)? } }
+fn Client.key_event(mut c: Client, key: i32, down: bool, time: i32) needs { vm.Native } fails { q.ComError } { if down { c.key_down_event(key, time)? } else { c.key_up_event(key, time)? } }
 
 /// CL_KeyDownEvent
-fn Client.key_down_event(mut c: Client, pressed: i32, time: i32) fails { q.ComError } {
+fn Client.key_down_event(mut c: Client, pressed: i32, time: i32) needs { vm.Native } fails { q.ComError } {
     let key = pressed
     c.keys.down[key.to_u64()] = true
     c.keys.repeats[key.to_u64()] += 1
@@ -82,7 +82,7 @@ fn Client.key_down_event(mut c: Client, pressed: i32, time: i32) fails { q.ComEr
     }
 }
 
-fn Client.escape(mut c: Client, key: i32) fails { q.ComError } {
+fn Client.escape(mut c: Client, key: i32) needs { vm.Native } fails { q.ComError } {
     if (c.keys.catcher & KEYCATCH_MESSAGE) != 0 { return c.message_key(key)? }
     // Escape always gets out of CGAME stuff.
     if (c.keys.catcher & KEYCATCH_CGAME) != 0 {
@@ -103,7 +103,7 @@ fn Client.escape(mut c: Client, key: i32) fails { q.ComError } {
 }
 
 /// CL_KeyUpEvent
-fn Client.key_up_event(mut c: Client, key: i32, time: i32) fails { q.ComError } {
+fn Client.key_up_event(mut c: Client, key: i32, time: i32) needs { vm.Native } fails { q.ComError } {
     c.keys.repeats[key.to_u64()] = 0
     c.keys.down[key.to_u64()] = false
     c.keys.any_down = std.num.max(c.keys.any_down - 1, 0)
@@ -157,7 +157,7 @@ fn Client.is_menu_command(c: Client, s: [u8]) -> bool {
 }
 
 /// Key_ClearStates: lets go of every key.
-fn Client.clear_key_states(mut c: Client) fails { q.ComError } {
+fn Client.clear_key_states(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.keys.any_down = 0
     for i in 0..MAX_KEYS {
         if c.keys.down[i.to_u64()] { c.key_event(i, false, 0)? }
@@ -167,13 +167,13 @@ fn Client.clear_key_states(mut c: Client) fails { q.ComError } {
 }
 
 /// Lets go of every key, for a window that lost the focus.
-pub fn Client.release_keys(mut c: Client) fails { q.ComError } {
+pub fn Client.release_keys(mut c: Client) needs { vm.Native } fails { q.ComError } {
     let done = try c.clear_key_states()
     c.settle(move done)?
 }
 
 /// Key_SetCatcher: who takes keys. If the catcher state is changing, clear all key states.
-fn Client.set_catcher(mut c: Client, catcher: i32) fails { q.ComError } {
+fn Client.set_catcher(mut c: Client, catcher: i32) needs { vm.Native } fails { q.ComError } {
     if catcher != c.keys.catcher { c.clear_key_states()? }
     c.keys.catcher = catcher
 }
@@ -293,7 +293,7 @@ fn Client.complete_line(mut c: Client) {
 }
 
 /// Message_Key: in game talk message.
-fn Client.message_key(mut c: Client, key: i32) fails { q.ComError } {
+fn Client.message_key(mut c: Client, key: i32) needs { vm.Native } fails { q.ComError } {
     if key != K_ESCAPE && key != K_ENTER && key != K_KP_ENTER { return c.edit_key(true, key) }
     if key != K_ESCAPE && !c.chat.buffer.is_empty() && c.conn.state == CA_ACTIVE {
         let line: Vec<u8> = []

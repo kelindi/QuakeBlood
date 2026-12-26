@@ -61,7 +61,7 @@ fn Client.first_snapshot(mut c: Client) fails { q.ComError } {
 
 /// CL_SetCGameTime: picks the time to draw, and reads on in a demo until there is a snapshot past it.
 @overflow(wrap)
-fn Client.set_cgame_time(mut c: Client) fails { q.ComError } {
+fn Client.set_cgame_time(mut c: Client) needs { vm.Native } fails { q.ComError } {
     // Getting a valid frame message ends the connection process.
     if c.conn.state != CA_ACTIVE {
         if c.conn.state != CA_PRIMED { return }

@@ -155,14 +155,14 @@ fn Client.key_move(mut c: Client, mut cmd: q.UserCmd) {
 }
 
 /// CL_MouseEvent: the mouse moved this far.
-pub fn Client.mouse(mut c: Client, dx: i32, dy: i32) fails { q.ComError } {
+pub fn Client.mouse(mut c: Client, dx: i32, dy: i32) needs { vm.Native } fails { q.ComError } {
     if !c.running { return }
     let done = try c.mouse_event(dx, dy)
     c.settle(move done)?
 }
 
 @overflow(wrap)
-fn Client.mouse_event(mut c: Client, dx: i32, dy: i32) fails { q.ComError } {
+fn Client.mouse_event(mut c: Client, dx: i32, dy: i32) needs { vm.Native } fails { q.ComError } {
     if (c.keys.catcher & KEYCATCH_UI) != 0 {
         let _ = c.call_ui([UI_MOUSE_EVENT, dx, dy])?
     } else if (c.keys.catcher & KEYCATCH_CGAME) != 0 {

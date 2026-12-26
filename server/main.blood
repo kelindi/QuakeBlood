@@ -167,7 +167,7 @@ priv fn answer_info(mut s: Server, from: q.NetAdr) fails { q.ComError } {
     set_info(mut s, mut info, "pure", "$pure")?
     let need = s.vars.integer("g_needpass")
     set_info(mut s, mut info, "g_needpass", "$need")?
-    let voice = str_of(s, s.cv.voice_protocol).to_vec()
+    let voice = s.vars.string("sv_voipProtocol").to_vec()
     if voice.len() > 0 { set_info(mut s, mut info, "voip", voice)? }
     let least = int_of(s, s.cv.min_ping)
     if least != 0 { set_info(mut s, mut info, "minPing", "$least")? }
@@ -179,7 +179,7 @@ priv fn answer_info(mut s: Server, from: q.NetAdr) fails { q.ComError } {
 }
 
 /// SVC_RemoteCommand: runs a console command for someone with the password, and sends them what it prints.
-priv fn remote_command(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+priv fn remote_command(mut s: Server, from: q.NetAdr) needs { vm.Native } fails { q.ComError } {
     if rate_limit_address(mut s, from, 10, 1000) {
         debug_print(mut s, "SVC_RemoteCommand: rate limit from ${from.to_text()} exceeded, dropping request\n")
         return
@@ -217,7 +217,7 @@ priv fn remote_command(mut s: Server, from: q.NetAdr) fails { q.ComError } {
 }
 
 /// SV_ConnectionlessPacket
-priv fn connectionless_packet(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+priv fn connectionless_packet(mut s: Server, from: q.NetAdr) needs { vm.Native } fails { q.ComError } {
     if s.packet.bytes()[4..].starts_with(b"connect") {
         let data = s.packet.bytes().to_vec()
         q.huffman_decompress(mut data, 12, q.MAX_MSGLEN)
@@ -242,7 +242,7 @@ priv fn connectionless_packet(mut s: Server, from: q.NetAdr) fails { q.ComError 
 }
 
 /// SV_PacketEvent: takes the packet in `s.packet`.
-priv fn packet_event(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+priv fn packet_event(mut s: Server, from: q.NetAdr) needs { vm.Native } fails { q.ComError } {
     if s.packet.cur_size >= 4 && q.read_i32(s.packet.bytes(), 0) == -1 {
         connectionless_packet(mut s, from)?
         return
@@ -291,7 +291,7 @@ priv fn calc_pings(mut s: Server) {
 }
 
 /// SV_CheckTimeouts: drops clients that have gone quiet, and frees the slots of those dropped a while ago.
-priv fn check_timeouts(mut s: Server) fails { q.ComError } {
+priv fn check_timeouts(mut s: Server) needs { vm.Native } fails { q.ComError } {
     let drop_point = s.time - 1000 * int_of(s, s.cv.timeout)
     let zombie_point = s.time - 1000 * int_of(s, s.cv.zombie_time)
     for i in 0..max_clients(s) {
@@ -335,7 +335,7 @@ priv fn frame_msec(s: Server) -> i32 {
 }
 
 /// SV_Frame: runs as many game frames as fit in the time passed, then sends snapshots.
-priv fn server_frame(mut s: Server, msec: i32) fails { q.ComError } {
+priv fn server_frame(mut s: Server, msec: i32) needs { vm.Native } fails { q.ComError } {
     if int_of(s, s.cv.kill_server) != 0 {
         s.shutdown_server("Server was killed")
         s.vars.set("sv_killserver", "0")?

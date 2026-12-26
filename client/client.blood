@@ -7,8 +7,10 @@
 ///    net.take_outgoing gives, and does what requests ask for.
 /// A client with no server beside it can use update, which is step 2 in one call.
 ///
-/// A server in the same program shares vars, cmds, fs and net: the host moves them (std.mem.swap) to
-/// whichever of the two is running.
+/// A server in the same program shares vars, cmds, fs and net: the host makes the client with
+/// Client.beside, and moves them (std.mem.swap) to whichever of the two is running. A frame is then
+/// begin_frame, run_commands, the server's step, and finish_frame. What the server asks for goes to
+/// map_loading, server_stopped, run_unclaimed and run_command.
 ///
 /// Errors that end a game are dealt with here, as Com_Error does with ERR_DROP: the message goes to the
 /// console, the connection ends and the menu opens. Only errors the engine can't go on from reach the host.
@@ -68,6 +70,10 @@ pub enum Request {
     RestartVideo
     /// The picture just drawn is a frame of a recording: answer with Client.captured.
     Capture
+    /// A game program was loaded and its vm_ variable asks for compiled code (vm/compiled.blood). The program
+    /// is in Client.cgame or Client.ui, and file is what it was loaded from. The host compiles it, then calls
+    /// use_compiled on it; it may take its time. The module made for the program before this one can go then.
+    Compile { module: vm.Module, file: Vec<u8> }
     /// Open a compressed music file and answer with sound.stream_opened or sound.stream_failed; then read
     /// decoded music from it and answer with sound.stream_data; then forget it.
     OpenMusic { stream: u32, name: str, data: Vec<u8> }
@@ -211,10 +217,16 @@ const COMMANDS: [str; 50] = [
 pub fn Client.new(move config: Config, move fs: assets.Vfs, now: i32) -> Client fails { q.ComError } {
     let vars = q.Cvars.new()
     let net = q.Net.new(mut vars, now)?
+    Client.beside(move config, move vars, q.Commands.new(), move fs, move net, now)?
+}
+
+/// Makes a client that shares its variables, commands, files and network with a server that has already
+/// started. Then call run_config and the rest as for a client alone, so that the key bindings are read.
+pub fn Client.beside(move config: Config, move vars: q.Cvars, move cmds: q.Commands, move fs: assets.Vfs, move net: q.Net, now: i32) -> Client fails { q.ComError } {
     let limits = config.limits
     let none = assets.Vfs.new("none") catch { _ => fail fatal_error("could not make an empty file system") }
     let c = Client {
-        config: move config, vars: move vars, cmds: q.Commands.new(), fs: move fs, net: move net, files: GameFiles { fs: move none }
+        config: move config, vars: move vars, cmds: move cmds, fs: move fs, net: move net, files: GameFiles { fs: move none }
         active: Active.new(), conn: Connection.new(), limits, now, keys: Keys.new(), buttons: Vec.filled(BUTTON_NAMES.len(), Button {})
         shading: world.Painter.new(render.Registry.new()), world: world.Renderer.new(world.Config {}), sound: sound.System.new(sound.Config {})
         map: cm.Map.empty(), scripts: Scripts.new(), browser: Browser.new()
@@ -241,7 +253,7 @@ pub fn Client.new(move config: Config, move fs: assets.Vfs, now: i32) -> Client 
 /// CL_Init and CL_StartHunkUsers: starts the renderer, the sound and the menu. random is at least 16 bytes
 /// nobody can guess, for the player's identity file. Load the settings first: run_config, then the
 /// commands it leaves.
-pub fn Client.start(mut c: Client, random: [u8]) fails { q.ComError } {
+pub fn Client.start(mut c: Client, random: [u8]) needs { vm.Native } fails { q.ComError } {
     c.print("----- Client Initialization -----\n")
     c.load_history()
     c.files_game = q.text(c.vars.string(b"fs_game"))
@@ -324,7 +336,7 @@ fn Client.take_logs(mut c: Client) {
 }
 
 /// Com_Error's second half. Passes on what the engine can't go on from; ends the game for the rest.
-fn Client.settle(mut c: Client, move done: Result<(), q.ComError>) fails { q.ComError } {
+fn Client.settle(mut c: Client, move done: Result<(), q.ComError>) needs { vm.Native } fails { q.ComError } {
     c.take_logs()
     let .Err(e) = done else { return }
     if e.fatal { fail e }
@@ -346,7 +358,7 @@ fn Client.settle(mut c: Client, move done: Result<(), q.ComError>) fails { q.Com
     if second is .Err(e2) { fail fatal_error("recursive error after: ${e.message}: ${e2.message}") }
 }
 
-fn Client.recover(mut c: Client) fails { q.ComError } {
+fn Client.recover(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.disconnect(true)?
     c.flush_memory()?
     c.fs.set_server_paks("") catch { e => fail file_error(e) }
@@ -369,13 +381,13 @@ fn Client.scaled(c: Client, msec: i32) -> i32 {
 
 /// The first part of a frame: takes over the time and reads the packets a local server left.
 /// now counts milliseconds from any start, and never goes back.
-pub fn Client.begin_frame(mut c: Client, now: i32) fails { q.ComError } {
+pub fn Client.begin_frame(mut c: Client, now: i32) needs { vm.Native } fails { q.ComError } {
     let done = try c.start_frame(now)
     c.settle(move done)?
 }
 
 @overflow(wrap)
-fn Client.start_frame(mut c: Client, now: i32) fails { q.ComError } {
+fn Client.start_frame(mut c: Client, now: i32) needs { vm.Native } fails { q.ComError } {
     let passed = std.num.max(now - c.now, 0)
     c.now = now
     c.frame_time = c.scaled(passed)
@@ -384,6 +396,10 @@ fn Client.start_frame(mut c: Client, now: i32) fails { q.ComError } {
     c.sound.begin_frame(now)
     if c.running { c.sync_settings() }
     c.save_config()
+    c.read_local_packets()?
+}
+
+fn Client.read_local_packets(mut c: Client) needs { vm.Native } fails { q.ComError } {
     let msg = std.mem.replace(mut c.packet_message, q.Msg.new(0))
     if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
     while c.running && c.net.receive(.Client, mut msg) {
@@ -398,7 +414,7 @@ fn Client.start_frame(mut c: Client, now: i32) fails { q.ComError } {
 
 /// A packet from another machine. The host asks net.accept first when it has a server too, since both
 /// use the same port; here that is done already.
-pub fn Client.receive(mut c: Client, from: q.NetAdr, data: [u8]) fails { q.ComError } {
+pub fn Client.receive(mut c: Client, from: q.NetAdr, data: [u8]) needs { vm.Native } fails { q.ComError } {
     if !c.running { return }
     let msg = std.mem.replace(mut c.packet_message, q.Msg.new(0))
     if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
@@ -409,7 +425,7 @@ pub fn Client.receive(mut c: Client, from: q.NetAdr, data: [u8]) fails { q.ComEr
 }
 
 /// Cbuf_Execute: runs the waiting commands. Call it until it gives Ask.None.
-pub fn Client.run_commands(mut c: Client) -> Ask fails { q.ComError } {
+pub fn Client.run_commands(mut c: Client) -> Ask needs { vm.Native } fails { q.ComError } {
     loop {
         let r = try c.next_command()
         match move r {
@@ -424,7 +440,7 @@ pub fn Client.run_commands(mut c: Client) -> Ask fails { q.ComError } {
 }
 
 /// One line of the buffer; .None to go on with the next.
-fn Client.next_command(mut c: Client) -> Option<Ask> fails { q.ComError } {
+fn Client.next_command(mut c: Client) -> Option<Ask> needs { vm.Native } fails { q.ComError } {
     let .Some(line) = c.cmds.next_line() else { return .Some(.None) }
     let run = c.cmds.execute(mut c.vars, line)?
     match move run {
@@ -455,7 +471,7 @@ fn Client.exec(mut c: Client, path: Vec<u8>, quiet: bool) {
 
 /// Runs a line now instead of adding it to the buffer (EXEC_NOW). A command of the host's goes to the
 /// front of the buffer.
-fn Client.run_line(mut c: Client, line: [u8]) fails { q.ComError } {
+fn Client.run_line(mut c: Client, line: [u8]) needs { vm.Native } fails { q.ComError } {
     let run = c.cmds.execute(mut c.vars, line)?
     match move run {
         .Done => {}
@@ -466,19 +482,45 @@ fn Client.run_line(mut c: Client, line: [u8]) fails { q.ComError } {
 }
 
 /// CL_GameCommand: offers a command to cgame.
-fn Client.game_command(mut c: Client) -> bool fails { q.ComError } {
+fn Client.game_command(mut c: Client) -> bool needs { vm.Native } fails { q.ComError } {
     if !c.running || c.cgame.is_empty() { return false }
     c.call_cgame([CG_CONSOLE_COMMAND])? != 0
 }
 
 /// The end of Cmd_ExecuteString: the menu may know the command, or else the server.
-pub fn Client.unknown_command(mut c: Client) fails { q.ComError } {
+pub fn Client.unknown_command(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if !c.running { return }
     if !c.ui.is_empty() && c.call_ui([UI_CONSOLE_COMMAND, c.real_time])? != 0 { return }
     c.forward_command()?
 }
 
-fn Client.own_command(mut c: Client, id: u32) fails { q.ComError } {
+/// A line that a server in this program could not use: cgame, the menu or the far server may.
+pub fn Client.run_unclaimed(mut c: Client, line: [u8]) needs { vm.Native } fails { q.ComError } {
+    c.cmds.args.tokenize(line)
+    let done = try c.offer_command()
+    c.settle(move done)?
+}
+
+fn Client.offer_command(mut c: Client) needs { vm.Native } fails { q.ComError } { if !c.game_command()? { c.unknown_command()? } }
+
+/// Runs one of the client's own commands, which a server's script held. Its words are in cmds.args.
+pub fn Client.run_command(mut c: Client, id: u32) needs { vm.Native } fails { q.ComError } {
+    let done = try c.own_command(id)
+    c.settle(move done)?
+}
+
+/// The server in this program ended, or an error stopped it: CL_Disconnect, and CL_FlushMemory with flush.
+pub fn Client.server_stopped(mut c: Client, flush: bool) needs { vm.Native } fails { q.ComError } {
+    let done = try c.leave_server(flush)
+    c.settle(move done)?
+}
+
+fn Client.leave_server(mut c: Client, flush: bool) needs { vm.Native } fails { q.ComError } {
+    c.disconnect(true)?
+    if flush { c.flush_memory()? }
+}
+
+fn Client.own_command(mut c: Client, id: u32) needs { vm.Native } fails { q.ComError } {
     if id >= FIRST_BUTTON { return c.button_command(((id - FIRST_BUTTON) / 2).to_u64(), (id & 1) == 0)? }
     let name = COMMANDS[(id - FIRST_COMMAND).to_u64()]
     match name {
@@ -536,13 +578,15 @@ fn Client.own_command(mut c: Client, id: u32) fails { q.ComError } {
 }
 
 /// CL_Frame: the main part of a frame. Leaves the picture in frame and the next sound in sound.
-pub fn Client.finish_frame(mut c: Client) fails { q.ComError } {
+pub fn Client.finish_frame(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if !c.running { return }
     let done = try c.run_frame()
     c.settle(move done)?
 }
 
-fn Client.run_frame(mut c: Client) fails { q.ComError } {
+fn Client.run_frame(mut c: Client) needs { vm.Native } fails { q.ComError } {
+    // Again, so that what a local server sent in this frame is seen without delay.
+    c.read_local_packets()?
     if c.conn.state == CA_DISCONNECTED && (c.keys.catcher & KEYCATCH_UI) == 0 && c.vars.integer(b"sv_running") == 0 && !c.ui.is_empty() {
         // If disconnected, bring up the menu.
         c.sound.stop_all_sounds()
@@ -581,14 +625,14 @@ fn Client.run_frame(mut c: Client) fails { q.ComError } {
 
 /// A whole frame for a client with no server beside it. Commands that aren't the client's own are
 /// reported as unknown.
-pub fn Client.update(mut c: Client, now: i32) fails { q.ComError } {
+pub fn Client.update(mut c: Client, now: i32) needs { vm.Native } fails { q.ComError } {
     c.begin_frame(now)?
     c.run_all_commands()?
     c.finish_frame()?
 }
 
 /// Runs waiting commands when there is neither a server nor commands of the host's.
-pub fn Client.run_all_commands(mut c: Client) fails { q.ComError } {
+pub fn Client.run_all_commands(mut c: Client) needs { vm.Native } fails { q.ComError } {
     loop {
         match c.run_commands()? {
             .None => return
@@ -599,7 +643,7 @@ pub fn Client.run_all_commands(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_ShutdownAll and CL_StartHunkUsers: forgets everything loaded and starts the menu again.
-fn Client.flush_memory(mut c: Client) fails { q.ComError } {
+fn Client.flush_memory(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if c.avi.open { c.close_avi() }
     if c.conn.recording { c.stop_record() }
     c.sound.disable_sounds()
@@ -613,7 +657,7 @@ fn Client.flush_memory(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_StartHunkUsers, after the renderer.
-fn Client.start_users(mut c: Client) fails { q.ComError } {
+fn Client.start_users(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if !c.registered {
         c.registered = true
         c.sound.begin_registration()
@@ -635,13 +679,13 @@ fn Client.start_sound(mut c: Client) {
 }
 
 /// CL_Snd_Restart_f
-fn Client.restart_sound(mut c: Client) fails { q.ComError } {
+fn Client.restart_sound(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.start_sound()
     c.restart_video()?
 }
 
 /// CL_Vid_Restart_f
-fn Client.restart_video(mut c: Client) fails { q.ComError } {
+fn Client.restart_video(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if c.avi.open { c.close_avi() }
     if c.conn.recording { c.stop_record() }
     c.requests.push(.RestartVideo)
@@ -662,7 +706,7 @@ fn Client.restart_video(mut c: Client) fails { q.ComError } {
 }
 
 /// Another size for the screen. The menus and the game learn of it when they start, so this restarts them.
-pub fn Client.resize(mut c: Client, width: u32, height: u32) fails { q.ComError } {
+pub fn Client.resize(mut c: Client, width: u32, height: u32) needs { vm.Native } fails { q.ComError } {
     if c.config.width == width && c.config.height == height { return }
     c.config.width = std.num.max(width, 1)
     c.config.height = std.num.max(height, 1)
@@ -672,7 +716,7 @@ pub fn Client.resize(mut c: Client, width: u32, height: u32) fails { q.ComError 
 }
 
 /// The host has mounted the archives Request.GameChanged asked for.
-pub fn Client.files_changed(mut c: Client) fails { q.ComError } {
+pub fn Client.files_changed(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.reload_scripts()
     if !c.running { return }
     let done = try c.restart_video()
