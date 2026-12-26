@@ -1,0 +1,20 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +map oa_dm1
+1500 console addbot grism 2
+1900 console addbot kyonshi 3
+4000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+7000 console kick Tester
+8000 console status
+12000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+14000 console kicknum 2
+16000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+18000 console kickall
+19000 console status
+21000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+23000 client disconnect
+24000 console status
+27000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+29000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+33000 console kick all
+34000 console kick allbots
+36000 console status
+38000 end

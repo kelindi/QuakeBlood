@@ -13,7 +13,7 @@ pub struct Seen {
 }
 
 @derive(Copy, Eq)
-pub enum PlayerStage { Off, Asking, Connected, Playing }
+pub enum PlayerStage { Off, Challenging, Asking, Connected, Playing }
 
 pub struct Player {
     stage: PlayerStage = .Off
@@ -50,6 +50,17 @@ pub struct Player {
     events: Vec<str> = []
     /// Out of band answers
     answers: Vec<Vec<u8>> = []
+    /// Where the server is: over loopback, or as if on the internet for the second player.
+    server: q.NetAdr = .Loopback
+    /// What has arrived for the second player.
+    inbox: Vec<Vec<u8>> = []
+    info: str = ""
+    challenge: i32 = 0i32
+    /// Speaks protocol 68.
+    legacy: bool = false
+    /// Speech to send with the next message: seed, size, listener and flags.
+    speech: [i32; 4] = [0i32; 4]
+    spoken: i32 = 0i32
 }
 
 @overflow(wrap)
@@ -63,10 +74,21 @@ priv fn hash_bytes(start: u64, data: [u8]) -> u64 {
 
 priv const HASH_START: u64 = 14695981039346656037
 
-pub fn Player.connect(mut p: Player, mut s: Server, info: str) {
-    let (wire, quiet) = (p.wire, p.quiet)
-    p = Player { wire, quiet, stage: .Asking }
-    s.net.out_of_band_data(.Client, .Loopback, "connect \"$info\\protocol\\71\\qport\\77\\challenge\\0\"")
+/// The addresses of the server and the second player, which only this test uses.
+pub const SERVER_ADR: q.NetAdr = .Ip { ip: [198, 51, 100, 1], port: 27960 }
+pub const SECOND_ADR: q.NetAdr = .Ip { ip: [203, 0, 113, 7], port: 27005 }
+
+pub fn Player.connect(mut p: Player, mut s: Server, info: str, legacy: bool) {
+    p = Player { wire: p.wire, quiet: p.quiet, server: p.server, info: info.clone(), legacy }
+    if p.server == .Loopback { return p.ask(mut s) }
+    p.stage = .Challenging
+    s.net.out_of_band_print(.Client, p.server, "getchallenge 0 Quake3Arena")
+}
+
+pub fn Player.ask(mut p: Player, mut s: Server) {
+    p.stage = .Asking
+    let protocol: i32 = if p.legacy { 68 } else { 71 }
+    s.net.out_of_band_data(.Client, p.server, "connect \"${p.info}\\protocol\\$protocol\\qport\\77\\challenge\\${p.challenge}\"")
 }
 
 pub fn Player.command(mut p: Player, text: [u8]) {
@@ -85,15 +107,20 @@ pub fn Player.packet(mut p: Player, mut s: Server, mut m: q.Msg) {
     if q.read_i32(m.bytes(), 0) == -1 {
         let text = m.bytes()[4..].to_vec()
         if p.stage == .Asking && text.view_of().starts_with(b"connectResponse") {
-            p.chan = .Some(q.NetChan.new(.Client, .Loopback, 77, 0, false))
+            p.chan = .Some(q.NetChan.new(.Client, p.server, 77, p.challenge, p.legacy))
             p.stage = .Connected
+        } else if p.stage == .Challenging && text.view_of().starts_with(b"challengeResponse ") {
+            p.challenge = q.atoi(text.view_of()[18..])
+            p.ask(mut s)
         }
         p.answers.push(move text)
         return
     }
-    if p.stage == .Off || p.stage == .Asking || p.frame % 37 == 5 { return }
+    if p.stage != .Connected && p.stage != .Playing { return }
+    // lost on the way
+    if (q.read_i32(m.bytes(), 0) & 0x7fffffff) % 37 == 5 { return }
     let .Some(chan) = p.chan.take() else { return }
-    let whole = chan.process(mut s.net, mut m)
+    let whole = chan.client_process(mut s.net, mut m, p.mine)
     p.chan = .Some(move chan)
     if !whole { return }
     p.sequence = q.read_i32(m.bytes(), 0)
@@ -128,8 +155,12 @@ pub fn Player.packet(mut p: Player, mut s: Server, mut m: q.Msg) {
             let _ = m.read_bits(2)
             let _ = m.read_data(size.to_u64())
         } else if c == q.SVC_DOWNLOAD {
-            p.read_download(mut m)
+            // the C client stops reading after a snapshot
+            if !p.snapshot { p.read_download(mut m) }
+            if p.snapshot { break }
         } else {
+            // padding for sv_padPackets
+            if c == q.SVC_NOP { continue }
             if c != q.SVC_EOF { p.complain("server message $c") }
             break
         }
@@ -266,8 +297,7 @@ pub fn Player.noise(mut p: Player, mut s: Server, parts: [str]) fails { q.ComErr
         x ^= x << 5
         m.write_byte((x >> 24).to_i32())
     }
-    chan.transmit(mut s.net, m.bytes())?
-    while chan.unsent_fragments { chan.send_next_fragment(mut s.net) }
+    chan.client_transmit(mut s.net, mut m, p.server_commands)?
     p.chan = .Some(move chan)
 }
 
@@ -286,11 +316,43 @@ pub fn Player.move_at(mut p: Player, time: i32) -> q.UserCmd {
     }
 }
 
+/// CL_WritePacket's part for speech
+@overflow(wrap)
+pub fn Player.speak(mut p: Player, mut m: q.Msg) {
+    let (x, listener) = (p.speech[0].to_u32(), p.speech[2])
+    let targets: [u8; 8] = [0; 8]
+    if listener >= 0 { targets[(listener / 8).to_u64()] = 1u8 << (listener % 8).to_u8() }
+    m.write_byte(q.CLC_VOIP_OPUS)
+    m.write_byte(1)
+    m.write_long(p.spoken)
+    m.write_byte(3)
+    m.write_data(targets)
+    m.write_byte(p.speech[3])
+    m.write_short(p.speech[1])
+    for _ in 0..p.speech[1] {
+        x ^= x << 13
+        x ^= x >> 17
+        x ^= x << 5
+        m.write_byte((x >> 24).to_i32())
+    }
+    p.spoken += 3
+    p.speech[1] = 0
+}
+
 /// client_frame in oracle.c
 pub fn Player.run(mut p: Player, mut s: Server) fails { q.ComError } {
     let m = q.Msg.new(q.MAX_MSGLEN)
     p.frame += 1
-    while s.net.receive(.Client, mut m) { p.packet(mut s, mut m) }
+    if p.server == .Loopback {
+        while s.net.receive(.Client, mut m) { p.packet(mut s, mut m) }
+    } else {
+        let arrived = std.mem.take(mut p.inbox)
+        for data in arrived {
+            let all = q.Msg.new_oob(q.MAX_MSGLEN)
+            all.write_data(data)
+            p.packet(mut s, mut all)
+        }
+    }
     if p.stage != .Connected && p.stage != .Playing { return }
     m.clear()
     m.bitstream()
@@ -302,6 +364,7 @@ pub fn Player.run(mut p: Player, mut s: Server) fails { q.ComError } {
         m.write_long(i)
         m.write_string(p.mine[(i & 63).to_u64()])
     }
+    if p.stage == .Playing && p.speech[1] != 0 { p.speak(mut m) }
     if p.stage == .Playing {
         m.write_byte(if p.snapshot && p.frame % 40 != 0 { q.CLC_MOVE } else { q.CLC_MOVE_NO_DELTA })
         m.write_byte(2)
@@ -313,9 +376,7 @@ pub fn Player.run(mut p: Player, mut s: Server) fails { q.ComError } {
             p.last = c
         }
     }
-    m.write_byte(q.CLC_EOF)
     let .Some(chan) = p.chan.take() else { return }
-    chan.transmit(mut s.net, m.bytes())?
-    while chan.unsent_fragments { chan.send_next_fragment(mut s.net) }
+    chan.client_transmit(mut s.net, mut m, p.server_commands)?
     p.chan = .Some(move chan)
 }

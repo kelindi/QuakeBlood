@@ -1,0 +1,18 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +map oa_dm6
+1500 console addbot grism 1
+1900 console addbot kyonshi 2
+2300 console addbot merman 3
+2700 console addbot penguin 4
+3100 console addbot sarge 5
+3500 console addbot angelyss 1
+3900 console addbot gargoyle 2
+4300 console addbot major 3
+6000 second connect \name\Slow\cl_guid\0123456789ABCDEF0123456789A33333\rate\2500\snaps\20\model\sarge\cl_voipProtocol\opus
+20000 console set sv_minRate 4000
+30000 console set sv_minRate 0
+31000 console set sv_maxRate 1500
+45000 console set sv_maxRate 0
+46000 console set sv_fps 40
+47000 second client userinfo "\name\Slow\cl_guid\0123456789ABCDEF0123456789A33333\rate\90000\snaps\20\model\sarge\cl_voipProtocol\opus"
+60000 second noise 3 200 0
+70000 end

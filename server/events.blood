@@ -45,7 +45,7 @@ pub fn Server.console_input(mut s: Server, line: [u8]) {
 }
 
 /// Com_GetRealEvent: the next event from the host or the journal, or one of kind None with the time.
-priv fn real_event(mut s: Server) -> Event fails { q.ComError } {
+priv fn real_event(mut s: Server) -> Event needs { assets.PakSource } fails { q.ComError } {
     if s.com.journaling == 2 { return read_event(mut s)? }
     let e = Event { time: s.net.now }
     if s.com.events.len() > 0 && (try s.com.events.remove(0)) is .Ok(next) { e = next }
@@ -70,7 +70,7 @@ priv fn event_number(k: EventKind) -> u32 {
     match k { .None => 0, .Key => 1, .Char => 2, .Mouse => 3, .JoystickAxis => 4, .Console => 5 }
 }
 
-priv fn read_event(mut s: Server) -> Event fails { q.ComError } {
+priv fn read_event(mut s: Server) -> Event needs { assets.PakSource } fails { q.ComError } {
     let head = read_exactly(mut s, s.com.journal_file, EVENT_SIZE)?
     let kinds: [EventKind; 6] = [.None, .Key, .Char, .Mouse, .JoystickAxis, .Console]
     let kind = q.read_i32(head, 4)
@@ -82,12 +82,12 @@ priv fn read_event(mut s: Server) -> Event fails { q.ComError } {
 }
 
 /// Reads what there is, up to the size of the buffer; a file that can't be read has nothing.
-priv fn read_into(mut s: Server, handle: i32, mut to: [u8]) -> u64 {
-    let got: Option<u64> = try s.fs.read(handle, mut to)
+priv fn read_into(mut s: Server, handle: i32, mut to: [u8]) -> u64 needs { assets.PakSource } {
+    let got: Option<u64> = try s.fs.fetch_read(handle, mut to)
     got ?? 0
 }
 
-priv fn read_exactly(mut s: Server, handle: i32, size: u64) -> Vec<u8> fails { q.ComError } {
+priv fn read_exactly(mut s: Server, handle: i32, size: u64) -> Vec<u8> needs { assets.PakSource } fails { q.ComError } {
     let data: Vec<u8> = Vec.filled(size, 0u8)
     let got = read_into(mut s, handle, mut data)
     if got != size { fail journal_error("Error reading from journal file") }
@@ -95,7 +95,7 @@ priv fn read_exactly(mut s: Server, handle: i32, size: u64) -> Vec<u8> fails { q
 }
 
 /// Com_Milliseconds: the time, from the journal if one is being played. Events met on the way wait their turn.
-priv fn milliseconds(mut s: Server) -> i32 fails { q.ComError } {
+priv fn milliseconds(mut s: Server) -> i32 needs { assets.PakSource } fails { q.ComError } {
     loop {
         let e = real_event(mut s)?
         if e.kind == .None { return e.time }
@@ -112,7 +112,7 @@ priv fn milliseconds(mut s: Server) -> i32 fails { q.ComError } {
 }
 
 /// Com_EventLoop: deals with everything that has happened, and returns the time.
-priv fn event_loop(mut s: Server) -> i32 needs { vm.Native } fails { q.ComError } {
+priv fn event_loop(mut s: Server) -> i32 needs { vm.Native, assets.PakSource } fails { q.ComError } {
     loop {
         let e = if s.com.pushed.len() > 0 { (try s.com.pushed.remove(0)).ok() ?? Event {} } else { real_event(mut s)? }
         match e.kind {
@@ -174,7 +174,7 @@ priv fn open_or_zero(mut s: Server, name: str, how: assets.FileMode) -> i32 {
 }
 
 /// FS_ReadFile for a script, which the journal keeps a copy of.
-priv fn read_config(mut s: Server, name: str) -> Option<Vec<u8>> fails { q.ComError } {
+priv fn read_config(mut s: Server, name: str) -> Option<Vec<u8>> needs { assets.PakSource } fails { q.ComError } {
     let scripted = name.contains(".cfg")
     if scripted && s.com.journaling == 2 {
         let size = q.read_i32(read_exactly(mut s, s.com.journal_data, 8)?, 0)

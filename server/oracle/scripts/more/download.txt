@@ -1,0 +1,13 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +set sv_allowDownload 1 +map oa_dm1
+1500 console addbot grism 2
+1900 console addbot kyonshi 3
+4000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+6000 client download baseoa/pak6-patch088.pk3
+16000 client stopdl
+18000 client download baseoa/none.pk3
+20000 client download ../../some/file
+22000 client download baseoa/pak0.pk3
+24000 client download baseoa/q3config.cfg
+26000 console sv_allowDownload 0
+27000 client download baseoa/pak6-misc.pk3
+30000 end

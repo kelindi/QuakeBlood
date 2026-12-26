@@ -1,0 +1,40 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +set sv_voip 1 +map oa_dm1
+1500 console addbot grism 3
+1900 console addbot merman 4
+2300 console addbot sarge 2
+3000 connect \name\One\cl_guid\0123456789ABCDEF0123456789A11111\rate\25000\snaps\20\model\sarge\cl_voipProtocol\opus
+3300 second connect \name\Two\cl_guid\0123456789ABCDEF0123456789A22222\rate\25000\snaps\20\model\sarge\cl_voipProtocol\opus
+6000 voice 1 40 4 2
+6110 voice 2 47 4 2
+6220 voice 3 54 4 2
+6330 voice 4 61 4 2
+6440 voice 5 68 4 2
+6550 voice 6 75 4 2
+6660 voice 7 82 4 2
+6770 voice 8 89 4 2
+6880 voice 9 96 4 2
+6990 voice 10 103 4 2
+7100 voice 11 110 4 2
+7210 voice 12 117 4 2
+8000 second voice 7 90 3 2
+8100 second voice 9 90 -1 1
+8200 voice 11 0 -1 0
+8300 voice 11 1023 4 3
+8400 voice 5 1024 4 3
+8500 voice 5 1025 4 3
+9000 second client voip ignore 3
+9100 voice 5 100 4 3
+9500 second client voip unignore 3
+9600 voice 6 100 4 3
+10000 second client voip muteall
+10100 voice 6 100 4 3
+10300 second client voip unmuteall
+10500 voice 6 100 4 3
+12000 second client say hi there
+13000 console map_restart 0
+20000 console kick Two
+25000 second connect \name\Two\cl_guid\0123456789ABCDEF0123456789A22222\rate\9000\snaps\20\model\sarge\cl_voipProtocol\opus
+40000 console map oa_ctf2
+42000 connect \name\One\cl_guid\0123456789ABCDEF0123456789A11111\rate\25000\snaps\20\model\sarge\cl_voipProtocol\opus
+43000 second connect \name\Two\cl_guid\0123456789ABCDEF0123456789A22222\rate\9000\snaps\20\model\sarge\cl_voipProtocol\opus
+60000 end

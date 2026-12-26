@@ -38,10 +38,10 @@ priv fn is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exist
 
 /// Sys_Main: reads the command line and the files, then runs the server until it quits.
 pub fn main() -> u8 {
-    provide { std.sys.Host, Native, std.Unsafe, server.Interpreted, std.os.ExitCleanup, std.tasks.PoolTasks } { run() }
+    provide { std.sys.Host, assets.PakSource.Disk, Native, std.Unsafe, server.Interpreted, std.os.ExitCleanup, std.tasks.PoolTasks } { run() }
 }
 
-priv fn run() -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, std.tasks.Tasks } {
+priv fn run() -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, std.tasks.Tasks, assets.PakSource } {
     let args = std.os.args()
     if args.len() == 1 && (args[0] == "--version" || args[0] == "-v") {
         let _ = try std.sys.Stdio.write_out("$VERSION ${system_name()}-${processor_name()} dedicated server\n")
@@ -93,7 +93,7 @@ priv fn probe(args: [str]) -> u8 needs { std.sys.Host, Native } {
 }
 
 /// Runs the server beside the task that looks names up.
-priv fn serve(mut h: Host, line: str) -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, std.tasks.Tasks } {
+priv fn serve(mut h: Host, line: str) -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, std.tasks.Tasks, assets.PakSource } {
     let asked = new_lookups()
     let answers = new_answers()
     let code: u8 = 0
@@ -110,7 +110,7 @@ priv fn serve(mut h: Host, line: str) -> u8 needs { std.sys.Host, Native, std.Un
     code
 }
 
-priv fn live(mut h: Host, line: str, asked: std.sync.Channel<Lookup>, answers: std.sync.Channel<Answer>) -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup } {
+priv fn live(mut h: Host, line: str, asked: std.sync.Channel<Lookup>, answers: std.sync.Channel<Answer>) -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, assets.PakSource } {
     let signals = try { std.sys.Signals.open([.Int, .Term, .Hup, .Quit])? } catch {
         std.sys.IoError { kind, .. } => {
             std.sys.Stdio.eprintln("can't watch for signals: ${kind.message()}")

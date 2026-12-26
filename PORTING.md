@@ -32,7 +32,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | done | draw lists equal gl2 on 29 frames; stereo and flares not compared with C |
 | tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | done | MDR and IQM compared on synthetic models only |
 | common | server | part | first version merged |
-| sv_* | server | part | bot matches compared byte for byte with C; longer runs, ioq3ded comparison and frame costs in progress |
+| sv_* | server | part | bot matches equal C byte for byte, also with the stock and Team Arena game programs; compared with ioq3ded over UDP; journal test against a C recording to come |
 | sv_rankings | - | out | needs the closed GRank library, which no longer exists; not compiled by ioquake3 either |
 | cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | part | demos, snapshots, network play with losses, downloads, server browser and demo recording done; tests for keys, console and chat, and voice, still to come |
 | cl_cin (RoQ video, in-world video shaders) | client | done | |
@@ -40,7 +40,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | cl_http_* | web | done | fetch; the download address must allow other origins |
 | libmumblelink | - | out | shares memory with a native Mumble app; a browser page cannot |
 | sdl_*, qal | web | part | checked in headless Chromium and WebKit; pointer lock, voice, pasting, file picker, real gamepads and touch screens not checked; Firefox not tried |
-| sys_main, sys_unix, con_tty, con_log, null_* | host | part | works on macOS arm64 and compared with ioq3ded; Linux only compiled, never linked or run; archives held in memory (425 MB against 29 MB in C); heartbeats and downloads not tested over the network; host/socks.blood repeats q.Socks for want of a constructor |
+| sys_main, sys_unix, con_tty, con_log, null_* | host | part | works on macOS arm64 and compared with ioq3ded; Linux only compiled, never linked or run; archives read on demand (25 MB with four bots and a player; ioq3ded 28 MB with four bots); heartbeats and downloads not tested over the network; host/socks.blood repeats q.Socks for want of a constructor |
 | sys_win32, con_win32, sys_osx, sys_autoupdater, sys_loadlib, asm/* | - | out | platform glue with no counterpart; asm speedups are covered by ordinary code |
 | renderergl1 | render | done | its looks are settings: r_classicMipMaps, r_classicLights |
 

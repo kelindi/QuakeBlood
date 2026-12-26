@@ -1,0 +1,27 @@
+map oa_dm1 id=1050 strings=b35acd94f5b7dfe0 baselines=7f9205c885d7fcb9 text=c7d56ab02739a962
+t 450 n=145 entities=4ee1f6b21f25a3cf clients=6f24230df067b225 strings=b35acd94f5b7dfe0 wire=0
+t 1000 n=145 entities=4ee1f6b21f25a3cf clients=6f24230df067b225 strings=b35acd94f5b7dfe0 wire=0
+t 2000 n=145 entities=4ee1f6b21f25a3cf clients=6f24230df067b225 strings=b35acd94f5b7dfe0 wire=0
+t 3000 n=145 entities=4ee1f6b21f25a3cf clients=6f24230df067b225 strings=b35acd94f5b7dfe0 wire=0
+t 4000 n=145 entities=4ee1f6b21f25a3cf clients=6f24230df067b225 strings=b35acd94f5b7dfe0 wire=0
+t 5000 n=145 entities=4ee1f6b21f25a3cf clients=f30297dfc1e87260 strings=4c9768af0f6ff211 wire=5f01ac3dfed70fdf
+pure cp 1050 -1127518214 -1127518214 @ -1127518214 458673084 969091435 144171568 -11168995 -152701552
+t 6000 n=146 entities=6b311de51f240b28 clients=6822109110dac825 strings=4c9768af0f6ff211 wire=7f436d483c42f735
+t 7000 n=150 entities=63cb1cb5b14e0842 clients=9fddb6e63957b80c strings=4c9768af0f6ff211 wire=222182483b03e474
+t 8000 n=151 entities=34dac54a0bc799d8 clients=326882bf0cdfb6d3 strings=5b3df29f169cf211 wire=b1775c962baa0efe
+t 9000 n=151 entities=b7263ab7f2b2169a clients=de224e13304f50c strings=8e786bb3914ae862 wire=25db7bf0295b98d
+t 10000 n=151 entities=38900889166008e2 clients=3e18ffe6b758dd83 strings=8e786bb3914ae862 wire=2dbd6c2820a671a9
+memory 97cd44b58170ae8b
+t 11000 n=152 entities=53642542c2d2abd0 clients=513f8402bdb28d4 strings=8e786bb3914ae862 wire=94daf88834cdd1cc
+t 12000 n=153 entities=19e10b1b18693909 clients=671a85696738b5d2 strings=8e786bb3914ae862 wire=b612073c4308fa7d
+t 13000 n=155 entities=50eac448820474bb clients=25cc400e8b770a48 strings=8e786bb3914ae862 wire=f69e4fbe79d17929
+map oa_dm1 id=14050 strings=d68e89757c9a1c86 baselines=7f9205c885d7fcb9 text=c7d56ab02739a962
+t 14000 n=146 entities=9618190ebb72d0df clients=4b72bd2116c16397 strings=d68e89757c9a1c86 wire=e13d149a47633015
+t 15000 n=146 entities=9618190ebb72d0df clients=394e7894ef4a493 strings=d68e89757c9a1c86 wire=2a2fca0671edd8a0
+t 16000 n=146 entities=9618190ebb72d0df clients=98e2f79822a311e3 strings=d68e89757c9a1c86 wire=ccbd4c7633be13
+t 17000 n=146 entities=9618190ebb72d0df clients=72ead95cba67b750 strings=d68e89757c9a1c86 wire=f4b5e4d9ab5838cb
+t 18000 n=146 entities=9618190ebb72d0df clients=7de858d8cc7ecaaa strings=d68e89757c9a1c86 wire=a9fcf95c044023b2
+t 19000 n=146 entities=9618190ebb72d0df clients=6b1e499ee594d95b strings=d68e89757c9a1c86 wire=7f429ffea26319a2
+t 20000 n=146 entities=9618190ebb72d0df clients=ff95bdbd6cf00c78 strings=d68e89757c9a1c86 wire=770c0ae1c544fa09
+memory beade254a48edb84
+end

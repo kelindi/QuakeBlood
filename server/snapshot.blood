@@ -3,7 +3,7 @@ namespace server
 
 
 /// SV_AddServerCommand: queues a command for one client. It arrives before any later snapshot.
-priv fn add_server_command(mut s: Server, i: u64, command: [u8]) needs { vm.Native } fails { q.ComError } {
+priv fn add_server_command(mut s: Server, i: u64, command: [u8]) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let state = s.clients[i].state
     if state != .Primed && state != .Active { return }
     s.clients[i].reliable_sequence += 1
@@ -34,7 +34,7 @@ priv fn add_server_command(mut s: Server, i: u64, command: [u8]) needs { vm.Nati
 
 /// SV_SendServerCommand: a command for the client's game code, such as "cp", "print" or "chat". `to` of
 /// .None sends it to everyone.
-pub fn Server.send_command(mut s: Server, to: Option<u64>, command: [u8]) needs { vm.Native } fails { q.ComError } {
+pub fn Server.send_command(mut s: Server, to: Option<u64>, command: [u8]) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let text = q.cstr(command)
     if text.len() > 1022 { return }
     if to is .Some(i) {

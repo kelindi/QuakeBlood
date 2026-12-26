@@ -1,0 +1,44 @@
+map oa_dm1 id=1050 strings=d93db36bb1858480 baselines=7f9205c885d7fcb9 text=c7d56ab02739a962
+t 450 n=145 entities=4ee1f6b21f25a3cf clients=6f24230df067b225 strings=d93db36bb1858480 wire=0
+t 1000 n=145 entities=4ee1f6b21f25a3cf clients=6f24230df067b225 strings=d93db36bb1858480 wire=0
+t 2000 n=146 entities=f4eb48368304c2c5 clients=25760ac8531a602 strings=c5706a3f9ec838ef wire=0
+t 3000 n=147 entities=71274c01cc4527b1 clients=c61a290ce5057c73 strings=aef954730272e8a7 wire=0
+t 4000 n=147 entities=67e49c665ecc35d5 clients=388bed42af700b67 strings=aef954730272e8a7 wire=0
+t 5000 n=153 entities=29e53d871bfde607 clients=592cd570e50bddae strings=1be2bea6b4a29432 wire=489023fb60db87bf
+t 6000 n=153 entities=37e41960d17d3c4f clients=d54553e951443a7e strings=1be2bea6b4a29432 wire=a42ddb47cef0b723
+t 7000 n=153 entities=caf7626ff30c9b6f clients=f491e1fc7112ca9b strings=1be2bea6b4a29432 wire=555214ffac4447ec
+t 8000 n=153 entities=cd3570ee0850412b clients=b7e645247bf0eabb strings=1be2bea6b4a29432 wire=7e922a5241c3d291
+t 9000 n=173 entities=a76ec625b942f40e clients=df8941276cc11a51 strings=1be2bea6b4a29432 wire=59a05e0adbc9a062
+t 10000 n=203 entities=7e28dabb6a4cdbdd clients=8f2ef6719e5e89e strings=1be2bea6b4a29432 wire=d6da902a77b8df8c
+memory bcbcfc88f3c30a14
+t 11000 n=203 entities=d50d794f0feb6da0 clients=a9dc9000604ecbcd strings=1be2bea6b4a29432 wire=60a55f1814ddd22e
+t 12000 n=203 entities=5e11600ad4df9a0c clients=d2e2d936948defd3 strings=ddf3649bf3b73367 wire=64517ad60e11b931
+t 13000 n=203 entities=7d9367bfeb6dc54a clients=30544e4c1851d6e8 strings=ddf3649bf3b73367 wire=1cc65ad97b5bee30
+t 14000 n=203 entities=44cff614f43c767a clients=fe05b1c565ae7325 strings=ddf3649bf3b73367 wire=5714470c6273ef8a
+t 15000 n=203 entities=b28969994b44cb51 clients=e9e9a77ebd4173b0 strings=ddf3649bf3b73367 wire=2d96f245ed6a0e95
+t 16000 n=203 entities=bfb39803ed54d3a3 clients=346ced473c0b550f strings=ddf3649bf3b73367 wire=808e58bd1961d60b
+t 17000 n=203 entities=9de149d6867a62b8 clients=591ddca3664206a strings=ddf3649bf3b73367 wire=4d9cf73f6083744c
+t 18000 n=203 entities=f30949b671408e21 clients=f6566c88dd1cbd1b strings=ddf3649bf3b73367 wire=ef353690c47c04d0
+download refused: File "baseoa/none.pk3" is not referenced and cannot be downloaded.
+t 19000 n=203 entities=f00332cc39ce20cd clients=3d53b3409fe3f124 strings=ddf3649bf3b73367 wire=44b5da3e1a4a64bf
+t 20000 n=203 entities=2d7c4d95a6b015a clients=7b48222355daee4a strings=ddf3649bf3b73367 wire=654ceef0e1d8f3d6
+memory a11b4f33bd9d889b
+download refused: File "../../some/file" is not referenced and cannot be downloaded.
+t 21000 n=203 entities=50e3c5e2679e954f clients=9ae8540fbc4137ff strings=ddf3649bf3b73367 wire=b92bb6f81bf6732b
+t 22000 n=203 entities=f3076c57d3cdeed7 clients=28ebfe667679bf45 strings=ddf3649bf3b73367 wire=942f7fdc0f9c2952
+download refused: File "baseoa/pak0.pk3" is not referenced and cannot be downloaded.
+t 23000 n=203 entities=3f315881d630ba07 clients=8e0dab843dd05284 strings=ddf3649bf3b73367 wire=373b2e3d713a9307
+t 24000 n=203 entities=15c6d7bc3813d7d3 clients=edfc93ca34bbb50e strings=ddf3649bf3b73367 wire=6535f83e1d1c02e7
+download refused: File "baseoa/q3config.cfg" is not referenced and cannot be downloaded.
+t 25000 n=203 entities=33db073a92468419 clients=7a7c69bac7f25f10 strings=ddf3649bf3b73367 wire=b17331842c5494f4
+t 26000 n=203 entities=bfa0d737da8152ad clients=51eb56e69faa1ce5 strings=ddf3649bf3b73367 wire=64fcf7f60b8d90fc
+t 27000 n=203 entities=a03fd1b375e24bd3 clients=a7d298f823af8836 strings=1e86fcf658b73367 wire=96ab952117bf3ea9
+download refused: Could not download "baseoa/pak6-misc.pk3" because autodownloading is disabled on the server.
+
+The server you are connecting to is not a pure server, set autodownload to No in your settings and you might be able to join the game anyway.
+
+t 28000 n=203 entities=d58c20fd499b123a clients=83e0d012ebadf89d strings=1e86fcf658b73367 wire=849156d879501fcc
+t 29000 n=203 entities=40a43dd57eda1b6f clients=cd466a251b302911 strings=1e86fcf658b73367 wire=4df7a6d7680f4183
+t 30000 n=203 entities=9abd3a9e8595cd34 clients=8db0d309b2c020be strings=1e86fcf658b73367 wire=d508ed4e28223030
+memory 6eed7a420b2e6947
+end

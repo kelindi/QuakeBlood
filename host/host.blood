@@ -271,7 +271,7 @@ priv fn Host.change_network(mut h: Host, change: q.NetChange) needs { std.sys.Ho
 }
 
 /// Hands the server what has arrived. Packets that wait longer than this turn stay in the system's queue.
-priv fn Host.receive(mut h: Host, now: i64) needs { std.sys.Net, Native, vm.Native } {
+priv fn Host.receive(mut h: Host, now: i64) needs { std.sys.Net, Native, vm.Native, assets.PakSource } {
     for fd in [h.sockets.ip4, h.sockets.ip6, h.sockets.group] {
         if fd < 0 { continue }
         for _ in 0..PACKETS_PER_WAKE {
@@ -309,7 +309,7 @@ priv fn Host.follow_map(mut h: Host) needs { std.sys.Net, Native } {
 // ---- the loop ----
 
 /// Answers what the server asks for, until it has nothing more to ask.
-pub fn Host.answer_notes(mut h: Host) needs { std.sys.Host, Native, std.Unsafe, vm.Native } {
+pub fn Host.answer_notes(mut h: Host) needs { std.sys.Host, Native, std.Unsafe, vm.Native, assets.PakSource } {
     for _ in 0..100 {
         let notes = h.s.take_notes()
         if notes.len() == 0 { return }
@@ -318,7 +318,7 @@ pub fn Host.answer_notes(mut h: Host) needs { std.sys.Host, Native, std.Unsafe, 
     }
 }
 
-priv fn Host.answer(mut h: Host, note: server.Note) needs { std.sys.Host, Native, std.Unsafe, vm.Native } {
+priv fn Host.answer(mut h: Host, note: server.Note) needs { std.sys.Host, Native, std.Unsafe, vm.Native, assets.PakSource } {
     match note {
         .Network(change) => h.change_network(change),
         .Command { id, line } => { if id == CMD_WHICH { h.which(line) } },
@@ -366,7 +366,7 @@ priv fn Host.crash(mut h: Host, why: str) needs { std.sys.Fs, std.sys.Stdio } {
 
 /// One turn of the main loop: run what is due, say and send what came of it, then sleep until something arrives or
 /// the next frame is due (Com_Frame with NET_Sleep).
-pub fn Host.turn(mut h: Host, signal_fd: i32) needs { std.sys.Host, Native, std.Unsafe, vm.Native } {
+pub fn Host.turn(mut h: Host, signal_fd: i32) needs { std.sys.Host, Native, std.Unsafe, vm.Native, assets.PakSource } {
     let now = h.clock()
     let second = std.sys.Clock.wall().ns / 1_000_000_000
     if second != h.second {

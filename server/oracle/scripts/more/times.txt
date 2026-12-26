@@ -1,0 +1,14 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +map oa_dm1
+1500 console addbot grism 2
+1900 console addbot kyonshi 3
+4000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+6000 console timescale 0.5
+10000 console timescale 3
+14000 console timescale 1
+15000 console fixedtime 20
+18000 console fixedtime 0
+19000 console com_maxfps 20
+22000 console com_maxfps 0
+24000 console com_maxfps 85
+24100 console wait 10; echo waited; vstr nothing; set a "echo in a"; vstr a
+30000 end

@@ -68,9 +68,35 @@ static u64 hash(u64 h, const void *data, int len) {
 }
 #define START 14695981039346656037ull
 
+/* The second player's packets take the way of the internet, but never leave: they wait here. */
+typedef struct { int length; byte data[MAX_MSGLEN]; } wire_t;
+typedef struct { int first, count; wire_t packets[256]; } queue_t;
+static queue_t to_server, to_second;
+static netadr_t server_adr, second_adr;
+static int keep_packet(int length, const void *data, netadr_t to) {
+	queue_t *q = NET_CompareAdr(to, server_adr) ? &to_server : NET_CompareAdr(to, second_adr) ? &to_second : NULL;
+	if (!q) return 0;
+	if (q->count == 256 || length > MAX_MSGLEN) { printf("queue full\n"); exit(5); }
+	wire_t *w = &q->packets[(q->first + q->count++) & 255];
+	memcpy(w->data, data, length); w->length = length;
+	return 1;
+}
+static int next_packet(queue_t *q, msg_t *m) {
+	wire_t *w = &q->packets[q->first];
+	if (!q->count) return 0;
+	MSG_Clear(m); memcpy(m->data, w->data, w->length); m->cursize = w->length;
+	q->first = (q->first + 1) & 255; q->count--; return 1;
+}
+static void deliver(void) {
+	msg_t m; static byte data[MAX_MSGLEN];
+	MSG_Init(&m, data, sizeof data);
+	while (next_packet(&to_server, &m)) if (com_sv_running->integer) Com_RunAndTimeServerPacket(&second_adr, &m);
+}
+
 /* Packets for other machines. */
 void oracle_send(int length, const void *data, netadr_t to) {
 	int i; const byte *p = data;
+	if (keep_packet(length, data, to)) return;
 	printf("out %s ", NET_AdrToStringwPort(to));
 	for (i = 0; i < length; i++) if (p[i] >= 32 && p[i] < 127 && p[i] != '%') putchar(p[i]); else printf("%%%02x", p[i]);
 	printf("\n");
@@ -79,28 +105,39 @@ void oracle_send(int length, const void *data, netadr_t to) {
 /* Com_Frame waits by calling this. */
 void oracle_sleep(int wait, int needed) { clock_ms += wait > 0 ? wait : needed > 0 ? 1 : 0; }
 
-/* ---- a client over loopback ---- */
-static struct {
+/* ---- two clients, the first over loopback ---- */
+typedef struct {
 	int state;	/* 0 none, 1 waits for connectResponse, 2 connected, 3 has a gamestate */
 	netchan_t chan;
 	char info[1024];
 	int challenge, server_id, feed, sequence, commands, snapshot, reliable, acked, frame, count;
-	char server_commands[64][MAX_STRING_CHARS], mine[64][MAX_STRING_CHARS];
+	char serverCommands[64][MAX_STRING_CHARS], reliableCommands[64][MAX_STRING_CHARS];
+	int legacy, voice[5], voices; netadr_t server;
 	usercmd_t last;
 	u64 wire, download;
 	int downloaded;
-} cl;
+} player_t;
+static player_t players[2], *who = players;
+#define cl (*who)
+#define clc (*who)
+#include "cl_net_chan.inc"
 
-static void client_connect(const char *info) {
-	netadr_t to; char line[MAX_INFO_STRING + 20];
-	memset(&to, 0, sizeof to); to.type = NA_LOOPBACK;
+static void client_ask(void) {
+	char line[MAX_INFO_STRING + 20];
+	cl.state = 1;
+	Com_sprintf(line, sizeof line, "connect \"%s\\protocol\\%d\\qport\\77\\challenge\\%d\"", cl.info, cl.legacy ? 68 : 71, cl.challenge);
+	NET_OutOfBandData(NS_CLIENT, cl.server, (byte *)line, strlen(line));
+}
+
+static void client_connect(const char *info, int legacy) {
 	u64 wire = cl.wire;
 	memset(&cl, 0, sizeof cl);
 	cl.wire = wire; cl.download = START;
-	cl.state = 1;
+	cl.legacy = legacy;
 	Q_strncpyz(cl.info, info, sizeof cl.info);
-	Com_sprintf(line, sizeof line, "connect \"%s\\protocol\\71\\qport\\77\\challenge\\0\"", info);
-	NET_OutOfBandData(NS_CLIENT, to, (byte *)line, strlen(line));
+	if (who == players) cl.server.type = NA_LOOPBACK;
+	else { cl.server = server_adr; cl.state = 4; NET_OutOfBandPrint(NS_CLIENT, cl.server, "getchallenge 0 Quake3Arena"); return; }
+	client_ask();
 }
 
 static void client_command(const char *s);
@@ -134,25 +171,26 @@ static void client_noise(const char *s) {
 	MSG_WriteLong(&m, cl.server_id); MSG_WriteLong(&m, cl.sequence); MSG_WriteLong(&m, cl.commands);
 	if (bits) MSG_WriteByte(&m, bits);
 	while (n--) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; MSG_WriteByte(&m, x >> 24); }
-	Netchan_Transmit(&cl.chan, m.cursize, m.data);
-	while (cl.chan.unsentFragments) Netchan_TransmitNextFragment(&cl.chan);
+	CL_Netchan_Transmit(&cl.chan, &m);
 }
 
-void oracle_client_packet(netadr_t from, msg_t *m) {
+static void client_packet(msg_t *m) {
 	cl.wire = hash(cl.wire, m->data, m->cursize);
 	if (full && clock_ms >= full_from) printf("  packet %d %llx\n", m->cursize, cl.wire);
 	if (full && clock_ms >= full_from && m->cursize < 2000) { int k; printf("  bytes"); for (k = 0; k < m->cursize; k++) printf(" %x", m->data[k]); printf("\n"); }
 	if (*(int *)m->data == -1) {
 		if (cl.state == 1 && !strncmp((char *)m->data + 4, "connectResponse", 15)) {
-			netadr_t to; memset(&to, 0, sizeof to); to.type = NA_LOOPBACK;
-			Netchan_Setup(NS_CLIENT, &cl.chan, to, 77, 0, qfalse);
+			Netchan_Setup(NS_CLIENT, &cl.chan, cl.server, 77, cl.challenge, cl.legacy);
 			cl.state = 2;
+		} else if (cl.state == 4 && !strncmp((char *)m->data + 4, "challengeResponse ", 18)) {
+			cl.challenge = atoi((char *)m->data + 22);
+			client_ask();
 		} else if (full && clock_ms >= full_from) if (0) { int k; printf("  oob "); for (k = 4; k < m->cursize; k++) putchar(m->data[k] == 10 ? 32 : m->data[k]); printf("\n"); };
 		return;
 	}
-	if (cl.state < 2) return;
-	if (cl.frame % 37 == 5) return;	/* lost on the way */
-	if (!Netchan_Process(&cl.chan, m)) return;
+	if (cl.state != 2 && cl.state != 3) return;
+	if ((*(int *)m->data & 0x7fffffff) % 37 == 5) return;	/* lost on the way */
+	if (!CL_Netchan_Process(&cl.chan, m)) return;
 	cl.sequence = LittleLong(*(int *)m->data);
 	cl.snapshot = 0;
 	MSG_Bitstream(m);
@@ -163,7 +201,7 @@ void oracle_client_packet(netadr_t from, msg_t *m) {
 			int n = MSG_ReadLong(m); char *s = MSG_ReadString(m);
 			if (cl.commands >= n) continue;
 			cl.commands = n;
-			Q_strncpyz(cl.server_commands[n & 63], s, MAX_STRING_CHARS);
+			Q_strncpyz(cl.serverCommands[n & 63], s, MAX_STRING_CHARS);
 			if (!strncmp(s, "disconnect", 10)) cl.state = 0;
 			continue;
 		}
@@ -177,7 +215,7 @@ void oracle_client_packet(netadr_t from, msg_t *m) {
 	}
 }
 
-static void client_command(const char *s) { cl.reliable++; Q_strncpyz(cl.mine[cl.reliable & 63], s, MAX_STRING_CHARS); }
+static void client_command(const char *s) { cl.reliable++; Q_strncpyz(cl.reliableCommands[cl.reliable & 63], s, MAX_STRING_CHARS); }
 
 static void client_move(usercmd_t *c, int time) {
 	int n = cl.count++;
@@ -196,20 +234,29 @@ static void client_frame(void) {
 	msg_t m; byte data[MAX_MSGLEN]; int i, key; usercmd_t c; netadr_t from;
 	MSG_Init(&m, data, sizeof data);
 	cl.frame++;
-	while (NET_GetLoopPacket(NS_CLIENT, &from, &m)) oracle_client_packet(from, &m);
-	if (cl.state < 2) return;
+	if (who == players) while (NET_GetLoopPacket(NS_CLIENT, &from, &m)) client_packet(&m);
+	else while (next_packet(&to_second, &m)) client_packet(&m);
+	if (cl.state != 2 && cl.state != 3) return;
 	MSG_Init(&m, data, sizeof data);
 	MSG_Bitstream(&m);
 	MSG_WriteLong(&m, cl.server_id);
 	MSG_WriteLong(&m, cl.sequence);
 	MSG_WriteLong(&m, cl.commands);
 	for (i = cl.acked + 1; i <= cl.reliable; i++) {
-		MSG_WriteByte(&m, clc_clientCommand); MSG_WriteLong(&m, i); MSG_WriteString(&m, cl.mine[i & 63]);
+		MSG_WriteByte(&m, clc_clientCommand); MSG_WriteLong(&m, i); MSG_WriteString(&m, cl.reliableCommands[i & 63]);
+	}
+	if (cl.state == 3 && cl.voice[1]) {	/* CL_WritePacket's part for speech */
+		byte targets[(MAX_CLIENTS + 7) / 8]; unsigned x = cl.voice[0]; int n = cl.voice[1], to = cl.voice[2];
+		memset(targets, 0, sizeof targets); if (to >= 0) targets[to / 8] |= 1 << (to % 8);
+		MSG_WriteByte(&m, clc_voipOpus); MSG_WriteByte(&m, 1); MSG_WriteLong(&m, cl.voices); MSG_WriteByte(&m, 3);
+		MSG_WriteData(&m, targets, sizeof targets); MSG_WriteByte(&m, cl.voice[3]); MSG_WriteShort(&m, n);
+		while (n--) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; MSG_WriteByte(&m, x >> 24); }
+		cl.voices += 3; cl.voice[1] = 0;
 	}
 	if (cl.state == 3) {
 		MSG_WriteByte(&m, cl.snapshot && cl.frame % 40 ? clc_move : clc_moveNoDelta);
 		MSG_WriteByte(&m, 2);
-		key = cl.feed ^ cl.sequence ^ MSG_HashKey(cl.server_commands[cl.commands & 63], 32);
+		key = cl.feed ^ cl.sequence ^ MSG_HashKey(cl.serverCommands[cl.commands & 63], 32);
 		for (i = 0; i < 2; i++) {
 			usercmd_t old = cl.last;
 			if (i == 0) memset(&old, 0, sizeof old);
@@ -218,10 +265,10 @@ static void client_frame(void) {
 			cl.last = c;
 		}
 	}
-	MSG_WriteByte(&m, clc_EOF);
-	Netchan_Transmit(&cl.chan, m.cursize, m.data);
-	while (cl.chan.unsentFragments) Netchan_TransmitNextFragment(&cl.chan);
+	CL_Netchan_Transmit(&cl.chan, &m);
 }
+
+void oracle_client_packet(netadr_t from, msg_t *m) { who = players; client_packet(m); }
 
 static void write_handles(void);
 /* QB_TRACE=CLOCK lists every call of the game at that moment, with its answer and the game's memory after it. */
@@ -250,8 +297,12 @@ static void run_script(void) {
 		script += len + (end != NULL);
 		what = strchr(line, ' ') + 1; rest = strchr(what, ' ');
 		if (rest) *rest++ = 0; else rest = "";
+		who = players;
+		if (!strcmp(what, "second")) { who++; what = rest; rest = strchr(what, ' '); if (rest) *rest++ = 0; else rest = ""; }
 		if (!strcmp(what, "console")) { char *b = Z_Malloc(strlen(rest) + 1); strcpy(b, rest); Com_QueueEvent(0, SE_CONSOLE, 0, 0, strlen(rest) + 1, b); }
-		else if (!strcmp(what, "connect")) client_connect(rest);
+		else if (!strcmp(what, "connect")) client_connect(rest, 0);
+		else if (!strcmp(what, "connect68")) client_connect(rest, 1);
+		else if (!strcmp(what, "voice")) sscanf(rest, "%d %d %d %d", &cl.voice[0], &cl.voice[1], &cl.voice[2], &cl.voice[3]);
 		else if (!strcmp(what, "client")) client_command(rest);
 		else if (!strcmp(what, "pure")) client_pure();
 		else if (!strcmp(what, "noise")) client_noise(rest);
@@ -326,7 +377,9 @@ static void report(void) {
 		last_second = svs.time / 1000;
 		e = hash(START, sv.gentities, sv.num_entities * sv.gentitySize);
 		c = hash(START, sv.gameClients, sv_maxclients->integer * sv.gameClientSize);
-		printf("t %d n=%d entities=%llx clients=%llx strings=%llx wire=%llx\n", svs.time, sv.num_entities, e, c, string_hash(), cl.wire);
+		printf("t %d n=%d entities=%llx clients=%llx strings=%llx wire=%llx", svs.time, sv.num_entities, e, c, string_hash(), players[0].wire);
+		if (players[1].wire) printf(" second=%llx", players[1].wire);
+		printf("\n");
 		if (last_second / 10 != last_ten) {
 			last_ten = last_second / 10;
 			printf("memory %llx\n", memory_hash());
@@ -343,5 +396,13 @@ int main(int argc, char **argv) {
 	end = strchr(text, '\n'); *end = 0; script = end + 1;
 	Q_strncpyz(line, text, sizeof line);
 	Com_Init(line);
-	for (;;) { run_script(); Com_Frame(); client_frame(); report(); }
+	NET_Init();
+	/* no sockets, but numeric addresses are understood */
+	Cvar_Get("net_enabled", "1", 0)->integer = 3;
+	NET_StringToAdr("198.51.100.1:27960", &server_adr, NA_IP); NET_StringToAdr("203.0.113.7:27005", &second_adr, NA_IP);
+	for (;;) {
+		run_script(); deliver(); Com_Frame(); deliver();
+		for (who = players; who < players + 2; who++) client_frame();
+		report();
+	}
 }

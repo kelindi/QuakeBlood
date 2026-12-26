@@ -1,0 +1,107 @@
+/// The match driver as WebAssembly exports. server/wasm/check.mjs adds this to a copy of the server package.
+namespace server
+
+extern service Js {
+    fn address(mem: [u8]) -> u32 = "js_vm_address"
+    fn enter(handle: u32, mut mem: [u8]) -> u32 = "js_vm_enter"
+    fn take(bytes: [u8]) = "js_take"
+}
+
+layer JsNative: vm.Native needs { Js } {
+    fn enter(handle: u32, mut mem: [u8]) -> u32 { Js.enter(handle, mut mem) }
+}
+
+@export("qb_sin") pub fn qb_sin(x: f64) -> f64 { std.f64.sin(x) }
+@export("qb_cos") pub fn qb_cos(x: f64) -> f64 { std.f64.cos(x) }
+@export("qb_atan2") pub fn qb_atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
+@export("qb_acos") pub fn qb_acos(x: f64) -> f64 { std.f64.acos(x) }
+
+priv fn hand_over(text: str) needs { Js } { Js.take(std.bytes.of_str(text)) }
+
+@export("qb_files")
+pub fn qb_files() -> u64 {
+    let fs = assets.Vfs.new("baseoa") catch { _ => return 0 }
+    std.hot.box_new<assets.Vfs>(move fs)
+}
+
+@export("qb_pak")
+pub fn qb_pak(h: u64, name: [u8], bytes: [u8]) -> bool {
+    std.hot.with_box_mut<assets.Vfs, bool>(h) { fs =>
+        let done: Option<()> = try fs.mount_pak("baseoa", q.text(name), bytes.to_vec())
+        done.is_some()
+    }
+}
+
+/// Takes the files and starts the script. 0 if it can't.
+@export("qb_match")
+pub fn qb_match(files: u64, script: [u8], handles: [u8]) -> u64 {
+    let fs = std.hot.box_into_inner<assets.Vfs>(files)
+    provide { JsNative, Js, assets.PakSource.None } {
+        match (try Match.new(q.text(script), q.text(handles), move fs)) {
+            .Ok(m) => std.hot.box_new<Match>(move m)
+            .Err(e) => {
+                hand_over(e.message)
+                0
+            }
+        }
+    }
+}
+
+/// An error ends the match and is a line of the report, where it can't equal C's.
+priv fn begin(mut m: Match) -> bool needs { vm.Native, assets.PakSource } {
+    m.begin() catch { q.ComError { message, .. } => {
+        m.report.push("error: $message")
+        false
+    } }
+}
+
+priv fn finish(mut m: Match) -> bool needs { vm.Native, assets.PakSource } {
+    m.finish() catch { q.ComError { message, .. } => {
+        m.report.push("error: $message")
+        m.ended = true
+        false
+    } }
+}
+
+@export("qb_begin")
+pub fn qb_begin(h: u64) -> bool {
+    provide { JsNative, Js, assets.PakSource.None } { std.hot.with_box_mut<Match, bool>(h) { m => begin(mut m) } }
+}
+
+@export("qb_serve")
+pub fn qb_serve(h: u64) { provide { JsNative, Js, assets.PakSource.None } { std.hot.with_box_mut<Match, ()>(h) { m => m.serve() } } }
+
+/// Whether the game's program was loaded in this frame.
+@export("qb_finish")
+pub fn qb_finish(h: u64) -> bool {
+    provide { JsNative, Js, assets.PakSource.None } { std.hot.with_box_mut<Match, bool>(h) { m => finish(mut m) } }
+}
+
+@export("qb_clock")
+pub fn qb_clock(h: u64) -> i32 { std.hot.with_box<Match, i32>(h) { m => m.s.net.now } }
+
+@export("qb_report")
+pub fn qb_report(h: u64) {
+    provide { Js } { std.hot.with_box<Match, ()>(h) { m => hand_over(std.text.join(m.report, "\n")) } }
+}
+
+/// Hands JavaScript the game as a module and returns the address it is for, or 0.
+@export("qb_compile")
+pub fn qb_compile(h: u64) -> u32 {
+    provide { Js, assets.PakSource.None } {
+        std.hot.with_box_mut<Match, u32>(h) { m =>
+            // the scripts ask for the interpreter, which is all the C server in oracle/ has
+            if m.s.vars.find("vm_game") is .Some(i) { m.s.vars.vars[i.to_u64()].value = 0.0 }
+            let base = Js.address(m.s.game_memory())
+            if m.s.compile_game(base) is .Some(bytes) {
+                Js.take(bytes)
+                base
+            } else {
+                0
+            }
+        }
+    }
+}
+
+@export("qb_use")
+pub fn qb_use(h: u64, handle: u32) { std.hot.with_box_mut<Match, ()>(h) { m => m.s.use_compiled_game(.Some(handle)) } }

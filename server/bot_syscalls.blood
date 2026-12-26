@@ -59,7 +59,7 @@ priv fn arg_texts(s: Server, first: u64) -> Vec<Option<Vec<u8>>> {
     out
 }
 
-priv fn bot_syscall(mut s: Server, number: i32) -> i32 needs { vm.Native } fails { q.ComError } {
+priv fn bot_syscall(mut s: Server, number: i32) -> i32 needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let answer: i32 = match number {
         200 | 204 | 500 | 522 | 543 | 560 | 578 | 580 => bot_file_syscall(mut s, number)?
         575 | 576 | 577 => navigation_syscall(mut s, number)?
@@ -115,7 +115,7 @@ priv fn reading_syscall(mut s: Server, number: i32) -> i32 needs { bot.Files } f
 }
 
 /// BOTLIB_SHUTDOWN to BOTLIB_USER_COMMAND
-priv fn library_syscall(mut s: Server, number: i32) -> i32 needs { vm.Native } fails { q.ComError } {
+priv fn library_syscall(mut s: Server, number: i32) -> i32 needs { vm.Native, assets.PakSource } fails { q.ComError } {
     match number {
         201 => return s.bots.lib.shutdown(mut s.stage)
         202 => s.bots.lib.set_variable(arg_text(s, 1), arg_text(s, 2))

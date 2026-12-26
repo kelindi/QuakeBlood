@@ -4,7 +4,7 @@ namespace web
 /// A music file the page has decoded, 16 bits a sample.
 pub struct Music { pub stream: u32, pub data: Vec<u8>, pub at: u64 = 0u64 }
 
-pub fn Game.answer_requests(mut g: Game) needs { Page, Programs, vm.Native } fails { q.ComError } {
+pub fn Game.answer_requests(mut g: Game) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     for r in std.mem.take(mut g.c.requests) {
         match r {
             .Quit => Page.say(SAY_QUIT, "")
@@ -56,7 +56,7 @@ pub fn Game.sound_decoded(mut g: Game, sfx: i32, rate: u32, channels: u32, data:
 }
 
 /// The page has fetched the files of a game folder. "for_server" repeats what ASK_GAME said.
-pub fn Game.folder_ready(mut g: Game, for_server: bool) needs { Page, Programs, vm.Native } fails { q.ComError } {
+pub fn Game.folder_ready(mut g: Game, for_server: bool) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     if for_server {
         g.trade()
         g.s.game_changed()

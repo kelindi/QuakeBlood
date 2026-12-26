@@ -12,7 +12,7 @@ priv fn stopped(move done: Result<(), q.ComError>) -> bool needs { Page } {
 @export("qb_start")
 pub fn qb_start(h: u64, command_line: [u8], random: [u8], width: u32, height: u32, float_targets: bool, max_samples: u32, max_size: u32, blocks: u32, sound_rate: u32, voice: bool, now: i32) -> bool needs { Page, Programs } {
     std.hot.with_box_mut<Engine, bool>(h) { e =>
-        provide { Compiled } {
+        provide { Compiled, assets.PakSource.None } {
             let settings = GameSettings {
                 base_game: e.base_game.clone(), command_line: command_line.to_vec(), random: random.to_vec(), width, height
                 gpu: render.Gpu { float_targets, max_samples, max_size, blocks }, sound_rate, voice
@@ -23,7 +23,7 @@ pub fn qb_start(h: u64, command_line: [u8], random: [u8], width: u32, height: u3
     }
 }
 
-priv fn Engine.start_game(mut e: Engine, settings: GameSettings, now: i32) needs { Page, Programs, vm.Native } fails { q.ComError } {
+priv fn Engine.start_game(mut e: Engine, settings: GameSettings, now: i32) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     let none = assets.Vfs.new("none") catch { _ => fail q.ComError { fatal: true, message: "no file system" } }
     let g = Game.start(settings, std.mem.replace(mut e.files.fs, move none), now)?
     e.game.clear()
@@ -43,7 +43,7 @@ pub const FRAME_RECORDS_VIDEO: i32 = 0x400i32
 pub fn qb_frame(h: u64, now: i32, played: f64, ahead: u32, unix_time: f64, utc_offset: i32) -> i32 needs { Page, Programs } {
     std.hot.with_box_mut<Engine, i32>(h) { e =>
         if e.game.is_empty() { return -1 }
-        provide { Compiled } {
+        provide { Compiled, assets.PakSource.None } {
             e.game[0].c.sound_played = played.to_i64()
             e.game[0].c.sound_ahead = ahead
             e.game[0].set_clock(unix_time.to_i64(), utc_offset)

@@ -40,6 +40,7 @@ priv const CMD_DIR: u32 = 40
 priv const CMD_FDIR: u32 = 41
 priv const CMD_TOUCHFILE: u32 = 42
 priv const CMD_PATH: u32 = 43
+priv const CMD_WHICH: u32 = 90
 priv const CMD_NET_RESTART: u32 = 44
 
 /// CS_WARMUP, which the game code and the server agree on.
@@ -76,7 +77,8 @@ priv fn add_operator_commands(mut s: Server) {
 /// The commands Com_Init, FS_Startup and NET_Init add.
 priv fn add_common_commands(mut s: Server) {
     for (name, id) in [
-        ("path", CMD_PATH), ("dir", CMD_DIR), ("fdir", CMD_FDIR), ("touchFile", CMD_TOUCHFILE), ("setenv", CMD_SETENV),
+        ("path", CMD_PATH), ("dir", CMD_DIR), ("fdir", CMD_FDIR), ("touchFile", CMD_TOUCHFILE), ("which", CMD_WHICH),
+        ("setenv", CMD_SETENV),
         ("quit", CMD_QUIT), ("changeVectors", CMD_CHANGEVECTORS), ("writeconfig", CMD_WRITECONFIG),
         ("game_restart", CMD_GAME_RESTART), ("net_restart", CMD_NET_RESTART),
     ] { s.commands.add(name, id) }
@@ -89,14 +91,14 @@ priv fn add_common_commands(mut s: Server) {
 }
 
 /// Runs one of the commands above. Its words are in commands.args.
-priv fn server_command(mut s: Server, id: u32) needs { vm.Native } fails { q.ComError } {
+priv fn server_command(mut s: Server, id: u32) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     match id {
         CMD_HEARTBEAT => { s.next_heartbeat = -9999999 }
         CMD_KILLSERVER => s.shutdown_server("killserver")
         CMD_MAP => map_command(mut s)?
         CMD_REHASHBANS => read_bans(mut s)
         CMD_SETENV | CMD_ERROR | CMD_CRASH | CMD_FREEZE | CMD_QUIT | CMD_CHANGEVECTORS | CMD_WRITECONFIG
-            | CMD_GAME_RESTART | CMD_VMPROFILE | CMD_VMINFO | CMD_DIR | CMD_FDIR | CMD_TOUCHFILE | CMD_PATH
+            | CMD_GAME_RESTART | CMD_VMPROFILE | CMD_VMINFO | CMD_DIR | CMD_FDIR | CMD_TOUCHFILE | CMD_PATH | CMD_WHICH
             | CMD_NET_RESTART => common_command(mut s, id)?
         CMD_MAP_RESTART => map_restart(mut s)?
         CMD_SECTORLIST => {
@@ -114,7 +116,7 @@ priv fn server_command(mut s: Server, id: u32) needs { vm.Native } fails { q.Com
 }
 
 /// The commands that need a running server.
-priv fn running_command(mut s: Server, id: u32) needs { vm.Native } fails { q.ComError } {
+priv fn running_command(mut s: Server, id: u32) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     match id {
         CMD_KICK => kick(mut s)?
         CMD_KICKNUM => kick_number(mut s)?
@@ -225,7 +227,7 @@ pub fn Server.player_names(s: Server) -> Vec<Vec<u8>> {
 // ---- maps ----
 
 /// SV_Map_f: map, devmap, spmap and spdevmap.
-priv fn map_command(mut s: Server) needs { vm.Native } fails { q.ComError } {
+priv fn map_command(mut s: Server) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let name = q.text(clipped(s.commands.args.argv(1), q.MAX_QPATH))
     let path = q.text(clipped("maps/$name.bsp", q.MAX_QPATH))
     if s.fs.file_length(path).is_none() {
@@ -240,6 +242,7 @@ priv fn map_command(mut s: Server) needs { vm.Native } fails { q.ComError } {
         s.vars.set_value("g_gametype", SINGLE_PLAYER)?
         s.vars.set_value("g_doWarmup", 0.0)?
         s.vars.set_latched("sv_maxclients", "8")?
+        print_logs(mut s)
     } else if int_of(s, s.cv.gametype) == 2 {
         s.vars.set_value("g_gametype", 0.0)?
     }
@@ -248,7 +251,7 @@ priv fn map_command(mut s: Server) needs { vm.Native } fails { q.ComError } {
 }
 
 /// SV_MapRestart_f: starts the level over without loading it again.
-priv fn map_restart(mut s: Server) needs { vm.Native } fails { q.ComError } {
+priv fn map_restart(mut s: Server) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     // not twice in a frame
     if s.com.frame_time == s.level.server_id { return }
     if int_of(s, s.cv.server_running) == 0 {
@@ -296,14 +299,14 @@ priv fn map_restart(mut s: Server) needs { vm.Native } fails { q.ComError } {
 
 // ---- kicking ----
 
-priv fn kick_client(mut s: Server, i: u64) needs { vm.Native } fails { q.ComError } {
+priv fn kick_client(mut s: Server, i: u64) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     drop_client(mut s, i, "was kicked")?
     // in case there is a funny zombie
     s.clients[i].last_packet_time = s.time
 }
 
 /// Kicks a player, unless they play on this machine.
-priv fn kick_visitor(mut s: Server, i: u64) needs { vm.Native } fails { q.ComError } {
+priv fn kick_visitor(mut s: Server, i: u64) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if s.clients[i].link.chan.remote == .Loopback {
         s.print("Cannot kick host player\n")
         return
@@ -312,7 +315,7 @@ priv fn kick_visitor(mut s: Server, i: u64) needs { vm.Native } fails { q.ComErr
 }
 
 /// SV_KickBots_f and SV_KickAll_f
-priv fn kick_each(mut s: Server, bots: bool) needs { vm.Native } fails { q.ComError } {
+priv fn kick_each(mut s: Server, bots: bool) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     for i in 0..max_clients(s) {
         if s.clients[i].state == .Free { continue }
         let wanted = if bots { s.clients[i].is_bot() } else { s.clients[i].link.chan.remote != .Loopback }
@@ -321,7 +324,7 @@ priv fn kick_each(mut s: Server, bots: bool) needs { vm.Native } fails { q.ComEr
 }
 
 /// SV_Kick_f
-priv fn kick(mut s: Server) needs { vm.Native } fails { q.ComError } {
+priv fn kick(mut s: Server) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if s.commands.args.argc() != 2 {
         s.print("Usage: kick <player name>\nkick all = kick everyone\nkick allbots = kick all bots\n")
         return
@@ -337,7 +340,7 @@ priv fn kick(mut s: Server) needs { vm.Native } fails { q.ComError } {
 }
 
 /// SV_KickNum_f
-priv fn kick_number(mut s: Server) needs { vm.Native } fails { q.ComError } {
+priv fn kick_number(mut s: Server) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if s.commands.args.argc() != 2 {
         s.print(join3("Usage: ", s.commands.args.argv(0), " <client number>\n"))
         return
@@ -418,7 +421,7 @@ priv fn print_info(mut s: Server, info: [u8]) {
 }
 
 /// Says the arguments from "first" on to one client or all of them.
-priv fn say(mut s: Server, who: str, first: u64, to: Option<u64>) needs { vm.Native } fails { q.ComError } {
+priv fn say(mut s: Server, who: str, first: u64, to: Option<u64>) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let words = s.commands.args.args_from(first)
     if words.len() > 0 && words[0] == '"' { words = words.view_of()[1..std.num.max(words.len() - 1, 1)].to_vec() }
     let text = join3(who, clipped(words, q.MAX_STRING_CHARS - who.len()), "")
@@ -427,7 +430,7 @@ priv fn say(mut s: Server, who: str, first: u64, to: Option<u64>) needs { vm.Nat
 }
 
 /// SV_ConSayto_f
-priv fn say_to(mut s: Server) needs { vm.Native } fails { q.ComError } {
+priv fn say_to(mut s: Server) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if s.commands.args.argc() < 3 {
         s.print("Usage: sayto <player name> <text>\n")
         return
@@ -444,7 +447,7 @@ priv fn say_to(mut s: Server) needs { vm.Native } fails { q.ComError } {
 
 // ---- commands of common.c and files.c ----
 
-priv fn common_command(mut s: Server, id: u32) needs { vm.Native } fails { q.ComError } {
+priv fn common_command(mut s: Server, id: u32) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     match id {
         CMD_QUIT => quit(mut s)?
         CMD_ERROR => {
@@ -506,7 +509,7 @@ priv fn write_config_command(mut s: Server) {
     write_config_to(mut s, q.text(name))
 }
 
-/// FS_Dir_f, FS_NewDir_f, FS_TouchFile_f and FS_Path_f
+/// FS_Dir_f, FS_NewDir_f, FS_TouchFile_f, FS_Which_f and FS_Path_f
 priv fn file_command(mut s: Server, id: u32) {
     let count = s.commands.args.argc()
     let first = q.text(s.commands.args.argv(1))
@@ -531,6 +534,14 @@ priv fn file_command(mut s: Server, id: u32) {
             for name in names { s.print("$name\n") }
             s.print("${names.len()} files listed\n")
         }
+        CMD_WHICH => {
+            if first.len() == 0 {
+                s.print("Usage: which <file>\n")
+                return
+            }
+            let name = if first.starts_with("/") || first.starts_with("\\") { first[1..first.len()].clone() } else { first.clone() }
+            if s.fs.which(name) is .Some(place) { s.print("File \"$name\" found in \"$place\"\n") } else { s.print("File not found: \"$name\"\n") }
+        }
         CMD_TOUCHFILE => {
             if count != 2 {
                 s.print("Usage: touchFile <file>\n")
@@ -539,10 +550,7 @@ priv fn file_command(mut s: Server, id: u32) {
             if (try s.fs.open_read(first)) is .Ok(o) && o.handle != 0 { s.fs.close(o.handle) }
         }
         _ => {
-            s.print("We are looking in the current search path:\n")
-            let text = ""
-            for p in s.fs.paks { text.push("${p.game}/${p.name}.pk3 (${p.entries.len()} files)\n") }
-            s.print_long(text)
+            for line in s.fs.describe_path() { s.print("$line\n") }
         }
     }
 }

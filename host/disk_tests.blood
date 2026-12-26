@@ -7,7 +7,7 @@ priv fn text_of(mut fs: assets.Vfs, name: str) -> str fails { assets.FsError, as
 }
 
 test "home files hide installed ones, and changes go home only" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, assets.PakSource.Disk } {
         let dir = std.test.TempDir.with_prefix("quake-ded")?
         defer std.test.TempDir.close_quiet(move dir)
         let root = dir.path().clone()

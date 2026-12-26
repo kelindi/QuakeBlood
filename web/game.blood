@@ -73,7 +73,7 @@ test "a command line is cut at its plus signs" {
 }
 
 /// Com_Init, over files that are mounted.
-pub fn Game.start(settings: GameSettings, move fs: assets.Vfs, now: i32) -> Game needs { Page, Programs, vm.Native } fails { q.ComError } {
+pub fn Game.start(settings: GameSettings, move fs: assets.Vfs, now: i32) -> Game needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     let seed: u64 = 1
     for i in 0..std.num.min(settings.random.len(), 8) { seed = (seed << 8) | settings.random[i].to_u64() }
     let own = server.Settings { base_game: settings.base_game.clone(), version: VERSION, config_file: CONFIG_FILE, seed }
@@ -150,7 +150,7 @@ pub fn Game.trade(mut g: Game) {
     std.mem.swap(mut g.c.net, mut g.s.net)
 }
 
-pub fn Game.kill_server(mut g: Game, why: str) needs { Page, Programs, vm.Native } fails { q.ComError } {
+pub fn Game.kill_server(mut g: Game, why: str) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     g.trade()
     g.s.shutdown_server(why)
     g.trade()
@@ -158,7 +158,7 @@ pub fn Game.kill_server(mut g: Game, why: str) needs { Page, Programs, vm.Native
 }
 
 /// Com_Frame: the server's part first, so that the client draws what it says at once.
-pub fn Game.frame(mut g: Game, now: i32) needs { Page, Programs, vm.Native } fails { q.ComError } {
+pub fn Game.frame(mut g: Game, now: i32) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     if g.map_line.len() > 0 && !g.c.is_loading() {
         let line = std.mem.take(mut g.map_line)
         g.run_on_server(line)?
@@ -183,7 +183,7 @@ pub fn Game.frame(mut g: Game, now: i32) needs { Page, Programs, vm.Native } fai
 }
 
 /// Cbuf_Execute, with the server's commands.
-priv fn Game.run_commands(mut g: Game) needs { Page, Programs, vm.Native } fails { q.ComError } {
+priv fn Game.run_commands(mut g: Game) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     loop {
         match g.c.run_commands()? {
             .None => return
@@ -199,7 +199,7 @@ priv fn Game.run_commands(mut g: Game) needs { Page, Programs, vm.Native } fails
     }
 }
 
-priv fn Game.run_on_server(mut g: Game, line: [u8]) needs { Page, Programs, vm.Native } fails { q.ComError } {
+priv fn Game.run_on_server(mut g: Game, line: [u8]) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     g.s.com.bindings = g.c.keys.bindings_text()
     g.trade()
     g.s.run_command(line)
@@ -217,7 +217,7 @@ priv fn Game.loads_map(g: Game) -> bool {
 }
 
 /// Does what the server asks of the client and the page. The client holds the shared parts.
-pub fn Game.answer_notes(mut g: Game) needs { Page, Programs, vm.Native } fails { q.ComError } {
+pub fn Game.answer_notes(mut g: Game) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     let game_loaded = false
     for note in g.s.take_notes() {
         match note {
@@ -254,7 +254,7 @@ priv fn Game.add_module(mut g: Game, slot: u64, bytes: [u8], base: u32) -> u32 n
     g.modules[slot]
 }
 
-priv fn Game.compile_server_game(mut g: Game) needs { Page, Programs } {
+priv fn Game.compile_server_game(mut g: Game) needs { Page, Programs, assets.PakSource } {
     let base = Programs.address(g.s.game_memory())
     g.trade()
     let made = g.s.compile_game(base)

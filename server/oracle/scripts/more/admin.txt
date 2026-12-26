@@ -1,0 +1,49 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +map oa_dm1
+1500 console addbot grism 2
+1900 console addbot kyonshi 3
+4000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+6000 console status
+6300 console serverinfo
+6600 console systeminfo
+6900 console dumpuser Tester
+7200 console dumpuser nobody
+7500 console dumpuser
+7800 console say hello all
+8100 console say "quoted text"
+8400 console tell 0 hi there
+8700 console tell 99 hi
+9000 console tell
+9300 console sayto Tester psst
+9600 console sayto nobody x
+9900 console sectorlist
+10200 console heartbeat
+10500 console listbans
+10800 console banaddr 10.1.2.3
+11100 console banaddr 10.0.0.0/8
+11400 console banaddr 10.1.2.4/99
+11700 console banaddr
+12000 console exceptaddr 10.1.1.1
+12300 console exceptaddr ::1
+12600 console listbans
+12900 console bandel 1
+13200 console bandel 10.0.0.0/8
+13500 console bandel 9
+13800 console exceptdel 1
+14100 console listbans
+14400 console flushbans
+14700 console listbans
+15000 console rehashbans
+15300 console kick nobody
+15600 console kicknum 77
+15900 console kicknum abc
+16200 console kick
+16500 console clientkick 1
+16800 console kickbots
+17100 console status
+17400 console killserver
+17700 console status
+18000 console map nomap
+18300 console map oa_dm1
+18600 console devmap oa_dm1
+18900 console status
+24000 end

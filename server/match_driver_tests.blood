@@ -1,0 +1,255 @@
+/// Plays a scripted match against a server and writes down what is compared with C. It needs no files or clock,
+/// so wasm/check.mjs can run it in WebAssembly too.
+namespace server
+
+priv const CLOCK_START: i32 = 1000
+
+/// A script being played, and what is compared.
+pub struct Match {
+    s: Server
+    p: Player = Player {}
+    second: Player = Player { server: SERVER_ADR }
+    lines: Vec<str> = []
+    next: u64 = 0
+    report: Vec<str> = []
+    full: bool = false
+    /// The clock from which there is a line for every frame, entity and packet.
+    full_from: Option<i32> = .None
+    last_id: i32 = 0i32
+    last_second: i32 = -1
+    last_ten: i32 = 0i32
+    ended: bool = false
+    handles: Vec<i32> = []
+    /// QB_DUMP=CLOCK:ADDRESS:SIZE or CLOCK:-ENTITY:0 shows the game's memory at one moment.
+    dump: Option<Vec<i32>> = .None
+}
+
+priv fn hex(v: u64) -> str {
+    let out: str = ""
+    let started = false
+    for i in 0u32..16 {
+        let d = ((v >> (60 - i * 4)) & 15).to_u8()
+        if d != 0 || started || i == 15 {
+            started = true
+            out.push(q.text([if d < 10 { '0' + d } else { 'a' + d - 10 }]))
+        }
+    }
+    out
+}
+
+priv fn Match.run_script(mut m: Match) needs { vm.Native, assets.PakSource } fails { q.ComError } {
+    while m.next < m.lines.len() {
+        let line = m.lines[m.next].clone()
+        if line.len() == 0 || line.starts_with("#") {
+            m.next += 1
+            continue
+        }
+        let parts = line.split(" ")
+        if q.atoi(parts[0]) + CLOCK_START > m.s.net.now { return }
+        m.next += 1
+        let what = parts[1].clone()
+        let used = std.num.min(parts[0].len() + what.len() + 2, line.len())
+        let rest = line[used..line.len()].clone()
+        if what == "console" {
+            m.s.console_input(rest)
+        } else if what == "second" {
+            let used = parts[2].len() + 1
+            if parts[2] == "noise" { m.second.noise(mut m.s, parts.view_of()[1..])? } else {
+                act(mut m.second, mut m.s, parts[2], rest[std.num.min(used, rest.len())..].clone())
+            }
+        } else if what == "connect" || what == "connect68" || what == "client" || what == "voice" {
+            act(mut m.p, mut m.s, what, rest)
+        } else if what == "pure" {
+            m.pure()
+        } else if what == "noise" {
+            m.p.noise(mut m.s, parts)?
+        } else if what == "udp" {
+            let adr = parts[2].clone()
+            let packet: Vec<u8> = b"\xff\xff\xff\xff"
+            packet.push_str(rest[adr.len() + 1..rest.len()])
+            if q.NetAdr.parse(adr, .Ip, 1) is .Found { adr: from, .. } { m.s.receive(from, packet) }
+        } else {
+            m.ended = true
+            m.report.push("end")
+            return
+        }
+    }
+}
+
+priv fn act(mut p: Player, mut s: Server, what: str, rest: str) {
+    if what == "client" { p.command(rest) } else if what == "voice" {
+        let numbers = rest.split(" ")
+        for i in 0u64..4 { p.speech[i] = q.atoi(numbers[i]) }
+    } else { p.connect(mut s, rest, what == "connect68") }
+}
+
+/// What a real client says to a pure server.
+priv fn Match.pure(mut m: Match) {
+    let (sum, n) = (m.s.level.checksum_feed, 0i32)
+    let out: str = "cp ${m.p.server_id} ${m.s.fs.pak_checksum_of("vm/cgame.qvm") ?? 0} ${m.s.fs.pak_checksum_of("vm/ui.qvm") ?? 0} @"
+    for part in m.s.fs.loaded_pak_pure_checksums().split(" ") {
+        if part.len() == 0 { continue }
+        out.push(" $part")
+        sum ^= q.atoi(part)
+        n += 1
+    }
+    out.push(" ${sum ^ n}")
+    m.report.push("pure $out")
+    m.p.command(out)
+}
+
+/// Packets for other machines: the players' go to the other end, the rest to the report.
+priv fn Match.packets(mut m: Match) needs { vm.Native, assets.PakSource } {
+    let packet = q.Packet.new()
+    while m.s.net.take_outgoing(mut packet) {
+        if packet.to == SERVER_ADR {
+            m.s.receive(SECOND_ADR, packet.data)
+            continue
+        }
+        if packet.to == SECOND_ADR {
+            m.second.inbox.push(packet.data.clone())
+            continue
+        }
+        let out: str = "out ${packet.to.to_text_with_port()} "
+        for c in packet.data {
+            if c >= 32 && c < 127 && c != '%' { out.push(q.text([c])) } else { out.push("%${hex((c >> 4).to_u64())}${hex((c & 15).to_u64())}") }
+        }
+        m.report.push(out)
+    }
+}
+
+priv fn string_hash(s: Server) -> u64 {
+    let h = HASH_START
+    for i in 0..s.level.config_strings.len() { h = hash_bytes(h ^ i, s.level.config_strings[i]) }
+    h
+}
+
+priv fn game_bytes(s: Server, at: i32, count: i32, size: i32) -> [u8] from { s } {
+    s.stage.field.vm.memory()[at.to_u64()..(at + count * size).to_u64()]
+}
+
+/// report in oracle.c
+priv fn Match.observe(mut m: Match) {
+    if m.s.level.state != .Game || !m.s.stage.field.loaded { return }
+    if m.s.level.server_id != m.last_id {
+        m.last_id = m.s.level.server_id
+        let h = HASH_START
+        let image: Vec<u8> = Vec.filled(q.EntityState.SIZE, 0u8)
+        for i in 0u64..1024 {
+            m.s.level.baselines[i].write(mut image, 0)
+            h = hash_bytes(h, image)
+        }
+        let text = hash_bytes(HASH_START, q.cstr(m.s.stage.field.map.entity_string))
+        m.report.push("map ${q.text(m.s.vars.string("mapname"))} id=${m.last_id} strings=${hex(string_hash(m.s))} baselines=${hex(h)} text=${hex(text)}")
+        if m.full {
+            for i in 0..m.s.level.config_strings.len() {
+                let t = q.text(m.s.level.config_strings[i])
+                if t.len() > 0 { m.report.push("  string $i $t") }
+            }
+        }
+    }
+    let f = m.s.stage.field.num_entities
+    let size = m.s.stage.field.entity_size
+    let clients = m.s.clients.len().to_i32()
+    let (entities, players, player_size) = (m.s.stage.field.entities, m.s.stage.field.players, m.s.stage.field.player_size)
+    if m.full {
+        let mem: u64 = 0
+        if m.s.time % 1000 == 0 { mem = m.memory_hash() }
+        m.report.push("  frame clock=${m.s.net.now} mem=${hex(mem)} bots=${hex(m.s.bots.lib.core.rand.state)} rand=${hex(m.s.random)}")
+        for i in 0..f { m.report.push("  e $i ${hex(hash_bytes(HASH_START, game_bytes(m.s, entities + i * size, 1, size)))}") }
+        for i in 0..clients {
+            let state = m.s.clients[i.to_u64()].state
+            if state == .Free { continue }
+            let at = players + i * player_size
+            let v = m.s.stage.field.vm
+            let bits = "${hex8(v.load_i32(at + 20))},${hex8(v.load_i32(at + 24))},${hex8(v.load_i32(at + 28))}"
+            m.report.push("  c $i ${state_number(state)} time=${v.load_i32(at)} at=$bits ${hex(hash_bytes(HASH_START, game_bytes(m.s, at, 1, player_size)))}")
+        }
+    }
+    if m.dump is .Some(d) && d[0] == m.s.net.now {
+        let (at, n) = if d[1] < 0 { (entities - d[1] * size, size) } else { (d[1], d[2]) }
+        for i in 0..n / 4 { m.report.push("  d ${at + i * 4} ${hex8(m.s.stage.field.vm.load_i32(at + i * 4))}") }
+    }
+    if m.s.time / 1000 == m.last_second { return }
+    m.last_second = m.s.time / 1000
+    let e = hash_bytes(HASH_START, game_bytes(m.s, entities, f, size))
+    let c = hash_bytes(HASH_START, game_bytes(m.s, players, clients, player_size))
+    m.report.push("t ${m.s.time} n=$f entities=${hex(e)} clients=${hex(c)} strings=${hex(string_hash(m.s))} wire=${hex(m.p.wire)}${if m.second.wire != 0 { " second=${hex(m.second.wire)}" } else { "" }}")
+    if m.last_second / 10 != m.last_ten {
+        m.last_ten = m.last_second / 10
+        m.report.push("memory ${hex(m.memory_hash())}")
+    }
+}
+
+/// The game's memory without its stack and without the numbers of its console variables, which the host decides.
+priv fn Match.memory_hash(m: Match) -> u64 {
+    let copy = m.s.stage.field.vm.memory()[0..m.s.stage.field.vm.memory_size() - 0x10000].to_vec()
+    for at in m.handles { if at.to_u64() + 4 <= copy.len() { for i in 0u64..4 { copy[at.to_u64() + i] = 0 } } }
+    hash_bytes(HASH_START, copy)
+}
+
+priv fn hex8(v: i32) -> str {
+    let t = hex(v.to_u32().to_u64())
+    let out: str = ""
+    for _ in t.len()..8 { out.push("0") }
+    out.push(t)
+    out
+}
+
+priv fn state_number(s: ClientState) -> u64 {
+    match s { .Free => 0, .Zombie => 1, .Connected => 2, .Primed => 3, .Active => 4 }
+}
+
+/// Ready to play a script. "handles" lists where the game keeps the numbers of its console variables.
+pub fn Match.new(script: str, handles: str, move fs: assets.Vfs) -> Match needs { vm.Native, assets.PakSource } fails { q.ComError } {
+    let lines = script.split("\n")
+    let s = Server.new(Settings { dedicated: 1, base_game: "baseoa", standalone: true, version: "ioq3 1.36 oracle" }, move fs)?
+    s.net.now = CLOCK_START
+    s.net.open4 = true
+    s.init(lines[0])
+    // no sockets, but numeric addresses are understood, as in oracle.c
+    if s.vars.find("net_enabled") is .Some(i) { s.vars.vars[i.to_u64()].integer = 3 }
+    let m = Match { s: move s, lines, next: 1 }
+    for line in handles.split("\n") { if line.len() > 0 { m.handles.push(q.atoi(line)) } }
+    m
+}
+
+/// What comes before a frame of the server. False at the end of the script.
+pub fn Match.begin(mut m: Match) -> bool needs { vm.Native, assets.PakSource } fails { q.ComError } {
+    if m.ended || m.s.com.stopped { return false }
+    m.run_script()?
+    m.packets()
+    !m.ended
+}
+
+/// The server's frame, and nothing else.
+pub fn Match.serve(mut m: Match) needs { vm.Native, assets.PakSource } {
+    loop {
+        let wait = m.s.step(m.s.net.now)
+        if wait == 0 || m.s.com.stopped { return }
+        m.s.net.now += wait
+    }
+}
+
+priv fn collect(mut report: Vec<str>, mut p: Player, full: bool) {
+    if full { for line in p.log { report.push(line.clone()) } }
+    p.log.clear()
+    for line in p.events { report.push(line.clone()) }
+    p.events.clear()
+}
+
+/// The players' turn, and the report. True if the game's program was loaded in this frame.
+pub fn Match.finish(mut m: Match) -> bool needs { vm.Native, assets.PakSource } fails { q.ComError } {
+    let loaded = false
+    for note in m.s.take_notes() { if note is .GameLoaded { loaded = true } }
+    m.packets()
+    if m.full_from is .Some(from) { m.full = m.s.net.now >= from }
+    m.p.quiet = !m.full
+    m.second.quiet = !m.full
+    m.p.run(mut m.s)?
+    m.second.run(mut m.s)?
+    collect(mut m.report, mut m.p, m.full)
+    collect(mut m.report, mut m.second, m.full)
+    m.observe()
+    loaded
+}

@@ -17,7 +17,7 @@ priv fn close_download(mut s: Server, i: u64) {
 }
 
 /// SV_NextDownload_f: the client got block n.
-priv fn next_download(mut s: Server, i: u64) needs { vm.Native } fails { q.ComError } {
+priv fn next_download(mut s: Server, i: u64) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let block = q.atoi(s.commands.args.argv(1))
     if block != s.clients[i].download.client_block {
         drop_client(mut s, i, "broken download")?
@@ -62,7 +62,7 @@ priv fn open_download(mut s: Server, i: u64) -> Option<str> fails { q.ComError }
             s.print("clientDownload: $i : beginning \"$name\"\n")
             return .None
         }
-        // paks are kept unpacked, so the host is asked for the file itself, once
+        // a pak that is not one file here, such as a folder standing for it, has to come from the host; asked for once
         if s.clients[i].download.asked.is_none() {
             s.clients[i].download.asked = .Some(s.time)
             s.notes.push(.NeedFile(name.clone()))
@@ -111,15 +111,36 @@ pub fn Server.provide_file(mut s: Server, path: str, move bytes: Option<Vec<u8>>
     }
 }
 
+/// The archive has been removed, cut or damaged while it was being sent. C takes that for the end of the file; here
+/// the client must not take what it has for a whole archive. Before the first block it can be told so; a client in
+/// the middle of a download takes no such message, so it is dropped.
+priv fn abort_download(mut s: Server, i: u64) -> bool needs { vm.Native, assets.PakSource } fails { q.ComError } {
+    let name = q.text(s.clients[i].download.name)
+    s.print("clientDownload: $i : \"$name\" can't be read any more\n")
+    let begun = s.clients[i].download.xmit_block > 0
+    close_download(mut s, i)
+    if begun {
+        drop_client(mut s, i, "the file being downloaded can't be read any more")?
+        return false
+    }
+    refuse(mut s, "File \"$name\" can't be read on the server.\n")
+    true
+}
+
+/// The message that there will be no download, and why.
+priv fn refuse(mut s: Server, why: str) {
+    s.msg.write_byte(q.SVC_DOWNLOAD)
+    s.msg.write_short(0)
+    s.msg.write_long(-1)
+    s.msg.write_string(clipped(why, 1024))
+}
+
 /// SV_WriteDownloadToClient: writes the next block to `s.msg`, if there is one to send.
-priv fn write_download(mut s: Server, i: u64) -> bool fails { q.ComError } {
+priv fn write_download(mut s: Server, i: u64) -> bool needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if s.clients[i].download.name.len() == 0 { return false }
     if s.clients[i].download.handle == 0 {
         if open_download(mut s, i)? is .Some(why) {
-            s.msg.write_byte(q.SVC_DOWNLOAD)
-            s.msg.write_short(0)
-            s.msg.write_long(-1)
-            s.msg.write_string(clipped(why, 1024))
+            refuse(mut s, why)
             s.clients[i].download.name.clear()
             s.clients[i].download.asked = .None
             return true
@@ -136,8 +157,8 @@ priv fn write_download(mut s: Server, i: u64) -> bool fails { q.ComError } {
     while s.clients[i].download.current_block - s.clients[i].download.client_block < WINDOW
         && s.clients[i].download.size != s.clients[i].download.count {
         let block: Vec<u8> = Vec.zeroed_u8(BLOCK_SIZE)
-        let got: Option<u64> = try s.fs.read(s.clients[i].download.handle, mut block)
-        let n = got ?? 0
+        let got: Option<u64> = try s.fs.fetch_read(s.clients[i].download.handle, mut block)
+        let .Some(n) = got else { return abort_download(mut s, i)? }
         if n == 0 {
             s.clients[i].download.count = s.clients[i].download.size
             break
@@ -173,7 +194,7 @@ priv fn write_download(mut s: Server, i: u64) -> bool fails { q.ComError } {
 }
 
 /// SV_SendDownloadMessages: a block to every client that is downloading. Returns how many were sent.
-priv fn send_downloads(mut s: Server) -> i32 fails { q.ComError } {
+priv fn send_downloads(mut s: Server) -> i32 needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let count: i32 = 0
     for i in 0..max_clients(s) {
         if s.clients[i].state == .Free || s.clients[i].download.name.len() == 0 { continue }

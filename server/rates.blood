@@ -129,7 +129,7 @@ priv fn transmit_next(mut s: Server, i: u64) -> i32 fails { q.ComError } {
 }
 
 /// SV_SendQueuedPackets: what can be sent between frames. Returns the milliseconds until there is more to do.
-priv fn send_queued_packets(mut s: Server) -> i32 fails { q.ComError } {
+priv fn send_queued_packets(mut s: Server) -> i32 needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let wait = std.i32.MAX
     let delay = send_queued(mut s)?
     if delay >= 0 { wait = delay }

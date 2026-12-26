@@ -2,7 +2,7 @@
 namespace server
 
 /// Runs one system call and returns its answer. Its arguments are read from the program.
-priv fn game_syscall(mut s: Server, number: i32) -> i32 needs { vm.Native } fails { q.ComError } {
+priv fn game_syscall(mut s: Server, number: i32) -> i32 needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if number >= 200 { return bot_syscall(mut s, number)? }
     let a = s.stage.field.vm.arg(1)
     let b = s.stage.field.vm.arg(2)
@@ -147,8 +147,7 @@ priv fn game_syscall(mut s: Server, number: i32) -> i32 needs { vm.Native } fail
         42 => {
             // G_SNAPVECTOR
             let v = s.stage.field.vm.load_vec3(a)
-            for i in 0u64..3 { v.set(i, vm.round_to_int(v.at(i)).to_f32()) }
-            s.stage.field.vm.store_vec3(a, v)
+            s.stage.field.vm.store_vec3(a, v.snap())
         }
         43 => trace_syscall(mut s, true)?
         _ => fail drop_error("Bad game system trap: $number")
@@ -166,7 +165,7 @@ priv fn place(s: Server, address: i32, size: u64) -> u64 fails { q.ComError } {
 }
 
 /// G_FS_FOPEN_FILE, G_FS_READ, G_FS_WRITE, G_FS_FCLOSE_FILE, G_FS_GETFILELIST and G_FS_SEEK
-priv fn game_file_syscall(mut s: Server, number: i32, a: [i32; 4]) -> i32 fails { q.ComError } {
+priv fn game_file_syscall(mut s: Server, number: i32, a: [i32; 4]) -> i32 needs { assets.PakSource } fails { q.ComError } {
     let bad = q.ComError { fatal: true, message: "the game used a file wrongly" }
     match number {
         10 => {
@@ -210,10 +209,10 @@ priv fn game_file_syscall(mut s: Server, number: i32, a: [i32; 4]) -> i32 fails 
     0
 }
 
-priv fn read_part(mut fs: assets.Vfs, handle: i32, mut mem: [u8], at: u64, size: u64) -> Option<u64> { try fs.read(handle, mut mem[at..at + size]) }
+priv fn read_part(mut fs: assets.Vfs, handle: i32, mut mem: [u8], at: u64, size: u64) -> Option<u64> needs { assets.PakSource } { try fs.fetch_read(handle, mut mem[at..at + size]) }
 
 /// Cbuf_ExecuteText
-priv fn execute_text(mut s: Server, when: i32, text: [u8]) needs { vm.Native } fails { q.ComError } {
+priv fn execute_text(mut s: Server, when: i32, text: [u8]) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     match when {
         0 => {
             if text.len() > 0 {
@@ -247,7 +246,7 @@ priv fn locate_game_data(mut s: Server, a: [i32; 5]) fails { q.ComError } {
 }
 
 /// G_SET_CONFIGSTRING, G_GET_CONFIGSTRING, G_GET_USERINFO, G_SET_USERINFO and G_GET_SERVERINFO
-priv fn game_string_syscall(mut s: Server, number: i32, a: [i32; 3]) needs { vm.Native } fails { q.ComError } {
+priv fn game_string_syscall(mut s: Server, number: i32, a: [i32; 3]) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let (index, size) = (a[0], a[2])
     match number {
         18 => {

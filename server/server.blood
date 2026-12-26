@@ -327,7 +327,7 @@ priv fn pad_right(s: [u8], width: u64) -> Vec<u8> {
 }
 
 /// VM_Call: runs one of the game's functions to its end, answering every system call on the way.
-pub fn Server.call_game(mut s: Server, args: [i32]) -> i32 needs { vm.Native } fails { q.ComError } {
+pub fn Server.call_game(mut s: Server, args: [i32]) -> i32 needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if !s.stage.field.loaded { fail q.ComError { fatal: true, message: "VM_Call with NULL vm" } }
     s.stage.field.vm.call(args)
     loop {
@@ -357,9 +357,9 @@ pub fn Server.game_memory(s: Server) -> [u8] { s.stage.field.vm.whole_memory() }
 /// The loaded game as a WebAssembly module, for the host to start after a [[Note.GameLoaded]] and hand back
 /// with [[Server.use_compiled_game]]. `address` is where [[Server.game_memory]] lies. Without a loaded game, with
 /// vm_game set to 1, or if the program can't be compiled there is none, and the game goes on interpreted.
-pub fn Server.compile_game(mut s: Server, address: u32) -> Option<Vec<u8>> {
+pub fn Server.compile_game(mut s: Server, address: u32) -> Option<Vec<u8>> needs { assets.PakSource } {
     if !s.stage.field.loaded || !vm.wants_compiled(s.vars, .Game) { return .None }
-    let file: Option<Option<Vec<u8>>> = try s.fs.read_file(GAME_PROGRAM)
+    let file: Option<Option<Vec<u8>>> = try s.fs.fetch_file(GAME_PROGRAM)
     let .Some(.Some(bytes)) = file else { return .None }
     let made = try s.stage.field.vm.compile(bytes, .Some(.Game), address)
     match move made {

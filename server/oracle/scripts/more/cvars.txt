@@ -1,0 +1,54 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +map oa_dm1
+2000 console cvarlist
+2200 console cmdlist
+2400 console set foo bar
+2600 console foo
+2800 console foo baz
+3000 console foo
+3200 console seta arc 1
+3400 console sets sinf 2
+3600 console setu uinf 3
+3800 console sets
+4000 console set
+4200 console toggle foo
+4400 console toggle foo a b c
+4600 console foo
+4800 console toggle
+5000 console reset foo
+5200 console unset foo
+5400 console foo
+5600 console sv_cheats 1
+5800 console sv_cheats
+6000 console g_gravity 400
+6200 console g_gravity
+6400 console sv_fps
+6600 console sv_maxclients 5
+6800 console sv_maxclients
+7000 console sv_pure
+7200 console mapname xx
+7400 console protocol 3
+7600 console echo a b  c
+7800 console exec nothing.cfg
+8000 console execq nothing.cfg
+8200 console writeconfig my.cfg
+8400 console writeconfig bad.txt
+8600 console writeconfig
+8800 console exec my.cfg
+9000 console dir maps bsp
+9200 console dir
+9400 console fdir *oa_dm1*
+9600 console fdir
+9800 console path
+10000 console which vm/qagame.qvm
+10200 console which nope
+10400 console cvar_modified
+10600 console cvar_modified g_*
+10800 console cvar_restart
+11000 console vminfo
+11200 console changeVectors
+11400 console sv_voip 5
+11600 console nocommand x
+11800 console print foo
+12000 console print
+12200 console print sv_fps
+15000 end

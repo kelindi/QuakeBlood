@@ -43,7 +43,7 @@ test "video files are byte for byte those of C" {
 }
 
 test "a demo recorded in a local match plays back the same" {
-    provide { std.sys.Host, Interpreted } {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
         let b = sample_both()?
         b.c.cmds.add_text("devmap oa_dm3\n")
         for _ in 0..100 { b.frame(16)? }
@@ -92,7 +92,7 @@ test "a demo recorded in a local match plays back the same" {
 }
 
 test "a video plays on the screen and on a surface" {
-    provide { std.sys.Host, Interpreted } {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
         let r = Rig { c: sample_client("")? }
         r.c.cmds.add_text("set nextmap \"set after 1\";cinematic idlogo.RoQ\n")
         r.frame(16)?
@@ -125,7 +125,7 @@ test "a video plays on the screen and on a surface" {
 }
 
 test "the server browser finds servers" {
-    provide { std.sys.Host, Interpreted } {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
         let p = sample_pair("")?
         p.run("localservers", 5)?
         assert p.c.browser.count(AS_LOCAL) == 1
@@ -172,7 +172,7 @@ test "the server browser finds servers" {
 }
 
 test "a map's progress shows frame by frame" {
-    provide { std.sys.Host, Interpreted } {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
         let b = sample_both()?
         b.c.config.loading_pictures = 1
         b.c.cmds.add_text("devmap oa_dm3\n")

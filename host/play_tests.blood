@@ -1,7 +1,7 @@
 namespace host
 
 /// A server on 127.0.0.1 with OpenArena's files and a temporary home folder.
-priv fn open_host(home: str, settings: str) -> Host needs { std.sys.Host, Native, std.Unsafe, vm.Native } fails { assets.FsError, q.ComError } {
+priv fn open_host(home: str, settings: str) -> Host needs { std.sys.Host, Native, std.Unsafe, vm.Native, assets.PakSource } fails { assets.FsError, q.ComError } {
     let line = "+set dedicated 1 +set sv_pure 0 +set bot_minplayers 0 +set net_ip 127.0.0.1 +set net_enabled 9 $settings +map oa_dm1"
     let disk = Disk.new(Folders { base: q.OPENARENA, config: home.clone(), data: home.clone(), state: home.clone() })
     let fs = assets.Vfs.new("baseoa")?
@@ -17,7 +17,7 @@ priv fn open_host(home: str, settings: str) -> Host needs { std.sys.Host, Native
 }
 
 test "players over UDP and WebSocket share a match" {
-    provide { std.sys.Host, Native, std.Unsafe, server.Interpreted } {
+    provide { std.sys.Host, assets.PakSource.Disk, Native, std.Unsafe, server.Interpreted } {
         let dir = std.test.TempDir.with_prefix("quake-ded")?
         defer std.test.TempDir.close_quiet(move dir)
         let h = open_host(dir.path(), "+set net_port 28571 +set net_wsPort 28572 +addbot sarge 3")?

@@ -1,0 +1,28 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +map oa_dm1
+2000 console banaddr 10.1.2.3
+2200 console banaddr 10.1.2.3
+2400 console exceptaddr 10.1.2.3
+2600 console listbans
+2800 console banaddr 10.1.0.0/16
+3000 console listbans
+3200 console banaddr 10.2.0.0/33
+3400 console banaddr fe80::1/64
+3600 console banaddr 1::2
+3800 console exceptaddr 10.0.0.0/8
+4000 console listbans
+4200 console rehashbans
+4400 console listbans
+4600 console bandel 1
+4800 console exceptdel 10.0.0.0/8
+5000 console listbans
+5200 console banaddr 20.0.0.0/8
+5400 console exceptaddr 20.1.0.0/16
+5600 console listbans
+5800 console banaddr 0
+6000 console banaddr 5 24
+7000 udp 20.5.5.5:27960 getchallenge 5 Quake3Arena
+7500 udp 20.5.5.5:27960 connect "\protocol\71\challenge\5\qport\5\name\X"
+8000 udp 20.1.5.5:27960 connect "\protocol\71\challenge\5\qport\5\name\X"
+9000 console flushbans
+9500 udp 20.5.5.5:27960 connect "\protocol\71\challenge\5\qport\5\name\X"
+12000 end

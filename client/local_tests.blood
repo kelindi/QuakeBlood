@@ -28,7 +28,7 @@ fn Both.notes(mut b: Both) needs { vm.Native } fails { q.ComError } {
     }
 }
 
-fn Both.frame(mut b: Both, msec: i32) needs { vm.Native } fails { q.ComError } {
+fn Both.frame(mut b: Both, msec: i32) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     b.now += msec
     b.c.begin_frame(b.now)?
     loop {
@@ -63,7 +63,7 @@ fn Both.frame(mut b: Both, msec: i32) needs { vm.Native } fails { q.ComError } {
     }
 }
 
-fn sample_both() -> Both needs { vm.Native, std.sys.Fs } fails { TestError, q.ComError } {
+fn sample_both() -> Both needs { vm.Native, std.sys.Fs, assets.PakSource } fails { TestError, q.ComError } {
     let fs = assets.Vfs.new("baseoa") catch { _ => fail TestError { what: "no file system" } }
     for name in PAKS { mount_one(mut fs, name)? }
     let s = server.Server.new(server.Settings { base_game: "baseoa" }, move fs)?
@@ -82,7 +82,7 @@ fn sample_both() -> Both needs { vm.Native, std.sys.Fs } fails { TestError, q.Co
 }
 
 test "a local match with bots" {
-    provide { std.sys.Host, Interpreted } {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
         let b = sample_both()?
         b.frame(16)?
         b.c.cmds.add_text("devmap oa_dm3\n")

@@ -12,6 +12,7 @@ rm -rf $out/src; mkdir -p $out/src/{musl,oracle,home} $out/base/baseoa
 for d in qcommon server botlib game sys null client cgame ui asm renderercommon thirdparty; do [[ -d $code/$d ]] && cp -R $code/$d $out/src/$d; done
 cp $musl/{sin,cos,atan2,atan,__sin,__cos,__rem_pio2,__rem_pio2_large}.c $here/libm.h $out/src/musl/
 cp $here/oracle.c $out/src/oracle/
+grep -v '#include "client.h"' $code/client/cl_net_chan.c > $out/src/oracle/cl_net_chan.inc
 for p in pak0 pak1-maps pak6-misc pak6-patch085 pak6-patch088; do ln -sf $arena/baseoa/$p.pk3 $out/base/baseoa/$p.pk3; done
 cd $out/src
 # botlib as wasm32 sees it, where long is 32 bits wide
@@ -47,7 +48,22 @@ done
 wait
 clang obj/*.o -o $out/oracle -lm
 if [[ $2 == fixtures ]]; then
-  mkdir -p $here/fixtures
-  for s in $here/scripts/*.txt; do rm -rf $out/home; mkdir $out/home; $out/oracle $s $out/base $out/home > $here/fixtures/${s:t} 2> $out/${s:t:r}.console; done
-  cp $out/home/handles.txt $here/fixtures/handles.txt
+  # play BASE SCRIPT...: every script on its own home folder
+  play() {
+    local base=$1 s to; shift
+    for s in $@; do
+      to=$here/fixtures/${${s#$here/scripts/}:h}; mkdir -p $to
+      rm -rf $out/home; mkdir $out/home; $out/oracle $s $base $out/home > $to/${s:t} 2> $out/${s:t:r}.console
+      cp $out/home/handles.txt $to/handles.txt
+    done
+  }
+  play $out/base $here/scripts/*.txt
+  play $out/base $here/scripts/more/*.txt
+  # the same content under the stock game programs
+  for set in stock:QVM_DIR arena:TEAM_ARENA_QVM_DIR; do
+    base=$out/base-${set%:*}; rm -rf $base; mkdir -p $base/baseoa/vm
+    ln -s $arena/baseoa/{pak0,pak1-maps,pak6-misc,pak6-patch085,pak6-patch088}.pk3 $base/baseoa/
+    cp $(path_of ${set#*:})/qagame.qvm $base/baseoa/vm/
+    play $base $here/scripts/${set%:*}/*.txt
+  done
 fi

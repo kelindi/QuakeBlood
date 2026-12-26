@@ -1,0 +1,6 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +set sv_pure 1 +map oa_dm1
+4000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+5000 pure
+7000 console set sv_pure 0
+8000 console map_restart
+20000 end

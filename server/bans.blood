@@ -34,7 +34,7 @@ priv fn ban_path(s: Server) -> str {
 }
 
 /// SV_RehashBans_f
-priv fn read_bans(mut s: Server) {
+priv fn read_bans(mut s: Server) needs { assets.PakSource } {
     s.bans.clear()
     let path = ban_path(s)
     if path.is_empty() { return }

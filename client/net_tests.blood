@@ -23,7 +23,7 @@ fn Pair.lost(mut p: Pair) -> bool {
     p.lose > 0 && p.sent % p.lose == 0
 }
 
-fn Pair.frame(mut p: Pair, msec: i32) needs { vm.Native, std.sys.Fs } fails { q.ComError, TestError } {
+fn Pair.frame(mut p: Pair, msec: i32) needs { vm.Native, std.sys.Fs, assets.PakSource } fails { q.ComError, TestError } {
     p.now += msec
     p.c.sound_played += (msec * 48).to_i64()
     p.c.update(p.now)?
@@ -45,13 +45,13 @@ fn Pair.frame(mut p: Pair, msec: i32) needs { vm.Native, std.sys.Fs } fails { q.
     for note in p.s.take_notes() { if note is .NeedFile(path) { p.s.provide_file(path, .Some(load_file(EXTRA_PAK)?)) } }
 }
 
-fn Pair.run(mut p: Pair, line: str, frames: i32) needs { vm.Native, std.sys.Fs } fails { q.ComError, TestError } {
+fn Pair.run(mut p: Pair, line: str, frames: i32) needs { vm.Native, std.sys.Fs, assets.PakSource } fails { q.ComError, TestError } {
     p.c.cmds.add_text("$line\n")
     for _ in 0..frames { p.frame(16)? }
 }
 
 /// Joins the server; false when it takes more than a minute.
-fn Pair.join(mut p: Pair) -> bool needs { vm.Native, std.sys.Fs, std.sys.Stdio } fails { q.ComError, TestError } {
+fn Pair.join(mut p: Pair) -> bool needs { vm.Native, std.sys.Fs, std.sys.Stdio, assets.PakSource } fails { q.ComError, TestError } {
     p.run("set cl_allowDownload 1;connect 10.0.0.1", 10)?
     for _ in 0..4000 {
         if p.c.conn.state == CA_ACTIVE { return true }
@@ -62,7 +62,7 @@ fn Pair.join(mut p: Pair) -> bool needs { vm.Native, std.sys.Fs, std.sys.Stdio }
     false
 }
 
-fn sample_pair(line: str) -> Pair needs { vm.Native, std.sys.Fs } fails { TestError, q.ComError } {
+fn sample_pair(line: str) -> Pair needs { vm.Native, std.sys.Fs, assets.PakSource } fails { TestError, q.ComError } {
     let fs = assets.Vfs.new("baseoa") catch { _ => fail TestError { what: "no file system" } }
     for name in PAKS { mount_one(mut fs, name)? }
     fs.mount_pak("baseoa", "zz-extra.pk3", load_file(EXTRA_PAK)?) catch { _ => fail TestError { what: "no extra pak" } }
@@ -83,7 +83,7 @@ fn Pair.show(mut p: Pair) needs { std.sys.Stdio } {
 }
 
 test "joins a pure server that lacks nothing but a download, over a bad line" {
-    provide { std.sys.Host, Interpreted } {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
         let p = sample_pair("")?
         p.lose = 23
         assert p.join()?
@@ -98,7 +98,7 @@ test "joins a pure server that lacks nothing but a download, over a bad line" {
 }
 
 test "fetches a missing archive from the web when the server names a place" {
-    provide { std.sys.Host, Interpreted } {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
         let p = sample_pair("+set sv_dlURL \"http://files.test/oa\"")?
         assert p.join()?
         assert p.fetches == ["http://files.test/oa/baseoa/zz-extra.pk3 baseoa/zz-extra.pk3"]

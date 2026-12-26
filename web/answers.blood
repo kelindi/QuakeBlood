@@ -36,7 +36,7 @@ pub fn qb_fetched(h: u64, name: [u8], ok: bool, data: [u8]) needs { Page, Progra
 pub fn qb_folder_ready(h: u64, number: i32) needs { Page, Programs } {
     std.hot.with_box_mut<Engine, ()>(h) { e =>
         if e.game.is_empty() { return }
-        provide { Compiled } { let _ = stopped(try e.game[0].folder_ready(number != 0)) }
+        provide { Compiled, assets.PakSource.None } { let _ = stopped(try e.game[0].folder_ready(number != 0)) }
     }
 }
 

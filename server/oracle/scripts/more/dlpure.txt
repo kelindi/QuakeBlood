@@ -1,0 +1,13 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +set sv_allowDownload 1 +set sv_pure 1 +set sv_dlRate 150 +map oa_dm1
+1500 console addbot grism 2
+1900 console addbot kyonshi 3
+4000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+5000 pure
+6000 client download baseoa/pak6-patch085.pk3
+40000 client stopdl
+41000 client download baseoa/pak6-misc.pk3
+60000 console kick Tester
+64000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+65000 client download baseoa/pak1-maps.pk3
+70000 console map oa_dm2
+90000 end

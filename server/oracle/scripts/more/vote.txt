@@ -1,0 +1,21 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +map oa_dm1
+1500 console addbot grism 2
+1900 console addbot kyonshi 3
+4000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+6000 client callvote map_restart
+8000 client vote yes
+14000 client team spectator
+16000 client follow 0
+17500 client follownext
+19000 client team free
+21000 client userinfo "\name\Other\rate\5000\snaps\10\model\grism\cl_guid\0123456789ABCDEF0123456789ABCDEF"
+25000 client kill
+27000 client callvote kick grism
+28200 client tell 0 hey
+30000 client say_team x
+31500 client score
+33000 client where
+34500 client noclip
+36000 client callteamvote leader
+38000 client userinfo "\name\\rate\99999"
+42000 end

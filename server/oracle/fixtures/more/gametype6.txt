@@ -1,0 +1,52 @@
+map oa_ctf2 id=1050 strings=d16e61f04bf6ada7 baselines=bee148afaad45ad5 text=d139cde1b1b85576
+t 450 n=201 entities=2f368fd8b3e8eda clients=6f24230df067b225 strings=d16e61f04bf6ada7 wire=0
+t 1000 n=201 entities=ccbf544a0c104aca clients=6f24230df067b225 strings=d16e61f04bf6ada7 wire=0
+t 2000 n=202 entities=e4bf23acfbcb567d clients=95a63b6ce4d5b388 strings=b586adffa835642c wire=0
+t 3000 n=205 entities=eeb8ec428c93d713 clients=171ebbc889a25ba5 strings=1df1cc485c5ab088 wire=0
+t 4000 n=208 entities=7f4363ab8e4e2f94 clients=4ed9308be9782d35 strings=c06fa4f909d94a66 wire=0
+t 5000 n=212 entities=6952b5f4881d92c9 clients=f96be74e1bd287c strings=c06fa4f909d94a66 wire=0
+t 6000 n=212 entities=bef0a40ba96626e2 clients=11fccac4e6dcdb86 strings=2778c2dea20602d4 wire=52f65ec2042a6d36
+t 7000 n=212 entities=e00cbd92a007ea4f clients=718db5f6ce7467fc strings=2778c2dea20602d4 wire=5b3428bf0f607f0d
+t 8000 n=212 entities=fadc2f5d6cd4da9f clients=8cd64aaf48424e2b strings=2778c2dea20602d4 wire=fc712c8d1037798b
+t 9000 n=212 entities=68d23e10f9eb4954 clients=4a322d63cd9236bc strings=bd6278912f418559 wire=f10bbdcbdb8b0731
+t 10000 n=212 entities=f950b09b580c387c clients=807b3f6889bc65f4 strings=bd6278912f418559 wire=11863a984387e661
+memory 8cf5300895906c40
+t 11000 n=212 entities=4e47537cbdf97eed clients=cc143678e275dc56 strings=bd6278912f418559 wire=340ab71d02adb19
+t 12000 n=212 entities=bcd95341028e83b9 clients=702b91801db59f92 strings=bd6278912f418559 wire=c73db0268c51f16e
+t 13000 n=212 entities=21bc57b2c7479ee5 clients=4e714e7111e30425 strings=bd6278912f418559 wire=6a89319c53f31186
+t 14000 n=215 entities=c59f08eb57998f7f clients=1ae9bdb4e7d95427 strings=bd6278912f418559 wire=802dde10866f8d5f
+t 15000 n=215 entities=c4624d77c6250011 clients=d10709bef6b34f4b strings=bd6278912f418559 wire=6c4a6697be3c77ef
+t 16000 n=215 entities=fc07d4bd9ac82c8f clients=208593df01533abe strings=bd6278912f418559 wire=3e5d5629bd6d12fd
+t 17000 n=215 entities=b2a38947a19b18a1 clients=3a797fc76bacb78 strings=bd6278912f418559 wire=61194761bfce15f0
+t 18000 n=220 entities=8b8d3bfbb5c0553 clients=8ed5b149ca042fed strings=bd6278912f418559 wire=7bd0859ceec84ae7
+t 19000 n=220 entities=110528632c1b6fcb clients=acf614ff20c04c6 strings=bd6278912f418559 wire=81d3b24a29935d86
+t 20000 n=220 entities=92ddf3d4a4c3c84d clients=8813eaf31183029d strings=bd6278912f418559 wire=b1c2e1f79788a4f3
+memory 5842b571631b5e19
+t 21000 n=220 entities=565a26f0340e7352 clients=9e677f84a8fdb9 strings=bd6278912f418559 wire=943b359f631af31b
+t 22000 n=220 entities=b5e251eb2c6a1451 clients=647b22a7498138d7 strings=bd6278912f418559 wire=8a80df82b1fcc5c9
+t 23000 n=220 entities=8780876859382a99 clients=82f0ed401619c0d6 strings=bd6278912f418559 wire=d553675ba68562fe
+t 24000 n=220 entities=86ad04f6fb06799f clients=11f6b929376e3689 strings=bd6278912f418559 wire=20796036a8bb7418
+t 25000 n=220 entities=3de91d1e1a20781a clients=5545e592064a2005 strings=bd6278912f418559 wire=ef39308677726a4f
+t 26000 n=220 entities=597cf4c9b6eeaaa1 clients=e692ce0b232b3f6 strings=bd6278912f418559 wire=3e7164f568d9874f
+t 27000 n=220 entities=9c64ead818952f3e clients=9c0c38439ef2987f strings=bd6278912f418559 wire=684aaf6062cc339c
+t 28000 n=220 entities=20434ff3e8ab3bd6 clients=dff682a794aae76b strings=bd6278912f418559 wire=dffc9d6ca31c8125
+t 29000 n=220 entities=8466d9196ada6200 clients=ed39e08fc45855c strings=bd6278912f418559 wire=f0053c9c1341e027
+t 30000 n=220 entities=22f3bd7fa3c6b24c clients=5c0bfcd31da5df4b strings=bd6278912f418559 wire=cea7990d4a1fcc7d
+memory eb1c61732f945fd8
+t 31000 n=220 entities=b039a651609c61d5 clients=1c6e0d1c14148d9e strings=bd6278912f418559 wire=b05767c8562ad0b1
+t 32000 n=220 entities=954fffaa5fe8051f clients=6ee78f72d571f7f5 strings=bd6278912f418559 wire=5075f1fc23c05626
+t 33000 n=220 entities=1507bb77505d2886 clients=90b378c6f28000c5 strings=bd6278912f418559 wire=6dd239972fdfefd9
+t 34000 n=220 entities=8d1681ee29c69940 clients=4c0a6f705ecd6d2c strings=bd6278912f418559 wire=f0d8621164d98aba
+t 35000 n=220 entities=ff643bd9783b9dc4 clients=cf67346e6190bd14 strings=bd6278912f418559 wire=86ff1f74b234c898
+t 36000 n=220 entities=5d816f60be14ac1a clients=4cac3e9a414290a9 strings=bd6278912f418559 wire=916994a67b5e63e7
+t 37000 n=226 entities=f6f8413c34ea453a clients=bb6cd0d3aac06f7c strings=bd6278912f418559 wire=89b41d775a05cf31
+t 38000 n=232 entities=2706d413164b7aa1 clients=354b4ef98884b61c strings=bd6278912f418559 wire=3fd1c7523876b6db
+t 39000 n=232 entities=93f2265b23107323 clients=926cab7781140a46 strings=bd6278912f418559 wire=369f0f035d8b3303
+t 40000 n=232 entities=60f0e161637c482 clients=868ef2feeaa95fe5 strings=bd6278912f418559 wire=9bd2b100ffba4d93
+memory ed3d4097b0d9a345
+t 41000 n=232 entities=b141764351d5742b clients=2c3dccaa350395eb strings=bd6278912f418559 wire=e3e2a1457d9e6a9b
+t 42000 n=232 entities=4ee13dc375ca9628 clients=3fc7425c6fda3c45 strings=bd6278912f418559 wire=d6a65d6bab0e9472
+t 43000 n=232 entities=9fd2fcd9fd2efb41 clients=432b684a413beae6 strings=bd6278912f418559 wire=b061cf7a46345067
+t 44000 n=232 entities=96a54a635b2a5dba clients=e5ce1cbcb4b00e97 strings=bd6278912f418559 wire=3999f0e26e617126
+t 45000 n=232 entities=d0b4217b2db7a0af clients=917f037764659cd2 strings=bd6278912f418559 wire=5567ff0c08a18a2
+end

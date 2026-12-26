@@ -52,7 +52,7 @@ priv fn init_bots(mut s: Server) fails { q.ComError } {
 }
 
 /// SV_BotFrame
-priv fn bot_frame(mut s: Server, time: i32) needs { vm.Native } fails { q.ComError } {
+priv fn bot_frame(mut s: Server, time: i32) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if !s.bots.enabled || !s.stage.field.loaded { return }
     let _ = s.call_game([BOTAI_START_FRAME, time])?
 }
@@ -121,7 +121,7 @@ priv fn delete_polygon(mut s: Server, id: i32) {
 }
 
 /// Deals with what the library wanted done during a call: print, run commands as bots, and write files.
-priv fn finish_bot_call(mut s: Server) needs { vm.Native } fails { q.ComError } {
+priv fn finish_bot_call(mut s: Server) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if s.stage.nav.messages.len() > 0 { tell(mut s.stage.nav, mut s.bots.lib.core) }
     if s.bots.lib.core.messages.len() > 0 {
         for m in std.mem.take(mut s.bots.lib.core.messages) {
@@ -177,7 +177,7 @@ priv fn save_navigation(mut s: Server) {
 }
 
 /// Reads the files BotLibLoadMap will need.
-priv fn prepare_map(mut s: Server, name: str) fails { q.ComError } {
+priv fn prepare_map(mut s: Server, name: str) needs { assets.PakSource } fails { q.ComError } {
     s.stage.map_file = read_file(mut s, "maps/$name.aas")?
     s.stage.route_file = read_file(mut s, "maps/$name.rcd")?
     s.stage.checksum = q.atoi(s.bots.lib.core.vars.get_text(b"sv_mapChecksum"))
@@ -185,21 +185,21 @@ priv fn prepare_map(mut s: Server, name: str) fails { q.ComError } {
 
 // ---- files for the library ----
 
-priv fn read_shelf(mut fs: assets.Vfs, path: str) -> Option<Vec<u8>> {
-    let got: Option<Option<Vec<u8>>> = try fs.read_file(path)
+priv fn read_shelf(mut fs: assets.Vfs, path: str) -> Option<Vec<u8>> needs { assets.PakSource } {
+    let got: Option<Option<Vec<u8>>> = try fs.fetch_file(path)
     got ?? .None
 }
 
 /// Lends the engine's file system to the library for one call.
 /// The file system is in a box, as a layer can't hold a borrowed one and a mutex can't be linked for wasm32.
-priv layer bot.Files.Shelf(shelf: u64): bot.Files {
+priv layer bot.Files.Shelf(shelf: u64): bot.Files needs { assets.PakSource } {
     fn read(path: str) -> Option<Vec<u8>> {
         std.hot.with_box_mut<assets.Vfs, Option<Vec<u8>>>(shelf) { fs => read_shelf(mut fs, path) }
     }
 }
 
 /// Runs a system call that may read files.
-priv fn bot_file_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+priv fn bot_file_syscall(mut s: Server, number: i32) -> i32 needs { assets.PakSource } fails { q.ComError } {
     let spare = std.mem.take(mut s.bots.spare)
     let stand_in = if move spare is .Some(v) { v } else {
         let made = try assets.Vfs.new("none")

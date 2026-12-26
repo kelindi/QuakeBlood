@@ -35,7 +35,7 @@ priv fn send_gamestate(mut s: Server, i: u64) fails { q.ComError } {
 }
 
 /// SV_ClientEnterWorld
-priv fn enter_world(mut s: Server, i: u64, cmd: q.UserCmd) needs { vm.Native } fails { q.ComError } {
+priv fn enter_world(mut s: Server, i: u64, cmd: q.UserCmd) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     debug_print(mut s, join3("Going from CS_PRIMED to CS_ACTIVE for ", s.clients[i].name, "\n"))
     s.clients[i].state = .Active
     // changes made while it was CS_PRIMED weren't sent
@@ -74,7 +74,7 @@ priv fn paks_are_good(mut s: Server) -> bool {
 }
 
 /// SV_VerifyPaks_f: a pure server's client says which paks it uses.
-priv fn verify_paks(mut s: Server, i: u64) needs { vm.Native } fails { q.ComError } {
+priv fn verify_paks(mut s: Server, i: u64) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if int_of(s, s.cv.pure) == 0 { return }
     // checksums made with an earlier key can still arrive
     if q.atoi(s.commands.args.argv(1)) < s.level.checksum_feed_server_id {
@@ -94,7 +94,7 @@ priv fn verify_paks(mut s: Server, i: u64) needs { vm.Native } fails { q.ComErro
 
 /// SV_ExecuteClientCommand: runs a command a client sent. Those the server doesn't know go to the game,
 /// if `allowed`.
-priv fn client_command(mut s: Server, i: u64, line: [u8], allowed: bool) needs { vm.Native } fails { q.ComError } {
+priv fn client_command(mut s: Server, i: u64, line: [u8], allowed: bool) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     s.commands.args.tokenize(line)
     let name = q.text(s.commands.args.argv(0))
     match name {
@@ -140,7 +140,7 @@ priv fn client_command(mut s: Server, i: u64, line: [u8], allowed: bool) needs {
 }
 
 /// SV_ClientCommand: reads one reliable command. False means the rest of the message must be ignored.
-priv fn read_client_command(mut s: Server, i: u64) -> bool needs { vm.Native } fails { q.ComError } {
+priv fn read_client_command(mut s: Server, i: u64) -> bool needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let sequence = s.packet.read_long()
     let line = s.packet.read_string()
     let last = s.clients[i].last_command
@@ -165,14 +165,14 @@ priv fn read_client_command(mut s: Server, i: u64) -> bool needs { vm.Native } f
 }
 
 /// SV_ClientThink
-priv fn client_think(mut s: Server, i: u64, cmd: q.UserCmd) needs { vm.Native } fails { q.ComError } {
+priv fn client_think(mut s: Server, i: u64, cmd: q.UserCmd) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     s.clients[i].last_cmd = cmd
     if s.clients[i].state != .Active { return }
     let _ = s.call_game([GAME_CLIENT_THINK, i.to_i32()])?
 }
 
 /// SV_UserMove: reads and runs the client's latest moves, repeated ones included.
-priv fn read_moves(mut s: Server, i: u64, delta: bool) needs { vm.Native } fails { q.ComError } {
+priv fn read_moves(mut s: Server, i: u64, delta: bool) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     s.clients[i].delta_message = if delta { s.clients[i].message_acknowledge } else { -1 }
     let count = s.packet.read_byte()
     if count < 1 {
@@ -228,7 +228,7 @@ priv fn read_voice(mut s: Server, sender: u64, ignore: bool) {
 }
 
 /// SV_ExecuteClientMessage: reads the message in `s.packet`.
-priv fn client_message(mut s: Server, i: u64) needs { vm.Native } fails { q.ComError } {
+priv fn client_message(mut s: Server, i: u64) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     s.packet.bitstream()
     let server_id = s.packet.read_long()
     let ack = s.packet.read_long()

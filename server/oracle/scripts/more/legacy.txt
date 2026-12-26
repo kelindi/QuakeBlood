@@ -1,0 +1,13 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +map oa_dm1
+1500 console addbot grism 3
+1900 console addbot merman 4
+2300 console addbot sarge 2
+3000 connect68 \name\Old\cl_guid\0123456789ABCDEF0123456789A44444\rate\25000\snaps\20\model\sarge\cl_voipProtocol\opus
+6000 client say hello from the past %s
+9000 client score
+12000 client voip ignore 2
+14000 console map_restart 0
+20000 console map oa_dm6
+22000 connect68 \name\Old\cl_guid\0123456789ABCDEF0123456789A44444\rate\25000\snaps\20\model\sarge\cl_voipProtocol\opus
+40000 console set com_legacyprotocol 0
+45000 end
