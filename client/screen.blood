@@ -1,0 +1,326 @@
+/// What the client itself draws over the game and the menus: text, the console, chat and meters
+/// (cl_scrn.c, and the drawing half of cl_console.c).
+namespace client
+
+const BIG_CHAR: f32 = 16.0
+/// g_color_table
+const COLORS: [[f32; 4]; 8] = [
+    [0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [1.0, 1.0, 0.0, 1.0],
+    [0.0, 0.0, 1.0, 1.0], [0.0, 1.0, 1.0, 1.0], [1.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0],
+]
+const CELL: f32 = 0.0625
+const PM_INTERMISSION: i32 = 5
+
+/// A cgame may ask for the screen while it loads, but not while it draws.
+const MAX_SCREEN_DEPTH: i32 = 3
+
+/// SCR_UpdateScreen: makes the picture in Client.frame.
+fn Client.update_screen(mut c: Client) fails { q.ComError } {
+    // SCR_UpdateScreen does nothing without a menu.
+    if c.ui.is_empty() && c.screen_depth == 0 && !c.ui_started { return }
+    if c.screen_depth >= MAX_SCREEN_DEPTH { fail drop_error("SCR_UpdateScreen: recursively called") }
+    c.screen_depth += 1
+    if c.screen_depth == 1 {
+        c.frame.clear()
+        c.in_2d = false
+    }
+    let done = try c.draw_screen()
+    c.screen_depth = std.num.max(c.screen_depth - 1, 0)
+    done?
+}
+
+/// SCR_DrawScreenField
+fn Client.draw_screen(mut c: Client) fails { q.ComError } {
+    // Each picture starts without a colour.
+    c.draw.set_color(.None)
+    let full = !c.ui.is_empty() && c.call_ui([UI_IS_FULLSCREEN])? != 0
+    let (width, height) = (c.config.width.to_f32(), c.config.height.to_f32())
+    // Wide aspect ratio screens need to have the sides cleared unless they are displaying game renderings.
+    if (full || c.conn.state < CA_LOADING) && c.config.width * 480 > c.config.height * 640 {
+        c.draw.set_color(.Some(COLORS[0]))
+        c.stretch_pic(0.0, 0.0, width, height, 0.0, 0.0, 0.0, 0.0, c.white)
+        c.draw.set_color(.None)
+    }
+    // If the menu is going to cover the entire screen, we don't need to render anything under it.
+    if !c.ui.is_empty() && !full { c.draw_state()? }
+    // The menu draws next.
+    if (c.keys.catcher & KEYCATCH_UI) != 0 && !c.ui.is_empty() { let _ = c.call_ui([UI_REFRESH, c.real_time])? }
+    // Console draws next.
+    c.draw_console()
+    // Debug graph can be drawn on top of anything.
+    if c.vars.integer(b"debuggraph") != 0 || c.vars.integer(b"timegraph") != 0 || c.vars.integer(b"cl_debugMove") != 0 { c.draw_debug_graph() }
+}
+
+/// What is under the menu, by how far the connection has come.
+fn Client.draw_state(mut c: Client) fails { q.ComError } {
+    match c.conn.state {
+        CA_CINEMATIC => c.draw_screen_cinematic()
+        CA_DISCONNECTED => {
+            // Force menu up.
+            c.sound.stop_all_sounds()
+            c.set_active_menu(UIMENU_MAIN)?
+        }
+        CA_CONNECTING | CA_CHALLENGING | CA_CONNECTED => {
+            // Refresh to update the time, and show who we connect to.
+            let _ = c.call_ui([UI_REFRESH, c.real_time])?
+            let _ = c.call_ui([UI_DRAW_CONNECT_SCREEN, 0])?
+        }
+        CA_LOADING | CA_PRIMED => {
+            // Draw the game information screen and loading progress, and the connection information, so it
+            // doesn't flash away too briefly on local servers.
+            c.draw_game()?
+            let _ = c.call_ui([UI_REFRESH, c.real_time])?
+            let _ = c.call_ui([UI_DRAW_CONNECT_SCREEN, 1])?
+        }
+        CA_ACTIVE => {
+            c.draw_game()?
+            c.draw_demo_recording()
+            let meter = if !c.config.voice { Option<str>.None } else { c.conn.voip.meter(c.vars) }
+            if meter is .Some(text) {
+                c.draw_string((320 - text.len().to_i32() * 4).to_f32(), 10.0, 8.0, text, COLORS[7], true, false)
+            }
+        }
+        _ => fail fatal_error("SCR_DrawScreenField: bad clc.state")
+    }
+}
+
+/// SCR_FillRect, on a screen of 640 by 480.
+fn Client.fill_rect(mut c: Client, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
+    c.draw.set_color(.Some(color))
+    let (sx, sy) = c.scale_from_640()
+    c.stretch_pic(x * sx, y * sy, w * sx, h * sy, 0.0, 0.0, 0.0, 0.0, c.white)
+    c.draw.set_color(.None)
+}
+
+/// SCR_AdjustFrom640
+fn Client.scale_from_640(c: Client) -> (f32, f32) { (c.config.width.to_f32() / SCREEN_WIDTH, c.config.height.to_f32() / SCREEN_HEIGHT) }
+
+/// SCR_DrawChar and SCR_DrawSmallChar, at a place in pixels.
+fn Client.draw_char(mut c: Client, x: f32, y: f32, w: f32, h: f32, ch: u8) {
+    if ch == ' ' { return }
+    if y < -h { return }
+    let s = (ch & 15).to_f32() * CELL
+    let t = (ch >> 4).to_f32() * CELL
+    c.stretch_pic(x, y, w, h, s, t, s + CELL, t + CELL, c.char_set)
+}
+
+/// SCR_DrawStringExt: text with a drop shadow, on a screen of 640 by 480.
+fn Client.draw_string(mut c: Client, x: f32, y: f32, size: f32, s: [u8], color: [f32; 4], force_color: bool, no_escape: bool) {
+    let (sx, sy) = c.scale_from_640()
+    // Draw the drop shadow.
+    c.draw.set_color(.Some([0.0, 0.0, 0.0, color[3]]))
+    let at: u64 = 0
+    let xx = x
+    while at < s.len() {
+        if !no_escape && q.is_color_code(s, at) {
+            at += 2
+            continue
+        }
+        c.draw_char((xx + 2.0) * sx, (y + 2.0) * sy, size * sx, size * sy, s[at])
+        xx += size
+        at += 1
+    }
+    // Draw the colored text.
+    at = 0
+    xx = x
+    c.draw.set_color(.Some(color))
+    while at < s.len() {
+        if q.is_color_code(s, at) {
+            if !force_color { c.set_text_color(s[at + 1], color[3]) }
+            if !no_escape {
+                at += 2
+                continue
+            }
+        }
+        c.draw_char(xx * sx, y * sy, size * sx, size * sy, s[at])
+        xx += size
+        at += 1
+    }
+    c.draw.set_color(.None)
+}
+
+fn Client.set_text_color(mut c: Client, code: u8, alpha: f32) {
+    let k = COLORS[q.color_index(code)]
+    c.draw.set_color(.Some([k[0], k[1], k[2], alpha]))
+}
+
+/// SCR_DrawSmallStringExt: text in console characters, at a place in pixels. Colour codes show.
+fn Client.draw_small_string(mut c: Client, x: f32, y: f32, s: [u8]) {
+    let (w, h) = (c.console.char_width.to_f32(), c.console.char_height.to_f32())
+    c.draw.set_color(.Some(COLORS[7]))
+    for at in 0..s.len() {
+        if q.is_color_code(s, at) { c.set_text_color(s[at + 1], 1.0) }
+        c.draw_char(x + at.to_f32() * w, y, w, h, s[at])
+    }
+    c.draw.set_color(.None)
+}
+
+/// Field_VariableSizeDraw: the part of a line around its cursor, small in pixels or big at 640 by 480.
+fn Client.draw_field(mut c: Client, mut f: q.Field, x: f32, y: f32, big: bool) {
+    // One less, so there is always a space for the cursor.
+    let shown = std.num.max(f.width, 1) - 1
+    let len = f.buffer.len()
+    let from: u64 = 0
+    if len > shown {
+        if f.scroll + shown > len { f.scroll = len - shown }
+        from = f.scroll
+    }
+    if from + shown > len { shown = len - from }
+    let text = f.buffer.view_of()[from..from + shown].to_vec()
+    if big { c.draw_string(x, y, BIG_CHAR, text, COLORS[7], false, true) } else { c.draw_small_string(x, y, text) }
+    // The cursor blinks.
+    if ((c.real_time >> 8) & 1) != 0 { return }
+    let cursor: u8 = if c.keys.overstrike { 11 } else { 10 }
+    let columns = f.cursor.to_f32() - from.to_f32()
+    if big {
+        c.draw_string(x + columns * BIG_CHAR, y, BIG_CHAR, [cursor], COLORS[7], false, false)
+    } else {
+        let (w, h) = (c.console.char_width.to_f32(), c.console.char_height.to_f32())
+        c.draw_char(x + columns * w, y, w, h, cursor)
+    }
+}
+
+/// SCR_DrawDemoRecording
+fn Client.draw_demo_recording(mut c: Client) {
+    if !c.conn.recording || c.conn.single_player_recording { return }
+    let text = "RECORDING ${c.conn.demo_name}: ${c.conn.record_size / 1024}k"
+    c.draw_string((320 - text.len().to_i32() * 4).to_f32(), 20.0, 8.0, text, COLORS[7], true, false)
+}
+
+/// SCR_DebugGraph: one more value for the graph.
+fn Client.debug_graph(mut c: Client, value: f32) {
+    c.graph[c.graph_at] = value
+    c.graph_at = (c.graph_at + 1) % c.graph.len()
+}
+
+/// SCR_DrawDebugGraph
+fn Client.draw_debug_graph(mut c: Client) {
+    let (width, y) = (c.config.width, c.config.height.to_f32())
+    let height = std.num.max(c.vars.integer(b"graphheight"), 1)
+    let (scale, shift) = (c.vars.integer(b"graphscale").to_f32(), c.vars.integer(b"graphshift").to_f32())
+    c.draw.set_color(.Some(COLORS[0]))
+    c.stretch_pic(0.0, y - height.to_f32(), width.to_f32(), height.to_f32(), 0.0, 0.0, 0.0, 0.0, c.white)
+    c.draw.set_color(.None)
+    let n = c.graph.len()
+    for a in 0..width.to_u64() {
+        let v = c.graph[(n + c.graph_at - 1 - a % n) % n] * scale + shift
+        if v < 0.0 { v += height.to_f32() * (1 + (-v / height.to_f32()).to_i32()).to_f32() }
+        let h = (v.to_i32() % height).to_f32()
+        c.stretch_pic((width.to_u64() - 1 - a).to_f32(), y - h, 1.0, h, 0.0, 0.0, 0.0, 0.0, c.white)
+    }
+}
+
+/// Con_DrawConsole
+fn Client.draw_console(mut c: Client) {
+    c.console.fit(c.config.width.to_u64(), c.vars.value(b"con_scale"))
+    // If disconnected, render the console full screen.
+    if c.conn.state == CA_DISCONNECTED && (c.keys.catcher & (KEYCATCH_UI | KEYCATCH_CGAME)) == 0 { return c.draw_solid_console(1.0) }
+    if c.console.shown != 0.0 {
+        let shown = c.console.shown
+        c.draw_solid_console(shown)
+    } else if c.conn.state == CA_ACTIVE {
+        c.draw_notify()
+    }
+}
+
+/// Con_DrawSolidConsole: the console over the top part of the screen.
+fn Client.draw_solid_console(mut c: Client, part: f32) {
+    let lines = std.num.min((c.config.height.to_f32() * part).to_i32(), c.config.height.to_i32())
+    if lines <= 0 { return }
+    let (w, h) = (c.console.char_width.to_i32(), c.console.char_height.to_i32())
+    let (wf, hf) = (w.to_f32(), h.to_f32())
+    // Draw the background.
+    let bottom = (part * SCREEN_HEIGHT).to_i32().to_f32()
+    if bottom >= 1.0 {
+        let (sx, sy) = c.scale_from_640()
+        c.stretch_pic(0.0, 0.0, SCREEN_WIDTH * sx, bottom * sy, 0.0, 0.0, 1.0, 1.0, c.console_shader)
+    }
+    c.fill_rect(0.0, bottom, SCREEN_WIDTH, 2.0, COLORS[1])
+    // Draw the version number.
+    c.draw.set_color(.Some(COLORS[1]))
+    let version = c.config.version.clone()
+    let count = version.len().to_i32()
+    for i in 0..count { c.draw_char((c.config.width.to_i32() - (count - i + 1) * w).to_f32(), (lines - h).to_f32(), wf, hf, version.byte(i.to_u64())) }
+    // Draw the text, from the bottom up.
+    let rows = (lines - h) / h
+    let y = lines - h * 3
+    if c.console.display != c.console.current {
+        // Draw arrows to show the buffer is backscrolled.
+        c.draw.set_color(.Some(COLORS[1]))
+        let x: u64 = 0
+        while x < c.console.line_width {
+            c.draw_char((x + 1).to_f32() * wf, y.to_f32(), wf, hf, '^')
+            x += 4
+        }
+        y -= h
+        rows -= 1
+    }
+    let row = c.console.display.to_i64()
+    if c.console.x == 0 { row -= 1 }
+    let color: u64 = 7
+    c.draw.set_color(.Some(COLORS[7]))
+    for _ in 0..std.num.max(rows, 0) {
+        if row < 0 { break }
+        // Past the scrollback wrap point there is nothing.
+        if c.console.current.to_i64() - row < c.console.total_lines.to_i64() { let _ = c.draw_console_row(row.to_u64(), 0.0, y.to_f32(), mut color) }
+        y -= h
+        row -= 1
+    }
+    // Draw the input prompt, user text, and cursor.
+    if c.conn.state == CA_DISCONNECTED || (c.keys.catcher & KEYCATCH_CONSOLE) != 0 {
+        let at = (lines - h * 2).to_f32()
+        c.draw.set_color(.Some(COLORS[7]))
+        c.draw_char(wf, at, wf, hf, ']')
+        let f = std.mem.replace(mut c.line, q.Field {})
+        c.draw_field(mut f, 2.0 * wf, at, false)
+        c.line = move f
+    }
+    c.draw.set_color(.None)
+}
+
+/// One row of console text; how many characters it has. color is the number of the colour last set.
+fn Client.draw_console_row(mut c: Client, row: u64, x: f32, y: f32, mut color: u64) -> i32 {
+    let (w, h) = (c.console.char_width.to_f32(), c.console.char_height.to_f32())
+    let count: i32 = 0
+    for i in 0..c.console.line_width {
+        let v = c.console.line(row)[i]
+        if v & 0xff == 32 { continue }
+        let want = (v >> 8).to_u64() & 7
+        if want != color {
+            color = want
+            c.draw.set_color(.Some(COLORS[want]))
+        }
+        c.draw_char(x + (i + 1).to_f32() * w, y, w, h, (v & 0xff).to_u8())
+        count += 1
+    }
+    count
+}
+
+/// Con_DrawNotify: the last few lines, over the top of the game screen, and the chat line.
+fn Client.draw_notify(mut c: Client) {
+    let color: u64 = 7
+    c.draw.set_color(.Some(COLORS[7]))
+    let v: f32 = 0.0
+    let keep = c.vars.value(b"con_notifytime") * 1000.0
+    let back = c.vars.integer(b"con_notifylines").to_i64()
+    let current = c.console.current.to_i64()
+    let caught = (c.keys.catcher & (KEYCATCH_UI | KEYCATCH_CGAME)) != 0
+    let left = c.vars.integer(b"cl_conXOffset").to_f32()
+    for row in current - back..current + 1 {
+        if row < 0 { continue }
+        let printed = c.console.line_time(row.to_u64())
+        if printed == 0 || (c.real_time - printed).to_f32() > keep { continue }
+        if c.active.snap.player.pm_type != PM_INTERMISSION && caught { continue }
+        if c.draw_console_row(row.to_u64(), left, v, mut color) > 0 { v += c.console.char_height.to_f32() }
+    }
+    c.draw.set_color(.None)
+    // v is now used for the chat line, on a screen of 640 by 480.
+    v = (v * SCREEN_HEIGHT / c.config.height.to_f32()).to_i32().to_f32() + 8.0
+    if caught || (c.keys.catcher & KEYCATCH_MESSAGE) == 0 { return }
+    let label = if c.chat_team { "say_team:" } else { "say:" }
+    let skip: f32 = if c.chat_team { 10.0 } else { 5.0 }
+    c.draw_string(8.0, v, BIG_CHAR, label, COLORS[7], false, false)
+    let f = std.mem.replace(mut c.chat, q.Field {})
+    c.draw_field(mut f, skip * BIG_CHAR, v, true)
+    c.chat = move f
+}

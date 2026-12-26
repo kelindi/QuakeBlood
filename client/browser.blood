@@ -1,0 +1,709 @@
+/// Finding servers: the lists the menu shows, pings, status and master servers (the server browser parts of
+/// cl_main.c and cl_ui.c).
+namespace client
+
+const AS_LOCAL: i32 = 0
+const AS_MPLAYER: i32 = 1
+const AS_GLOBAL: i32 = 2
+const AS_FAVORITES: i32 = 3
+/// Places in Browser.lists.
+pub const LOCAL: u64 = 0
+pub const GLOBAL: u64 = 1
+pub const FAVORITES: u64 = 2
+const MAX_OTHER_SERVERS: u64 = 128
+const MAX_GLOBAL_SERVERS: u64 = 4096
+const MAX_PINGS: u64 = 32
+const MAX_STATUS_REQUESTS: u64 = 16
+const NUM_SERVER_PORTS: u16 = 4
+const MAX_MASTER_SERVERS: i32 = 5
+const PORT_MASTER: u16 = 27950
+const MAX_SERVERS_PER_PACKET: u64 = 256
+const SERVER_CACHE: str = "servercache.dat"
+
+/// serverInfo_t
+pub struct ServerInfo {
+    pub address: q.NetAdr = .Bad
+    pub host_name: Vec<u8> = []
+    pub map_name: Vec<u8> = []
+    pub game: Vec<u8> = []
+    pub net_type: i32 = 0i32
+    pub game_type: i32 = 0i32
+    pub clients: i32 = 0i32
+    pub max_clients: i32 = 0i32
+    pub min_ping: i32 = 0i32
+    pub max_ping: i32 = 0i32
+    pub ping: i32 = 0i32
+    pub visible: bool = false
+    pub punkbuster: i32 = 0i32
+    pub human_players: i32 = 0i32
+    pub needs_password: i32 = 0i32
+}
+
+/// ping_t
+struct Ping {
+    address: q.NetAdr = .Bad
+    start: i32 = 0i32
+    time: i32 = 0i32
+    info: Vec<u8> = []
+}
+
+/// serverStatus_t
+struct ServerStatus {
+    text: Vec<u8> = []
+    address: q.NetAdr = .Bad
+    start: i32 = 0i32
+    pending: bool = false
+    print: bool = false
+    retrieved: bool = false
+}
+
+/// The browser half of clientStatic_t. Lists have all their places from the start, since the menu marks
+/// places visible before there is anything in them.
+pub struct Browser {
+    /// By LOCAL, GLOBAL and FAVORITES.
+    pub lists: [Vec<ServerInfo>; 3] = [[], [], []]
+    pub local_count: i32 = 0i32
+    /// -1 while waiting for a master server's first answer.
+    pub global_count: i32 = 0i32
+    pub favorite_count: i32 = 0i32
+    /// Addresses that did not fit in global.
+    more: Vec<q.NetAdr> = []
+    source: i32 = 0i32
+    pings: Vec<Ping> = []
+    statuses: Vec<ServerStatus> = []
+    /// What names turned out to be; .None is a name nobody knows.
+    names: Map<str, Option<q.NetAdr>> = Map.new()
+    /// Commands to run when a name is known.
+    waiting: Vec<(str, Vec<u8>)> = []
+}
+
+pub fn Browser.new() -> Browser {
+    let b = Browser {}
+    for _ in 0..MAX_OTHER_SERVERS {
+        b.lists[LOCAL].push(ServerInfo {})
+        b.lists[FAVORITES].push(ServerInfo {})
+    }
+    for _ in 0..MAX_GLOBAL_SERVERS { b.lists[GLOBAL].push(ServerInfo {}) }
+    for _ in 0..MAX_PINGS { b.pings.push(Ping {}) }
+    for _ in 0..MAX_STATUS_REQUESTS { b.statuses.push(ServerStatus {}) }
+    b
+}
+
+/// A place in a list, or nothing.
+fn Browser.server(b: Browser, source: i32, n: i32) -> Option<view ServerInfo> from { b } {
+    if n < 0 { return .None }
+    match source {
+        AS_LOCAL => b.lists[LOCAL].get_view(n.to_u64())
+        AS_MPLAYER | AS_GLOBAL => b.lists[GLOBAL].get_view(n.to_u64())
+        AS_FAVORITES => b.lists[FAVORITES].get_view(n.to_u64())
+        _ => .None
+    }
+}
+
+/// Which of Browser.lists a source is.
+fn list_of(source: i32) -> u64 { if source == AS_LOCAL { LOCAL } else if source == AS_FAVORITES { FAVORITES } else { GLOBAL } }
+fn is_source(source: i32) -> bool { source >= AS_LOCAL && source <= AS_FAVORITES }
+
+/// LAN_GetServerCount
+pub fn Browser.count(b: Browser, source: i32) -> i32 {
+    match source {
+        AS_LOCAL => b.local_count
+        AS_MPLAYER | AS_GLOBAL => b.global_count
+        AS_FAVORITES => b.favorite_count
+        _ => 0
+    }
+}
+
+fn Browser.set_count(mut b: Browser, source: i32, n: i32) { if source == AS_LOCAL { b.local_count = n } else if source == AS_FAVORITES { b.favorite_count = n } else { b.global_count = n } }
+
+/// LAN_AddServer: 1 when added, 0 when it was there already, -1 when the list is full.
+pub fn Browser.add(mut b: Browser, source: i32, name: [u8], address: q.NetAdr) -> i32 {
+    if !is_source(source) { return -1 }
+    let n = std.num.max(b.count(source), 0)
+    let k = list_of(source)
+    if n.to_u64() >= b.lists[k].len() { return -1 }
+    for i in 0..n.to_u64() { if b.lists[k][i].address.same(address) { return 0 } }
+    b.lists[k][n.to_u64()].address = address
+    b.lists[k][n.to_u64()].host_name = name[0..std.num.min(name.len(), 79)].to_vec()
+    b.lists[k][n.to_u64()].visible = true
+    b.set_count(source, n + 1)
+    1
+}
+
+/// LAN_RemoveServer
+pub fn Browser.remove(mut b: Browser, source: i32, address: q.NetAdr) {
+    if !is_source(source) { return }
+    let n = b.count(source)
+    let k = list_of(source)
+    for i in 0..std.num.max(n, 0).to_u64() {
+        if !b.lists[k][i].address.same(address) { continue }
+        for k in i..n.to_u64() - 1 { b.lists[k][k] = b.lists[k][k + 1].clone() }
+        b.set_count(source, n - 1)
+        return
+    }
+}
+
+/// LAN_ResetPings
+pub fn Browser.reset_pings(mut b: Browser, source: i32) {
+    if !is_source(source) { return }
+    let k = list_of(source)
+    for i in 0..b.lists[k].len() { b.lists[k][i].ping = -1 }
+}
+
+/// LAN_GetServerAddressString
+pub fn Browser.address(b: Browser, source: i32, n: i32) -> str { if b.server(source, n) is .Some(s) { s.address.to_text_with_port() } else { "" } }
+
+/// LAN_GetServerPing
+pub fn Browser.ping_of(b: Browser, source: i32, n: i32) -> i32 { if b.server(source, n) is .Some(s) { s.ping } else { -1 } }
+
+/// LAN_ServerIsVisible
+pub fn Browser.is_visible(b: Browser, source: i32, n: i32) -> bool { if b.server(source, n) is .Some(s) { s.visible } else { false } }
+
+/// LAN_MarkServerVisible; -1 marks the whole list.
+pub fn Browser.mark_visible(mut b: Browser, source: i32, n: i32, visible: bool) {
+    if !is_source(source) { return }
+    let k = list_of(source)
+    if n == -1 { for i in 0..b.lists[k].len() { b.lists[k][i].visible = visible } } else if n >= 0 && n.to_u64() < b.lists[k].len() { b.lists[k][n.to_u64()].visible = visible }
+}
+
+/// LAN_GetServerInfo: an info string; empty when there is no such place.
+pub fn Browser.info(b: Browser, source: i32, n: i32, mut log: Vec<u8>) -> Vec<u8> fails { q.ComError } {
+    let info: Vec<u8> = []
+    let .Some(s) = b.server(source, n) else { return info }
+    q.info_set(mut info, b"hostname", s.host_name, mut log)?
+    q.info_set(mut info, b"mapname", s.map_name, mut log)?
+    q.info_set(mut info, b"clients", "${s.clients}", mut log)?
+    q.info_set(mut info, b"sv_maxclients", "${s.max_clients}", mut log)?
+    q.info_set(mut info, b"ping", "${s.ping}", mut log)?
+    q.info_set(mut info, b"minping", "${s.min_ping}", mut log)?
+    q.info_set(mut info, b"maxping", "${s.max_ping}", mut log)?
+    q.info_set(mut info, b"game", s.game, mut log)?
+    q.info_set(mut info, b"gametype", "${s.game_type}", mut log)?
+    q.info_set(mut info, b"nettype", "${s.net_type}", mut log)?
+    q.info_set(mut info, b"addr", s.address.to_text_with_port(), mut log)?
+    q.info_set(mut info, b"punkbuster", "${s.punkbuster}", mut log)?
+    q.info_set(mut info, b"g_needpass", "${s.needs_password}", mut log)?
+    q.info_set(mut info, b"g_humanplayers", "${s.human_players}", mut log)?
+    info
+}
+
+/// LAN_CompareServers: for sorting by host, map, clients, game or ping.
+pub fn Browser.compare(b: Browser, source: i32, key: i32, down: bool, one: i32, two: i32) -> i32 {
+    let .Some(x) = b.server(source, one) else { return 0 }
+    let .Some(y) = b.server(source, two) else { return 0 }
+    let r = match key {
+        0 => q.stricmp(x.host_name, y.host_name)
+        1 => q.stricmp(x.map_name, y.map_name)
+        2 => if x.clients == y.clients { order(x.max_clients, y.max_clients) } else { order(x.clients, y.clients) }
+        3 => order(x.game_type, y.game_type)
+        4 => order(x.ping, y.ping)
+        _ => 0
+    }
+    if down { -order(r, 0) } else { r }
+}
+fn order(a: i32, b: i32) -> i32 { if a < b { -1 } else if a > b { 1 } else { 0 } }
+
+/// CL_SetServerInfo
+fn ServerInfo.set(mut s: ServerInfo, info: [u8], ping: i32) {
+    if info.len() > 0 {
+        s.clients = info_number(info, b"clients")
+        s.host_name = info_text(info, b"hostname", 79)
+        s.map_name = info_text(info, b"mapname", 31)
+        s.max_clients = info_number(info, b"sv_maxclients")
+        s.game = info_text(info, b"game", 31)
+        s.game_type = info_number(info, b"gametype")
+        s.net_type = info_number(info, b"nettype")
+        s.min_ping = info_number(info, b"minping")
+        s.max_ping = info_number(info, b"maxping")
+        s.punkbuster = info_number(info, b"punkbuster")
+        s.human_players = info_number(info, b"g_humanplayers")
+        s.needs_password = info_number(info, b"g_needpass")
+    }
+    s.ping = ping
+}
+fn info_number(info: [u8], key: [u8]) -> i32 { q.atoi(q.info_value(info, key) ?? b"") }
+fn info_text(info: [u8], key: [u8], most: u64) -> Vec<u8> {
+    let v = q.info_value(info, key) ?? b""
+    v[0..std.num.min(v.len(), most)].to_vec()
+}
+
+/// CL_SetServerInfoByAddress
+fn Browser.set_info(mut b: Browser, from: q.NetAdr, info: [u8], ping: i32) {
+    for source in [AS_LOCAL, AS_GLOBAL, AS_FAVORITES] {
+        let k = list_of(source)
+        for i in 0..b.lists[k].len() { if b.lists[k][i].address != q.NetAdr.Bad && b.lists[k][i].address.same(from) { b.lists[k][i].set(info, ping) } }
+    }
+}
+
+/// CL_InitServerInfo. Whether a place is visible stays as it was.
+fn new_server(address: q.NetAdr, visible: bool) -> ServerInfo { ServerInfo { address, visible, ping: -1 } }
+
+/// CL_GetPingQueueCount
+pub fn Browser.pings_waiting(b: Browser) -> i32 {
+    let n: i32 = 0
+    for i in 0..b.pings.len() { if b.pings[i].address != q.NetAdr.Bad { n += 1 } }
+    n
+}
+
+/// CL_ClearPing
+pub fn Browser.clear_ping(mut b: Browser, n: i32) { if n >= 0 && n.to_u64() < b.pings.len() { b.pings[n.to_u64()].address = .Bad } }
+
+/// CL_GetPingInfo
+pub fn Browser.ping_info(b: Browser, n: i32) -> [u8] from { b } {
+    let at: u64 = if n >= 0 && n.to_u64() < b.pings.len() { n.to_u64() } else { 0 }
+    let info = b.pings[at].info.view_of()
+    if at.to_i32() != n || b.pings[at].address == q.NetAdr.Bad { info[0..0] } else { info }
+}
+
+/// CL_GetPing: the address asked, and how long the answer took; 0 while waiting.
+pub fn Client.get_ping(mut c: Client, n: i32) -> (str, i32) {
+    if n < 0 || n.to_u64() >= c.browser.pings.len() || c.browser.pings[n.to_u64()].address == q.NetAdr.Bad { return ("", 0) }
+    let at = n.to_u64()
+    let address = c.browser.pings[at].address
+    let answered = c.browser.pings[at].time
+    let time = answered
+    if time == 0 {
+        // Check for timeout.
+        time = c.now - c.browser.pings[at].start
+        if time < std.num.max(c.vars.integer(b"cl_maxPing"), 100) { time = 0 }
+    }
+    let info = c.browser.pings[at].info.clone()
+    c.browser.set_info(address, info, answered)
+    (address.to_text_with_port(), time)
+}
+
+/// CL_GetFreePing
+fn Client.free_ping(c: Client) -> u64 {
+    let oldest: u64 = 0
+    for i in 0..c.browser.pings.len() {
+        let p = c.browser.pings[i]
+        if p.address == q.NetAdr.Bad || (p.time == 0 && c.now - p.start >= 500) || p.time >= 500 { return i }
+        if p.start < c.browser.pings[oldest].start { oldest = i }
+    }
+    oldest
+}
+
+fn Client.start_ping(mut c: Client, at: u64, to: q.NetAdr) {
+    c.browser.pings[at].address = to
+    c.browser.pings[at].start = c.now
+    c.browser.pings[at].time = 0
+    c.send_oob(to, "getinfo xxx")
+}
+
+/// CL_UpdateVisiblePings_f: asks more servers, and forgets answers that have come. True while there is
+/// more to come.
+pub fn Client.update_visible_pings(mut c: Client, source: i32) -> bool {
+    if !is_source(source) { return false }
+    c.browser.source = source
+    let waiting = false
+    let slots = c.browser.pings_waiting().to_u64()
+    if source == AS_MPLAYER && slots < MAX_PINGS { return false }
+    if slots < MAX_PINGS {
+        for i in 0..std.num.max(c.browser.count(source), 0) {
+            let .Some(s) = c.browser.server(source, i) else { break }
+            if !s.visible { continue }
+            let (address, ping) = (s.address, s.ping)
+            if ping == -1 {
+                if slots >= MAX_PINGS { break }
+                let free = MAX_PINGS
+                let asked = false
+                for k in 0..MAX_PINGS {
+                    let there = c.browser.pings[k].address
+                    if there == q.NetAdr.Bad { free = std.num.min(free, k) } else if there.same(address) { asked = true }
+                }
+                if asked || free == MAX_PINGS { continue }
+                waiting = true
+                c.start_ping(free, address)
+                slots += 1
+            } else if ping == 0 && source == AS_GLOBAL && c.browser.more.len() > 0 {
+                // If we are updating global servers, take one of the addresses that did not fit.
+                let next = c.browser.more[c.browser.more.len() - 1]
+                c.browser.more.truncate(c.browser.more.len() - 1)
+                c.browser.lists[GLOBAL][i.to_u64()] = new_server(next, true)
+            }
+        }
+    }
+    if slots > 0 { waiting = true }
+    for i in 0..MAX_PINGS.to_i32() {
+        if c.browser.pings[i.to_u64()].address == q.NetAdr.Bad { continue }
+        let (_, time) = c.get_ping(i)
+        if time != 0 {
+            c.browser.clear_ping(i)
+            waiting = true
+        }
+    }
+    waiting
+}
+
+/// CL_ServerInfoPacket: a server's answer to getinfo.
+fn Client.server_info_packet(mut c: Client, from: q.NetAdr, mut msg: q.Msg) fails { q.ComError } {
+    let info = msg.read_string()
+    let game = q.info_value(info, b"gamename")?
+    // If the game name is missing, it may be a server of the older protocol.
+    let old_ok = c.vars.integer(b"com_legacyprotocol") != 0 && game.len() == 0
+    if !old_ok && (game.len() == 0 || !game.eq(c.vars.string(b"com_gamename"))) { return c.dprint("Game mismatch in info packet: ${q.text(info)}\n") }
+    let protocol = info_number(info, b"protocol")
+    if protocol != c.vars.integer(b"com_protocol") && protocol != c.vars.integer(b"com_legacyprotocol") { return c.dprint("Different protocol info packet: ${q.text(info)}\n") }
+    // Iterate servers waiting for ping response.
+    for i in 0..c.browser.pings.len() {
+        if c.browser.pings[i].address == q.NetAdr.Bad || c.browser.pings[i].time != 0 || !from.same(c.browser.pings[i].address) { continue }
+        // Calc ping time.
+        let time = std.num.max(c.now - c.browser.pings[i].start, 1)
+        c.browser.pings[i].time = time
+        c.dprint("ping time ${time}ms from ${from.to_text()}\n")
+        // Tack on the net type.
+        let kind = match from {
+            .Broadcast(_) | .Ip { .. } => "1"
+            .Ip6 { .. } => "2"
+            _ => "0"
+        }
+        q.info_set(mut info, b"nettype", kind, mut c.log)?
+        c.browser.set_info(from, info, time)
+        c.browser.pings[i].info = move info
+        return
+    }
+    // If not just sent a local broadcast or pinging local servers.
+    if c.browser.source != AS_LOCAL { return }
+    let at: u64 = 0
+    while at < MAX_OTHER_SERVERS && c.browser.lists[LOCAL][at].address != q.NetAdr.Bad {
+        // Avoid duplicate.
+        if from.same(c.browser.lists[LOCAL][at].address) { return }
+        at += 1
+    }
+    if at == MAX_OTHER_SERVERS { return c.dprint("MAX_OTHER_SERVERS hit, dropping infoResponse\n") }
+    c.browser.local_count = at.to_i32() + 1
+    let visible = c.browser.lists[LOCAL][at].visible
+    c.browser.lists[LOCAL][at] = new_server(from, visible)
+    let more = q.text(msg.read_string())
+    if more.len() > 0 { c.print("${from.to_text_with_port()}: ${more.trim()}\n") }
+}
+
+/// CL_LocalServers_f
+fn Client.find_local_servers(mut c: Client) {
+    c.print("Scanning for servers on the local network...\n")
+    c.browser.local_count = 0
+    c.browser.source = AS_LOCAL
+    for i in 0..c.browser.lists[LOCAL].len() { c.browser.lists[LOCAL][i] = ServerInfo { visible: c.browser.lists[LOCAL][i].visible } }
+    // Send each message twice in case one is dropped, to a few ports a server may have taken.
+    for _ in 0..2u64 {
+        for j in 0..NUM_SERVER_PORTS {
+            c.send_oob(.Broadcast(q.PORT_SERVER + j), "getinfo xxx")
+            c.send_oob(.Multicast6(q.PORT_SERVER + j), "getinfo xxx")
+        }
+    }
+}
+
+/// CL_GlobalServers_f
+fn Client.ask_master(mut c: Client) fails { q.ComError } {
+    let count = c.cmds.args.argc()
+    let number = q.atoi(c.cmds.args.argv(1))
+    if count < 3 || number < 0 || number > MAX_MASTER_SERVERS { return c.print("usage: globalservers <master# 0-$MAX_MASTER_SERVERS> <protocol> [keywords]\n") }
+    let rest = q.text(c.cmds.args.args_from(2))
+    if number == 0 {
+        // Request from all master servers.
+        let any = false
+        for i in 1..=MAX_MASTER_SERVERS {
+            if c.vars.string("sv_master$i").len() == 0 { continue }
+            any = true
+            c.cmds.add_text("globalservers $i $rest\n")
+        }
+        if !any { c.print("CL_GlobalServers_f: Error: No master server addresses.\n") }
+        return
+    }
+    let master = c.vars.string("sv_master$number").to_vec()
+    if master.is_empty() { return c.print("CL_GlobalServers_f: Error: No master server address given.\n") }
+    let again = "globalservers $number $rest"
+    let .Some(to) = c.address_of(master, .Any, PORT_MASTER, again) else { return }
+    c.print("Requesting servers from ${q.text(master)} (${to.to_text_with_port()})...\n")
+    c.browser.global_count = -1
+    c.browser.source = AS_GLOBAL
+    let game = q.text(c.vars.string(b"com_gamename"))
+    let line = if to is .Ip6 { .. } {
+        if (c.net.enabled & q.NET_ENABLEV4) != 0 { "getserversExt $game $rest" } else { "getserversExt $game ${q.text(c.cmds.args.argv(2))} ipv6 ${q.text(c.cmds.args.args_from(3))}" }
+    } else if q.same_name(game, c.config.legacy_master_name) {
+        "getservers $rest"
+    } else {
+        "getservers $game $rest"
+    }
+    c.net.out_of_band_print(.Server, to, line.trim())
+}
+
+/// CL_ServersResponsePacket: a list from a master server.
+fn Client.servers_response(mut c: Client, from: q.NetAdr, msg: q.Msg, extended: bool) {
+    c.print("CL_ServersResponsePacket from ${from.to_text_with_port()}\n")
+    if c.browser.global_count == -1 {
+        // State to detect lack of servers or lack of response.
+        c.browser.global_count = 0
+        c.browser.more.clear()
+    }
+    let found = read_servers(msg.bytes(), extended)
+    let count = c.browser.global_count.to_u64()
+    for a in found {
+        let known = false
+        // It's possible to have sent many servers in a packet, and to have asked several masters.
+        for i in 0..count { known = known || c.browser.lists[GLOBAL][i].address.same(a) }
+        if known { continue }
+        if count < MAX_GLOBAL_SERVERS {
+            let visible = c.browser.lists[GLOBAL][count].visible
+            c.browser.lists[GLOBAL][count] = new_server(a, visible)
+            count += 1
+        } else if c.browser.more.len() < MAX_GLOBAL_SERVERS {
+            // If getting the global list, keep the rest for later.
+            c.browser.more.push(a)
+        }
+    }
+    c.browser.global_count = count.to_i32()
+    c.print("${found.len()} servers parsed (total ${count + c.browser.more.len()})\n")
+}
+
+/// Addresses after a backslash, or for IPv6 a slash, six or eighteen bytes each.
+fn read_servers(d: [u8], extended: bool) -> Vec<q.NetAdr> {
+    let out: Vec<q.NetAdr> = []
+    let at: u64 = 0
+    while at < d.len() && d[at] != '\\' && !(extended && d[at] == '/') { at += 1 }
+    while at + 1 < d.len() && out.len() < MAX_SERVERS_PER_PACKET {
+        let six = extended && d[at] == '/'
+        if d[at] != '\\' && !six { break }
+        at += 1
+        let size: u64 = if six { 16 } else { 4 }
+        if d.len() - at < size + 3 { break }
+        let port = d[at + size].to_u16() << 8 | d[at + size + 1].to_u16()
+        if six {
+            let ip = [0u8; 16]
+            for i in 0..16u64 { ip[i] = d[at + i] }
+            out.push(.Ip6 { ip, port, scope: 0 })
+        } else {
+            out.push(.Ip { ip: [d[at], d[at + 1], d[at + 2], d[at + 3]], port })
+        }
+        at += size + 2
+        // Syntax check: the last one has to be followed by another mark.
+        if d[at] != '\\' && d[at] != '/' {
+            out.truncate(out.len() - 1)
+            break
+        }
+    }
+    out
+}
+
+/// NET_StringToAdr where the program can wait: .None when the name is unknown, or not known yet. Then
+/// again, a command, runs when it is.
+fn Client.address_of(mut c: Client, text: [u8], family: q.NetFamily, port: u16, again: str) -> Option<q.NetAdr> {
+    match q.NetAdr.parse(text, family, c.net.enabled) {
+        .Found { adr, has_port } => .Some(if has_port || port == q.PORT_SERVER { adr } else { adr.with_port(port) })
+        .Bad => {
+            c.print("Bad address: ${q.text(text)}\n")
+            .None
+        }
+        .Resolve { host, port: own } => {
+            let name = q.text(host)
+            if c.browser.names.get_view(name) is .Some(known) {
+                if known is .Some(a) { return .Some(a.with_port(own ?? port)) }
+                if !again.is_empty() { c.print("could not resolve address of $name\n") }
+                return .None
+            }
+            let asked = false
+            for (other, _) in c.browser.waiting { asked = asked || other == name }
+            if !asked { c.requests.push(.Resolve(name.clone())) }
+            c.browser.waiting.push((name, std.bytes.of_str(again)))
+            .None
+        }
+    }
+}
+
+/// For the menu, which asks again by itself.
+fn Client.parse_address(mut c: Client, text: [u8]) -> q.NetAdr { c.address_of(text, .Any, q.PORT_SERVER, "") ?? q.NetAdr.Bad }
+
+/// A name the browser asked for is known, or known not to exist.
+fn Client.master_resolved(mut c: Client, name: str, address: Option<q.NetAdr>) {
+    c.browser.names.insert(name.clone(), address)
+    let list = std.mem.take(mut c.browser.waiting)
+    for (host, line) in list {
+        if host != name { c.browser.waiting.push((host.clone(), line.clone())) } else if line.len() > 0 {
+            c.cmds.add_text(line)
+            c.cmds.add_text(b"\n")
+        }
+    }
+}
+
+/// The address in the arguments of ping and serverstatus: [-4|-6] server.
+fn Client.address_argument(mut c: Client) -> Option<q.NetAdr> {
+    let family: q.NetFamily = .Any
+    let at: u64 = 1
+    if c.cmds.args.argc() == 3 {
+        at = 2
+        if c.cmds.args.argv(1).eq(b"-4") { family = .Ip } else if c.cmds.args.argv(1).eq(b"-6") { family = .Ip6 } else { c.print("warning: only -4 or -6 as address type understood.\n") }
+    }
+    let text = c.cmds.args.argv(at).to_vec()
+    let again = "${q.text(c.cmds.args.argv(0))} ${q.text(c.cmds.args.args())}"
+    c.address_of(text, family, q.PORT_SERVER, again)
+}
+
+/// CL_Ping_f
+fn Client.ping_command(mut c: Client) {
+    let n = c.cmds.args.argc()
+    if n != 2 && n != 3 { return c.print("usage: ping [-4|-6] server\n") }
+    let .Some(to) = c.address_argument() else { return }
+    let at = c.free_ping()
+    c.browser.set_info(to, b"", 0)
+    c.start_ping(at, to)
+}
+
+/// CL_ServerStatus_f
+fn Client.server_status_command(mut c: Client) {
+    let n = c.cmds.args.argc()
+    let to = c.conn.server_address
+    if n != 2 && n != 3 {
+        if c.conn.state != CA_ACTIVE || c.conn.playing { return c.print("Not connected to a server.\nusage: serverstatus [-4|-6] server\n") }
+    } else {
+        let .Some(a) = c.address_argument() else { return }
+        to = a
+    }
+    c.send_oob(to, "getstatus")
+    let at = c.status_for(to)
+    c.browser.statuses[at].address = to
+    c.browser.statuses[at].print = true
+    c.browser.statuses[at].pending = true
+}
+
+/// CL_GetServerStatus: the place for an address: its own, a used one, or the oldest.
+fn Client.status_for(c: Client, from: q.NetAdr) -> u64 {
+    let oldest: u64 = 0
+    for i in 0..c.browser.statuses.len() { if from.same(c.browser.statuses[i].address) { return i } }
+    for i in 0..c.browser.statuses.len() {
+        if c.browser.statuses[i].retrieved { return i }
+        if c.browser.statuses[i].start < c.browser.statuses[oldest].start { oldest = i }
+    }
+    oldest
+}
+
+/// CL_ServerStatus without an address: resets every request.
+pub fn Browser.clear_statuses(mut b: Browser) {
+    for i in 0..b.statuses.len() {
+        b.statuses[i].address = .Bad
+        b.statuses[i].retrieved = true
+    }
+}
+
+/// CL_ServerStatus: a server's settings and players, once it has answered. wanted is false when the menu
+/// has lost interest.
+pub fn Client.server_status(mut c: Client, address: [u8], wanted: bool) -> Option<Vec<u8>> {
+    let to = c.parse_address(address)
+    if to == q.NetAdr.Bad { return .None }
+    let at = c.status_for(to)
+    if !wanted {
+        c.browser.statuses[at].retrieved = true
+        return .None
+    }
+    let ask = false
+    if to.same(c.browser.statuses[at].address) {
+        if !c.browser.statuses[at].pending {
+            c.browser.statuses[at].retrieved = true
+            c.browser.statuses[at].start = 0
+            return .Some(c.browser.statuses[at].text.clone())
+        }
+        ask = c.browser.statuses[at].start < c.now - c.vars.integer(b"cl_serverStatusResendTime")
+    } else {
+        ask = c.browser.statuses[at].retrieved
+    }
+    if ask {
+        c.browser.statuses[at].address = to
+        c.browser.statuses[at].print = false
+        c.browser.statuses[at].pending = true
+        c.browser.statuses[at].retrieved = false
+        c.browser.statuses[at].start = c.now
+        c.send_oob(to, "getstatus")
+    }
+    .None
+}
+
+/// CL_ServerStatusResponse: settings, then a line for each player.
+fn Client.server_status_response(mut c: Client, from: q.NetAdr, mut msg: q.Msg) {
+    let at: u64 = 0
+    while at < c.browser.statuses.len() && !from.same(c.browser.statuses[at].address) { at += 1 }
+    // If we didn't request this server status.
+    if at == c.browser.statuses.len() { return }
+    let print = c.browser.statuses[at].print
+    let text = msg.read_string_line()
+    if print {
+        c.print("Server settings:\n")
+        let words = q.text(text).split("\\")
+        let i: u64 = 1
+        while i < words.len() {
+            c.print("${pad_right(words[i], 24)}${if i + 1 < words.len() { words[i + 1].clone() } else { "" }}\n")
+            i += 2
+        }
+        c.print("\nPlayers:\nnum: score: ping: name:\n")
+    }
+    text.push('\\')
+    let number: u64 = 0
+    loop {
+        let s = msg.read_string_line()
+        if s.is_empty() { break }
+        text.push('\\')
+        text.push_bytes(s)
+        if print {
+            let line = q.text(s)
+            let words = line.split(" ")
+            let score = if words.len() > 0 { q.atoi(words[0]) } else { 0 }
+            let ping = if words.len() > 1 { q.atoi(words[1]) } else { 0 }
+            let name = if words.len() > 2 { std.text.join(words.slice(2, words.len()), " ") } else { "unknown" }
+            c.print("${pad_right("$number", 2)}   ${pad_right("$score", 3)}    ${pad_right("$ping", 3)}   $name\n")
+        }
+        number += 1
+    }
+    text.push('\\')
+    c.browser.statuses[at].text = move text
+    c.browser.statuses[at].pending = false
+    if print { c.browser.statuses[at].retrieved = true }
+}
+
+fn pad_right(s: str, width: u64) -> str {
+    let out = s.clone()
+    while out.len() < width { out.push(" ") }
+    out
+}
+
+/// LAN_SaveServersToCache. Not C's file, which is a copy of its memory, but the same knowledge.
+fn Client.save_server_cache(mut c: Client) {
+    let out: Vec<u8> = []
+    for source in [AS_GLOBAL, AS_FAVORITES] {
+        for i in 0..std.num.max(c.browser.count(source), 0) {
+            let info = c.browser.info(source, i, mut c.log) catch { q.ComError { .. } => continue }
+            out.push_str("$source ${if c.browser.is_visible(source, i) { "1" } else { "0" }} ")
+            out.push_bytes(info)
+            out.push('\n')
+        }
+    }
+    let f = c.fs.open_write_path(SERVER_CACHE) catch { _ => return }
+    let _ = c.fs.write(f.handle, out) catch { _ => 0 }
+    c.fs.close(f.handle)
+}
+
+/// LAN_LoadCachedServers
+fn Client.load_server_cache(mut c: Client) {
+    c.browser.global_count = 0
+    c.browser.favorite_count = 0
+    c.browser.more.clear()
+    let f = c.fs.open_read_path(SERVER_CACHE) catch { _ => return }
+    if f.handle == 0 { return }
+    let d = Vec.zeroed_u8(std.num.max(f.length, 0).to_u64())
+    let _ = c.fs.read(f.handle, mut d.slice_mut(0, d.len())) catch { _ => 0 }
+    c.fs.close(f.handle)
+    let at: u64 = 0
+    while at < d.len() {
+        let end = d.view_of().find_byte(at, d.len(), '\n')
+        let line = d.view_of()[at..end]
+        at = end + 1
+        if line.len() < 5 { continue }
+        let source = q.atoi(line)
+        if source != AS_GLOBAL && source != AS_FAVORITES { continue }
+        let info = line[4..].to_vec()
+        let .Found { adr, .. } = q.NetAdr.parse(q.info_value(info, b"addr") ?? b"", .Any, 3) else { continue }
+        let n = c.browser.count(source).to_u64()
+        let k = list_of(source)
+        if n >= c.browser.lists[k].len() { continue }
+        c.browser.lists[k][n] = new_server(adr, line[2] == '1')
+        c.browser.lists[k][n].set(info, info_number(info, b"ping"))
+        c.browser.set_count(source, n.to_i32() + 1)
+    }
+}

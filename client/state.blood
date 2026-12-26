@@ -1,0 +1,236 @@
+/// The client's own state, as three structs that are cleared at different times: Active with every new
+/// game state (clientActive_t), Connection with every new server (clientConnection_t), and the rest,
+/// which lives in Client itself.
+namespace client
+
+/// connstate_t: how far a connection has come.
+pub const CA_UNINITIALIZED: i32 = 0i32
+/// Not talking to a server.
+pub const CA_DISCONNECTED: i32 = 1i32
+/// Not used any more.
+pub const CA_AUTHORIZING: i32 = 2i32
+/// Sending request packets to the server.
+pub const CA_CONNECTING: i32 = 3i32
+/// Sending challenge packets to the server.
+pub const CA_CHALLENGING: i32 = 4i32
+/// The channel is set up; getting the game state.
+pub const CA_CONNECTED: i32 = 5i32
+/// Only during cgame's setup, never during the main loop.
+pub const CA_LOADING: i32 = 6i32
+/// Got the game state, waiting for the first frame.
+pub const CA_PRIMED: i32 = 7i32
+/// Game views should be displayed.
+pub const CA_ACTIVE: i32 = 8i32
+/// Playing a cinematic or a static picture, not connected to a server.
+pub const CA_CINEMATIC: i32 = 9i32
+
+const CMD_BACKUP: u64 = 64
+const MAX_PARSE_ENTITIES: u64 = q.PACKET_BACKUP * q.MAX_SNAPSHOT_ENTITIES
+pub const MAX_JOYSTICK_AXIS: u64 = 16
+const MAX_TIMEDEMO_DURATIONS: u64 = 4096
+/// MAX_RELIABLE_COMMANDS as the engine has it on the wire.
+const RELIABLE: i32 = q.MAX_RELIABLE_COMMANDS.to_i32()
+
+/// clSnapshot_t. The entities are in Active.parse_entities, from `first_entity` on.
+pub struct Snapshot {
+    /// Cleared if delta parsing was invalid.
+    pub valid: bool = false
+    /// Rate delayed and dropped commands: SNAPFLAG_*.
+    pub flags: i32 = 0i32
+    /// Server time the message is valid for, in milliseconds.
+    pub server_time: i32 = 0i32
+    /// Copied from Connection.server_message.
+    pub message: i32 = 0i32
+    /// The message this one was a difference from.
+    pub delta: i32 = 0i32
+    /// Milliseconds between sending a command and getting this back.
+    pub ping: i32 = 0i32
+    pub area_mask: [u8; 32] = [0u8; 32]
+    /// Execute all commands up to this one before making the snapshot current.
+    pub server_command: i32 = 0i32
+    pub player: q.PlayerState = q.PlayerState {}
+    pub entity_count: i32 = 0i32
+    pub first_entity: i32 = 0i32
+}
+
+/// outPacket_t
+@derive(Copy)
+struct SentPacket {
+    /// The number of the last command in it.
+    cmd_number: i32 = 0i32
+    server_time: i32 = 0i32
+    real_time: i32 = 0i32
+}
+
+/// clientActive_t: cleared for every new game state.
+pub struct Active {
+    /// It takes several frames in a row beyond cl_timeout to disconnect, so that a debugger can stop.
+    timeout_count: i32 = 0i32
+    /// The latest snapshot received.
+    pub snap: Snapshot = Snapshot {}
+    /// The time the game is drawn at; may be past the snapshot's.
+    pub server_time: i32 = 0i32
+    old_server_time: i32 = 0i32
+    old_frame_server_time: i32 = 0i32
+    /// server_time = Client.real_time + this.
+    pub server_time_delta: i32 = 0i32
+    extrapolated: bool = false
+    new_snapshots: bool = false
+    /// gameState_t: where each configstring starts in `strings`; 0 for none.
+    offsets: Vec<i32>
+    strings: Vec<u8>
+    /// maps/name.bsp
+    pub map_name: str = ""
+    pub parse_entities_num: i32 = 0i32
+    mouse_dx: [i32; 2] = [0i32; 2]
+    mouse_dy: [i32; 2] = [0i32; 2]
+    mouse_index: u64 = 0u64
+    joystick_axis: [i32; 16] = [0i32; 16]
+    /// What cgame adds to every command: the weapon wanted.
+    user_cmd_value: i32 = 0i32
+    /// What cgame multiplies the mouse by, for zooming.
+    sensitivity: f32 = 0.0
+    pub cmds: Vec<q.UserCmd>
+    pub cmd_number: i32 = 0i32
+    sent: Vec<SentPacket>
+    pub view_angles: q.Vec3 = q.Vec3.ZERO
+    /// Included in each client message, so that the server knows if it is from an old map.
+    pub server_id: i32 = 0i32
+    pub snapshots: Vec<Snapshot>
+    pub baselines: Vec<q.EntityState>
+    pub parse_entities: Vec<q.EntityState>
+}
+
+/// CL_ClearState
+pub fn Active.new() -> Active {
+    Active {
+        offsets: Vec.filled(q.MAX_CONFIGSTRINGS, 0i32)
+        strings: []
+        cmds: Vec.filled(CMD_BACKUP, q.UserCmd {})
+        sent: Vec.filled(q.PACKET_BACKUP, SentPacket {})
+        snapshots: Vec.filled(q.PACKET_BACKUP, Snapshot {})
+        baselines: Vec.filled(q.MAX_GENTITIES, q.EntityState {})
+        parse_entities: Vec.filled(MAX_PARSE_ENTITIES, q.EntityState {})
+    }
+}
+
+/// One configstring; empty when it is not set or there is no such number.
+pub fn Active.config_string(a: Active, i: u64) -> [u8] from { a } {
+    if i >= a.offsets.len() || a.offsets[i] == 0 { return a.strings.view_of()[0..0] }
+    q.cstr_at(a.strings, a.offsets[i].to_u64())
+}
+
+/// Adds a string to a game state being built. Offset 0 is the empty string they all start with.
+fn Active.add_string(mut a: Active, i: u64, s: [u8]) fails { q.ComError } {
+    if a.strings.len() == 0 { a.strings.push(0) }
+    if s.len() + 1 + a.strings.len() > q.MAX_GAMESTATE_CHARS { fail drop_error("MAX_GAMESTATE_CHARS exceeded") }
+    a.offsets[i] = a.strings.len().to_i32()
+    a.strings.push_bytes(s)
+    a.strings.push(0)
+}
+
+/// An entity of a snapshot, from 0 to its entity_count.
+pub fn Active.entity(a: Active, s: Snapshot, i: i32) -> q.EntityState {
+    a.parse_entities[(s.first_entity + i).to_u32().to_u64() % MAX_PARSE_ENTITIES]
+}
+
+/// clientConnection_t: cleared when a connection or a demo ends.
+pub struct Connection {
+    /// One of the CA_ numbers.
+    pub state: i32 = CA_UNINITIALIZED
+    pub client_num: i32 = 0i32
+    /// For resending.
+    last_packet_sent: i32 = 0i32
+    /// For time-outs.
+    last_packet_time: i32 = 0i32
+    /// The name of the server from the original connect, or of the demo.
+    pub server_name: str = ""
+    pub server_address: q.NetAdr = .Bad
+    /// For resending connection requests.
+    connect_time: i32 = 0i32
+    /// For display while connecting.
+    pub connect_packets: i32 = 0i32
+    /// The server's last printed line, for display while connecting.
+    pub server_message_text: Vec<u8> = []
+    pub challenge: i32 = 0i32
+    /// From the server, for checksum calculations.
+    pub checksum_feed: i32 = 0i32
+    /// Reliable messages received from the client's own hand.
+    pub reliable_sequence: i32 = 0i32
+    pub reliable_acknowledge: i32 = 0i32
+    reliable_commands: Vec<Vec<u8>>
+    /// Message sequence of the last one from the server.
+    pub server_message: i32 = 0i32
+    /// Reliable commands received from the server.
+    pub server_command: i32 = 0i32
+    /// The last one cgame has asked for.
+    pub last_executed_command: i32 = 0i32
+    server_commands: Vec<Vec<u8>>
+
+    download: Download = Download {}
+
+    /// The demo being recorded: its name, and an open file.
+    pub demo_name: str = ""
+    single_player_recording: bool = false
+    pub recording: bool = false
+    pub playing: bool = false
+    /// Do not record until a snapshot that is not a difference from another arrives.
+    demo_waiting: bool = false
+    first_demo_frame_skipped: bool = false
+    record_file: i32 = 0i32
+    record_size: u64 = 0u64
+    /// The demo being played.
+    demo: Vec<u8> = []
+    demo_at: u64 = 0u64
+
+    /// timedemo
+    pub time_demo_frames: i32 = 0i32
+    time_demo_start: i32 = 0i32
+    time_demo_base: i32 = 0i32
+    time_demo_last: i32 = 0i32
+    time_demo_min: i32 = 0i32
+    time_demo_max: i32 = 0i32
+    time_demo_durations: Vec<u8> = []
+
+    /// Parts of a frame left over when recording video.
+    avi_frame_remainder: f32 = 0.0
+    avi_sound_remainder: f32 = 0.0
+
+    /// clc.voipEnabled: the server passes on voice in our format.
+    voice_enabled: bool = false
+    voip: sound.Voip
+    /// The server speaks the older protocol.
+    pub compat: bool = false
+    channel: q.NetChan
+}
+
+pub fn Connection.new() -> Connection {
+    Connection {
+        voip: sound.Voip.new()
+        channel: q.NetChan.new(.Client, .Bad, 0, 0, false)
+        reliable_commands: Vec.filled(q.MAX_RELIABLE_COMMANDS, Vec.new<u8>())
+        server_commands: Vec.filled(q.MAX_RELIABLE_COMMANDS, Vec.new<u8>())
+    }
+}
+
+/// A file being fetched from the server through the game's own packets.
+struct Download {
+    /// Open file, and the names it has while it arrives and afterwards. An empty name means none.
+    file: i32 = 0i32
+    temp_name: str = ""
+    name: str = ""
+    allowed: i32 = 0i32
+    url: str = ""
+    block: i32 = 0i32
+    count: i32 = 0i32
+    size: i32 = 0i32
+    /// What is still to come: @remote@local pairs.
+    list: Vec<u8> = []
+    /// Something was fetched, so the files must be looked at again.
+    restart: bool = false
+}
+
+/// An error that ends the game but not the engine (Com_Error with ERR_DROP).
+fn drop_error(move message: str) -> q.ComError { q.ComError { message } }
+/// An error the engine cannot go on from (ERR_FATAL).
+fn fatal_error(move message: str) -> q.ComError { q.ComError { fatal: true, message } }

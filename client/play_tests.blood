@@ -1,0 +1,83 @@
+/// Whole games without a screen: demos through a real cgame, and the real menus.
+namespace client
+
+/// The C engine's own modules, whose version the older demos name.
+const STOCK_CGAME: str = ".reference/build/Release/baseq3/vm/cgame.qvm"
+
+/// The sample game: a client over its archives, as a host would make it.
+priv struct Rig {
+    c: Client
+    now: i32 = 1000i32
+    frames: i32 = 0i32
+    /// The host's side of the sound.
+    played: i64 = 0i64
+    draws: u64 = 0u64
+    loudest: f32 = 0.0
+    quiet_frames: i32 = 0i32
+    empty_frames: i32 = 0i32
+}
+
+/// `cgame` replaces the archives' newest cgame, for demos made with another.
+fn sample_client(cgame: str) -> Client needs { std.sys.Fs } fails { TestError, q.ComError } {
+    let fs = assets.Vfs.new("baseoa") catch { _ => fail TestError { what: "no file system" } }
+    for name in PAKS { mount_one(mut fs, name)? }
+    if !cgame.is_empty() { fs.put_loose("baseoa/vm/cgame.qvm", load_file(cgame)?) }
+    let config = Config {
+        base_game: "baseoa"
+        game_vars: [("name", "UnnamedPlayer", q.CVAR_USERINFO | q.CVAR_ARCHIVE), ("model", "sarge", q.CVAR_USERINFO | q.CVAR_ARCHIVE), ("headmodel", "sarge", q.CVAR_USERINFO | q.CVAR_ARCHIVE)]
+    }
+    let c = Client.new(move config, move fs, 1000)?
+    c.vars.set("s_initsound", "1")?
+    c.run_config()
+    c.run_all_commands()?
+    c.start(b"0123456789abcdef")?
+    c
+}
+
+/// One frame of a host with no screen and no speakers.
+fn Rig.frame(mut r: Rig, msec: i32) fails { q.ComError } {
+    r.now += msec
+    r.played += (msec * 48).to_i64()
+    r.c.sound_played = r.played
+    r.c.sound_ahead = 4800
+    r.c.update(r.now)?
+    r.frames += 1
+    r.c.shading.registry.images.uploads.clear()
+    r.c.requests.clear()
+    r.draws += r.c.frame.draws.len()
+    if r.c.frame.draws.is_empty() { r.empty_frames += 1 }
+    let loud: f32 = 0.0
+    for v in r.c.sound.out_f32 { loud = std.f32.max(loud, std.f32.abs(v)) }
+    if loud == 0.0 { r.quiet_frames += 1 }
+    r.loudest = std.f32.max(r.loudest, loud)
+}
+
+/// Plays one demo to its end; what the client printed goes to the terminal when it goes wrong.
+fn Rig.play(mut r: Rig, name: str) -> bool needs { std.sys.Stdio } fails { q.ComError } {
+    r.c.cmds.add_text("demo $name\n")
+    r.frame(16)?
+    while r.c.conn.playing && r.frames < 40000 { r.frame(16)? }
+    std.sys.Stdio.eprintln("$name: frames ${r.frames} draws ${r.draws} loudest ${r.loudest} quiet ${r.quiet_frames} empty ${r.empty_frames}")
+    std.sys.Stdio.eprintln(q.text(r.c.output))
+    r.c.vars.string("com_errorMessage").len() == 0
+}
+
+const OLD_DEMOS: [str; 9] = ["flyby_compromise", "flyby_hydronex", "flyby_oaspirit", "flyby_oa_dm3", "flyby_suspended", "stress_bases3", "stress_q3dm6ishv2", "stress_sago", "stress_schism"]
+
+test "old demos play from start to end" {
+    provide { std.sys.Host } {
+        for name in OLD_DEMOS {
+            let r = Rig { c: sample_client(STOCK_CGAME)? }
+            r.frame(16)?
+            let _ = r.play(name)?
+        }
+    }
+}
+
+test "a new demo plays from start to end" {
+    provide { std.sys.Host } {
+        let r = Rig { c: sample_client("")? }
+        r.frame(16)?
+        assert r.play("demo088-test1")?
+    }
+}

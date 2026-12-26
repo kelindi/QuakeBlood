@@ -1,0 +1,130 @@
+/// Small console commands of cl_main.c and the renderer.
+namespace client
+
+/// CL_ForwardToServer_f: "cmd" sends the rest of the line to the server.
+fn Client.forward_to_server(mut c: Client) fails { q.ComError } {
+    if c.conn.state != CA_ACTIVE || c.conn.playing { return c.print("Not connected to a server.\n") }
+    // Don't forward the first argument.
+    if c.cmds.args.argc() > 1 {
+        let line = c.cmds.args.args()
+        c.add_reliable_command(line, false)?
+    }
+}
+
+/// CL_Configstrings_f
+fn Client.list_config_strings(mut c: Client) {
+    if c.conn.state != CA_ACTIVE { return c.print("Not connected to a server.\n") }
+    for i in 0..q.MAX_CONFIGSTRINGS {
+        let s = q.text(c.active.config_string(i))
+        if !s.is_empty() { c.print("${pad_left(i.to_i32(), 4)}: $s\n") }
+    }
+}
+
+fn pad_left(n: i32, width: u64) -> str {
+    let s = "$n"
+    while s.len() < width { s = " $s" }
+    s
+}
+
+/// CL_Clientinfo_f
+fn Client.show_client_info(mut c: Client) fails { q.ComError } {
+    c.print("--------- Client Information ---------\nstate: ${c.conn.state}\nServer: ${c.conn.server_name}\nUser info settings:\n")
+    let info = c.vars.info_string(q.CVAR_USERINFO)?
+    // Info_Print
+    let words = q.text(info).split("\\")
+    let i: u64 = 1
+    while i < words.len() {
+        c.print("${pad_right(words[i], 20)}${if i + 1 < words.len() { words[i + 1].clone() } else { "MISSING VALUE" }}\n")
+        i += 2
+    }
+    c.print("--------------------------------------\n")
+}
+
+/// CL_Reconnect_f
+fn Client.reconnect(mut c: Client) fails { q.ComError } {
+    if c.reconnect_args.is_empty() { return }
+    c.vars.set(b"ui_singlePlayerActive", b"0")?
+    let line = b"connect ".to_vec()
+    line.push_bytes(c.reconnect_args)
+    line.push('\n')
+    c.cmds.add_text(line)
+}
+
+/// CL_ShowIP_f
+fn Client.show_ip(mut c: Client) {
+    let text = q.show_local_addresses(c.net.local)
+    c.print(text)
+}
+
+/// CL_SetModel_f
+fn Client.set_model(mut c: Client) fails { q.ComError } {
+    let name = c.cmds.args.argv(1).to_vec()
+    if name.is_empty() { return c.print("model is set to ${q.text(c.vars.string(b"model"))}\n") }
+    c.vars.set(b"model", name)?
+    c.vars.set(b"headmodel", name)?
+}
+
+/// CL_Sayto_f: a private message to a player by name.
+fn Client.say_to(mut c: Client) fails { q.ComError } {
+    if c.cmds.args.argc() < 3 { return c.print("sayto <player name> <text>\n") }
+    let name = q.field_to_name(c.cmds.args.argv(1), 32)
+    let list = c.player_names()
+    for i in 0..list.len() {
+        if !q.same_name(list[i], name) { continue }
+        let said = c.cmds.args.args_from(2)
+        if said.len() > 1 && said[0] == '"' { said = said.view_of()[1..said.len() - 1].to_vec() }
+        let line = std.bytes.of_str("tell $i \"")
+        line.push_bytes(said)
+        line.push('"')
+        return c.add_reliable_command(line, false)?
+    }
+    c.print("No such player name: ${q.text(name)}.\n")
+}
+
+/// The names in the players' configstrings, by client number; empty where there is nobody.
+fn Client.player_names(c: Client) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let info = c.active.config_string(q.CS_SERVERINFO)
+    let count = q.atoi(q.info_value(info, b"sv_maxclients") catch { _ => info[0..0] })
+    for i in 0..std.num.clamp(count, 0, 64).to_u64() {
+        let player = c.active.config_string(CS_PLAYERS + i)
+        let name = q.info_value(player, b"n") catch { _ => player[0..0] }
+        out.push(q.clean_str(name))
+    }
+    out
+}
+/// bg_public.h
+const CS_PLAYERS: u64 = 544
+
+fn with_extension(name: [u8], ext: str) -> str {
+    let out = name.to_vec()
+    q.default_extension(mut out, 64, ext)
+    q.text(out)
+}
+
+/// Com_WriteConfig_f
+fn Client.write_config_command(mut c: Client) {
+    if c.cmds.args.argc() != 2 { return c.print("Usage: writeconfig <filename>\n") }
+    let name = with_extension(c.cmds.args.argv(1), ".cfg")
+    if !q.has_extension(name, ".cfg") { return c.print("Com_WriteConfig_f: Only the \".cfg\" extension is supported by this command!\n") }
+    c.print("Writing $name.\n")
+    c.write_config(name)
+}
+
+/// R_ShaderList_f
+fn Client.list_shaders(mut c: Client) {
+    let n = c.shading.registry.shaders.len()
+    for i in 0..n { c.print("${pad_left(i.to_i32(), 5)}: ${c.shading.registry.shaders[i].name}\n") }
+    c.print("$n total shaders\n")
+}
+
+/// R_ImageList_f
+fn Client.list_images(mut c: Client) {
+    let n = c.shading.registry.images.list.len()
+    for i in 0..n {
+        let im = c.shading.registry.images.list[i]
+        let line = "${pad_left(i.to_i32(), 5)}: ${pad_left(im.width.to_i32(), 4)} ${pad_left(im.height.to_i32(), 4)} ${im.name}\n"
+        c.print(line)
+    }
+    c.print("$n total images\n")
+}

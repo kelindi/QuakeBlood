@@ -1,0 +1,254 @@
+/// Recording a demo as a video file (cl_avi.c). The host reads the finished picture from the screen, since
+/// only it can, and packs it as JPEG when cl_aviMotionJpeg asks for that.
+namespace client
+
+/// Files end before this size, and the recording goes on in another.
+const MAX_AVI_BYTES: u64 = 0x7fffffff
+
+/// A picture read back from the screen for a recording.
+pub enum Captured {
+    /// A whole JPEG file, when Client.capture_jpeg says so.
+    Jpeg(Vec<u8>)
+    /// Rows from the top, four bytes a pixel, as canvas.getImageData gives them.
+    Rgba(Vec<u8>)
+}
+
+/// aviFileData_t
+struct Avi {
+    open: bool = false
+    file: i32 = 0i32
+    name: str = ""
+    size: u64 = 0u64
+    movi_at: u64 = 0u64
+    movi_size: u64 = 0u64
+    /// idx1: 16 bytes for each piece.
+    index: Vec<u8> = []
+    frame_rate: i32 = 25i32
+    width: u32 = 0u32
+    height: u32 = 0u32
+    frames: i32 = 0i32
+    max_record: i32 = 0i32
+    jpeg: bool = false
+    /// Samples a second; 0 when there is no sound in the file.
+    rate: i32 = 0i32
+    sound_frames: i32 = 0i32
+    sound_bytes: i32 = 0i32
+    pcm: Vec<u8> = []
+    /// Where each open piece of the header starts.
+    chunks: Vec<u64> = []
+}
+
+/// Whether pictures for Request.Capture should be JPEG files.
+pub fn Client.capture_jpeg(c: Client) -> bool { c.avi.jpeg }
+/// CL_VideoRecording
+pub fn Client.recording_video(c: Client) -> bool { c.avi.open }
+
+fn put_all(mut d: Vec<u8>, list: [i32]) { for v in list { push_i32(mut d, v) } }
+fn put_short(mut d: Vec<u8>, v: i32) {
+    d.push((v & 255).to_u8())
+    d.push(((v >> 8) & 255).to_u8())
+}
+
+/// START_CHUNK
+fn Avi.start(mut a: Avi, mut d: Vec<u8>, name: str) {
+    a.chunks.push(d.len())
+    d.push_str(name)
+    push_i32(mut d, 0)
+}
+
+/// END_CHUNK
+fn Avi.end(mut a: Avi, mut d: Vec<u8>) {
+    let at = (a.chunks.pop() catch { NotFound { .. } => 0 }) + 4
+    let size = (d.len() - at - 4).to_i32()
+    q.write_i32(mut d, at, size)
+}
+
+/// CL_WriteAVIHeader
+fn Avi.header(mut a: Avi) -> Vec<u8> {
+    let d: Vec<u8> = []
+    let (w, h) = (a.width.to_i32(), a.height.to_i32())
+    a.chunks.clear()
+    a.start(mut d, "RIFF")
+    d.push_str("AVI ")
+    a.start(mut d, "LIST")
+    d.push_str("hdrlavih")
+    let period = (1000000.0 / a.frame_rate.to_f32()).to_i32()
+    let streams: i32 = if a.rate > 0 { 2 } else { 1 }
+    put_all(mut d, [56, period, a.max_record.wrapping_mul(a.frame_rate), 0, 0x110, a.frames, 0, streams, a.max_record, w, h, 0, 0, 0, 0])
+    a.start(mut d, "LIST")
+    d.push_str("strlstrh")
+    push_i32(mut d, 56)
+    d.push_str("vids")
+    if a.jpeg { d.push_str("MJPG") } else { push_i32(mut d, 0) }
+    put_all(mut d, [0, 0, 0, 1, a.frame_rate, 0, a.frames, a.max_record, -1, 0])
+    for v in [0i32, 0, w, h] { put_short(mut d, v) }
+    d.push_str("strf")
+    put_all(mut d, [40, 40, w, h])
+    put_short(mut d, 1)
+    put_short(mut d, 24)
+    if a.jpeg { d.push_str("MJPG") } else { push_i32(mut d, 0) }
+    put_all(mut d, [if a.jpeg { w * h } else { w * h * 3 }, 0, 0, 0, 0])
+    a.end(mut d)
+    if a.rate > 0 {
+        a.start(mut d, "LIST")
+        d.push_str("strlstrh")
+        push_i32(mut d, 56)
+        d.push_str("auds")
+        // Two channels of 16 bits: 4 bytes a sample.
+        put_all(mut d, [0, 0, 0, 0, 4, 4 * a.rate, 0, a.sound_bytes / 4, 0, -1, 4, 0, 0])
+        d.push_str("strf")
+        push_i32(mut d, 18)
+        put_short(mut d, 1)
+        put_short(mut d, 2)
+        put_all(mut d, [a.rate, 4 * a.rate])
+        for v in [4i32, 16, 0] { put_short(mut d, v) }
+        a.end(mut d)
+    }
+    a.end(mut d)
+    a.movi_at = d.len()
+    a.start(mut d, "LIST")
+    d.push_str("movi")
+    d
+}
+
+/// CL_OpenAVIForWriting
+fn Client.open_avi(mut c: Client, name: str) {
+    if c.avi.open { return }
+    let rate = c.vars.integer(b"cl_aviFrameRate")
+    if rate <= 0 { return c.print("^1cl_aviFrameRate must be >= 1\n") }
+    let f = c.fs.open(name, .Write) catch { _ => return }
+    if f.handle == 0 { return }
+    let sound_rate: i32 = 0
+    if q.same_name(c.vars.string(b"s_backend"), b"base") {
+        sound_rate = c.sound.sample_rate().to_i32()
+    } else {
+        c.print("^3WARNING: Audio capture is not supported with OpenAL. Set s_useOpenAL to 0 for audio capture\n")
+    }
+    if sound_rate % rate != 0 {
+        let better = rate
+        while better > 1 && sound_rate % better != 0 { better -= 1 }
+        c.print("^3WARNING: cl_aviFrameRate is not a divisor of the audio rate, suggest $better\n")
+    }
+    c.avi = Avi {
+        open: true, file: f.handle, name: name.clone(), frame_rate: rate, width: c.config.width, height: c.config.height
+        jpeg: c.vars.integer(b"cl_aviMotionJpeg") != 0, rate: sound_rate, movi_size: 4
+    }
+    let d = c.avi.header()
+    c.avi.size = d.len()
+    let _ = c.write_avi(d)
+}
+
+/// SafeFS_Write. A failure ends the recording rather than the game.
+fn Client.write_avi(mut c: Client, d: [u8]) -> bool {
+    let n = c.fs.write(c.avi.file, d) catch { _ => 0 }
+    if n == d.len() { return true }
+    c.print("^1Failed to write avi file\n")
+    c.avi.open = false
+    c.fs.close(c.avi.file)
+    false
+}
+
+/// One piece of the file, and its place in the index.
+fn Client.write_avi_piece(mut c: Client, name: str, flags: i32, d: [u8]) -> bool {
+    if c.avi.size + d.len() + 10 + c.avi.index.len() + 20 > MAX_AVI_BYTES {
+        c.close_avi()
+        let next = "${c.avi.name}_"
+        c.open_avi(next)
+        return false
+    }
+    let at = (c.avi.size - c.avi.movi_at - 8).to_i32()
+    let head: Vec<u8> = []
+    head.push_str(name)
+    push_i32(mut head, d.len().to_i32())
+    let pad = d.len() % 2
+    if !c.write_avi(head) || !c.write_avi(d) || (pad != 0 && !c.write_avi([0u8])) { return false }
+    c.avi.size += 8 + d.len() + pad
+    c.avi.movi_size += 8 + d.len() + pad
+    c.avi.index.push_str(name)
+    put_all(mut c.avi.index, [flags, at, d.len().to_i32()])
+    true
+}
+
+/// CL_WriteAVIVideoFrame: the answer to Request.Capture.
+pub fn Client.captured(mut c: Client, move picture: Captured) {
+    if !c.avi.open { return }
+    let (w, h) = (c.avi.width.to_u64(), c.avi.height.to_u64())
+    let data = match move picture {
+        .Jpeg(d) => d
+        .Rgba(d) => {
+            if d.len() != w * h * 4 { return c.print("captured picture has the wrong size\n") }
+            bgr_rows(d, w, h)
+        }
+    }
+    if !c.write_avi_piece("00dc", 0x10, data) { return }
+    c.avi.frames += 1
+    c.avi.max_record = std.num.max(c.avi.max_record, data.len().to_i32())
+}
+
+/// RB_TakeVideoFrameCmd without JPEG: rows from the bottom, three bytes a pixel, padded to four bytes.
+fn bgr_rows(d: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.reserve((w * 3 + 3) / 4 * 4 * h)
+    for y in 0..h {
+        let row = (h - 1 - y) * w * 4
+        for x in 0..w {
+            out.push(d[row + x * 4 + 2])
+            out.push(d[row + x * 4 + 1])
+            out.push(d[row + x * 4])
+        }
+        while out.len() % 4 != 0 { out.push(0) }
+    }
+    out
+}
+
+/// CL_WriteAVIAudioFrame: keeps the sound of a frame until there is enough for a piece.
+fn Client.record_sound(mut c: Client) {
+    if !c.avi.open || c.avi.rate == 0 { return }
+    for i in 0..c.sound.out_frames * 2 {
+        let v: i32 = if i < c.sound.out_i16.len() { c.sound.out_i16[i].to_i32() } else { std.num.clamp((c.sound.out_f32[i] * 32768.0).to_i32(), -32768, 32767) }
+        put_short(mut c.avi.pcm, v)
+    }
+    let enough = ((c.avi.rate + c.avi.frame_rate - 1) / c.avi.frame_rate * 4).to_u64()
+    if c.avi.pcm.len() < enough { return }
+    let pcm = std.mem.take(mut c.avi.pcm)
+    if !c.write_avi_piece("01wb", 0, pcm) { return }
+    c.avi.sound_frames += 1
+    c.avi.sound_bytes += pcm.len().to_i32()
+    pcm.clear()
+    c.avi.pcm = move pcm
+}
+
+/// CL_CloseAVI and CL_StopVideo_f: adds the index and writes the header again, now that all is known.
+fn Client.close_avi(mut c: Client) {
+    if !c.avi.open { return }
+    let head: Vec<u8> = []
+    head.push_str("idx1")
+    push_i32(mut head, c.avi.index.len().to_i32())
+    let index = std.mem.take(mut c.avi.index)
+    if !c.write_avi(head) || !c.write_avi(index) { return }
+    c.avi.size += 8 + index.len()
+    let d = c.avi.header()
+    q.write_i32(mut d, 4, (c.avi.size - 8).to_i32())
+    q.write_i32(mut d, c.avi.movi_at + 4, c.avi.movi_size.to_i32())
+    let _ = c.fs.seek(c.avi.file, 0, .Start) catch { _ => 0 }
+    if !c.write_avi(d) { return }
+    c.avi.open = false
+    c.fs.close(c.avi.file)
+    c.print("Wrote ${c.avi.frames}:${c.avi.sound_frames} frames to ${c.avi.name}\n")
+}
+
+/// CL_Video_f
+fn Client.video_command(mut c: Client) {
+    if !c.conn.playing { return c.print("The video command can only be used when playing back demos\n") }
+    let name = "videos/${q.text(c.cmds.args.argv(1))}.avi"
+    if c.cmds.args.argc() != 2 {
+        let i: i32 = 0
+        loop {
+            name = "videos/video${digits4(i)}.avi"
+            if !c.fs.written_exists(name) { break }
+            i += 1
+            if i > 9999 { return c.print("^1ERROR: no free file names to create video\n") }
+        }
+    }
+    c.open_avi(name)
+}

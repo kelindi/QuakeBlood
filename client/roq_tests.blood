@@ -1,0 +1,56 @@
+/// Videos decoded chunk by chunk and compared with cl_cin.c. Run
+/// "client/oracle/build.sh out/oracle fixture" to make the random videos and the expected output.
+namespace client
+
+/// Empty when every step gives the C engine's picture and sound, or else the first difference.
+priv fn compare_video(move file: Vec<u8>, want: Vec<str>) -> str {
+    let .Some(v) = RoqVideo.open(move file) else { return "not a video" }
+    let samples: u64 = 0
+    let sound = HASH_START
+    let picture: u32 = 0
+    let shown: i32 = -1
+    for w in want {
+        let end = v.step() == .End
+        sound = hash_bytes(sound, v.sound)
+        samples += v.sound.len() / 4
+        v.sound.clear()
+        if v.frames > 0 && v.frames != shown {
+            picture = hash_bytes(HASH_START, v.picture())
+            shown = v.frames
+        }
+        let got = "${v.frames} ${hex(picture)} $samples ${hex(sound)}"
+        if got != w { return "got $got, want $w" }
+        if end { return "" }
+    }
+    "the video should have ended"
+}
+
+test "random videos decode as in C" {
+    provide { std.sys.Host } {
+        for name in ["random1", "random2", "random3", "random4"] {
+            assert compare_video(load_file("$ORACLE/$name.roq")?, load_lines("$name.txt")?) == ""
+        }
+    }
+}
+
+test "a real video with sound decodes as in C" {
+    provide { std.sys.Host } {
+        let fs = assets.Vfs.new("baseoa")?
+        mount_one(mut fs, "pak6-misc")?
+        assert compare_video(read_all(mut fs, "video/idlogo.RoQ")?, load_lines("idlogo.txt")?) == ""
+    }
+}
+
+test "damaged videos end instead of trapping" {
+    provide { std.sys.Host } {
+        let good = load_file("$ORACLE/random4.roq")?
+        let seed: i32 = 5
+        for round in 0u64..60 {
+            let bad = good.clone()
+            for _ in 0u64..12 { bad[8 + q.rand(mut seed).to_u64() % (bad.len() - 8)] = (q.rand(mut seed) & 255).to_u8() }
+            if round % 4 == 0 { bad.truncate(bad.len() / (round / 4 + 1)) }
+            let .Some(v) = RoqVideo.open(move bad) else { continue }
+            for _ in 0u64..200 { if v.step() == .End { break } }
+        }
+    }
+}

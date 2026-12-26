@@ -1,0 +1,74 @@
+/// The one-line text editor behind the console, the chat line and command completion: field_t with
+/// Field_KeyDownEvent and Field_CharEvent.
+namespace client
+
+const MAX_EDIT_LINE: u64 = q.MAX_EDIT_LINE
+
+/// Field_KeyDownEvent: the editing keys. Insert only toggles overstrike; pasting is the caller's.
+fn field_key(mut f: q.Field, key: i32, mut overstrike: bool) {
+    let len = f.buffer.len()
+    match key {
+        K_DEL => if f.cursor < len {
+            f.buffer.copy_within(f.cursor, f.cursor + 1, len - f.cursor - 1)
+            f.buffer.truncate(len - 1)
+        },
+        K_RIGHTARROW => if f.cursor < len { f.cursor += 1 },
+        K_LEFTARROW => if f.cursor > 0 { f.cursor -= 1 },
+        K_HOME => { f.cursor = 0 },
+        K_END => { f.cursor = len },
+        K_INS => { overstrike = !overstrike },
+        _ => {},
+    }
+    if f.cursor < f.scroll {
+        f.scroll = f.cursor
+    } else if f.cursor >= f.scroll + f.width && f.cursor <= len {
+        f.scroll = f.cursor + 1 - f.width
+    }
+}
+
+/// Field_CharEvent: a typed character, control keys included. clipboard is what ctrl-v pastes.
+fn field_char(mut f: q.Field, c: i32, overstrike: bool, clipboard: [u8]) {
+    let len = f.buffer.len()
+    match c {
+        22 => field_paste(mut f, overstrike, clipboard),
+        3 => f.clear(),
+        8 => if f.cursor > 0 {
+            f.buffer.copy_within(f.cursor - 1, f.cursor, len - f.cursor)
+            f.buffer.truncate(len - 1)
+            f.cursor -= 1
+            if f.cursor < f.scroll { f.scroll -= 1 }
+        },
+        1 => {
+            f.cursor = 0
+            f.scroll = 0
+        },
+        5 => {
+            f.cursor = len
+            f.scroll = len.saturating_sub(f.width)
+        },
+        _ => if c >= 32 { field_put(mut f, (c & 255).to_u8(), overstrike) },
+    }
+}
+
+fn field_put(mut f: q.Field, c: u8, overstrike: bool) {
+    // 2 for a leading slash and C's terminating NUL.
+    let full = MAX_EDIT_LINE - 2
+    let len = f.buffer.len()
+    if overstrike {
+        if f.cursor == full { return }
+        if f.cursor < len { f.buffer[f.cursor] = c } else { f.buffer.push(c) }
+    } else {
+        if len == full { return }
+        f.buffer.push(c)
+        f.buffer.copy_within(f.cursor + 1, f.cursor, len - f.cursor)
+        f.buffer[f.cursor] = c
+    }
+    f.cursor += 1
+    if f.cursor >= f.width { f.scroll += 1 }
+}
+
+/// Field_Paste: as if typed. Control characters in the clipboard act as they do when typed, except
+/// that a paste cannot start another.
+fn field_paste(mut f: q.Field, overstrike: bool, clipboard: [u8]) {
+    for c in q.cstr(clipboard) { if c != 22 && c < 128 { field_char(mut f, c.to_i32(), overstrike, []) } }
+}

@@ -1,0 +1,88 @@
+/// Keys, what is bound to them, and who receives them: the data half of cl_keys.c.
+namespace client
+
+/// KEYCATCH_ bits: who takes keys before the game does.
+pub const KEYCATCH_CONSOLE: i32 = 1i32
+pub const KEYCATCH_UI: i32 = 2i32
+pub const KEYCATCH_MESSAGE: i32 = 4i32
+pub const KEYCATCH_CGAME: i32 = 8i32
+
+pub struct Keys {
+    pub down: Vec<bool> = []
+    pub repeats: Vec<i32> = []
+    pub bindings: Vec<Vec<u8>> = []
+    /// anykeydown: how many keys are held.
+    pub any_down: i32 = 0i32
+    /// keyCatchers. Change it with Client.set_catcher, which releases held keys.
+    pub catcher: i32 = 0i32
+    pub overstrike: bool = false
+}
+
+pub fn Keys.new() -> Keys {
+    let n = MAX_KEYS.to_u64()
+    let bindings: Vec<Vec<u8>> = []
+    for _ in 0..n { bindings.push([]) }
+    Keys { down: Vec.filled(n, false), repeats: Vec.filled(n, 0i32), bindings: move bindings }
+}
+
+/// Key_IsDown
+pub fn Keys.is_down(k: Keys, key: i32) -> bool { key >= 0 && key < MAX_KEYS && k.down[key.to_u64()] }
+
+/// Key_GetBinding: empty when nothing is bound.
+pub fn Keys.binding(k: Keys, key: i32) -> [u8] from { k } {
+    let at: u64 = if key >= 0 && key < MAX_KEYS { key.to_u64() } else { 0 }
+    let b = k.bindings[at].view_of()
+    if key < 0 || key >= MAX_KEYS { b[0..0] } else { b }
+}
+
+/// Key_SetBinding. The caller marks archived settings as changed.
+pub fn Keys.bind(mut k: Keys, key: i32, command: [u8]) {
+    if key < 0 || key >= MAX_KEYS { return }
+    let at = key.to_u64()
+    k.bindings[at].clear()
+    k.bindings[at].push_bytes(command)
+}
+
+/// Key_GetKey: the first key a command is bound to, or -1.
+pub fn Keys.key_for(k: Keys, command: [u8]) -> i32 {
+    for i in 0..k.bindings.len() {
+        if !k.bindings[i].is_empty() && q.same_name(command, k.bindings[i]) { return i.to_i32() }
+    }
+    -1
+}
+
+/// Key_WriteBindings: the script that restores every binding.
+pub fn Keys.bindings_text(k: Keys) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str("unbindall\n")
+    for i in 0..k.bindings.len() {
+        if k.bindings[i].is_empty() { continue }
+        out.push_str("bind ${key_name(i.to_i32())} \"")
+        out.push_bytes(k.bindings[i])
+        out.push_str("\"\n")
+    }
+    out
+}
+
+/// Key_StringToKeynum: a character, a 0x number or a name; -1 when it is none of them.
+pub fn key_number(s: [u8]) -> i32 {
+    if s.is_empty() { return -1 }
+    if s.len() == 1 { return q.to_lower(s[0]).to_i32() }
+    let n = q.hex_to_int(s)
+    if n >= 0 && n < MAX_KEYS { return n }
+    for (name, key) in KEY_NAMES { if q.same_name(s, name) { return key } }
+    -1
+}
+
+/// Key_KeynumToString: a name that key_number understands.
+pub fn key_name(key: i32) -> str {
+    if key == -1 { return "<KEY NOT FOUND>" }
+    if key < 0 || key >= MAX_KEYS { return "<OUT OF RANGE>" }
+    // Quotes and semicolons mean something in a script.
+    if key > 32 && key < 127 && key != '"' && key != ';' { return q.text([key.to_u8()]) }
+    for (name, k) in KEY_NAMES { if k == key { return name.clone() } }
+    q.text(['0', 'x', hex_digit(key >> 4), hex_digit(key & 15)])
+}
+
+/// C's digits run past 'f' for keys above 255.
+fn hex_digit(v: i32) -> u8 { (if v > 9 { v - 10 + 97 } else { v + 48 }).to_u8() }

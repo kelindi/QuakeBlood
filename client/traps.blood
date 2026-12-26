@@ -1,0 +1,182 @@
+/// What the cgame and ui system calls have in common: checked access to a program's memory, and the
+/// answers that are more than a line.
+namespace client
+
+const VMCVAR_BYTES: i32 = 272
+/// Hunk_MemoryRemaining: programs only compare it with what they are about to load.
+const MEMORY_REMAINING: i32 = 0x8000000
+const MAX_POLY_CORNERS: i32 = 1024
+
+fn truth(b: bool) -> i32 { if b { 1 } else { 0 } }
+
+/// Where len bytes of program memory start; an error when they run past its end.
+fn span(m: vm.Vm, address: i32, len: i32) -> u64 fails { q.ComError } {
+    if len < 0 || !m.in_range(address, len) { fail drop_error("system call with a bad address: $address, $len bytes") }
+    m.index(address)
+}
+
+/// Copies a string into the buffer that argument i points at, whose size is the argument after it.
+fn give(mut m: vm.Vm, i: u64, s: [u8]) fails { q.ComError } {
+    let size = m.arg(i + 1)
+    if size < 1 { fail drop_error("Q_strncpyz: destsize < 1") }
+    let _ = span(m, m.arg(i), size)?
+    m.write_cstr(m.arg(i), s, size)
+}
+
+fn file_error(e: assets.FsError) -> q.ComError {
+    match e {
+        .NoFreeHandle => drop_error("FS_HandleForFile: none free")
+        .BadHandle => drop_error("bad file handle")
+        .InArchive => drop_error("FS_FileForHandle: can't get FILE on zip file")
+        .Protected { name } => fatal_error("Not allowed to manipulate '$name' due to extension")
+        .BadOrigin => drop_error("Bad origin in FS_Seek")
+        .BadMode => fatal_error("FS_FOpenFile: bad mode")
+        .BadGame { name } => drop_error("bad game folder $name")
+        .AlreadyMounted { name } => drop_error("$name is loaded already")
+        .NoDefaultConfig => fatal_error("Couldn't load default.cfg")
+        .EmptyName => fatal_error("FS_FOpenFileRead: NULL 'filename' parameter passed")
+    }
+}
+
+/// FS_Read into program memory.
+fn read_part(mut fs: assets.Vfs, handle: i32, mut mem: [u8], at: u64, len: u64) fails { q.ComError } {
+    let _ = fs.read(handle, mut mem[at..at + len]) catch { assets.BadPak { why, .. } => fail drop_error(why), e => fail file_error(e) }
+}
+
+/// Cvar_Register: argument 1 may be a null vmCvar_t.
+fn Client.trap_cvar_register(mut c: Client, mut m: vm.Vm) fails { q.ComError } {
+    let h = c.vars.register_vm(m.cstr(m.arg(2)), m.cstr(m.arg(3)), m.arg(4).to_u32())?
+    if m.arg(1) == 0 { return }
+    let at = span(m, m.arg(1), VMCVAR_BYTES)?
+    c.vars.attach_vm(h, mut m.memory_mut(), at)?
+}
+
+/// FS_FOpenFileByMode: the file's length, or -1. A null handle only asks for the length.
+fn Client.trap_open(mut c: Client, mut m: vm.Vm) -> i32 fails { q.ComError } {
+    let mode = assets.FileMode.from_i32(m.arg(3)) catch { e => fail file_error(e) }
+    let name = m.text(m.arg(1))
+    if name.is_empty() { return -1 }
+    let f = c.fs.open(name, mode) catch { e => fail file_error(e) }
+    if m.arg(2) != 0 { m.store_i32(m.arg(2), f.handle) } else { c.fs.close(f.handle) }
+    f.length
+}
+
+/// RE_AddPolyToScene for several polygons with as many corners each.
+fn Client.trap_polys(mut c: Client, m: vm.Vm, count: i32) fails { q.ComError } {
+    let corners = m.arg(2)
+    if corners <= 0 || count <= 0 || corners > MAX_POLY_CORNERS || count > MAX_POLY_CORNERS { return }
+    let n = corners.to_u64()
+    let at = span(m, m.arg(3), corners * count * 24)?
+    let shader = c.shading.registry.checked(m.arg(1))
+    for p in 0..count.to_u64() {
+        c.corners.clear()
+        for i in 0..n {
+            c.corners.push(world.PolyVert.read(m.memory(), at + (p * n + i) * 24) catch { world.BadRecord { what } => fail drop_error("RE_AddPolyToScene: $what") })
+        }
+        let _ = c.world.add_poly(shader, c.corners)
+    }
+}
+
+fn Client.trap_light(mut c: Client, m: vm.Vm, additive: bool) {
+    let _ = c.world.add_light(m.load_vec3(m.arg(1)), m.arg_f32(2), q.Vec3.new(m.arg_f32(3), m.arg_f32(4), m.arg_f32(5)), additive)
+}
+
+/// R_LerpTag: writes an orientation_t; false when the model has no such tag.
+fn Client.trap_lerp_tag(mut c: Client, mut m: vm.Vm) -> i32 {
+    let tag = c.world.lerp_tag(m.arg(2).to_u32(), m.arg(3), m.arg(4), m.arg_f32(5), m.cstr(m.arg(6)))
+    let t = tag ?? world.Tag {}
+    let to = m.arg(1)
+    m.store_vec3(to, t.origin)
+    m.store_vec3(to + 12, t.axis.forward)
+    m.store_vec3(to + 24, t.axis.left)
+    m.store_vec3(to + 36, t.axis.up)
+    truth(tag.is_some())
+}
+
+/// Com_RealTime: the seconds since 1970, and the local date as a qtime_t.
+fn Client.trap_real_time(c: Client, mut m: vm.Vm) -> i32 {
+    if m.arg(1) != 0 {
+        let t = calendar(c.unix_time + c.utc_offset.to_i64())
+        for i in 0..9i32 { m.store_i32(m.arg(1) + i * 4, t[i.to_u64()]) }
+    }
+    (c.unix_time & 0x7fffffff).to_i32()
+}
+
+/// localtime for seconds that already count from the local 1970: second, minute, hour, day of the month,
+/// month from 0, years since 1900, day of the week from Sunday, day of the year, and 0.
+fn calendar(seconds: i64) -> [i32; 9] {
+    let s = std.num.max(seconds, 0)
+    let days = s / 86400
+    let rest = s % 86400
+    // Years that start in March have their leap day at the end.
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 2 } else { mp - 10 }
+    let year = yoe + era * 400 + (if month < 2 { 1i64 } else { 0 })
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    // doy counts from the first of March.
+    let before = if month < 2 { doy - 306 } else { doy + 59 + (if leap { 1i64 } else { 0 }) }
+    [(rest % 60).to_i32(), (rest / 60 % 60).to_i32(), (rest / 3600).to_i32(), day.to_i32(), month.to_i32(), (year - 1900).to_i32(), ((days + 4) % 7).to_i32(), before.to_i32(), 0]
+}
+
+/// The bot library's script reader, for menus written as scripts (PC_*). It reads files through a
+/// service, so everything a script includes is fetched before it is opened.
+struct Scripts {
+    core: bot.Core
+    sources: bot.Sources
+    files: Map<str, Vec<u8>> = Map.new()
+}
+
+fn Scripts.new() -> Scripts { Scripts { core: bot.Core.new(), sources: bot.Sources.new() } }
+
+layer bot.Files.Fetched(files: view Map<str, Vec<u8>>): bot.Files {
+    fn read(path: str) -> Option<Vec<u8>> { files.get_cloned(path) }
+}
+
+fn Scripts.define(mut s: Scripts, text: [u8]) -> bool {
+    provide { bot.Files.Fetched(s.files) } { s.core.add_define(text) }
+}
+
+fn Scripts.read(mut s: Scripts, handle: i32, mut out: bot.PcToken) -> bool {
+    provide { bot.Files.Fetched(s.files) } { s.sources.read_token(mut s.core, handle, mut out) }
+}
+
+/// PC_LoadSourceHandle
+fn Client.load_script(mut c: Client, name: [u8]) -> i32 {
+    c.scripts.files.clear()
+    c.fetch_script(q.text(name), 0)
+    let h = provide { bot.Files.Fetched(c.scripts.files) } { c.scripts.sources.load(mut c.scripts.core, name) }
+    c.script_messages()
+    h
+}
+
+/// Reads a script and whatever its #include lines name.
+fn Client.fetch_script(mut c: Client, name: str, depth: u32) {
+    let path = name.replace("\\", "/").replace("//", "/")
+    if depth > 16 || c.scripts.files.contains(path) { return }
+    let .Some(d) = c.read_file(path) else { return }
+    let at: u64 = 0
+    while at < d.len() {
+        let end = d.view_of().find_byte(at, d.len(), '\n')
+        let line = q.text(d[at..end]).trim().clone()
+        at = end + 1
+        if !line.starts_with("#") || !line.contains("include") { continue }
+        for (open, close) in [("\"", "\""), ("<", ">")] {
+            let from = line.find(open) catch { NotFound { .. } => continue }
+            let to = line.find_from(close, from + 1) catch { NotFound { .. } => continue }
+            c.fetch_script(line[from + 1..to].clone(), depth + 1)
+        }
+    }
+    c.scripts.files.insert(path, d)
+}
+
+fn Client.script_messages(mut c: Client) {
+    if c.scripts.core.messages.is_empty() { return }
+    let list = std.mem.take(mut c.scripts.core.messages)
+    for x in list { c.print(if x.kind == bot.PRT_MESSAGE { x.text } else if x.kind == bot.PRT_WARNING { "^3Warning: ${x.text}" } else { "^1Error: ${x.text}" }) }
+}

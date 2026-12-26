@@ -1,0 +1,390 @@
+/// The menus, ui: starting them, their system calls and what those read (cl_ui.c). Numbers are those of
+/// ui_public.h.
+namespace client
+
+const UI_ERROR: i32 = 0
+const UI_PRINT: i32 = 1
+const UI_MILLISECONDS: i32 = 2
+const UI_CVAR_SET: i32 = 3
+const UI_CVAR_VARIABLEVALUE: i32 = 4
+const UI_CVAR_VARIABLESTRINGBUFFER: i32 = 5
+const UI_CVAR_SETVALUE: i32 = 6
+const UI_CVAR_RESET: i32 = 7
+const UI_CVAR_CREATE: i32 = 8
+const UI_CVAR_INFOSTRINGBUFFER: i32 = 9
+const UI_ARGC: i32 = 10
+const UI_ARGV: i32 = 11
+const UI_CMD_EXECUTETEXT: i32 = 12
+const UI_FS_FOPENFILE: i32 = 13
+const UI_FS_READ: i32 = 14
+const UI_FS_WRITE: i32 = 15
+const UI_FS_FCLOSEFILE: i32 = 16
+const UI_FS_GETFILELIST: i32 = 17
+const UI_R_REGISTERMODEL: i32 = 18
+const UI_R_REGISTERSKIN: i32 = 19
+const UI_R_REGISTERSHADERNOMIP: i32 = 20
+const UI_R_CLEARSCENE: i32 = 21
+const UI_R_ADDREFENTITYTOSCENE: i32 = 22
+const UI_R_ADDPOLYTOSCENE: i32 = 23
+const UI_R_ADDLIGHTTOSCENE: i32 = 24
+const UI_R_RENDERSCENE: i32 = 25
+const UI_R_SETCOLOR: i32 = 26
+const UI_R_DRAWSTRETCHPIC: i32 = 27
+const UI_UPDATESCREEN: i32 = 28
+const UI_CM_LERPTAG: i32 = 29
+const UI_CM_LOADMODEL: i32 = 30
+const UI_S_REGISTERSOUND: i32 = 31
+const UI_S_STARTLOCALSOUND: i32 = 32
+const UI_KEY_KEYNUMTOSTRINGBUF: i32 = 33
+const UI_KEY_GETBINDINGBUF: i32 = 34
+const UI_KEY_SETBINDING: i32 = 35
+const UI_KEY_ISDOWN: i32 = 36
+const UI_KEY_GETOVERSTRIKEMODE: i32 = 37
+const UI_KEY_SETOVERSTRIKEMODE: i32 = 38
+const UI_KEY_CLEARSTATES: i32 = 39
+const UI_KEY_GETCATCHER: i32 = 40
+const UI_KEY_SETCATCHER: i32 = 41
+const UI_GETCLIPBOARDDATA: i32 = 42
+const UI_GETGLCONFIG: i32 = 43
+const UI_GETCLIENTSTATE: i32 = 44
+const UI_GETCONFIGSTRING: i32 = 45
+const UI_LAN_GETPINGQUEUECOUNT: i32 = 46
+const UI_LAN_CLEARPING: i32 = 47
+const UI_LAN_GETPING: i32 = 48
+const UI_LAN_GETPINGINFO: i32 = 49
+const UI_CVAR_REGISTER: i32 = 50
+const UI_CVAR_UPDATE: i32 = 51
+const UI_MEMORY_REMAINING: i32 = 52
+const UI_GET_CDKEY: i32 = 53
+const UI_SET_CDKEY: i32 = 54
+const UI_R_REGISTERFONT: i32 = 55
+const UI_R_MODELBOUNDS: i32 = 56
+const UI_PC_ADD_GLOBAL_DEFINE: i32 = 57
+const UI_PC_LOAD_SOURCE: i32 = 58
+const UI_PC_FREE_SOURCE: i32 = 59
+const UI_PC_READ_TOKEN: i32 = 60
+const UI_PC_SOURCE_FILE_AND_LINE: i32 = 61
+const UI_S_STOPBACKGROUNDTRACK: i32 = 62
+const UI_S_STARTBACKGROUNDTRACK: i32 = 63
+const UI_REAL_TIME: i32 = 64
+const UI_LAN_GETSERVERCOUNT: i32 = 65
+const UI_LAN_GETSERVERADDRESSSTRING: i32 = 66
+const UI_LAN_GETSERVERINFO: i32 = 67
+const UI_LAN_MARKSERVERVISIBLE: i32 = 68
+const UI_LAN_UPDATEVISIBLEPINGS: i32 = 69
+const UI_LAN_RESETPINGS: i32 = 70
+const UI_LAN_LOADCACHEDSERVERS: i32 = 71
+const UI_LAN_SAVECACHEDSERVERS: i32 = 72
+const UI_LAN_ADDSERVER: i32 = 73
+const UI_LAN_REMOVESERVER: i32 = 74
+const UI_CIN_PLAYCINEMATIC: i32 = 75
+const UI_CIN_STOPCINEMATIC: i32 = 76
+const UI_CIN_RUNCINEMATIC: i32 = 77
+const UI_CIN_DRAWCINEMATIC: i32 = 78
+const UI_CIN_SETEXTENTS: i32 = 79
+const UI_R_REMAP_SHADER: i32 = 80
+const UI_VERIFY_CDKEY: i32 = 81
+const UI_LAN_SERVERSTATUS: i32 = 82
+const UI_LAN_GETSERVERPING: i32 = 83
+const UI_LAN_SERVERISVISIBLE: i32 = 84
+const UI_LAN_COMPARESERVERS: i32 = 85
+const UI_FS_SEEK: i32 = 86
+const UI_SET_PBCLSTATUS: i32 = 87
+
+const UI_GETAPIVERSION: i32 = 0
+const UI_INIT: i32 = 1
+const UI_SHUTDOWN: i32 = 2
+const UI_KEY_EVENT: i32 = 3
+const UI_MOUSE_EVENT: i32 = 4
+const UI_REFRESH: i32 = 5
+const UI_IS_FULLSCREEN: i32 = 6
+const UI_SET_ACTIVE_MENU: i32 = 7
+const UI_CONSOLE_COMMAND: i32 = 8
+const UI_DRAW_CONNECT_SCREEN: i32 = 9
+
+const UI_API_VERSION: i32 = 6
+const UI_OLD_API_VERSION: i32 = 4
+
+/// uiMenuCommand_t
+const UIMENU_NONE: i32 = 0
+const UIMENU_MAIN: i32 = 1
+const UIMENU_INGAME: i32 = 2
+
+/// VM_Call for ui; 0 when it is not running. See Client.call_cgame.
+fn Client.call_ui(mut c: Client, args: [i32]) -> i32 fails { q.ComError } {
+    if c.ui.is_empty() { return 0 }
+    let held = std.mem.take(mut c.ui)
+    let done = try c.run_ui(mut held, args)
+    c.ui = move held
+    done?
+}
+
+fn Client.run_ui(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 fails { q.ComError } {
+    held[0].call(args)
+    loop {
+        match held[0].run_module(.Ui) {
+            .Done { value } => return value
+            .Fault { kind } => fail program_fault("ui", held[0], kind)
+            .Syscall { number } => {
+                let answer: i32 = 0
+                if number == UI_CMD_EXECUTETEXT || number == UI_KEY_CLEARSTATES {
+                    let when = held[0].arg(1)
+                    let text = if number == UI_CMD_EXECUTETEXT { held[0].cstr(held[0].arg(2)).to_vec() } else { [] }
+                    std.mem.swap(mut c.ui, mut held)
+                    let done = try c.execute_text(number == UI_KEY_CLEARSTATES, when, text)
+                    std.mem.swap(mut c.ui, mut held)
+                    done?
+                } else if number == UI_UPDATESCREEN || number == UI_KEY_SETCATCHER || number == UI_CIN_PLAYCINEMATIC {
+                    let a = [held[0].arg(1), held[0].arg(2), held[0].arg(3), held[0].arg(4), held[0].arg(5), held[0].arg(6)]
+                    let name = if number == UI_CIN_PLAYCINEMATIC { held[0].text(a[0]) } else { "" }
+                    std.mem.swap(mut c.ui, mut held)
+                    let done = try c.reentrant_call(number == UI_UPDATESCREEN, number == UI_KEY_SETCATCHER, name, a)
+                    std.mem.swap(mut c.ui, mut held)
+                    answer = done?
+                } else {
+                    answer = c.ui_trap(mut held[0], number)?
+                }
+                held[0].set_result(answer)
+            }
+        }
+    }
+}
+
+/// Cbuf_ExecuteText for the menus. Commands that would end the program that asks for them wait.
+fn Client.execute_text(mut c: Client, clear_keys: bool, when: i32, text: [u8]) fails { q.ComError } {
+    if clear_keys { return c.clear_key_states()? }
+    match when {
+        0 => {
+            if text.starts_with(b"snd_restart") || text.starts_with(b"vid_restart") || text.starts_with(b"quit") {
+                c.print("^3turning EXEC_NOW '${q.text(text)}' into EXEC_INSERT\n")
+                c.cmds.insert_text(text)
+            } else if text.len() > 0 {
+                c.run_line(text)?
+            } else {
+                c.run_all_commands_now()?
+            }
+        }
+        1 => c.cmds.insert_text(text)
+        2 => c.cmds.add_text(text)
+        _ => fail fatal_error("Cbuf_ExecuteText: bad exec_when")
+    }
+}
+
+/// Cbuf_Execute from inside a program. The host's own commands stay at the front of the buffer.
+fn Client.run_all_commands_now(mut c: Client) fails { q.ComError } {
+    while c.cmds.next_line() is .Some(line) { c.run_line(line)? }
+}
+
+/// CL_UISystemCalls
+fn Client.ui_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 fails { q.ComError } {
+    match number {
+        UI_ERROR => fail drop_error(m.text(m.arg(1)))
+        UI_PRINT => c.print_bytes(m.cstr(m.arg(1)))
+        UI_MILLISECONDS => return c.now
+        UI_CVAR_SET => c.vars.set_safe(m.cstr(m.arg(1)), m.cstr(m.arg(2)))?
+        UI_CVAR_VARIABLEVALUE => return c.vars.value(m.cstr(m.arg(1))).to_bits().to_i32()
+        UI_CVAR_VARIABLESTRINGBUFFER => {
+            let name = m.cstr(m.arg(1)).to_vec()
+            give(mut m, 2, c.vars.string(name))?
+        }
+        UI_CVAR_SETVALUE => c.vars.set_value_safe(m.cstr(m.arg(1)), m.arg_f32(2))?
+        UI_CVAR_RESET => c.vars.reset(m.cstr(m.arg(1)))?
+        UI_CVAR_CREATE => {
+            let _ = c.vars.register_vm(m.cstr(m.arg(1)), m.cstr(m.arg(2)), m.arg(3).to_u32())?
+        }
+        UI_CVAR_INFOSTRINGBUFFER => {
+            let info = c.vars.info_string(m.arg(1).to_u32())?
+            give(mut m, 2, info)?
+        }
+        UI_ARGC => return c.cmds.args.argc().to_i32()
+        UI_ARGV => give(mut m, 2, c.cmds.args.argv(if m.arg(1) < 0 { 0xffffffffu64 } else { m.arg(1).to_u64() }))?
+        UI_FS_FOPENFILE => return c.trap_open(mut m)?
+        UI_FS_READ => {
+            let n = span(m, m.arg(1), m.arg(2))?
+            if m.arg(2) > 0 {
+                let len = m.arg(2).to_u64()
+                let handle = m.arg(3)
+                read_part(mut c.fs, handle, mut m.memory_mut(), n, len)?
+            }
+        }
+        UI_FS_WRITE => {
+            let n = span(m, m.arg(1), m.arg(2))?
+            let _ = c.fs.write(m.arg(3), m.memory()[n..n + m.arg(2).to_u64()]) catch { e => fail file_error(e) }
+        }
+        UI_FS_FCLOSEFILE => c.fs.close(m.arg(1))
+        UI_FS_GETFILELIST => {
+            let size = std.num.max(m.arg(4), 0)
+            let at = span(m, m.arg(3), size)?
+            let list = c.fs.get_file_list(m.text(m.arg(1)), m.text(m.arg(2)), size.to_u64())
+            let _ = m.write(at.to_i32(), list.bytes)
+            return list.count
+        }
+        UI_R_REGISTERMODEL => return c.register_model(m.text(m.arg(1)))
+        UI_R_REGISTERSKIN => return c.register_skin(m.text(m.arg(1)))
+        UI_R_REGISTERSHADERNOMIP => return c.shading.registry.register_shader_no_mip(m.text(m.arg(1))).to_i32()
+        UI_R_CLEARSCENE => c.world.clear_scene()
+        UI_R_ADDREFENTITYTOSCENE => {
+            let at = span(m, m.arg(1), 140)?
+            let e = world.RefEntity.read(m.memory(), at) catch { world.BadRecord { what } => fail drop_error("RE_AddRefEntityToScene: $what") }
+            let _ = c.world.add_entity(e)
+        }
+        UI_R_ADDPOLYTOSCENE => c.trap_polys(m, 1)?
+        UI_R_ADDLIGHTTOSCENE => c.trap_light(m, false)
+        UI_R_RENDERSCENE => {
+            let at = span(m, m.arg(1), 368)?
+            c.render_scene(m.memory(), at)?
+        }
+        UI_R_SETCOLOR => {
+            let p = m.arg(1)
+            c.draw.set_color(if p == 0 { .None } else { .Some([m.load_f32(p), m.load_f32(p + 4), m.load_f32(p + 8), m.load_f32(p + 12)]) })
+        }
+        UI_R_DRAWSTRETCHPIC => c.stretch_pic(m.arg_f32(1), m.arg_f32(2), m.arg_f32(3), m.arg_f32(4), m.arg_f32(5), m.arg_f32(6), m.arg_f32(7), m.arg_f32(8), c.shading.registry.checked(m.arg(9)))
+        UI_CM_LERPTAG => {
+            let _ = c.trap_lerp_tag(mut m)
+        }
+        UI_S_REGISTERSOUND => return c.sound.register(m.text(m.arg(1)))
+        UI_S_STARTLOCALSOUND => c.sound.start_local(m.arg(1), m.arg(2))
+        UI_KEY_KEYNUMTOSTRINGBUF => give(mut m, 2, key_name(m.arg(1)))?
+        UI_KEY_GETBINDINGBUF => give(mut m, 2, c.keys.binding(m.arg(1)))?
+        UI_KEY_SETBINDING => {
+            c.keys.bind(m.arg(1), m.cstr(m.arg(2)))
+            c.vars.modified_flags |= q.CVAR_ARCHIVE
+        }
+        UI_KEY_ISDOWN => return truth(c.keys.is_down(m.arg(1)))
+        UI_KEY_GETOVERSTRIKEMODE => return truth(c.keys.overstrike)
+        UI_KEY_SETOVERSTRIKEMODE => c.keys.overstrike = m.arg(1) != 0
+        UI_KEY_GETCATCHER => return c.keys.catcher
+        UI_GETCLIPBOARDDATA => give(mut m, 1, c.clipboard)?
+        UI_GETGLCONFIG => {
+            let at = span(m, m.arg(1), GLCONFIG_BYTES.to_i32())?
+            c.write_glconfig(mut m.memory_mut(), at)
+        }
+        UI_GETCLIENTSTATE => {
+            let at = span(m, m.arg(1), 12 + 3 * 1024)?
+            q.write_i32(mut m.memory_mut(), at, c.conn.state)
+            q.write_i32(mut m.memory_mut(), at + 4, c.conn.connect_packets)
+            q.write_i32(mut m.memory_mut(), at + 8, c.active.snap.player.client)
+            q.write_cstr(mut m.memory_mut(), at + 12, 1024, c.conn.server_name)
+            q.write_cstr(mut m.memory_mut(), at + 1036, 1024, b"")
+            q.write_cstr(mut m.memory_mut(), at + 2060, 1024, c.conn.server_message_text)
+        }
+        UI_GETCONFIGSTRING => {
+            let i = m.arg(1)
+            if i < 0 || i.to_u64() >= q.MAX_CONFIGSTRINGS { return 0 }
+            let s = c.active.config_string(i.to_u64())
+            if m.arg(3) > 0 { give(mut m, 2, s)? }
+            return truth(s.len() > 0)
+        }
+        UI_LAN_GETPINGQUEUECOUNT => return c.browser.pings_waiting()
+        UI_LAN_CLEARPING => c.browser.clear_ping(m.arg(1))
+        UI_LAN_GETPING => {
+            let (address, time) = c.get_ping(m.arg(1))
+            give(mut m, 2, address)?
+            m.store_i32(m.arg(4), time)
+        }
+        UI_LAN_GETPINGINFO => give(mut m, 2, c.browser.ping_info(m.arg(1)))?
+        UI_CVAR_REGISTER => c.trap_cvar_register(mut m)?
+        UI_CVAR_UPDATE => {
+            let at = span(m, m.arg(1), VMCVAR_BYTES)?
+            c.vars.update_vm(mut m.memory_mut(), at)?
+        }
+        UI_MEMORY_REMAINING => return MEMORY_REMAINING
+        UI_GET_CDKEY => if m.arg(1) != 0 { m.store_u8(m.arg(1), 0) }
+        UI_SET_CDKEY => {}
+        UI_R_REGISTERFONT => {
+            let at = span(m, m.arg(3), 20548)?
+            c.register_font(m.arg(2), mut m.memory_mut(), at)
+        }
+        UI_R_MODELBOUNDS => {
+            let b = c.world.model_bounds(m.arg(1).to_u32())
+            m.store_vec3(m.arg(2), b.mins)
+            m.store_vec3(m.arg(3), b.maxs)
+        }
+        UI_PC_ADD_GLOBAL_DEFINE => return truth(c.scripts.define(m.cstr(m.arg(1))))
+        UI_PC_LOAD_SOURCE => return c.load_script(m.cstr(m.arg(1)))
+        UI_PC_FREE_SOURCE => return truth(c.scripts.sources.free(m.arg(1)))
+        UI_PC_READ_TOKEN => {
+            let at = span(m, m.arg(2), bot.PcToken.SIZE.to_i32())?
+            let token = bot.PcToken {}
+            if !c.scripts.read(m.arg(1), mut token) { return 0 }
+            token.write(mut m.memory_mut(), at)
+            c.script_messages()
+            return 1
+        }
+        UI_PC_SOURCE_FILE_AND_LINE => {
+            let .Some((name, line)) = c.scripts.sources.file_and_line(m.arg(1)) else { return 0 }
+            m.write_cstr(m.arg(2), name, 128)
+            m.store_i32(m.arg(3), line)
+            return 1
+        }
+        UI_S_STOPBACKGROUNDTRACK => c.sound.stop_background_track()
+        UI_S_STARTBACKGROUNDTRACK => c.sound.start_background_track(m.text(m.arg(1)), if m.arg(2) == 0 { "" } else { m.text(m.arg(2)) })
+        UI_REAL_TIME => return c.trap_real_time(mut m)
+        UI_LAN_GETSERVERCOUNT => return c.browser.count(m.arg(1))
+        UI_LAN_GETSERVERADDRESSSTRING => give(mut m, 3, c.browser.address(m.arg(1), m.arg(2)))?
+        UI_LAN_GETSERVERINFO => {
+            let info = c.browser.info(m.arg(1), m.arg(2), mut c.log)?
+            give(mut m, 3, info)?
+        }
+        UI_LAN_MARKSERVERVISIBLE => c.browser.mark_visible(m.arg(1), m.arg(2), m.arg(3) != 0)
+        UI_LAN_UPDATEVISIBLEPINGS => return truth(c.update_visible_pings(m.arg(1)))
+        UI_LAN_RESETPINGS => c.browser.reset_pings(m.arg(1))
+        UI_LAN_LOADCACHEDSERVERS => c.load_server_cache()
+        UI_LAN_SAVECACHEDSERVERS => c.save_server_cache()
+        UI_LAN_ADDSERVER => return c.browser.add(m.arg(1), m.cstr(m.arg(2)), c.parse_address(m.cstr(m.arg(3))))
+        UI_LAN_REMOVESERVER => c.browser.remove(m.arg(1), c.parse_address(m.cstr(m.arg(2))))
+        UI_CIN_STOPCINEMATIC => return c.stop_cinematic(m.arg(1))?
+        UI_CIN_RUNCINEMATIC => return c.run_cinematic(m.arg(1))?
+        UI_CIN_DRAWCINEMATIC => c.draw_cinematic(m.arg(1))
+        UI_CIN_SETEXTENTS => c.videos.set_extents(m.arg(1), m.arg(2), m.arg(3), m.arg(4), m.arg(5))
+        UI_R_REMAP_SHADER => {
+            let _ = c.shading.registry.remap(m.text(m.arg(1)), m.text(m.arg(2)), if m.arg(3) == 0 { "" } else { m.text(m.arg(3)) })
+        }
+        UI_VERIFY_CDKEY => return 1
+        UI_LAN_SERVERSTATUS => {
+            if m.arg(1) == 0 {
+                c.browser.clear_statuses()
+                return 0
+            }
+            let .Some(text) = c.server_status(m.cstr(m.arg(1)), m.arg(2) != 0) else { return 0 }
+            give(mut m, 2, text)?
+            return 1
+        }
+        UI_LAN_GETSERVERPING => return c.browser.ping_of(m.arg(1), m.arg(2))
+        UI_LAN_SERVERISVISIBLE => return truth(c.browser.is_visible(m.arg(1), m.arg(2)))
+        UI_LAN_COMPARESERVERS => return c.browser.compare(m.arg(1), m.arg(2), m.arg(3) != 0, m.arg(4), m.arg(5))
+        UI_FS_SEEK => {
+            let from = assets.SeekFrom.from_i32(m.arg(3)) catch { e => fail file_error(e) }
+            return c.fs.seek(m.arg(1), m.arg(2), from) catch { e => fail file_error(e) }
+        }
+        UI_SET_PBCLSTATUS => {}
+        _ => fail drop_error("Bad UI system trap: $number")
+    }
+    0
+}
+
+/// CL_InitUI
+fn Client.init_ui(mut c: Client) fails { q.ComError } {
+    let program = c.load_program("ui") catch { q.ComError { message, .. } => fail fatal_error(message) }
+    c.ui.clear()
+    c.ui.push(move program)
+    let v = c.call_ui([UI_GETAPIVERSION])?
+    if v != UI_OLD_API_VERSION && v != UI_API_VERSION {
+        c.ui.clear()
+        c.ui_started = false
+        fail drop_error("User Interface is version $v, expected $UI_API_VERSION")
+    }
+    let _ = c.call_ui([UI_INIT, truth(c.conn.state >= CA_AUTHORIZING && c.conn.state < CA_ACTIVE)])?
+}
+
+/// CL_ShutdownUI
+fn Client.shutdown_ui(mut c: Client) fails { q.ComError } {
+    c.set_catcher(c.keys.catcher & ~KEYCATCH_UI)?
+    c.ui_started = false
+    if c.ui.is_empty() { return }
+    let _ = c.call_ui([UI_SHUTDOWN])?
+    c.ui.clear()
+}
+
+/// Opens one of the menus the engine knows of, or closes them all.
+fn Client.set_active_menu(mut c: Client, menu: i32) fails { q.ComError } { let _ = c.call_ui([UI_SET_ACTIVE_MENU, menu])? }

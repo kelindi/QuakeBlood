@@ -1,0 +1,299 @@
+/// Recording and playing demos: files of the server's own messages (cl_main.c).
+namespace client
+
+/// Demo formats beyond the client's own two protocols that a demo may be in. The C engine lists 67
+/// and 66. 70 and 69 have the messages of 71 in every bit; the protocol numbers differ only in how
+/// packets are protected on the way, which a demo does not contain. OpenArena's own demos are 70.
+const DEMO_PROTOCOLS: [i32; 4] = [67, 66, 70, 69]
+
+fn is_demo_protocol(n: i32) -> bool {
+    for p in DEMO_PROTOCOLS { if p == n { return true } }
+    false
+}
+
+/// CL_WriteDemoMessage: a message as it came, less the channel's header.
+fn Client.write_demo_message(mut c: Client, msg: q.Msg, header: u64) {
+    let d: Vec<u8> = []
+    push_i32(mut d, c.conn.server_message)
+    push_i32(mut d, (msg.cur_size - header).to_i32())
+    d.push_bytes(msg.data.view_of()[header..msg.cur_size])
+    c.write_demo(d)
+}
+
+fn Client.write_demo(mut c: Client, d: [u8]) {
+    let failed = try c.fs.write(c.conn.record_file, d)
+    if failed is .Err(_) { c.print("ERROR: couldn't write to the demo.\n") }
+    c.conn.record_size += d.len()
+}
+
+/// CL_StopRecord_f
+pub fn Client.stop_record(mut c: Client) {
+    if !c.conn.recording {
+        c.print("Not recording a demo.\n")
+        return
+    }
+    let end: [u8; 8] = [255u8; 8]
+    c.write_demo(end)
+    c.fs.close(c.conn.record_file)
+    c.conn.record_file = 0
+    c.conn.recording = false
+    c.conn.single_player_recording = false
+    c.print("Stopped demo.\n")
+}
+
+/// Which number a demo made now ends in.
+fn Client.wire_protocol(c: Client) -> i32 {
+    if c.conn.compat { c.vars.integer(b"com_legacyprotocol") } else { c.vars.integer(b"com_protocol") }
+}
+
+/// CL_Record_f: record [name]. Starts with a game state made from what is known now.
+pub fn Client.record(mut c: Client) fails { q.ComError } {
+    if c.cmds.args.argc() > 2 {
+        c.print("record <demoname>\n")
+        return
+    }
+    if c.conn.recording {
+        if !c.conn.single_player_recording { c.print("Already recording.\n") }
+        return
+    }
+    if c.conn.state != CA_ACTIVE {
+        c.print("You must be in a level to record.\n")
+        return
+    }
+    // Interpolation would show a local game smoother than a demo of it can be.
+    if c.conn.server_address.is_local() && c.vars.value(b"g_synchronousClients") == 0.0 && c.vars.integer(b"cl_autoRecordDemo") == 0 {
+        c.print("^3WARNING: You should set 'g_synchronousClients 1' for smoother demo recording\n")
+    }
+    let protocol = c.wire_protocol()
+    let demo = ""
+    let path = ""
+    if c.cmds.args.argc() == 2 {
+        demo = q.text(c.cmds.args.argv(1))
+        path = "demos/$demo.dm_$protocol"
+    } else {
+        for n in 0..10000i32 {
+            demo = "demo${digits4(n)}"
+            path = "demos/$demo.dm_$protocol"
+            if !c.fs.written_exists(path) { break }
+        }
+    }
+    c.print("recording to $path.\n")
+    let opened = try c.fs.open(path, .Write)
+    c.conn.record_file = match opened {
+        .Ok(o) => o.handle
+        .Err(_) => 0
+    }
+    if c.conn.record_file == 0 {
+        c.print("ERROR: couldn't open.\n")
+        return
+    }
+    c.conn.recording = true
+    c.conn.record_size = 0
+    c.conn.single_player_recording = c.vars.value(b"ui_recordSPDemo") != 0.0
+    c.conn.demo_name = move demo
+    // Do not start writing until an uncompressed snapshot arrives.
+    c.conn.demo_waiting = true
+
+    let msg = q.Msg.new(q.MAX_MSGLEN)
+    msg.bitstream()
+    msg.write_long(c.conn.reliable_sequence)
+    msg.write_byte(q.SVC_GAMESTATE)
+    msg.write_long(c.conn.server_command)
+    for i in 0..q.MAX_CONFIGSTRINGS {
+        if c.active.offsets[i] == 0 { continue }
+        msg.write_byte(q.SVC_CONFIGSTRING)
+        msg.write_short(i.to_i32())
+        msg.write_big_string(c.active.config_string(i))
+    }
+    for i in 0..q.MAX_GENTITIES {
+        let e = c.active.baselines[i]
+        if e.number == 0 { continue }
+        msg.write_byte(q.SVC_BASELINE)
+        msg.write_delta_entity(q.EntityState {}, e, true)?
+    }
+    msg.write_byte(q.SVC_EOF)
+    msg.write_long(c.conn.client_num)
+    msg.write_long(c.conn.checksum_feed)
+    msg.write_byte(q.SVC_EOF)
+    let d: Vec<u8> = []
+    push_i32(mut d, c.conn.server_message - 1)
+    push_i32(mut d, msg.cur_size.to_i32())
+    d.push_bytes(msg.bytes())
+    c.write_demo(d)
+}
+
+fn push_i32(mut d: Vec<u8>, v: i32) {
+    let at = d.len()
+    for _ in 0..4 { d.push(0) }
+    q.write_i32(mut d, at, v)
+}
+
+fn digits4(n: i32) -> str {
+    let s = "$n"
+    while s.len() < 4 { s = "0$s" }
+    s
+}
+
+/// CL_ReadDemoMessage: one message of the demo being played.
+fn Client.read_demo_message(mut c: Client) fails { q.ComError } {
+    let at = c.conn.demo_at
+    let left = c.conn.demo.len() - at
+    if left < 8 { return c.demo_completed()? }
+    let size = q.read_i32(c.conn.demo, at + 4)
+    c.conn.server_message = q.read_i32(c.conn.demo, at)
+    if size == -1 { return c.demo_completed()? }
+    if size < 0 || size.to_u64() > q.MAX_MSGLEN { fail drop_error("CL_ReadDemoMessage: demoMsglen > MAX_MSGLEN") }
+    if left - 8 < size.to_u64() {
+        c.print("Demo file was truncated.\n")
+        return c.demo_completed()?
+    }
+    let msg = std.mem.replace(mut c.demo_message, q.Msg.new(0))
+    if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
+    msg.load(c.conn.demo.view_of()[at + 8..at + 8 + size.to_u64()])
+    c.conn.demo_at = at + 8 + size.to_u64()
+    c.conn.last_packet_time = c.real_time
+    msg.begin_reading()
+    let done = try c.parse_server_message(mut msg)
+    c.demo_message = move msg
+    done?
+}
+
+/// CL_DemoCompleted: prints how fast it went, disconnects, and starts the next demo.
+fn Client.demo_completed(mut c: Client) fails { q.ComError } {
+    if c.vars.integer(b"timedemo") != 0 {
+        let time = c.now - c.conn.time_demo_start
+        if time > 0 {
+            let n = c.conn.time_demo_frames
+            let deviation = one_decimal(deviation_of(c.conn.time_demo_durations).to_f64())
+            let line = "$n frames ${one_decimal(time.to_f64() / 1000.0)} seconds ${one_decimal(n.to_f64() * 1000.0 / time.to_f64())} fps ${c.conn.time_demo_min}.0/${one_decimal((time.to_f32() / n.to_f32()).to_f64())}/${c.conn.time_demo_max}.0/$deviation ms\n"
+            c.print(line)
+            let path = q.text(c.vars.string(b"cl_timedemoLog"))
+            if !path.is_empty() {
+                let out: Vec<u8> = []
+                out.push_str("# $line")
+                for d in c.conn.time_demo_durations { out.push_str("$d\n") }
+                let ok = c.fs.write_file(path, out) catch { _ => false }
+                c.print(if ok { "$path written\n" } else { "Couldn't open $path for writing\n" })
+            }
+        }
+    }
+    c.disconnect(true)?
+    c.next_demo()?
+}
+
+/// CL_DemoFrameDurationSDev
+fn deviation_of(d: Vec<u8>) -> f32 {
+    if d.len() == 0 { return 0.0 }
+    let mean: f32 = 0.0
+    for x in d { mean += x.to_f32() }
+    mean /= d.len().to_f32()
+    let variance: f32 = 0.0
+    for x in d { variance += (x.to_f32() - mean) * (x.to_f32() - mean) }
+    std.f32.sqrt(variance / d.len().to_f32())
+}
+
+/// %.1f
+fn one_decimal(v: f64) -> str {
+    let tenths = (std.f64.abs(v) * 10.0 + 0.5).to_i64()
+    "${if v < 0.0 && tenths > 0 { "-" } else { "" }}${tenths / 10}.${tenths % 10}"
+}
+
+/// CL_NextDemo: runs what the cvar nextdemo says, for demo loops.
+fn Client.next_demo(mut c: Client) fails { q.ComError } {
+    let v = c.vars.string(b"nextdemo").to_vec()
+    c.dprint("CL_NextDemo: ${q.text(v)}\n")
+    if v.is_empty() { return }
+    c.vars.set(b"nextdemo", b"")?
+    v.push('\n')
+    c.cmds.add_text(v)
+}
+
+/// CL_WalkDemoExt: tries every protocol a demo may be in. The protocol found, or -1.
+fn Client.walk_demo(mut c: Client, name: str, mut found: str) -> i32 {
+    let tried: Vec<i32> = []
+    let wanted = [c.vars.integer(b"com_legacyprotocol"), c.vars.integer(b"com_protocol"), DEMO_PROTOCOLS[0], DEMO_PROTOCOLS[1], DEMO_PROTOCOLS[2], DEMO_PROTOCOLS[3]]
+    for p in wanted {
+        if p <= 0 || tried.contains(p) { continue }
+        tried.push(p)
+        found = "demos/$name.dm_$p"
+        if c.load_demo(found) {
+            c.print("Demo file: $found\n")
+            return p
+        }
+        c.print("Not found: $found\n")
+    }
+    -1
+}
+
+fn Client.load_demo(mut c: Client, path: str) -> bool {
+    let data = c.fs.read_file(path) catch { _ => .None }
+    let .Some(d) = data else { return false }
+    c.conn.demo = move d
+    c.conn.demo_at = 0
+    true
+}
+
+/// CL_PlayDemo_f: demo name[.dm_N]. The first messages are read here, up to the start of cgame.
+pub fn Client.play_demo(mut c: Client) fails { q.ComError } {
+    if c.cmds.args.argc() != 2 {
+        c.print("demo <demoname>\n")
+        return
+    }
+    let name = q.text(c.cmds.args.argv(1))
+    // Make sure a local server is killed. 2 means: do not say so to the player.
+    c.vars.set(b"sv_killserver", b"2")?
+    c.disconnect(true)?
+
+    let path = ""
+    let protocol: i32 = -1
+    let dot = last_dot(name)
+    let has_ext = dot < name.len() && std.text.lower(name[dot + 1..]).starts_with("dm_")
+    if has_ext {
+        protocol = q.atoi(name[dot + 4..])
+        if is_demo_protocol(protocol) || protocol == c.vars.integer(b"com_protocol") || protocol == c.vars.integer(b"com_legacyprotocol") {
+            path = "demos/$name"
+            c.load_demo(path)
+        } else {
+            c.print("Protocol $protocol not supported for demos\n")
+            protocol = c.walk_demo(name[0..dot].clone(), mut path)
+        }
+    } else {
+        protocol = c.walk_demo(name, mut path)
+    }
+    if c.conn.demo.is_empty() { fail drop_error("couldn't open $path") }
+    c.conn.demo_name = name.clone()
+    c.close_console()?
+    c.conn.state = CA_CONNECTED
+    c.conn.playing = true
+    c.conn.server_name = move name
+    c.conn.compat = protocol <= c.vars.integer(b"com_legacyprotocol")
+    while c.conn.state >= CA_CONNECTED && c.conn.state < CA_PRIMED { c.read_demo_message()? }
+    // The first frame after this is long: loading time is not game time.
+    c.conn.first_demo_frame_skipped = false
+}
+
+/// Where the last dot of a name is, or its length.
+fn last_dot(s: str) -> u64 {
+    let i = s.len()
+    while i > 0 {
+        i -= 1
+        if s.byte(i) == '.' { return i }
+    }
+    s.len()
+}
+/// The part of CL_Frame that records every game with cl_autoRecordDemo.
+fn Client.auto_record(mut c: Client) fails { q.ComError } {
+    if c.vars.integer(b"cl_autoRecordDemo") == 0 { return }
+    if c.conn.state == CA_ACTIVE && !c.conn.recording && !c.conn.playing {
+        let t = calendar(c.unix_time + c.utc_offset.to_i64())
+        let now = "${digits4(t[5] + 1900)}${digits2(t[4] + 1)}${digits2(t[3])}${digits2(t[2])}${digits2(t[1])}${digits2(t[0])}"
+        // Replace the ':' in the address as it is not a valid file name character.
+        let server = c.conn.server_name.clone()
+        let colon = server.find(":") catch { NotFound { .. } => server.len() }
+        if colon < server.len() { server = "${server[0..colon]}.${server[colon + 1..]}" }
+        let (_, file) = split_path(c.active.map_name)
+        c.run_line("record $now-$server-${assets.strip_extension(file)}")?
+    } else if c.conn.state != CA_ACTIVE && c.conn.recording { c.stop_record() }
+}
+
+fn digits2(n: i32) -> str { if n < 10 { "0$n" } else { "$n" } }

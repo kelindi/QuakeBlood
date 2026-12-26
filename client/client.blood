@@ -1,4 +1,680 @@
+/// The game client: cl_main.c. One Client holds everything; the host steps it and carries data in and out.
+///
+/// Every frame the host
+/// 1. passes on input with key, character, mouse and joystick, and packets with receive;
+/// 2. calls begin_frame(now), then run_commands until it asks for nothing more, then finish_frame;
+/// 3. uploads shading.registry.images.uploads, draws frame, plays the output of sound, sends what
+///    net.take_outgoing gives, and does what requests ask for.
+/// A client with no server beside it can use update, which is step 2 in one call.
+///
+/// A server in the same program shares vars, cmds, fs and net: the host moves them (std.mem.swap) to
+/// whichever of the two is running.
+///
+/// Errors that end a game are dealt with here, as Com_Error does with ERR_DROP: the message goes to the
+/// console, the connection ends and the menu opens. Only errors the engine can't go on from reach the host.
 namespace client
 
-/// Package marker until the port lands.
-pub const VERSION: u32 = 1u32
+/// What the host decides before the client starts. Nothing here can be changed by a server.
+pub struct Config {
+    /// com_basegame: the folder the game's files are in.
+    pub base_game: str
+    /// com_gamename: what master servers and servers call this game.
+    pub game_name: str = ""
+    /// com_protocol
+    pub protocol: i32 = 71i32
+    /// Variables of the game's own with their first values and q.CVAR_ flags, such as the player's name and
+    /// model, which the engine must have before the game's programs run.
+    pub game_vars: Vec<(str, str, u32)> = []
+    /// Videos that stop on their last picture instead of ending.
+    pub held_videos: Vec<str> = []
+    /// What to call this game to master servers that only know its old protocol.
+    pub legacy_master_name: str = ""
+    /// The host can record and play Opus voice.
+    pub voice: bool = false
+    /// Shown in the console's corner.
+    pub version: str = "Blood"
+    /// The settings file, below the game folder, and the console's history.
+    pub config_file: str = "config.cfg"
+    pub history_file: str = "history"
+    /// The screen, in pixels.
+    pub width: u32 = 640u32
+    pub height: u32 = 480u32
+    /// The rate of the host's sound output, in frames a second.
+    pub sound_rate: u32 = 48000u32
+    /// Play nothing for a missing sound file instead of the default sound (sound.Config).
+    pub silent_missing: bool = false
+    /// The largest texture the host can upload, and what else its graphics can do.
+    pub max_texture_size: u32 = 4096u32
+    pub gpu: render.Gpu = render.Gpu {}
+    /// Sizes the game's compiled files were built with.
+    pub limits: q.Limits = q.Limits {}
+}
+
+/// Things only the host can do. It empties the list when it has done them.
+pub enum Request {
+    /// The player chose to leave.
+    Quit
+    /// Stop a server running in this program, for this reason.
+    KillServer(str)
+    /// Look up a host name and answer with Client.resolved.
+    Resolve(str)
+    /// Fetch a file by HTTP and answer with Client.fetched.
+    Fetch { url: str, name: str }
+    /// Decode a compressed sound file and answer with sound.supply or Client.no_sound.
+    DecodeSound { sfx: i32, name: str, data: Vec<u8> }
+    /// The game folder changed: mount its archives, then call Client.files_changed.
+    GameChanged(str)
+    /// vid_restart: make the screen anew with the r_ settings, and set the size with Client.resize.
+    RestartVideo
+    /// The picture just drawn is a frame of a recording: answer with Client.captured.
+    Capture
+    /// Open a compressed music file and answer with sound.stream_opened or sound.stream_failed; then read
+    /// decoded music from it and answer with sound.stream_data; then forget it.
+    OpenMusic { stream: u32, name: str, data: Vec<u8> }
+    ReadMusic { stream: u32, bytes: u32 }
+    CloseMusic(u32)
+    /// Encode voice with Opus and answer with Client.voice_encoded.
+    EncodeVoice(sound.ToEncode)
+    /// Decode voice and answer with Client.voice_decoded.
+    DecodeVoice(sound.ToDecode)
+}
+
+/// What Client.run_commands wants the host to do before it is called again.
+pub enum Ask {
+    None
+    /// Carry out one of the host's own commands; its words are in cmds.args.
+    Command(u32)
+    /// A command nobody knows, while a server runs here: offer it to the server's game, and if that does
+    /// not want it either, call Client.unknown_command.
+    Game
+}
+
+pub struct Client {
+    pub config: Config
+    /// Shared with a server in the same program.
+    pub vars: q.Cvars
+    pub cmds: q.Commands
+    pub fs: assets.Vfs
+    pub net: q.Net
+    /// Empty, except while the renderer reads files (GameFiles).
+    files: GameFiles
+
+    pub active: Active
+    pub conn: Connection
+    pub limits: q.Limits
+    /// Sys_Milliseconds, set by begin_frame.
+    pub now: i32 = 0i32
+    /// cls.realtime: the client's own clock, which starts at 0 and is scaled by timescale.
+    pub real_time: i32 = 0i32
+    /// cls.frametime: how long the last frame took on that clock.
+    pub frame_time: i32 = 0i32
+    pub frame_count: i32 = 0i32
+    /// com_cl_running
+    pub running: bool = false
+    pub requests: Vec<Request> = []
+
+    pub keys: Keys
+    pub console: Console = Console {}
+    /// g_consoleField: the line being typed in the console.
+    pub line: q.Field = q.Field {}
+    pub chat: q.Field = q.Field {}
+    /// What ctrl-v pastes. The host sets it when the system's clipboard changes.
+    pub clipboard: Vec<u8> = []
+    history: History = History {}
+    chat_player: i32 = -1i32
+    chat_team: bool = false
+    buttons: Vec<Button>
+    mouse_looking: bool = false
+    /// com_frameTime when the last command was made, and the time since (frame_msec).
+    last_command_time: i32 = 0i32
+    command_msec: i32 = 1i32
+
+    /// Zero or one program each.
+    pub cgame: Vec<vm.Vm> = []
+    pub ui: Vec<vm.Vm> = []
+    ui_started: bool = false
+    ui_old_api: bool = false
+    registered: bool = false
+    pub shading: world.Painter
+    /// Goes up when every picture and mesh the host has uploaded is out of date.
+    pub generation: u32 = 0u32
+    in_2d: bool = false
+    corners: Vec<world.PolyVert> = []
+    polygon: Vec<q.Vec3> = []
+    big_config: Vec<u8> = []
+    pub world: world.Renderer
+    pub draw: render.Draw2D = render.Draw2D {}
+    /// What to draw; valid after finish_frame.
+    pub frame: render.Frame = render.Frame {}
+    /// WORLD_MESH was replaced: upload world.world.mesh again.
+    pub world_changed: bool = false
+    char_set: u32 = 0u32
+    white: u32 = 0u32
+    console_shader: u32 = 0u32
+    screen_depth: i32 = 0i32
+    graph: Vec<f32> = []
+    graph_at: u64 = 0u64
+    pub sound: sound.System
+    /// Where the host's output is: frames played since the start, and how many more to mix ahead. The host
+    /// sets both before finish_frame.
+    pub sound_played: i64 = 0i64
+    pub sound_ahead: u32 = 4800u32
+    tracks: Vec<Track> = []
+    /// Seconds since 1970 and the seconds to add for local time. The host keeps them up to date.
+    pub unix_time: i64 = 0i64
+    pub utc_offset: i32 = 0i32
+    pub map: cm.Map
+    scripts: Scripts
+    videos: Videos = Videos {}
+    avi: Avi = Avi {}
+    pub browser: Browser
+
+    pending_connect: Option<(str, u16)> = .None
+    reconnect_args: Vec<u8> = []
+    rcon_address: q.NetAdr = .Bad
+    pure_server: bool = false
+    cheats_allowed: bool = true
+    no_game_restart: bool = false
+    old_game_set: bool = false
+    old_game: Vec<u8> = []
+    files_game: str = ""
+    files_feed: i32 = 0i32
+    mounted: Set<str> = Set.new()
+    shownet: i32 = 0i32
+    seed: i32 = 0i32
+    /// The next error is the player's own doing and needs no message (ERR_DISCONNECT).
+    leaving: bool = false
+    /// It is the server's doing (ERR_SERVERDISCONNECT).
+    server_left: bool = false
+    handling_error: bool = false
+    demo_message: q.Msg = q.Msg {}
+    packet_message: q.Msg = q.Msg {}
+    out_message: q.Msg = q.Msg {}
+    log: Vec<u8> = []
+    /// Everything printed since the host last cleared it, for a terminal or a log file.
+    pub output: Vec<u8> = []
+}
+
+/// Client commands have numbers of their own, so that the host's can be told apart.
+const FIRST_COMMAND: u32 = 0x1000
+const FIRST_BUTTON: u32 = 0x2000
+const COMMANDS: [str; 50] = [
+    "cmd", "configstrings", "clientinfo", "snd_restart", "vid_restart", "disconnect", "record", "demo", "cinematic", "stoprecord",
+    "connect", "reconnect", "localservers", "globalservers", "rcon", "ping", "serverstatus", "showip", "fs_openedList",
+    "fs_referencedList", "model", "video", "stopvideo", "sayto", "toggleconsole", "togglemenu", "messagemode", "messagemode2",
+    "messagemode3", "messagemode4", "clear", "condump", "bind", "unbind", "unbindall", "bindlist", "centerview", "voip", "quit",
+    "writeconfig", "play", "music", "stopmusic", "s_list", "s_stop", "s_info", "shaderlist", "imagelist", "+voiprecord",
+    "-voiprecord",
+]
+
+/// Makes a client over files that are already mounted. Call start before anything else.
+pub fn Client.new(move config: Config, move fs: assets.Vfs, now: i32) -> Client fails { q.ComError } {
+    let vars = q.Cvars.new()
+    let net = q.Net.new(mut vars, now)?
+    let limits = config.limits
+    let none = assets.Vfs.new("none") catch { _ => fail fatal_error("could not make an empty file system") }
+    let c = Client {
+        config: move config, vars: move vars, cmds: q.Commands.new(), fs: move fs, net: move net, files: GameFiles { fs: move none }
+        active: Active.new(), conn: Connection.new(), limits, now, keys: Keys.new(), buttons: Vec.filled(BUTTON_NAMES.len(), Button {})
+        shading: world.Painter.new(render.Registry.new()), world: world.Renderer.new(world.Config {}), sound: sound.System.new(sound.Config {})
+        map: cm.Map.empty(), scripts: Scripts.new(), browser: Browser.new()
+        seed: now, graph: Vec.filled(1024, 0.0f32)
+    }
+    c.conn.state = CA_DISCONNECTED
+    c.register_cvars()?
+    c.start_sound()
+    for i in 0..COMMANDS.len() { c.cmds.add(COMMANDS[i], FIRST_COMMAND + i.to_u32()) }
+    for i in 0..BUTTON_NAMES.len() {
+        c.cmds.add("+${BUTTON_NAMES[i]}", FIRST_BUTTON + i.to_u32() * 2)
+        c.cmds.add("-${BUTTON_NAMES[i]}", FIRST_BUTTON + i.to_u32() * 2 + 1)
+    }
+    c.cmds.set_completer(b"demo", .Files(q.FileQuery { dir: "demos", filter: "demos/*.dm_*" }))
+    c.cmds.set_completer(b"rcon", .Line)
+    c.cmds.set_completer(b"sayto", .Player)
+    c.cmds.set_completer(b"bind", .Bind)
+    c.cmds.set_completer(b"unbind", .Key)
+    c.cmds.set_completer(b"condump", .Files(q.FileQuery { ext: "txt", any_disk: true }))
+    c.cmds.set_completer(b"writeconfig", .Files(q.FileQuery { ext: "cfg", any_disk: true }))
+    c
+}
+
+/// CL_Init and CL_StartHunkUsers: starts the renderer, the sound and the menu. random is at least 16 bytes
+/// nobody can guess, for the player's identity file. Load the settings first: run_config, then the
+/// commands it leaves.
+pub fn Client.start(mut c: Client, random: [u8]) fails { q.ComError } {
+    c.print("----- Client Initialization -----\n")
+    c.load_history()
+    c.files_game = q.text(c.vars.string(b"fs_game"))
+    if let_game(c.files_game) {
+        let base = q.text(c.vars.string(b"fs_basegame"))
+        let game = c.files_game.clone()
+        c.fs.set_games(base, game) catch { _ => fail drop_error("bad game folder $game") }
+    }
+    c.running = true
+    c.vars.set(b"cl_running", b"1")?
+    c.generate_key(random)
+    c.update_guid(b"")?
+    c.start_renderer()?
+    c.print("----- Client Initialization Complete -----\n")
+    let started = try c.start_users()
+    c.settle(move started)?
+}
+
+fn let_game(game: str) -> bool { !game.is_empty() }
+
+/// The scripts Com_Init runs. Follow it with run_commands until that asks for nothing.
+pub fn Client.run_config(mut c: Client) {
+    c.cmds.add_text("exec default.cfg\nexec ${c.config.config_file}\nexec autoexec.cfg\n")
+}
+
+/// Com_WriteConfigToFile: the settings and key bindings, as a script.
+pub fn Client.config_text(mut c: Client) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str("// generated by the engine, do not modify\n")
+    out.push_bytes(c.keys.bindings_text())
+    out.push_bytes(c.vars.archive_text())
+    out
+}
+
+/// Com_WriteConfiguration: saves the settings when one has changed.
+fn Client.save_config(mut c: Client) {
+    if (c.vars.modified_flags & q.CVAR_ARCHIVE) == 0 { return }
+    c.vars.modified_flags &= ~q.CVAR_ARCHIVE
+    let name = c.config.config_file.clone()
+    c.write_config(name)
+}
+
+fn Client.write_config(mut c: Client, name: str) {
+    let d = c.config_text()
+    let ok = c.fs.write_file(name, d) catch { _ => false }
+    if !ok { c.print("Couldn't write $name.\n") }
+}
+
+/// Com_Printf
+pub fn Client.print(mut c: Client, s: str) { c.print_bytes(s) }
+
+fn Client.print_bytes(mut c: Client, s: [u8]) {
+    c.output.push_bytes(s)
+    if c.vars.integer(b"cl_noprint") != 0 { return }
+    c.console.fit(c.config.width.to_u64(), c.vars.value(b"con_scale"))
+    c.console.print(s, c.real_time)
+}
+
+/// Com_DPrintf
+pub fn Client.dprint(mut c: Client, s: str) { if c.vars.integer(b"developer") != 0 { c.print(s) } }
+
+/// Prints what the shared parts have to say.
+fn Client.take_logs(mut c: Client) {
+    if c.vars.log.len() > 0 {
+        let d = std.mem.take(mut c.vars.log)
+        c.print_bytes(d)
+    }
+    if c.cmds.log.len() > 0 {
+        let d = std.mem.take(mut c.cmds.log)
+        c.print_bytes(d)
+    }
+    if c.net.log.len() > 0 {
+        let d = std.mem.take(mut c.net.log)
+        c.print_bytes(d)
+    }
+    if c.log.len() > 0 {
+        let d = std.mem.take(mut c.log)
+        c.print_bytes(d)
+    }
+}
+
+/// Com_Error's second half. Passes on what the engine can't go on from; ends the game for the rest.
+fn Client.settle(mut c: Client, move done: Result<(), q.ComError>) fails { q.ComError } {
+    c.take_logs()
+    let .Err(e) = done else { return }
+    if e.fatal { fail e }
+    let quiet = c.leaving || c.server_left
+    if !c.leaving { c.vars.set(b"com_errorMessage", e.message)? }
+    c.leaving = false
+    c.server_left = false
+    if !quiet { c.print("********************\nERROR: ${e.message}\n********************\n") }
+    c.requests.push(.KillServer(if quiet { "Server disconnected" } else { "Server crashed: ${e.message}" }))
+    c.screen_depth = 0
+    c.handling_error = true
+    // The programs may be in the middle of a call; they start again from their files.
+    c.cgame.clear()
+    c.ui.clear()
+    c.ui_started = false
+    let second = try c.recover()
+    c.handling_error = false
+    c.take_logs()
+    if second is .Err(e2) { fail fatal_error("recursive error after: ${e.message}: ${e2.message}") }
+}
+
+fn Client.recover(mut c: Client) fails { q.ComError } {
+    c.disconnect(true)?
+    c.flush_memory()?
+    c.fs.set_server_paks("") catch { e => fail file_error(e) }
+}
+
+/// Com_ModifyMsec: a frame's length by the game's clock.
+fn Client.scaled(c: Client, msec: i32) -> i32 {
+    let fixed = c.vars.integer(b"fixedtime")
+    let scale = c.vars.value(b"timescale")
+    let m = if fixed != 0 {
+        fixed
+    } else if scale != 0.0 {
+        (msec.to_f32() * scale).to_i32()
+    } else {
+        msec
+    }
+    // Don't let it scale below 1 msec, nor let a long stop turn into a jump.
+    std.num.clamp(if m < 1 && scale != 0.0 { 1 } else { m }, 0, 5000)
+}
+
+/// The first part of a frame: takes over the time and reads the packets a local server left.
+/// now counts milliseconds from any start, and never goes back.
+pub fn Client.begin_frame(mut c: Client, now: i32) fails { q.ComError } {
+    let done = try c.start_frame(now)
+    c.settle(move done)?
+}
+
+@overflow(wrap)
+fn Client.start_frame(mut c: Client, now: i32) fails { q.ComError } {
+    let passed = std.num.max(now - c.now, 0)
+    c.now = now
+    c.frame_time = c.scaled(passed)
+    c.net.now = now
+    c.net.sync(c.vars)
+    c.sound.begin_frame(now)
+    if c.running { c.sync_settings() }
+    c.save_config()
+    let msg = std.mem.replace(mut c.packet_message, q.Msg.new(0))
+    if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
+    while c.running && c.net.receive(.Client, mut msg) {
+        let done = try c.packet_event(.Loopback, mut msg)
+        if done is .Err(e) {
+            c.packet_message = move msg
+            fail e
+        }
+    }
+    c.packet_message = move msg
+}
+
+/// A packet from another machine. The host asks net.accept first when it has a server too, since both
+/// use the same port; here that is done already.
+pub fn Client.receive(mut c: Client, from: q.NetAdr, data: [u8]) fails { q.ComError } {
+    if !c.running { return }
+    let msg = std.mem.replace(mut c.packet_message, q.Msg.new(0))
+    if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
+    let sender = c.net.accept(from, data, mut msg)
+    let done: Result<(), q.ComError> = if sender is .Some(adr) { try c.packet_event(adr, mut msg) } else { .Ok(()) }
+    c.packet_message = move msg
+    c.settle(move done)?
+}
+
+/// Cbuf_Execute: runs the waiting commands. Call it until it gives Ask.None.
+pub fn Client.run_commands(mut c: Client) -> Ask fails { q.ComError } {
+    loop {
+        let r = try c.next_command()
+        match move r {
+            .Ok(.Some(ask)) => {
+                c.take_logs()
+                return ask
+            }
+            .Ok(.None) => c.take_logs()
+            .Err(e) => c.settle(.Err(e))?
+        }
+    }
+}
+
+/// One line of the buffer; .None to go on with the next.
+fn Client.next_command(mut c: Client) -> Option<Ask> fails { q.ComError } {
+    let .Some(line) = c.cmds.next_line() else { return .Some(.None) }
+    let run = c.cmds.execute(mut c.vars, line)?
+    match move run {
+        .Done => .None
+        .Host(id) => {
+            if id < FIRST_COMMAND { return .Some(.Command(id)) }
+            c.own_command(id)?
+            .None
+        }
+        .Exec { path, quiet } => {
+            c.exec(path, quiet)
+            .None
+        }
+        .Game => {
+            if c.game_command()? { return .None }
+            if c.vars.integer(b"sv_running") != 0 { return .Some(.Game) }
+            c.unknown_command()?
+            .None
+        }
+    }
+}
+
+/// Cmd_Exec_f, once the name is known.
+fn Client.exec(mut c: Client, path: Vec<u8>, quiet: bool) {
+    let data = c.fs.read_file(q.text(path)) catch { _ => .None }
+    if data is .Some(d) { c.cmds.exec_text(path, quiet, d) } else { c.cmds.exec_missing(path) }
+}
+
+/// Runs a line now instead of adding it to the buffer (EXEC_NOW). A command of the host's goes to the
+/// front of the buffer.
+fn Client.run_line(mut c: Client, line: [u8]) fails { q.ComError } {
+    let run = c.cmds.execute(mut c.vars, line)?
+    match move run {
+        .Done => {}
+        .Host(id) => if id < FIRST_COMMAND { c.cmds.insert_text(line) } else { c.own_command(id)? },
+        .Exec { path, quiet } => c.exec(path, quiet)
+        .Game => if !c.game_command()? { c.unknown_command()? },
+    }
+}
+
+/// CL_GameCommand: offers a command to cgame.
+fn Client.game_command(mut c: Client) -> bool fails { q.ComError } {
+    if !c.running || c.cgame.is_empty() { return false }
+    c.call_cgame([CG_CONSOLE_COMMAND])? != 0
+}
+
+/// The end of Cmd_ExecuteString: the menu may know the command, or else the server.
+pub fn Client.unknown_command(mut c: Client) fails { q.ComError } {
+    if !c.running { return }
+    if !c.ui.is_empty() && c.call_ui([UI_CONSOLE_COMMAND, c.real_time])? != 0 { return }
+    c.forward_command()?
+}
+
+fn Client.own_command(mut c: Client, id: u32) fails { q.ComError } {
+    if id >= FIRST_BUTTON { return c.button_command(((id - FIRST_BUTTON) / 2).to_u64(), (id & 1) == 0)? }
+    let name = COMMANDS[(id - FIRST_COMMAND).to_u64()]
+    match name {
+        "cmd" => c.forward_to_server()?
+        "configstrings" => c.list_config_strings()
+        "clientinfo" => c.show_client_info()?
+        "snd_restart" => c.restart_sound()?
+        "vid_restart" => c.restart_video()?
+        "disconnect" => c.disconnect_command()?
+        "record" => c.record()?
+        "demo" => c.play_demo()?
+        "cinematic" => c.cinematic_command()?
+        "stoprecord" => c.stop_record()
+        "connect" => c.connect_command()?
+        "reconnect" => c.reconnect()?
+        "localservers" => c.find_local_servers()
+        "globalservers" => c.ask_master()?
+        "rcon" => c.rcon()?
+        "ping" => c.ping_command()
+        "serverstatus" => c.server_status_command()
+        "showip" => c.show_ip()
+        "fs_openedList" => c.print("Opened PK3 Names: ${c.fs.loaded_pak_names()}\n")
+        "fs_referencedList" => c.print("Referenced PK3 Names: ${c.fs.referenced_pak_names()}\n")
+        "model" => c.set_model()?
+        "video" => c.video_command()
+        "stopvideo" => c.close_avi()
+        "sayto" => c.say_to()?
+        "toggleconsole" => c.toggle_console()?
+        "togglemenu" => c.toggle_menu()?
+        "messagemode" => c.message_mode(-1, false, 30)?
+        "messagemode2" => c.message_mode(-1, true, 25)?
+        "messagemode3" => c.message_to(CG_CROSSHAIR_PLAYER)?
+        "messagemode4" => c.message_to(CG_LAST_ATTACKER)?
+        "clear" => c.console.clear()
+        "condump" => c.dump_console()
+        "bind" => c.bind_command()
+        "unbind" => c.unbind_command()
+        "unbindall" => {
+            for i in 0..MAX_KEYS { c.keys.bind(i, b"") }
+            c.vars.modified_flags |= q.CVAR_ARCHIVE
+        }
+        "bindlist" => c.list_bindings()
+        "centerview" => c.center_view()
+        "voip" | "+voiprecord" | "-voiprecord" => c.voip_command()?
+        "quit" => c.requests.push(.Quit)
+        "writeconfig" => c.write_config_command()
+        "play" | "music" | "stopmusic" | "s_list" | "s_stop" | "s_info" => {
+            let _ = c.sound.command(c.cmds.args)
+            c.take_sound_log()
+        }
+        "shaderlist" => c.list_shaders()
+        "imagelist" => c.list_images()
+        _ => {}
+    }
+}
+
+/// CL_Frame: the main part of a frame. Leaves the picture in frame and the next sound in sound.
+pub fn Client.finish_frame(mut c: Client) fails { q.ComError } {
+    if !c.running { return }
+    let done = try c.run_frame()
+    c.settle(move done)?
+}
+
+fn Client.run_frame(mut c: Client) fails { q.ComError } {
+    if c.conn.state == CA_DISCONNECTED && (c.keys.catcher & KEYCATCH_UI) == 0 && c.vars.integer(b"sv_running") == 0 && !c.ui.is_empty() {
+        // If disconnected, bring up the menu.
+        c.sound.stop_all_sounds()
+        c.set_active_menu(UIMENU_MAIN)?
+    }
+    let msec = c.frame_time
+    let rate = c.vars.integer(b"cl_aviFrameRate")
+    if c.avi.open && rate != 0 && msec != 0 && (c.conn.state == CA_ACTIVE || c.vars.integer(b"cl_forceavidemo") != 0) {
+        // Recording runs at the video's own speed.
+        let fps = std.f32.min(c.vars.value(b"cl_aviFrameRate") * c.vars.value(b"timescale"), 1000.0)
+        let length = std.f32.max(1000.0 / fps, 1.0) + c.conn.avi_frame_remainder
+        c.requests.push(.Capture)
+        msec = length.to_i32()
+        c.conn.avi_frame_remainder = length - msec.to_f32()
+    }
+    c.frame_time = msec
+    c.real_time += msec
+    c.auto_record()?
+    if c.vars.integer(b"timegraph") != 0 { c.debug_graph(msec.to_f32() * 0.25) }
+
+    c.check_userinfo()?
+    c.check_timeout()?
+    c.send_command()?
+    c.check_for_resend()?
+    c.set_cgame_time()?
+    c.update_screen()?
+    c.update_sound()?
+    c.capture_voice()?
+    c.run_screen_cinematic()?
+    let target = c.vars.value(b"scr_conspeed") * (msec.to_f64() * 0.001).to_f32()
+    let wanted = (c.keys.catcher & KEYCATCH_CONSOLE) != 0
+    c.console.slide(wanted, target)
+    c.load_pictures()
+    c.frame_count += 1
+}
+
+/// A whole frame for a client with no server beside it. Commands that aren't the client's own are
+/// reported as unknown.
+pub fn Client.update(mut c: Client, now: i32) fails { q.ComError } {
+    c.begin_frame(now)?
+    c.run_all_commands()?
+    c.finish_frame()?
+}
+
+/// Runs waiting commands when there is neither a server nor commands of the host's.
+pub fn Client.run_all_commands(mut c: Client) fails { q.ComError } {
+    loop {
+        match c.run_commands()? {
+            .None => return
+            .Command(id) => c.print("Command $id has nobody to run it.\n")
+            .Game => c.unknown_command()?
+        }
+    }
+}
+
+/// CL_ShutdownAll and CL_StartHunkUsers: forgets everything loaded and starts the menu again.
+fn Client.flush_memory(mut c: Client) fails { q.ComError } {
+    if c.avi.open { c.close_avi() }
+    if c.conn.recording { c.stop_record() }
+    c.sound.disable_sounds()
+    c.close_all_videos()
+    c.shutdown_cgame()?
+    c.shutdown_ui()?
+    c.registered = false
+    if c.vars.integer(b"sv_running") == 0 { c.map = cm.Map.empty() }
+    c.start_renderer()?
+    c.start_users()?
+}
+
+/// CL_StartHunkUsers, after the renderer.
+fn Client.start_users(mut c: Client) fails { q.ComError } {
+    if !c.registered {
+        c.registered = true
+        c.sound.begin_registration()
+    }
+    if !c.ui_started {
+        c.ui_started = true
+        c.init_ui()?
+    }
+}
+
+/// S_Init
+fn Client.start_sound(mut c: Client) {
+    let config = sound.config_from_cvars(c.vars, c.config.sound_rate)
+    config.silent_missing = c.config.silent_missing
+    c.sound = sound.System.new(config)
+    c.tracks.clear()
+    // The count starts again with the new system.
+    c.sound_played = 0
+}
+
+/// CL_Snd_Restart_f
+fn Client.restart_sound(mut c: Client) fails { q.ComError } {
+    c.start_sound()
+    c.restart_video()?
+}
+
+/// CL_Vid_Restart_f
+fn Client.restart_video(mut c: Client) fails { q.ComError } {
+    if c.avi.open { c.close_avi() }
+    if c.conn.recording { c.stop_record() }
+    c.requests.push(.RestartVideo)
+    c.close_all_videos()
+    c.shutdown_ui()?
+    c.shutdown_cgame()?
+    // Client is no longer pure until new checksums are sent.
+    c.fs.clear_pak_references(assets.UI_REF | assets.CGAME_REF)
+    c.restart_files_if_needed(false)?
+    c.registered = false
+    c.vars.set(b"cl_paused", b"0")?
+    c.start_renderer()?
+    c.start_users()?
+    if c.conn.state > CA_CONNECTED && c.conn.state != CA_CINEMATIC {
+        c.start_cgame()?
+        c.send_pure_checksums()?
+    }
+}
+
+/// Another size for the screen. The menus and the game learn of it when they start, so this restarts them.
+pub fn Client.resize(mut c: Client, width: u32, height: u32) fails { q.ComError } {
+    if c.config.width == width && c.config.height == height { return }
+    c.config.width = std.num.max(width, 1)
+    c.config.height = std.num.max(height, 1)
+    if !c.running { return }
+    let done = try c.restart_video()
+    c.settle(move done)?
+}
+
+/// The host has mounted the archives Request.GameChanged asked for.
+pub fn Client.files_changed(mut c: Client) fails { q.ComError } {
+    c.reload_scripts()
+    if !c.running { return }
+    let done = try c.restart_video()
+    c.settle(move done)?
+}

@@ -1,0 +1,255 @@
+/// Videos on the screen, in menus and on walls: the CIN_ and SCR_ cinematic functions of cl_cin.c. Decoding
+/// is in roq.blood. Unlike C, whose videos share one set of buffers and start over when two play at once,
+/// each has its own.
+namespace client
+
+/// MAX_VIDEO_HANDLES
+const MAX_VIDEOS: u64 = 16
+
+/// e_status, as the programs see it.
+const FMV_IDLE: i32 = 0
+const FMV_PLAY: i32 = 1
+const FMV_EOF: i32 = 2
+
+/// cinematic bits
+const CIN_SYSTEM: i32 = 1
+const CIN_LOOP: i32 = 2
+const CIN_HOLD: i32 = 4
+const CIN_SILENT: i32 = 8
+const CIN_SHADER: i32 = 16
+
+/// cin_cache
+struct Cinematic {
+    name: str = ""
+    /// The one video, or none when the place is free.
+    video: Vec<RoqVideo> = []
+    status: i32 = FMV_EOF
+    x: i32 = 0i32
+    y: i32 = 0i32
+    width: i32 = 0i32
+    height: i32 = 0i32
+    looping: bool = false
+    hold: bool = false
+    /// It is the whole screen: the end goes on to nextmap.
+    system: bool = false
+    shader: bool = false
+    dirty: bool = false
+    on_walls: i32 = 1i32
+    start_time: i32 = 0i32
+    last_time: i32 = 0i32
+}
+
+struct Videos {
+    list: Vec<Cinematic> = []
+    /// CL_handle: the one that fills the screen, or -1.
+    screen: i32 = -1i32
+    /// The handles of the renderer's videos; -2 before it was opened.
+    of_shaders: Vec<i32> = []
+}
+
+/// CIN_SetExtents
+fn Videos.set_extents(mut v: Videos, handle: i32, x: i32, y: i32, w: i32, h: i32) {
+    if handle < 0 || handle.to_u64() >= v.list.len() || v.list[handle.to_u64()].status == FMV_EOF { return }
+    let at = handle.to_u64()
+    v.list[at].x = x
+    v.list[at].y = y
+    v.list[at].width = w
+    v.list[at].height = h
+    v.list[at].dirty = true
+}
+
+/// CL_ScaledMilliseconds
+fn Client.video_time(c: Client) -> i32 { (c.now.to_f32() * c.vars.value(b"timescale")).to_i32() }
+
+/// CIN_PlayCinematic: the video's handle, or -1 when there is no such file.
+fn Client.play_cinematic(mut c: Client, arg: str, x: i32, y: i32, w: i32, h: i32, bits: i32) -> i32 fails { q.ComError } {
+    let name = if arg.contains("/") || arg.contains("\\") { arg.clone() } else { "video/$arg" }
+    let system = (bits & CIN_SYSTEM) != 0
+    if !system { for i in 0..c.videos.list.len() { if c.videos.list[i].name == name { return i.to_i32() } } }
+    c.dprint("CIN_PlayCinematic( $arg )\n")
+    let slot: u64 = 0
+    while slot < c.videos.list.len() && !c.videos.list[slot].name.is_empty() { slot += 1 }
+    if slot >= MAX_VIDEOS { fail drop_error("CIN_HandleForVideo: none free") }
+    let .Some(d) = c.read_file(name) else {
+        c.dprint("play($arg), ROQSize<=0\n")
+        return -1
+    }
+    if system { c.set_active_menu(UIMENU_NONE)? }
+    let .Some(video) = RoqVideo.open(move d) else {
+        c.dprint("trFMV::play(), invalid RoQ ID\n")
+        return -1
+    }
+    video.silent = (bits & CIN_SILENT) != 0
+    let now = c.video_time()
+    let made = Cinematic {
+        name, status: FMV_PLAY, x, y, width: w, height: h, looping: (bits & CIN_LOOP) != 0, hold: (bits & CIN_HOLD) != 0, system
+        shader: (bits & CIN_SHADER) != 0, dirty: true, on_walls: if system { 1 } else { c.vars.integer(b"r_inGameVideo") }
+        start_time: now, last_time: now
+    }
+    made.video.push(move video)
+    if slot == c.videos.list.len() { c.videos.list.push(move made) } else { c.videos.list[slot] = move made }
+    c.dprint("trFMV::play(), playing $arg\n")
+    if system { c.conn.state = CA_CINEMATIC }
+    c.close_console()?
+    slot.to_i32()
+}
+
+/// CIN_RunCinematic: decodes up to the picture that is due.
+@overflow(wrap)
+fn Client.run_cinematic(mut c: Client, handle: i32) -> i32 fails { q.ComError } {
+    if handle < 0 || handle.to_u64() >= c.videos.list.len() { return FMV_EOF }
+    let at = handle.to_u64()
+    if c.videos.list[at].status != FMV_PLAY || c.videos.list[at].on_walls < -1 { return c.videos.list[at].status }
+    if c.videos.list[at].system && c.conn.state != CA_CINEMATIC { return c.videos.list[at].status }
+    let now = c.video_time()
+    // A video on a wall that was out of sight goes on where it was.
+    let away = now - c.videos.list[at].last_time
+    if c.videos.list[at].shader && (away > 100 || away < -100) { c.videos.list[at].start_time += away }
+    let looped = false
+    while !looped && c.videos.list[at].status == FMV_PLAY {
+        let due = (now - c.videos.list[at].start_time) * 3 / 100
+        let before = c.videos.list[at].video[0].frames
+        if due == before { break }
+        let step = c.videos.list[at].video[0].step()
+        let after = c.videos.list[at].video[0].frames
+        if before == -1 && after >= 0 { c.videos.list[at].start_time = now }
+        if after != before { c.videos.list[at].dirty = true }
+        if c.videos.list[at].video[0].sound.len() > 0 {
+            let pcm = std.mem.take(mut c.videos.list[at].video[0].sound)
+            c.sound.raw_samples(0, ROQ_SOUND_RATE.to_u32(), 2, 2, pcm, 1.0, -1)
+            pcm.clear()
+            c.videos.list[at].video[0].sound = move pcm
+        }
+        if step is .End {
+            if c.videos.list[at].hold {
+                c.videos.list[at].status = FMV_IDLE
+            } else if c.videos.list[at].looping {
+                c.videos.list[at].video[0].rewind()
+                c.videos.list[at].start_time = now
+                looped = true
+            } else {
+                c.end_cinematic(at)?
+                return FMV_EOF
+            }
+        }
+    }
+    c.videos.list[at].last_time = now
+    c.videos.list[at].status
+}
+
+/// RoQShutdown: frees the handle; after the screen's own video comes nextmap.
+fn Client.end_cinematic(mut c: Client, at: u64) fails { q.ComError } {
+    c.dprint("finished cinematic\n")
+    let system = c.videos.list[at].system
+    c.videos.list[at] = Cinematic {}
+    if !system { return }
+    c.conn.state = CA_DISCONNECTED
+    // We can't just do a vstr nextmap, because if we are aborting the intro cinematic with a devmap command,
+    // nextmap would be valid by the time it was referenced.
+    let next = c.vars.string(b"nextmap").to_vec()
+    if next.len() > 0 {
+        next.push('\n')
+        c.cmds.add_text(next)
+        c.vars.set(b"nextmap", b"")?
+    }
+    c.videos.screen = -1
+}
+
+/// CIN_StopCinematic
+fn Client.stop_cinematic(mut c: Client, handle: i32) -> i32 fails { q.ComError } {
+    if handle < 0 || handle.to_u64() >= c.videos.list.len() { return FMV_EOF }
+    let at = handle.to_u64()
+    if c.videos.list[at].name.is_empty() { return FMV_EOF }
+    if c.videos.list[at].system && c.conn.state != CA_CINEMATIC { return c.videos.list[at].status }
+    c.end_cinematic(at)?
+    FMV_EOF
+}
+
+/// CIN_CloseAllVideos
+fn Client.close_all_videos(mut c: Client) { c.videos = Videos {} }
+
+/// CIN_DrawCinematic
+fn Client.draw_cinematic(mut c: Client, handle: i32) {
+    if handle < 0 || handle.to_u64() >= c.videos.list.len() || c.videos.list[handle.to_u64()].video.is_empty() { return }
+    let at = handle.to_u64()
+    let (cols, rows) = (c.videos.list[at].video[0].width.to_u32(), c.videos.list[at].video[0].height.to_u32())
+    let pixels = c.videos.list[at].video[0].picture().to_vec()
+    if pixels.is_empty() { return }
+    c.begin_2d()
+    let (sx, sy) = c.scale_from_640()
+    let (x, y) = (c.videos.list[at].x.to_f32() * sx, c.videos.list[at].y.to_f32() * sy)
+    let (w, h) = (c.videos.list[at].width.to_f32() * sx, c.videos.list[at].height.to_f32() * sy)
+    // The first sixteen scratch pictures belong to the renderer's own videos.
+    c.draw.stretch_raw(mut c.shading.registry, mut c.frame, x, y, w, h, cols, rows, move pixels, MAX_VIDEOS + at) catch { render.BadPixels { .. } => {} }
+    c.videos.list[at].dirty = false
+}
+
+/// R_BindAnimatedImage and CIN_UploadCinematic: brings the videos in the shaders up to date. They play
+/// whether or not they are in sight.
+fn Client.upload_videos(mut c: Client) fails { q.ComError } {
+    for i in 0..std.num.min(c.shading.registry.videos.len(), MAX_VIDEOS) {
+        while c.videos.of_shaders.len() <= i { c.videos.of_shaders.push(-2) }
+        if c.videos.of_shaders[i] == -2 {
+            let name = c.shading.registry.videos[i].clone()
+            c.videos.of_shaders[i] = c.play_cinematic(name, 0, 0, 256, 256, CIN_LOOP | CIN_SILENT | CIN_SHADER)?
+        }
+        let handle = c.videos.of_shaders[i]
+        if handle < 0 { continue }
+        let _ = c.run_cinematic(handle)?
+        c.upload_video(handle.to_u64(), i)
+    }
+}
+
+fn Client.upload_video(mut c: Client, at: u64, scratch: u64) {
+    if at >= c.videos.list.len() || c.videos.list[at].video.is_empty() || c.videos.list[at].video[0].picture().len() == 0 { return }
+    // With r_inGameVideo 0 only the first pictures are shown.
+    let walls = c.videos.list[at].on_walls
+    if walls <= 0 && c.videos.list[at].dirty { if walls > -2 { c.videos.list[at].on_walls = walls - 1 } else { c.videos.list[at].dirty = false } }
+    if c.videos.list[at].dirty {
+        let (w, h) = (c.videos.list[at].video[0].width.to_u32(), c.videos.list[at].video[0].height.to_u32())
+        let pixels = c.videos.list[at].video[0].picture().to_vec()
+        let image = c.shading.registry.images.scratch[scratch]
+        c.shading.registry.images.update(image, w, h, move pixels) catch { render.BadPixels { .. } => {} }
+        c.videos.list[at].dirty = false
+    }
+    if c.vars.integer(b"r_inGameVideo") != 0 {
+        c.videos.list[at].on_walls = 1
+    } else if c.videos.list[at].on_walls == 1 {
+        c.videos.list[at].on_walls = 0
+    }
+}
+
+/// CL_PlayCinematic_f
+fn Client.cinematic_command(mut c: Client) fails { q.ComError } {
+    if c.conn.state == CA_CINEMATIC { c.stop_screen_cinematic()? }
+    let name = q.text(c.cmds.args.argv(1))
+    let how: u8 = if c.cmds.args.argv(2).len() > 0 { c.cmds.args.argv(2)[0] } else { 0 }
+    let bits = CIN_SYSTEM
+    if how == '1' || c.config.held_videos.contains(std.text.lower(name)) { bits |= CIN_HOLD }
+    if how == '2' { bits |= CIN_LOOP }
+    c.sound.stop_all_sounds()
+    c.videos.screen = c.play_cinematic(name, 0, 0, 640, 480, bits)?
+    // Read on to the first picture.
+    c.run_screen_cinematic()?
+}
+
+/// SCR_DrawCinematic
+fn Client.draw_screen_cinematic(mut c: Client) {
+    let handle = c.videos.screen
+    c.draw_cinematic(handle)
+}
+
+/// SCR_RunCinematic
+fn Client.run_screen_cinematic(mut c: Client) fails { q.ComError } {
+    let handle = c.videos.screen
+    if handle >= 0 { let _ = c.run_cinematic(handle)? }
+}
+
+/// SCR_StopCinematic
+fn Client.stop_screen_cinematic(mut c: Client) fails { q.ComError } {
+    let handle = c.videos.screen
+    if handle < 0 { return }
+    let _ = c.stop_cinematic(handle)?
+    c.sound.stop_all_sounds()
+    c.videos.screen = -1
+}

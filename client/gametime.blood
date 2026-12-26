@@ -1,0 +1,140 @@
+/// Which moment of the game a frame shows: the time half of cl_cgame.c.
+namespace client
+
+const RESET_TIME: i32 = 500
+
+/// CL_AdjustTimeDelta: brings the client's clock towards the server's, a little at a time.
+@overflow(wrap)
+fn Client.adjust_time_delta(mut c: Client) {
+    c.active.new_snapshots = false
+    // The delta never drifts when replaying a demo.
+    if c.conn.playing { return }
+    let show = c.vars.integer(b"cl_showTimeDelta") != 0
+    let new = c.active.snap.server_time - c.real_time
+    let off = new - c.active.server_time_delta
+    if off < 0 { off = -off }
+    if off > RESET_TIME {
+        c.active.server_time_delta = new
+        c.active.old_server_time = c.active.snap.server_time
+        c.active.server_time = c.active.snap.server_time
+        if show { c.print("<RESET> ") }
+    } else if off > 100 {
+        // Fast adjust, cut the difference in half.
+        if show { c.print("<FAST> ") }
+        c.active.server_time_delta = (c.active.server_time_delta + new) >> 1
+    } else {
+        // Slow drift adjust, only move 1 or 2 msec. If any of the frames between this and the previous
+        // snapshot had to be extrapolated, nudge our sense of time back a little.
+        let scale = c.vars.value(b"timescale")
+        if scale == 0.0 || scale == 1.0 {
+            if c.active.extrapolated {
+                c.active.extrapolated = false
+                c.active.server_time_delta -= 2
+            } else {
+                // Otherwise, move our sense of time forward to minimize total latency.
+                c.active.server_time_delta += 1
+            }
+        }
+    }
+    if show { c.print("${c.active.server_time_delta} ") }
+}
+
+/// CL_FirstSnapshot
+@overflow(wrap)
+fn Client.first_snapshot(mut c: Client) fails { q.ComError } {
+    // Ignore snapshots that don't have entities.
+    if (c.active.snap.flags & q.SNAPFLAG_NOT_ACTIVE) != 0 { return }
+    c.conn.state = CA_ACTIVE
+    // Set the timedelta so we are exactly on this first frame.
+    c.active.server_time_delta = c.active.snap.server_time - c.real_time
+    c.active.old_server_time = c.active.snap.server_time
+    c.conn.time_demo_base = c.active.snap.server_time
+    // If this is the first frame of active play, execute the contents of activeAction now. This is to
+    // allow scripting a timedemo to start right after loading.
+    let action = c.vars.string(b"activeAction").to_vec()
+    if action.len() > 0 {
+        c.cmds.add_text(action)
+        c.vars.set(b"activeAction", b"")?
+    }
+    c.start_voip()?
+}
+
+/// CL_SetCGameTime: picks the time to draw, and reads on in a demo until there is a snapshot past it.
+@overflow(wrap)
+fn Client.set_cgame_time(mut c: Client) fails { q.ComError } {
+    // Getting a valid frame message ends the connection process.
+    if c.conn.state != CA_ACTIVE {
+        if c.conn.state != CA_PRIMED { return }
+        if c.conn.playing {
+            // We shouldn't get the first snapshot on the same frame as the gamestate, because it causes a
+            // bad time skip.
+            if !c.conn.first_demo_frame_skipped {
+                c.conn.first_demo_frame_skipped = true
+                return
+            }
+            c.read_demo_message()?
+        }
+        if c.active.new_snapshots {
+            c.active.new_snapshots = false
+            c.first_snapshot()?
+        }
+        if c.conn.state != CA_ACTIVE { return }
+    }
+    if !c.active.snap.valid { fail drop_error("CL_SetCGameTime: !cl.snap.valid") }
+    // Allow pause in single player.
+    if c.vars.integer(b"sv_paused") != 0 && c.is_paused() && c.vars.integer(b"sv_running") != 0 { return }
+    if c.active.snap.server_time < c.active.old_frame_server_time { fail drop_error("cl.snap.serverTime < cl.oldFrameServerTime") }
+    c.active.old_frame_server_time = c.active.snap.server_time
+
+    // Get our current view of time. cl_freezeDemo is used to lock a demo in place for single frame advances.
+    if !c.conn.playing || c.vars.integer(b"cl_freezeDemo") == 0 {
+        // cl_timeNudge is a user adjustable cvar that allows more or less latency to be added in the
+        // interest of better smoothness or better responsiveness.
+        let nudge = std.num.clamp(c.vars.integer(b"cl_timeNudge"), -30, 30)
+        c.active.server_time = c.real_time + c.active.server_time_delta - nudge
+        // Guarantee that time will never flow backwards, even if server_time_delta made an adjustment.
+        if c.active.server_time < c.active.old_server_time { c.active.server_time = c.active.old_server_time }
+        c.active.old_server_time = c.active.server_time
+        // Note if we are almost past the latest frame (without timeNudge), so we will try and adjust back a
+        // bit when the next snapshot arrives.
+        if c.real_time + c.active.server_time_delta >= c.active.snap.server_time - 5 { c.active.extrapolated = true }
+    }
+    // If we have gotten new snapshots, drift server_time_delta. Don't do this every frame, or a period of
+    // packet loss would make a huge adjustment.
+    if c.active.new_snapshots { c.adjust_time_delta() }
+    if !c.conn.playing { return }
+
+    // A timedemo will always use a deterministic set of time samples no matter what speed machine it is run
+    // on, while a normal demo may have different time samples each time it is played back.
+    if c.vars.integer(b"timedemo") != 0 { c.time_demo_frame() }
+    while c.active.server_time >= c.active.snap.server_time {
+        // Feed another message, which should change the contents of snap.
+        c.read_demo_message()?
+        // End of demo.
+        if c.conn.state != CA_ACTIVE { return }
+    }
+}
+
+@overflow(wrap)
+fn Client.time_demo_frame(mut c: Client) {
+    if c.conn.time_demo_start == 0 {
+        c.conn.time_demo_start = c.now
+        c.conn.time_demo_last = c.now
+        c.conn.time_demo_min = std.i32.MAX
+        c.conn.time_demo_max = 0
+        c.conn.time_demo_durations.clear()
+    }
+    let length = c.now - c.conn.time_demo_last
+    c.conn.time_demo_last = c.now
+    // Ignore the first measurement as it'll always be 0.
+    if c.conn.time_demo_frames > 0 {
+        c.conn.time_demo_max = std.num.max(length, c.conn.time_demo_max)
+        c.conn.time_demo_min = std.num.min(length, c.conn.time_demo_min)
+        // 255 ms = about 4fps
+        let short = std.num.clamp(length, 0, 255).to_u8()
+        let at = (c.conn.time_demo_frames - 1).to_u64() % MAX_TIMEDEMO_DURATIONS
+        if at < c.conn.time_demo_durations.len() { c.conn.time_demo_durations[at] = short } else { c.conn.time_demo_durations.push(short) }
+    }
+    c.conn.time_demo_frames += 1
+    c.active.server_time = c.conn.time_demo_base + c.conn.time_demo_frames * 50
+}

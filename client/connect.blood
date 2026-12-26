@@ -1,0 +1,450 @@
+/// Getting onto a server and staying there: the connection half of cl_main.c.
+namespace client
+
+const RETRANSMIT_TIMEOUT: i32 = 3000
+/// cl_allowDownload bits (DLF_*).
+const DOWNLOAD_ENABLE: i32 = 1
+const DOWNLOAD_NO_REDIRECT: i32 = 2
+const DOWNLOAD_NO_UDP: i32 = 4
+const QKEY_FILE: str = "qkey"
+const QKEY_SIZE: u64 = 2048
+
+/// CL_AddReliableCommand: a command that is sent until the server says it has arrived.
+pub fn Client.add_reliable_command(mut c: Client, cmd: [u8], is_disconnect: bool) fails { q.ComError } {
+    let waiting = c.conn.reliable_sequence - c.conn.reliable_acknowledge
+    // One more is allowed for the disconnect command itself.
+    if waiting > RELIABLE || (waiting == RELIABLE && !is_disconnect) {
+        if c.handling_error { return }
+        fail drop_error("Client command overflow")
+    }
+    c.conn.reliable_sequence += 1
+    let at = ring(c.conn.reliable_sequence, RELIABLE)
+    let s = q.cstr(cmd)
+    c.conn.reliable_commands[at].clear()
+    c.conn.reliable_commands[at].push_bytes(s[0..std.num.min(s.len(), q.MAX_STRING_CHARS - 1)])
+}
+
+/// CL_ForwardCommandToServer: a line that nothing here understood.
+pub fn Client.forward_command(mut c: Client) fails { q.ComError } {
+    let name = c.cmds.args.argv(0).to_vec()
+    if name.len() > 0 && name[0] == '-' { return }
+    if c.conn.playing || c.conn.state < CA_CONNECTED || (name.len() > 0 && name[0] == '+') {
+        c.print("Unknown command \"${q.text(name)}^7\"\n")
+        return
+    }
+    let line = if c.cmds.args.argc() > 1 { c.cmds.args.line.clone() } else { move name }
+    c.add_reliable_command(line, false)?
+}
+
+/// CL_Disconnect: leaves the server or ends the demo, telling the server so. Called for every way out
+/// of a game; also before every way in.
+pub fn Client.disconnect(mut c: Client, show_main_menu: bool) fails { q.ComError } {
+    if !c.running { return }
+    c.vars.set(b"r_uiFullScreen", b"1")?
+    if c.conn.recording { c.stop_record() }
+    if c.conn.download.file != 0 { c.fs.close(c.conn.download.file) }
+    c.conn.download = Download {}
+    c.vars.set(b"cl_downloadName", b"")?
+    c.stop_voip()?
+    c.conn.demo = []
+    if show_main_menu { c.set_active_menu(UIMENU_NONE)? }
+    c.stop_screen_cinematic()?
+    c.sound.clear_sound_buffer()
+    // A disconnect that is sent three times gets through to nearly every server.
+    if c.conn.state >= CA_CONNECTED {
+        c.add_reliable_command(b"disconnect", true)?
+        for _ in 0..3 { c.write_packet()? }
+    }
+    c.fs.set_server_paks("") catch { e => fail file_error(e) }
+    c.fs.set_server_referenced_paks("", "")
+    c.active = Active.new()
+    c.conn = Connection.new()
+    c.conn.state = CA_DISCONNECTED
+    // Cheats are allowed on the menus.
+    c.vars.set(b"sv_cheats", b"1")?
+    c.pure_server = false
+    if c.recording_video() {
+        c.update_screen()?
+        c.close_avi()
+    }
+    c.update_guid(b"")?
+    if !c.no_game_restart { c.restore_old_game()? } else { c.no_game_restart = false }
+}
+
+/// CL_OldGame: back to the game folder from before the server changed it.
+fn Client.restore_old_game(mut c: Client) fails { q.ComError } {
+    if !c.old_game_set { return }
+    c.old_game_set = false
+    let game = std.mem.take(mut c.old_game)
+    c.vars.set2(b"fs_game", .Some(game.view_of()), true)?
+    let _ = c.restart_files_if_needed(false)?
+}
+
+/// CL_UpdateGUID: cl_guid from the key file, and the server's address so that servers can't compare.
+fn Client.update_guid(mut c: Client, prefix: [u8]) fails { q.ComError } {
+    let key = c.fs.written_data(QKEY_FILE) ?? Vec.new<u8>()
+    if key.len() != QKEY_SIZE { return c.vars.set(b"cl_guid", b"")? }
+    c.vars.set(b"cl_guid", q.md5_text(key, QKEY_SIZE, prefix))?
+}
+
+/// CL_GenerateQKey, from random bytes the host provides.
+fn Client.generate_key(mut c: Client, random: [u8]) {
+    let old = c.fs.written_data(QKEY_FILE) ?? Vec.new<u8>()
+    if old.len() == QKEY_SIZE {
+        c.print("QKEY found.\n")
+        return
+    }
+    c.print("QKEY building random string\n")
+    let d: Vec<u8> = []
+    if random.len() > 0 { for i in 0..QKEY_SIZE { d.push(random[i % random.len()]) } }
+    let handle = open_path(mut c.fs, QKEY_FILE)
+    let written = if handle == 0 { 0u64 } else { c.fs.write(handle, d) catch { _ => 0u64 } }
+    if handle != 0 { c.fs.close(handle) }
+    c.print(if written == QKEY_SIZE { "QKEY generated\n" } else { "QKEY could not open $QKEY_FILE for write\n" })
+}
+
+/// CL_Disconnect_f
+fn Client.disconnect_command(mut c: Client) fails { q.ComError } {
+    c.stop_screen_cinematic()?
+    c.vars.set(b"ui_singlePlayerActive", b"0")?
+    if c.conn.state != CA_DISCONNECTED && c.conn.state != CA_CINEMATIC {
+        c.leaving = true
+        fail drop_error("Disconnected from server")
+    }
+}
+
+/// CL_Connect_f: connect [-4|-6] server
+fn Client.connect_command(mut c: Client) fails { q.ComError } {
+    let n = c.cmds.args.argc()
+    if n != 2 && n != 3 {
+        c.print("usage: connect [-4|-6] server\n")
+        return
+    }
+    if n == 3 && !c.cmds.args.argv(1).eq(b"-4") && !c.cmds.args.argv(1).eq(b"-6") {
+        c.print("warning: only -4 or -6 as address type understood.\n")
+    }
+    let server = q.text(c.cmds.args.argv(n - 1))
+    c.reconnect_args = c.cmds.args.args()
+    c.connect(server)?
+}
+
+/// CL_Connect_f from code: starts connecting to a server by name or address.
+pub fn Client.connect(mut c: Client, server: str) fails { q.ComError } {
+    c.vars.set(b"ui_singlePlayerActive", b"0")?
+    c.conn.server_message_text.clear()
+    if server != "localhost" || c.vars.integer(b"sv_running") == 0 {
+        // Make sure a local server is killed.
+        c.vars.set(b"sv_killserver", b"1")?
+    }
+    c.requests.push(.KillServer("Server quit"))
+    c.no_game_restart = true
+    c.disconnect(true)?
+    c.close_console()?
+    c.conn.server_name = server.clone()
+    match q.NetAdr.parse(server, .Any, c.net.enabled) {
+        .Found { adr, .. } => {
+            c.conn.server_address = adr
+            c.start_connecting()?
+        }
+        .Resolve { host, port } => {
+            // The host answers with Client.resolved.
+            let name = q.text(host)
+            c.pending_connect = .Some((name.clone(), port ?? q.PORT_SERVER))
+            c.requests.push(.Resolve(name))
+        }
+        .Bad => {
+            c.print("Bad server address\n")
+            c.conn.state = CA_DISCONNECTED
+        }
+    }
+}
+
+fn Client.start_connecting(mut c: Client) fails { q.ComError } {
+    let text = c.conn.server_address.to_text_with_port()
+    c.print("${c.conn.server_name} resolved to $text\n")
+    if c.vars.integer(b"cl_guidServerUniq") != 0 { c.update_guid(text)? } else { c.update_guid(b"")? }
+    if c.conn.server_address.is_local() {
+        // If we aren't playing on a lan, we need to authenticate with the cd key.
+        c.conn.state = CA_CHALLENGING
+    } else {
+        c.conn.state = CA_CONNECTING
+        // A challenge of our own, which the server must repeat.
+        c.conn.challenge = c.random_i32()
+    }
+    c.set_catcher(0)?
+    c.conn.connect_time = -99999
+    c.conn.connect_packets = 0
+    c.vars.set(b"cl_currentServerAddress", c.conn.server_name)?
+}
+
+/// The host's answer to Request.Resolve: the addresses of a name, none when it has none.
+pub fn Client.resolved(mut c: Client, name: str, found: [q.NetAdr]) fails { q.ComError } {
+    let addr = q.choose_address(found, .Any, c.net.enabled)
+    c.master_resolved(name, addr)
+    let waiting = std.mem.take(mut c.pending_connect)
+    let .Some((wanted, port)) = waiting else { return }
+    if wanted != name {
+        c.pending_connect = .Some((move wanted, port))
+        return
+    }
+    let .Some(a) = addr else {
+        c.print("Bad server address\n")
+        return
+    }
+    c.conn.server_address = a.with_port(port)
+    c.start_connecting()?
+}
+
+/// rand() for challenges: not for secrets that matter.
+@overflow(wrap)
+fn Client.random_i32(mut c: Client) -> i32 {
+    let high = q.rand(mut c.seed)
+    let low = q.rand(mut c.seed)
+    ((high << 16) ^ low) ^ c.now
+}
+
+/// CL_MapLoading: a server in this same program is starting a map; keep the screen going and be ready to
+/// join it. The host calls this before it spawns the server.
+pub fn Client.map_loading(mut c: Client) fails { q.ComError } {
+    if !c.running { return }
+    c.close_console()?
+    c.set_catcher(0)?
+    // If we are already connected to the local host, stay connected.
+    if c.conn.state >= CA_CONNECTED && q.same_name(c.conn.server_name, b"localhost") {
+        c.conn.state = CA_CONNECTED
+        c.conn.server_message_text.clear()
+        c.active.offsets = Vec.filled(q.MAX_CONFIGSTRINGS, 0i32)
+        c.active.strings.clear()
+        c.conn.last_packet_sent = -9999
+        c.update_screen()?
+        return
+    }
+    c.vars.set(b"nextmap", b"")?
+    c.disconnect(true)?
+    c.conn.server_name = "localhost"
+    c.conn.state = CA_CHALLENGING
+    c.set_catcher(0)?
+    c.update_screen()?
+    c.conn.connect_time = -RETRANSMIT_TIMEOUT
+    c.conn.server_address = .Loopback
+    c.check_for_resend()?
+}
+
+fn Client.send_oob(mut c: Client, to: q.NetAdr, line: str) { c.net.out_of_band_print(.Client, to, line) }
+
+/// CL_CheckForResend: asks again when a connection request goes unanswered.
+fn Client.check_for_resend(mut c: Client) fails { q.ComError } {
+    if c.conn.playing { return }
+    if c.conn.state != CA_CONNECTING && c.conn.state != CA_CHALLENGING { return }
+    if c.real_time - c.conn.connect_time < RETRANSMIT_TIMEOUT { return }
+    c.conn.connect_time = c.real_time
+    c.conn.connect_packets += 1
+    if c.conn.state == CA_CONNECTING {
+        c.send_oob(c.conn.server_address, "getchallenge ${c.conn.challenge} ${q.text(c.vars.string(b"com_gamename"))}")
+        return
+    }
+    let info = c.vars.info_string(q.CVAR_USERINFO)?
+    if c.vars.integer(b"com_legacyprotocol") == c.vars.integer(b"com_protocol") { c.conn.compat = true }
+    q.info_set(mut info, b"protocol", "${c.wire_protocol()}", mut c.log)?
+    q.info_set(mut info, b"qport", "${c.net.qport}", mut c.log)?
+    q.info_set(mut info, b"challenge", "${c.conn.challenge}", mut c.log)?
+    let line: Vec<u8> = []
+    line.push_str("connect \"")
+    line.push_bytes(info)
+    line.push('"')
+    c.net.out_of_band_data(.Client, c.conn.server_address, line)
+    // The most current userinfo has been sent, so watch for any newer changes.
+    c.vars.modified_flags &= ~q.CVAR_USERINFO
+}
+
+/// CL_PacketEvent
+fn Client.packet_event(mut c: Client, from: q.NetAdr, mut msg: q.Msg) fails { q.ComError } {
+    c.conn.last_packet_time = c.real_time
+    if msg.cur_size >= 4 && q.read_i32(msg.data, 0) == -1 { return c.connectionless_packet(from, mut msg)? }
+    if c.conn.state < CA_CONNECTED { return }
+    if msg.cur_size < 4 {
+        c.print("${from.to_text()}: Runt packet\n")
+        return
+    }
+    if !from.same(c.conn.channel.remote) {
+        c.dprint("${from.to_text()}:sequenced packet without connection\n")
+        return
+    }
+    let whole = c.conn.channel.client_process(mut c.net, mut msg, c.conn.reliable_commands)
+    c.take_logs()
+    if !whole { return }
+    // Track the last message received so it can be returned in client messages.
+    let header = msg.read_count
+    c.conn.server_message = c.conn.channel.incoming_sequence
+    c.conn.last_packet_time = c.real_time
+    c.parse_server_message(mut msg)?
+    // The demo must be written after parsing, because the game state may have started it.
+    if c.conn.recording && !c.conn.demo_waiting { c.write_demo_message(msg, header) }
+}
+
+/// CL_ConnectionlessPacket: answers to the requests that need no connection.
+fn Client.connectionless_packet(mut c: Client, from: q.NetAdr, mut msg: q.Msg) fails { q.ComError } {
+    msg.begin_reading_oob()
+    msg.read_long()
+    let line = msg.read_string_line()
+    let a = q.Args.new()
+    a.tokenize(line)
+    let name = q.lower_case(a.argv(0))
+    c.dprint("CL packet ${from.to_text()}: ${q.text(name)}\n")
+    if name.eq(b"challengeresponse") { return c.challenge_response(from, a) }
+    if name.eq(b"connectresponse") { return c.connect_response(from, a)? }
+    if name.eq(b"inforesponse") { return c.server_info_packet(from, mut msg)? }
+    if name.eq(b"statusresponse") { return c.server_status_response(from, mut msg) }
+    if name.eq(b"echo") {
+        if from.same(c.conn.server_address) || from.same(c.rcon_address) { c.send_oob(from, q.text(a.argv(1))) }
+        return
+    }
+    if name.eq(b"print") {
+        if from.same(c.conn.server_address) || from.same(c.rcon_address) {
+            let s = msg.read_string()
+            c.print_bytes(s)
+            c.conn.server_message_text = move s
+        }
+        return
+    }
+    if name.view_of().starts_with(b"getserversresponse") { return c.servers_response(from, msg, false) }
+    if name.view_of().starts_with(b"getserversextresponse") { return c.servers_response(from, msg, true) }
+    if name.eq(b"keyauthorize") { return }
+    c.dprint("Unknown connectionless packet command.\n")
+}
+
+fn Client.challenge_response(mut c: Client, from: q.NetAdr, a: q.Args) {
+    if c.conn.state != CA_CONNECTING {
+        c.dprint("Unwanted challenge response received. Ignored.\n")
+        return
+    }
+    let ours = a.argv(2).len() > 0 && q.atoi(a.argv(2)) == c.conn.challenge
+    if a.argv(3).len() > 0 {
+        let version = q.atoi(a.argv(3))
+        let protocol = c.vars.integer(b"com_protocol")
+        let legacy = c.vars.integer(b"com_legacyprotocol")
+        if version != protocol {
+            if legacy > 0 {
+                // The server is ioq3 but has a different protocol than we do. Fall back to the older one.
+                c.conn.compat = true
+                c.print("^3Warning: Server reports protocol version $version, we have $protocol. Trying legacy protocol $legacy.\n")
+            } else {
+                c.print("^3Warning: Server reports protocol version $version, we have $protocol. Trying anyways.\n")
+            }
+        }
+    } else {
+        c.conn.compat = true
+    }
+    if c.conn.compat {
+        // An old server does not repeat our challenge, so its address has to do.
+        if !from.same(c.conn.server_address) && !ours {
+            c.dprint("Challenge response received from unexpected source. Ignored.\n")
+            return
+        }
+    } else if !ours {
+        c.print("Bad challenge for challengeResponse. Ignored.\n")
+        return
+    }
+    // Start sending connect requests instead of challenge requests, to where the answer came from.
+    c.conn.challenge = q.atoi(a.argv(1))
+    c.conn.state = CA_CHALLENGING
+    c.conn.connect_packets = 0
+    c.conn.connect_time = -99999
+    c.conn.server_address = from
+    c.dprint("challengeResponse: ${c.conn.challenge}\n")
+}
+
+fn Client.connect_response(mut c: Client, from: q.NetAdr, a: q.Args) fails { q.ComError } {
+    if c.conn.state >= CA_CONNECTED {
+        c.print("Dup connect received. Ignored.\n")
+        return
+    }
+    if c.conn.state != CA_CHALLENGING {
+        c.print("connectResponse packet while not connecting. Ignored.\n")
+        return
+    }
+    if !from.same(c.conn.server_address) {
+        c.print("connectResponse from wrong address. Ignored.\n")
+        return
+    }
+    if !c.conn.compat {
+        if a.argv(1).len() == 0 {
+            c.print("Bad connectResponse received. Ignored.\n")
+            return
+        }
+        if q.atoi(a.argv(1)) != c.conn.challenge {
+            c.print("ConnectResponse with bad challenge received. Ignored.\n")
+            return
+        }
+    }
+    c.conn.channel = q.NetChan.new(.Client, from, c.net.qport, c.conn.challenge, c.conn.compat)
+    c.conn.state = CA_CONNECTED
+    // Send the first packet at once.
+    c.conn.last_packet_sent = -9999
+}
+
+/// CL_CheckTimeout
+fn Client.check_timeout(mut c: Client) fails { q.ComError } {
+    let paused = c.is_paused() && c.vars.integer(b"sv_paused") != 0
+    let limit = c.vars.value(b"cl_timeout") * 1000.0
+    if !paused && c.conn.state >= CA_CONNECTED && c.conn.state != CA_CINEMATIC && (c.real_time - c.conn.last_packet_time).to_f32() > limit {
+        c.active.timeout_count += 1
+        if c.active.timeout_count > 5 {
+            c.print("\nServer connection timed out.\n")
+            c.disconnect(true)?
+        }
+        return
+    }
+    c.active.timeout_count = 0
+}
+
+/// CL_CheckPaused: also true when cl_paused has only just changed, so that the server hears first.
+fn Client.is_paused(c: Client) -> bool {
+    let .Some(h) = c.vars.find(b"cl_paused") else { return false }
+    let v = c.vars.vars[h.to_u64()]
+    v.integer != 0 || v.modified
+}
+
+/// CL_CheckUserinfo: tells the server when the player's settings have changed.
+fn Client.check_userinfo(mut c: Client) fails { q.ComError } {
+    if c.conn.state < CA_CONNECTED || c.is_paused() { return }
+    if (c.vars.modified_flags & q.CVAR_USERINFO) == 0 { return }
+    c.vars.modified_flags &= ~q.CVAR_USERINFO
+    let line: Vec<u8> = []
+    line.push_str("userinfo \"")
+    line.push_bytes(c.vars.info_string(q.CVAR_USERINFO)?)
+    line.push('"')
+    c.add_reliable_command(line, false)?
+}
+
+/// CL_Rcon_f: sends the rest of the line to a server to be run there.
+fn Client.rcon(mut c: Client) fails { q.ComError } {
+    let password = c.vars.string(b"rconPassword").to_vec()
+    if password.is_empty() {
+        c.print("You must set 'rconpassword' before\nissuing an rcon command.\n")
+        return
+    }
+    let to = c.conn.channel.remote
+    if c.conn.state < CA_CONNECTED {
+        let where_to = c.vars.string(b"rconAddress").to_vec()
+        if where_to.is_empty() {
+            c.print("You must either be connected,\nor set the 'rconAddress' cvar\nto issue rcon commands\n")
+            return
+        }
+        // Names need the host's help; an address does not.
+        if q.NetAdr.parse(where_to, .Any, c.net.enabled) is .Found { adr, .. } {
+            to = adr
+        } else {
+            c.print("rconAddress must be a numeric address\n")
+            return
+        }
+    }
+    let line: Vec<u8> = []
+    line.push_str("rcon ")
+    line.push_bytes(password)
+    line.push(' ')
+    if c.cmds.args.line.len() > 5 { line.push_bytes(c.cmds.args.line.view_of()[5..]) }
+    line.push(0)
+    c.net.out_of_band_print(.Client, to, line)
+    c.rcon_address = to
+}

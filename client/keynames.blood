@@ -1,0 +1,132 @@
+/// keycodes.h and the key names of cl_keys.c. Ordinary keys are lower case ASCII.
+namespace client
+
+pub const K_TAB: i32 = 9i32
+pub const K_ENTER: i32 = 13i32
+pub const K_ESCAPE: i32 = 27i32
+pub const K_SPACE: i32 = 32i32
+pub const K_BACKSPACE: i32 = 127i32
+pub const K_COMMAND: i32 = 128i32
+pub const K_CAPSLOCK: i32 = 129i32
+pub const K_POWER: i32 = 130i32
+pub const K_PAUSE: i32 = 131i32
+pub const K_UPARROW: i32 = 132i32
+pub const K_DOWNARROW: i32 = 133i32
+pub const K_LEFTARROW: i32 = 134i32
+pub const K_RIGHTARROW: i32 = 135i32
+pub const K_ALT: i32 = 136i32
+pub const K_CTRL: i32 = 137i32
+pub const K_SHIFT: i32 = 138i32
+pub const K_INS: i32 = 139i32
+pub const K_DEL: i32 = 140i32
+pub const K_PGDN: i32 = 141i32
+pub const K_PGUP: i32 = 142i32
+pub const K_HOME: i32 = 143i32
+pub const K_END: i32 = 144i32
+pub const K_F1: i32 = 145i32
+pub const K_F2: i32 = 146i32
+pub const K_F3: i32 = 147i32
+pub const K_F4: i32 = 148i32
+pub const K_F5: i32 = 149i32
+pub const K_F6: i32 = 150i32
+pub const K_F7: i32 = 151i32
+pub const K_F8: i32 = 152i32
+pub const K_F9: i32 = 153i32
+pub const K_F10: i32 = 154i32
+pub const K_F11: i32 = 155i32
+pub const K_F12: i32 = 156i32
+pub const K_F13: i32 = 157i32
+pub const K_F14: i32 = 158i32
+pub const K_F15: i32 = 159i32
+pub const K_KP_HOME: i32 = 160i32
+pub const K_KP_UPARROW: i32 = 161i32
+pub const K_KP_PGUP: i32 = 162i32
+pub const K_KP_LEFTARROW: i32 = 163i32
+pub const K_KP_5: i32 = 164i32
+pub const K_KP_RIGHTARROW: i32 = 165i32
+pub const K_KP_END: i32 = 166i32
+pub const K_KP_DOWNARROW: i32 = 167i32
+pub const K_KP_PGDN: i32 = 168i32
+pub const K_KP_ENTER: i32 = 169i32
+pub const K_KP_INS: i32 = 170i32
+pub const K_KP_DEL: i32 = 171i32
+pub const K_KP_SLASH: i32 = 172i32
+pub const K_KP_MINUS: i32 = 173i32
+pub const K_KP_PLUS: i32 = 174i32
+pub const K_KP_NUMLOCK: i32 = 175i32
+pub const K_KP_STAR: i32 = 176i32
+pub const K_KP_EQUALS: i32 = 177i32
+pub const K_MOUSE1: i32 = 178i32
+pub const K_MOUSE2: i32 = 179i32
+pub const K_MOUSE3: i32 = 180i32
+pub const K_MOUSE4: i32 = 181i32
+pub const K_MOUSE5: i32 = 182i32
+pub const K_MWHEELDOWN: i32 = 183i32
+pub const K_MWHEELUP: i32 = 184i32
+pub const K_JOY1: i32 = 185i32
+pub const K_AUX1: i32 = 217i32
+pub const K_WORLD_0: i32 = 233i32
+pub const K_WORLD_1: i32 = 234i32
+pub const K_SUPER: i32 = 329i32
+pub const K_COMPOSE: i32 = 330i32
+pub const K_MODE: i32 = 331i32
+pub const K_HELP: i32 = 332i32
+pub const K_PRINT: i32 = 333i32
+pub const K_SYSREQ: i32 = 334i32
+pub const K_SCROLLOCK: i32 = 335i32
+pub const K_BREAK: i32 = 336i32
+pub const K_MENU: i32 = 337i32
+pub const K_EURO: i32 = 338i32
+pub const K_UNDO: i32 = 339i32
+pub const K_PAD0_A: i32 = 340i32
+pub const K_CONSOLE: i32 = 371i32
+pub const MAX_KEYS: i32 = 372i32
+/// Or-ed into a key event to say it is a typed character.
+pub const K_CHAR_FLAG: i32 = 1024i32
+
+/// keynames
+const KEY_NAMES: [(str, i32); 249] = [
+    ("TAB", 9), ("ENTER", 13), ("ESCAPE", 27), ("SPACE", 32), ("BACKSPACE", 127), ("UPARROW", 132),
+    ("DOWNARROW", 133), ("LEFTARROW", 134), ("RIGHTARROW", 135), ("ALT", 136), ("CTRL", 137), ("SHIFT", 138),
+    ("COMMAND", 128), ("CAPSLOCK", 129), ("F1", 145), ("F2", 146), ("F3", 147), ("F4", 148), ("F5", 149),
+    ("F6", 150), ("F7", 151), ("F8", 152), ("F9", 153), ("F10", 154), ("F11", 155), ("F12", 156), ("F13", 157),
+    ("F14", 158), ("F15", 159), ("INS", 139), ("DEL", 140), ("PGDN", 141), ("PGUP", 142), ("HOME", 143),
+    ("END", 144), ("MOUSE1", 178), ("MOUSE2", 179), ("MOUSE3", 180), ("MOUSE4", 181), ("MOUSE5", 182),
+    ("MWHEELUP", 184), ("MWHEELDOWN", 183), ("JOY1", 185), ("JOY2", 186), ("JOY3", 187), ("JOY4", 188),
+    ("JOY5", 189), ("JOY6", 190), ("JOY7", 191), ("JOY8", 192), ("JOY9", 193), ("JOY10", 194), ("JOY11", 195),
+    ("JOY12", 196), ("JOY13", 197), ("JOY14", 198), ("JOY15", 199), ("JOY16", 200), ("JOY17", 201), ("JOY18", 202),
+    ("JOY19", 203), ("JOY20", 204), ("JOY21", 205), ("JOY22", 206), ("JOY23", 207), ("JOY24", 208), ("JOY25", 209),
+    ("JOY26", 210), ("JOY27", 211), ("JOY28", 212), ("JOY29", 213), ("JOY30", 214), ("JOY31", 215), ("JOY32", 216),
+    ("AUX1", 217), ("AUX2", 218), ("AUX3", 219), ("AUX4", 220), ("AUX5", 221), ("AUX6", 222), ("AUX7", 223),
+    ("AUX8", 224), ("AUX9", 225), ("AUX10", 226), ("AUX11", 227), ("AUX12", 228), ("AUX13", 229), ("AUX14", 230),
+    ("AUX15", 231), ("AUX16", 232), ("KP_HOME", 160), ("KP_UPARROW", 161), ("KP_PGUP", 162), ("KP_LEFTARROW", 163),
+    ("KP_5", 164), ("KP_RIGHTARROW", 165), ("KP_END", 166), ("KP_DOWNARROW", 167), ("KP_PGDN", 168),
+    ("KP_ENTER", 169), ("KP_INS", 170), ("KP_DEL", 171), ("KP_SLASH", 172), ("KP_MINUS", 173), ("KP_PLUS", 174),
+    ("KP_NUMLOCK", 175), ("KP_STAR", 176), ("KP_EQUALS", 177), ("PAUSE", 131), ("SEMICOLON", 59), ("WORLD_0", 233),
+    ("WORLD_1", 234), ("WORLD_2", 235), ("WORLD_3", 236), ("WORLD_4", 237), ("WORLD_5", 238), ("WORLD_6", 239),
+    ("WORLD_7", 240), ("WORLD_8", 241), ("WORLD_9", 242), ("WORLD_10", 243), ("WORLD_11", 244), ("WORLD_12", 245),
+    ("WORLD_13", 246), ("WORLD_14", 247), ("WORLD_15", 248), ("WORLD_16", 249), ("WORLD_17", 250), ("WORLD_18", 251),
+    ("WORLD_19", 252), ("WORLD_20", 253), ("WORLD_21", 254), ("WORLD_22", 255), ("WORLD_23", 256), ("WORLD_24", 257),
+    ("WORLD_25", 258), ("WORLD_26", 259), ("WORLD_27", 260), ("WORLD_28", 261), ("WORLD_29", 262), ("WORLD_30", 263),
+    ("WORLD_31", 264), ("WORLD_32", 265), ("WORLD_33", 266), ("WORLD_34", 267), ("WORLD_35", 268), ("WORLD_36", 269),
+    ("WORLD_37", 270), ("WORLD_38", 271), ("WORLD_39", 272), ("WORLD_40", 273), ("WORLD_41", 274), ("WORLD_42", 275),
+    ("WORLD_43", 276), ("WORLD_44", 277), ("WORLD_45", 278), ("WORLD_46", 279), ("WORLD_47", 280), ("WORLD_48", 281),
+    ("WORLD_49", 282), ("WORLD_50", 283), ("WORLD_51", 284), ("WORLD_52", 285), ("WORLD_53", 286), ("WORLD_54", 287),
+    ("WORLD_55", 288), ("WORLD_56", 289), ("WORLD_57", 290), ("WORLD_58", 291), ("WORLD_59", 292), ("WORLD_60", 293),
+    ("WORLD_61", 294), ("WORLD_62", 295), ("WORLD_63", 296), ("WORLD_64", 297), ("WORLD_65", 298), ("WORLD_66", 299),
+    ("WORLD_67", 300), ("WORLD_68", 301), ("WORLD_69", 302), ("WORLD_70", 303), ("WORLD_71", 304), ("WORLD_72", 305),
+    ("WORLD_73", 306), ("WORLD_74", 307), ("WORLD_75", 308), ("WORLD_76", 309), ("WORLD_77", 310), ("WORLD_78", 311),
+    ("WORLD_79", 312), ("WORLD_80", 313), ("WORLD_81", 314), ("WORLD_82", 315), ("WORLD_83", 316), ("WORLD_84", 317),
+    ("WORLD_85", 318), ("WORLD_86", 319), ("WORLD_87", 320), ("WORLD_88", 321), ("WORLD_89", 322), ("WORLD_90", 323),
+    ("WORLD_91", 324), ("WORLD_92", 325), ("WORLD_93", 326), ("WORLD_94", 327), ("WORLD_95", 328), ("WINDOWS", 329),
+    ("COMPOSE", 330), ("MODE", 331), ("HELP", 332), ("PRINT", 333), ("SYSREQ", 334), ("SCROLLOCK", 335),
+    ("BREAK", 336), ("MENU", 337), ("POWER", 130), ("EURO", 338), ("UNDO", 339), ("PAD0_A", 340), ("PAD0_B", 341),
+    ("PAD0_X", 342), ("PAD0_Y", 343), ("PAD0_BACK", 344), ("PAD0_GUIDE", 345), ("PAD0_START", 346),
+    ("PAD0_LEFTSTICK_CLICK", 347), ("PAD0_RIGHTSTICK_CLICK", 348), ("PAD0_LEFTSHOULDER", 349),
+    ("PAD0_RIGHTSHOULDER", 350), ("PAD0_DPAD_UP", 351), ("PAD0_DPAD_DOWN", 352), ("PAD0_DPAD_LEFT", 353),
+    ("PAD0_DPAD_RIGHT", 354), ("PAD0_LEFTSTICK_LEFT", 355), ("PAD0_LEFTSTICK_RIGHT", 356),
+    ("PAD0_LEFTSTICK_UP", 357), ("PAD0_LEFTSTICK_DOWN", 358), ("PAD0_RIGHTSTICK_LEFT", 359),
+    ("PAD0_RIGHTSTICK_RIGHT", 360), ("PAD0_RIGHTSTICK_UP", 361), ("PAD0_RIGHTSTICK_DOWN", 362),
+    ("PAD0_LEFTTRIGGER", 363), ("PAD0_RIGHTTRIGGER", 364), ("PAD0_MISC1", 365), ("PAD0_PADDLE1", 366),
+    ("PAD0_PADDLE2", 367), ("PAD0_PADDLE3", 368), ("PAD0_PADDLE4", 369), ("PAD0_TOUCHPAD", 370),
+]

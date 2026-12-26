@@ -1,0 +1,181 @@
+/// Files the server has and we do not: the download half of cl_main.c.
+namespace client
+
+/// CL_InitDownloads: after a game state. Compares the server's list of paks with ours.
+fn Client.init_downloads(mut c: Client) fails { q.ComError } {
+    let missing = c.fs.missing_paks()
+    let allow = c.vars.integer(b"cl_allowDownload")
+    if missing.len() > 0 && (allow & DOWNLOAD_ENABLE) == 0 {
+        let names = ""
+        for m in missing { names.push("${m.remote}\n") }
+        c.print("\nWARNING: You are missing some files referenced by the server:\n${names}You might not be able to join the game\nGo to the setting menu to turn on autodownload, or get the file elsewhere\n\n")
+    } else if missing.len() > 0 {
+        let list: Vec<u8> = []
+        for m in missing { list.push_str("@${m.remote}@${m.local}") }
+        c.print("Need paks: ${q.text(list)}\n")
+        c.conn.download.list = move list
+        // If autodownloading is not enabled on the server, the connection stays at this state.
+        c.conn.state = CA_CONNECTED
+        c.conn.download.temp_name = ""
+        c.conn.download.name = ""
+        c.vars.set(b"cl_downloadName", b"")?
+        return c.next_download()?
+    }
+    c.downloads_complete()?
+}
+
+/// CL_NextDownload: a download completed or failed; start the next one.
+fn Client.next_download(mut c: Client) fails { q.ComError } {
+    if !c.conn.download.name.is_empty() {
+        let name = c.conn.download.name.clone()
+        if !c.downloaded_pak_is_right(name) { fail drop_error("Incorrect checksum for file: $name") }
+    }
+    c.conn.download.temp_name = ""
+    c.conn.download.name = ""
+    c.vars.set(b"cl_downloadName", b"")?
+    let list = c.conn.download.list.view_of().to_vec()
+    if list.is_empty() { return c.downloads_complete()? }
+    // Pairs of @remotename@localname.
+    let start: u64 = if list[0] == '@' { 1 } else { 0 }
+    let middle = list.view_of().find_byte(start, list.len(), '@')
+    if middle >= list.len() { return c.downloads_complete()? }
+    let end = list.view_of().find_byte(middle + 1, list.len(), '@')
+    let remote = q.text(list.view_of()[start..middle])
+    let local = q.text(list.view_of()[middle + 1..end])
+    c.conn.download.list = list.view_of()[end..].to_vec()
+    c.conn.download.restart = true
+
+    let allow = c.vars.integer(b"cl_allowDownload")
+    let url = c.conn.download.url.clone()
+    if (allow & DOWNLOAD_NO_REDIRECT) != 0 {
+        c.dprint("WARNING: server allows download redirection, but it disabled by client configuration (cl_allowDownload is $allow)\n")
+    } else if (c.conn.download.allowed & DOWNLOAD_NO_REDIRECT) == 0 && !url.is_empty() {
+        // The host fetches it, as the C engine leaves it to cURL, and answers with Client.fetched.
+        c.set_download(local)?
+        c.requests.push(.Fetch { url: "$url/$remote", name: local })
+        return
+    }
+    if (allow & DOWNLOAD_NO_UDP) != 0 {
+        fail drop_error("UDP Downloads are disabled on your client. (cl_allowDownload is $allow)")
+    }
+    c.set_download(local)?
+    c.add_reliable_command(std.bytes.of_str("download $remote"), false)?
+}
+
+/// CL_InitDownload
+fn Client.set_download(mut c: Client, local: str) fails { q.ComError } {
+    c.conn.download.name = local.clone()
+    c.conn.download.temp_name = "$local.tmp"
+    c.conn.download.block = 0
+    c.conn.download.count = 0
+    c.vars.set(b"cl_downloadName", local)?
+    c.vars.set(b"cl_downloadSize", b"0")?
+    c.vars.set(b"cl_downloadCount", b"0")?
+    c.vars.set_value(b"cl_downloadTime", c.real_time.to_f32())?
+}
+
+/// The host's answer to Request.Fetch: the file, or .None when it could not be had.
+pub fn Client.fetched(mut c: Client, name: str, data: Option<Vec<u8>>) fails { q.ComError } {
+    if c.conn.download.name != name { return }
+    let .Some(d) = data else { fail drop_error("Download Error: could not fetch $name") }
+    let handle = open_path(mut c.fs, name)
+    if handle == 0 { fail drop_error("Could not create $name") }
+    let written = c.fs.write(handle, d) catch { _ => 0u64 }
+    c.fs.close(handle)
+    if written != d.len() { fail drop_error("could not store $name") }
+    c.next_download()?
+}
+
+/// Progress of a fetch, for the connect screen.
+pub fn Client.fetch_progress(mut c: Client, received: u64, total: u64) fails { q.ComError } {
+    c.vars.set_value(b"cl_downloadSize", total.to_f32())?
+    c.vars.set_value(b"cl_downloadCount", received.to_f32())?
+}
+
+/// FS_CompareZipChecksum: is the file that arrived the one the server named? The server's paks are known
+/// by the checksum of their contents.
+fn Client.downloaded_pak_is_right(mut c: Client, name: str) -> bool {
+    let .Some(data) = c.fs.written_data(name) else { return false }
+    let (game, file_name) = split_path(name)
+    let opened = try assets.Pak.open(game, file_name, move data, c.conn.checksum_feed)
+    let .Ok(pak) = opened else { return false }
+    // FS_CompareZipChecksum: the server must have named it.
+    let named = q.text(q.info_value(c.active.config_string(q.CS_SYSTEMINFO), b"sv_referencedPaks") catch { _ => return false })
+    named.split(" ").contains("${pak.checksum}")
+}
+
+fn split_path(name: str) -> (str, str) {
+    let i = name.len()
+    while i > 0 {
+        i -= 1
+        if name.byte(i) == '/' { return (name[0..i].clone(), name[i + 1..].clone()) }
+    }
+    ("", name.clone())
+}
+
+/// CL_DownloadsComplete: everything needed is here; load the map.
+fn Client.downloads_complete(mut c: Client) fails { q.ComError } {
+    if c.conn.download.restart {
+        c.conn.download.restart = false
+        c.mount_downloads()?
+        c.restart_files()?
+        // Inform the server so we get new gamestate info.
+        c.add_reliable_command(b"donedl", false)?
+        return
+    }
+    c.conn.state = CA_LOADING
+    c.vars.set(b"r_uiFullScreen", b"0")?
+    // Flush client memory and start loading stuff. This will also (re)load the UI.
+    c.flush_memory()?
+    c.start_cgame()?
+    c.send_pure_checksums()?
+    for _ in 0..3 { c.write_packet()? }
+}
+
+/// Opens the paks among the files that arrived.
+fn Client.mount_downloads(mut c: Client) fails { q.ComError } {
+    for path in c.fs.written_files() {
+        if !path.ends_with(".pk3") || c.mounted.contains(path) { continue }
+        let .Some(data) = c.fs.written_data(path) else { continue }
+        let (game, file_name) = split_path(path)
+        let ok = true
+        c.fs.mount_pak(game, file_name, move data) catch { _ => ok = false }
+        if ok { let _ = c.mounted.insert(path.clone()) } else { c.print("^3WARNING: $path is not a usable pak file\n") }
+    }
+}
+
+/// CL_SendPureChecksums: proves to a pure server that our files are its files.
+fn Client.send_pure_checksums(mut c: Client) fails { q.ComError } {
+    let line = "cp ${c.active.server_id} ${c.fs.referenced_pak_pure_checksums()}"
+    c.add_reliable_command(line, false)?
+}
+
+/// FS_ConditionalRestart: looks at the files again when the game folder or the server's checksum feed changed.
+fn Client.restart_files_if_needed(mut c: Client, disconnect: bool) -> bool fails { q.ComError } {
+    let .Some(h) = c.vars.find(b"fs_game") else { return false }
+    if c.vars.vars[h.to_u64()].modified {
+        c.vars.vars[h.to_u64()].modified = false
+        let game = q.text(c.vars.string(b"fs_game"))
+        if !q.same_name(game, c.files_game) {
+            c.files_game = move game
+            c.restart_files()?
+            c.requests.push(.GameChanged(c.files_game.clone()))
+            return true
+        }
+    }
+    if c.conn.checksum_feed != c.files_feed {
+        c.files_feed = c.conn.checksum_feed
+        c.fs.set_checksum_feed(c.files_feed)
+    }
+    false
+}
+
+/// FS_Restart, for files that are already in memory.
+fn Client.restart_files(mut c: Client) fails { q.ComError } {
+    c.files_feed = c.conn.checksum_feed
+    c.fs.set_checksum_feed(c.files_feed)
+    let base = q.text(c.vars.string(b"fs_basegame"))
+    let game = c.files_game.clone()
+    c.fs.set_games(base, game) catch { _ => fail drop_error("bad game folder $game") }
+    c.reload_scripts()
+}

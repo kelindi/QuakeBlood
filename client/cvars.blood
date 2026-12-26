@@ -1,0 +1,144 @@
+/// The client's console variables, as CL_Init, CL_InitInput, Con_Init, SCR_Init and R_Register
+/// make them, and those of Com_Init that a client needs. A server in the same program adds its own.
+namespace client
+
+/// Names and defaults, grouped by their flags.
+const VARS_PLAIN: [(str, str); 24] = [
+    ("cl_noprint", "0"), ("cl_motd", "1"), ("cl_timeout", "200"), ("timedemo", "0"), ("cl_forceavidemo", "0"),
+    ("rconAddress", ""), ("cl_anglespeedkey", "1.5"), ("cl_showmouserate", "0"), ("cl_conXOffset", "0"),
+    ("cl_serverStatusResendTime", "750"), ("cl_nodelta", "0"), ("cl_debugMove", "0"), ("nextdemo", ""), ("nextmap", ""),
+    ("sv_killserver", "0"), ("com_speeds", "0"), ("sv_master1", ""), ("sv_master2", ""), ("ui_singlePlayerActive", "0"),
+    ("r_uifullscreen", "0"), ("r_printShaders", "0"), ("r_saveFontData", "0"), ("r_lightmap", "0"), ("cg_shadows", "1"),
+]
+const VARS_T: [(str, str); 10] = [
+    ("cl_timeNudge", "0"), ("cl_shownet", "0"), ("cl_showSend", "0"), ("cl_showTimeDelta", "0"), ("cl_freezeDemo", "0"),
+    ("rconPassword", ""), ("activeAction", ""), ("developer", "0"), ("r_showImages", "0"), ("r_debuglight", "0"),
+]
+const VARS_A: [(str, str); 73] = [
+    ("cl_timedemoLog", ""), ("cl_autoRecordDemo", "0"), ("cl_aviFrameRate", "25"), ("cl_aviMotionJpeg", "1"),
+    ("cl_yawspeed", "140"), ("cl_pitchspeed", "140"), ("cl_maxpackets", "30"), ("cl_packetdup", "1"), ("cl_run", "1"),
+    ("sensitivity", "5"), ("cl_mouseAccel", "0"), ("cl_freelook", "1"), ("cl_mouseAccelStyle", "0"), ("cl_mouseAccelOffset", "5"),
+    ("cl_allowDownload", "0"), ("cg_autoswitch", "1"), ("m_pitch", ".022"), ("m_yaw", ".022"), ("m_forward", ".25"),
+    ("m_side", ".25"), ("m_filter", "0"), ("j_pitch", ".022"), ("j_yaw", "-.022"), ("j_forward", "-.25"), ("j_side", ".25"),
+    ("j_up", "0"), ("j_pitch_axis", "3"), ("j_yaw_axis", "2"), ("j_forward_axis", "1"), ("j_side_axis", "0"), ("j_up_axis", "4"),
+    ("cl_maxPing", "800"), ("cl_lanForcePackets", "1"), ("cl_guidServerUniq", "1"), ("cg_viewsize", "100"), ("con_autochat", "1"),
+    ("con_notifytime", "3"), ("con_notifylines", "3"), ("scr_conspeed", "3"), ("con_autoclear", "1"), ("con_scale", "1"),
+    ("sv_master3", ""), ("sv_master4", ""), ("sv_master5", ""), ("cl_consoleKeys", "~ ` 0x7e 0x60"), ("r_fullscreen", "1"),
+    ("r_postProcess", "1"), ("r_toneMap", "1"), ("r_autoExposure", "1"), ("r_depthPrepass", "1"), ("r_pshadowDist", "128"),
+    ("r_lodbias", "0"), ("r_flares", "0"), ("r_zproj", "64"), ("r_stereoSeparation", "64"), ("r_ignoreGLErrors", "1"),
+    ("r_fastsky", "0"), ("r_inGameVideo", "1"), ("r_drawSun", "0"), ("r_dynamiclight", "1"), ("r_dlightBacks", "1"),
+    ("r_finish", "0"), ("r_textureMode", "GL_LINEAR_MIPMAP_LINEAR"), ("r_gamma", "1"), ("r_facePlaneCull", "1"),
+    ("r_railWidth", "16"), ("r_railCoreWidth", "6"), ("r_railSegmentLength", "32"), ("r_anaglyphMode", "0"),
+    ("r_marksOnTriangleMeshes", "0"), ("r_vaoCache", "0"), ("r_aviMotionJpegQuality", "90"), ("r_screenshotJpegQuality", "90"),
+]
+const VARS_R: [(str, str); 8] = [
+    ("cl_motdString", ""), ("cg_stereoSeparation", "0"), ("cl_currentServerAddress", ""), ("sv_paused", "0"), ("cl_paused", "0"),
+    ("sv_running", "0"), ("cl_running", "0"), ("com_errorMessage", ""),
+]
+const VARS_UA: [(str, str); 8] = [
+    ("rate", "25000"), ("snaps", "20"), ("color1", "4"), ("color2", "5"), ("handicap", "100"), ("sex", "male"),
+    ("cl_anonymous", "0"), ("cg_predictItems", "1"),
+]
+const VARS_U: [(str, str); 2] = [
+    ("teamtask", "0"), ("password", ""),
+]
+const VARS_UR: [(str, str); 1] = [
+    ("cl_guid", ""),
+]
+const VARS_C: [(str, str); 48] = [
+    ("timegraph", "0"), ("debuggraph", "0"), ("graphheight", "32"), ("graphscale", "1"), ("graphshift", "0"), ("fixedtime", "0"),
+    ("com_cameraMode", "0"), ("r_forceToneMap", "0"), ("r_forceToneMapMin", "-8.0"), ("r_forceToneMapAvg", "-2.0"),
+    ("r_forceToneMapMax", "0.0"), ("r_forceAutoExposure", "0"), ("r_forceAutoExposureMin", "-2.0"),
+    ("r_forceAutoExposureMax", "2.0"), ("r_cameraExposure", "1"), ("r_forceSun", "0"), ("r_forceSunLightScale", "1.0"),
+    ("r_forceSunAmbientScale", "0.5"), ("r_znear", "4"), ("r_ambientScale", "0.6"), ("r_directedScale", "1"),
+    ("r_debugSort", "0"), ("r_nocurves", "0"), ("r_drawworld", "1"), ("r_portalOnly", "0"), ("r_flareSize", "40"),
+    ("r_flareFade", "7"), ("r_skipBackEnd", "0"), ("r_measureOverdraw", "0"), ("r_lodscale", "5"), ("r_norefresh", "0"),
+    ("r_drawentities", "1"), ("r_ignore", "1"), ("r_nocull", "0"), ("r_novis", "0"), ("r_showcluster", "0"), ("r_speeds", "0"),
+    ("r_verbose", "0"), ("r_debugSurface", "0"), ("r_nobind", "0"), ("r_showtris", "0"), ("r_showsky", "0"),
+    ("r_shownormals", "0"), ("r_clear", "0"), ("r_offsetfactor", "-1"), ("r_offsetunits", "-2"), ("r_lockpvs", "0"),
+    ("r_noportals", "0"),
+]
+const VARS_I: [(str, str); 1] = [
+    ("com_legacyprotocol", "68"),
+]
+const VARS_CY: [(str, str); 1] = [
+    ("timescale", "1"),
+]
+const VARS_RY: [(str, str); 1] = [
+    ("sv_cheats", "1"),
+]
+const VARS_Y: [(str, str); 1] = [
+    ("sv_pure", "1"),
+]
+const VARS_AL: [(str, str); 68] = [
+    ("r_allowExtensions", "1"), ("r_ext_compressed_textures", "0"), ("r_ext_multitexture", "1"),
+    ("r_ext_compiled_vertex_array", "1"), ("r_ext_texture_env_add", "1"), ("r_ext_framebuffer_object", "1"),
+    ("r_ext_texture_float", "1"), ("r_ext_framebuffer_multisample", "0"), ("r_arb_seamless_cube_map", "0"),
+    ("r_arb_vertex_array_object", "1"), ("r_ext_direct_state_access", "1"), ("r_ext_texture_filter_anisotropic", "0"),
+    ("r_ext_max_anisotropy", "2"), ("r_picmip", "1"), ("r_roundImagesDown", "1"), ("r_detailtextures", "1"),
+    ("r_texturebits", "0"), ("r_colorbits", "0"), ("r_stencilbits", "8"), ("r_depthbits", "0"), ("r_ext_multisample", "0"),
+    ("r_overBrightBits", "1"), ("r_mode", "-2"), ("r_noborder", "0"), ("r_customwidth", "1600"), ("r_customheight", "1024"),
+    ("r_customPixelAspect", "1"), ("r_simpleMipMaps", "1"), ("r_vertexLight", "0"), ("r_subdivisions", "4"),
+    ("r_stereoEnabled", "0"), ("r_greyscale", "0"), ("r_hdr", "1"), ("r_floatLightmap", "0"), ("r_ssao", "0"),
+    ("r_normalMapping", "1"), ("r_specularMapping", "1"), ("r_deluxeMapping", "1"), ("r_parallaxMapping", "0"),
+    ("r_parallaxMapOffset", "0"), ("r_parallaxMapShadows", "0"), ("r_cubeMapping", "0"), ("r_cubemapSize", "128"),
+    ("r_deluxeSpecular", "0.3"), ("r_pbr", "0"), ("r_baseNormalX", "1.0"), ("r_baseNormalY", "1.0"), ("r_baseParallax", "0.05"),
+    ("r_baseSpecular", "0.04"), ("r_baseGloss", "0.3"), ("r_glossType", "1"), ("r_dlightMode", "0"), ("r_mergeLightmaps", "1"),
+    ("r_imageUpsample", "0"), ("r_imageUpsampleMaxSize", "1024"), ("r_imageUpsampleType", "1"), ("r_genNormalMaps", "0"),
+    ("r_drawSunRays", "0"), ("r_sunlightMode", "1"), ("r_sunShadows", "1"), ("r_shadowFilter", "1"), ("r_shadowBlur", "0"),
+    ("r_shadowMapSize", "1024"), ("r_shadowCascadeZNear", "8"), ("r_shadowCascadeZFar", "1024"), ("r_shadowCascadeZBias", "0"),
+    ("r_ignoreDstAlpha", "1"), ("r_swapInterval", "1"),
+]
+const VARS_L: [(str, str); 5] = [
+    ("r_colorMipLevels", "0"), ("r_externalGLSL", "0"), ("r_displayRefresh", "0"), ("r_mapOverBrightBits", "2"),
+    ("r_intensity", "1"),
+]
+const VARS_CL: [(str, str); 2] = [
+    ("r_fullbright", "0"), ("r_singleShader", "0"),
+]
+const VARS_AC: [(str, str); 1] = [
+    ("r_lodCurveError", "250"),
+]
+
+fn Client.register_cvars(mut c: Client) fails { q.ComError } {
+    for (name, value) in VARS_PLAIN { let _ = c.vars.get(name, value, 0)? }
+    for (name, value) in VARS_T { let _ = c.vars.get(name, value, q.CVAR_TEMP)? }
+    for (name, value) in VARS_A { let _ = c.vars.get(name, value, q.CVAR_ARCHIVE)? }
+    for (name, value) in VARS_R { let _ = c.vars.get(name, value, q.CVAR_ROM)? }
+    for (name, value) in VARS_UA { let _ = c.vars.get(name, value, q.CVAR_USERINFO | q.CVAR_ARCHIVE)? }
+    for (name, value) in VARS_U { let _ = c.vars.get(name, value, q.CVAR_USERINFO)? }
+    for (name, value) in VARS_UR { let _ = c.vars.get(name, value, q.CVAR_USERINFO | q.CVAR_ROM)? }
+    for (name, value) in VARS_C { let _ = c.vars.get(name, value, q.CVAR_CHEAT)? }
+    for (name, value) in VARS_I { let _ = c.vars.get(name, value, q.CVAR_INIT)? }
+    for (name, value) in VARS_CY { let _ = c.vars.get(name, value, q.CVAR_CHEAT | q.CVAR_SYSTEMINFO)? }
+    for (name, value) in VARS_RY { let _ = c.vars.get(name, value, q.CVAR_ROM | q.CVAR_SYSTEMINFO)? }
+    for (name, value) in VARS_Y { let _ = c.vars.get(name, value, q.CVAR_SYSTEMINFO)? }
+    for (name, value) in VARS_AL { let _ = c.vars.get(name, value, q.CVAR_ARCHIVE | q.CVAR_LATCH)? }
+    for (name, value) in VARS_L { let _ = c.vars.get(name, value, q.CVAR_LATCH)? }
+    for (name, value) in VARS_CL { let _ = c.vars.get(name, value, q.CVAR_CHEAT | q.CVAR_LATCH)? }
+    for (name, value) in VARS_AC { let _ = c.vars.get(name, value, q.CVAR_ARCHIVE | q.CVAR_CHEAT)? }
+    sound.register_cvars(mut c.vars)?
+    sound.register_voip_cvars(mut c.vars)?
+    let config = c.config.clone()
+    let _ = c.vars.get(b"com_protocol", "${config.protocol}", q.CVAR_SERVERINFO | q.CVAR_INIT)?
+    let _ = c.vars.get(b"protocol", "${config.protocol}", q.CVAR_ROM)?
+    let _ = c.vars.get(b"com_gamename", config.game_name, q.CVAR_SERVERINFO | q.CVAR_INIT)?
+    let _ = c.vars.get(b"com_basegame", config.base_game, q.CVAR_INIT)?
+    let _ = c.vars.get(b"fs_game", b"", q.CVAR_INIT | q.CVAR_SYSTEMINFO)?
+    let _ = c.vars.get(b"fs_basegame", b"", q.CVAR_INIT)?
+    let _ = c.vars.get(b"version", config.version, q.CVAR_ROM | q.CVAR_SERVERINFO)?
+    // What the game's own files expect to find; the values are the game's.
+    for (name, value, flags) in config.game_vars { let _ = c.vars.get(name, value, flags)? }
+    let ranges: [(str, f32, f32, bool); 14] = [
+        ("cl_mouseAccelOffset", 0.001, 50000.0, false), ("con_notifylines", 1.0, 16.0, true), ("con_scale", 1.0, 4.0, false),
+        ("j_pitch_axis", 0.0, 15.0, true), ("j_yaw_axis", 0.0, 15.0, true), ("j_forward_axis", 0.0, 15.0, true), ("j_side_axis", 0.0, 15.0, true),
+        ("j_up_axis", 0.0, 15.0, true), ("com_legacyprotocol", 0.0, 1000.0, true), ("r_picmip", 0.0, 16.0, true),
+        ("r_ext_multisample", 0.0, 4.0, true), ("r_greyscale", 0.0, 1.0, false), ("r_displayRefresh", 0.0, 200.0, true),
+        ("r_znear", 0.001, 200.0, false),
+    ]
+    for (name, low, high, whole) in ranges {
+        let h = c.vars.get(name, b"", 0)?
+        c.vars.check_range(h, low, high, whole)?
+    }
+    c.take_logs()
+}

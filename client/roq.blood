@@ -1,0 +1,395 @@
+/// RoQ video, the format of every Quake 3 cinematic: the decoding half of cl_cin.c. A picture is
+/// built from 8x8 and 4x4 blocks that come from a codebook or are moved from the previous picture;
+/// sound is differences squared, at 22050 Hz.
+///
+/// A RoqVideo holds the whole file. Playing one against a clock is Cinematics' job.
+namespace client
+
+const CHUNK_QUAD_INFO: u32 = 0x1001
+const CHUNK_CODEBOOK: u32 = 0x1002
+const CHUNK_QUAD_VQ: u32 = 0x1011
+const CHUNK_QUAD_JPEG: u32 = 0x1012
+const CHUNK_QUAD_HANG: u32 = 0x1013
+const CHUNK_SOUND_MONO: u32 = 0x1020
+const CHUNK_SOUND_STEREO: u32 = 0x1021
+const CHUNK_PACKET: u32 = 0x1030
+const CHUNK_FILE: u32 = 0x1084
+
+/// The rate of every sound track.
+pub const ROQ_SOUND_RATE: i32 = 22050i32
+/// cin.linbuf: two pictures of 512 by 512.
+const PICTURE_BYTES: u64 = 2097152
+/// The largest picture taken from a file header, on each side.
+const MAX_SIDE: u64 = 4096
+
+/// What reading one chunk did to the video: the part of e_status that RoQInterrupt sets.
+@derive(Copy, Eq)
+pub enum RoqStep {
+    More
+    /// The file is finished, or damaged from here on.
+    End
+}
+
+/// One open video and its last picture.
+pub struct RoqVideo {
+    priv file: Vec<u8> = []
+    /// cin.file: the bytes last read. A read at the end of the file leaves the older ones in place, and
+    /// videos count on it, since the first chunk is missing from RoQPlayed.
+    priv buffer: Vec<u8> = []
+    /// FS_Read's position.
+    priv read_at: u64 = 0
+    /// RoQPlayed
+    priv played: u64 = 24
+    priv id: u32 = 0u32
+    priv size: u64 = 0
+    priv flags: u32 = 0u32
+    /// Chunks left in a packet that arrived in one read.
+    priv in_memory: u32 = 0u32
+    pub width: u64 = 0
+    pub height: u64 = 0
+    /// Pictures decoded since the header; -1 before it.
+    pub frames: i32 = -1i32
+    /// Two pictures of RGBA bytes: even frames go in the first, odd ones in the second.
+    priv pixels: Vec<u8> = []
+    /// Which of the two holds the newest picture; none before the first.
+    priv newest: Option<u64> = .None
+    /// Where each 8x8 block, followed by its four 4x4 blocks, starts in a picture; -1 ends the list.
+    priv blocks: Vec<i32> = []
+    priv vq2: Vec<u8> = []
+    priv vq4: Vec<u8> = []
+    priv vq8: Vec<u8> = []
+    priv motion: Vec<i32> = []
+    /// Sound decoded so far, as 16-bit little endian pairs for left and right, for the reader to
+    /// take and clear.
+    pub sound: Vec<u8> = []
+    /// Whether sound holds the start of a stereo track that begins before the first picture.
+    pub sound_starts: bool = false
+    /// Leaves sound undecoded.
+    pub silent: bool = false
+}
+
+/// Checks the file header and gets ready to read from the start: CIN_PlayCinematic's file part.
+/// None when the bytes are not a RoQ file.
+pub fn RoqVideo.open(move file: Vec<u8>) -> Option<RoqVideo> {
+    if file.len() < 16 || q.read_u16(file, 0) != CHUNK_FILE { return .None }
+    let v = RoqVideo {
+        file: move file,
+        buffer: Vec.zeroed_u8(65544),
+        vq2: Vec.zeroed_u8(256 * 16),
+        vq4: Vec.zeroed_u8(256 * 64),
+        vq8: Vec.zeroed_u8(256 * 256),
+        motion: Vec.filled(256, 0i32),
+    }
+    v.rewind()
+    .Some(move v)
+}
+
+/// RoQ_init after RoQReset: back to the first chunk. The last picture stays until a new one is
+/// decoded.
+pub fn RoqVideo.rewind(mut v: RoqVideo) {
+    v.read_at = 0
+    v.fill(16)
+    v.played = 24
+    v.frames = -1
+    v.in_memory = 0
+    v.take_header(8)
+}
+
+/// FS_Read into cin.file
+priv fn RoqVideo.fill(mut v: RoqVideo, size: u64) {
+    if v.read_at >= v.file.len() { return }
+    let n = std.num.min(std.num.min(size, v.buffer.len()), v.file.len() - v.read_at)
+    v.buffer.copy_from_slice(0, v.file, v.read_at, n)
+    v.read_at += n
+}
+
+@inline
+priv fn RoqVideo.byte(v: RoqVideo, at: u64) -> u32 { if at < v.buffer.len() { v.buffer[at].to_u32() } else { 0 } }
+
+priv fn RoqVideo.take_header(mut v: RoqVideo, at: u64) {
+    v.id = v.byte(at) | (v.byte(at + 1) << 8)
+    v.size = (v.byte(at + 2) | (v.byte(at + 3) << 8) | (v.byte(at + 4) << 16)).to_u64()
+    v.flags = v.byte(at + 6) | (v.byte(at + 7) << 8)
+}
+
+/// The newest picture, width * height RGBA pixels; empty before the first.
+pub fn RoqVideo.picture(v: RoqVideo) -> [u8] from { v } {
+    let .Some(which) = v.newest else { return v.pixels.view_of()[0..0] }
+    let bytes = v.width * v.height * 4
+    v.pixels.view_of()[which * bytes..(which + 1) * bytes]
+}
+
+/// RoQInterrupt: decodes the current chunk, with any that share its packet, and reads the header
+/// of the next.
+pub fn RoqVideo.step(mut v: RoqVideo) -> RoqStep {
+    v.fill(v.size + 8)
+    let data: u64 = 0
+    if v.played >= v.file.len() { return .End }
+    loop {
+        match v.id {
+            CHUNK_QUAD_VQ => v.decode_picture(data),
+            CHUNK_CODEBOOK => v.decode_codebook(data),
+            CHUNK_SOUND_MONO => if !v.silent { v.decode_mono(data) },
+            CHUNK_SOUND_STEREO => if !v.silent {
+                if v.frames == -1 { v.sound_starts = true }
+                v.decode_stereo(data)
+            },
+            CHUNK_QUAD_INFO => {
+                if v.frames == -1 && !v.set_size(data) { return .End }
+                if v.frames != 1 { v.frames = 0 }
+            },
+            CHUNK_PACKET => {
+                v.in_memory = v.flags
+                v.size = 0
+            },
+            CHUNK_QUAD_HANG => { v.size = 0 },
+            CHUNK_QUAD_JPEG => {},
+            _ => return .End,
+        }
+        if v.played >= v.file.len() { return .End }
+        data += v.size
+        v.take_header(data)
+        if v.size > 65536 || v.id == CHUNK_FILE { return .End }
+        if v.in_memory == 0 { break }
+        v.in_memory -= 1
+        data += 8
+        // C reads on in stale memory when a packet claims more chunks than it holds.
+        if data >= v.buffer.len() { return .End }
+    }
+    v.played += v.size + 8
+    .More
+}
+
+/// readQuadInfo and setupQuad: false for a size no real video has.
+priv fn RoqVideo.set_size(mut v: RoqVideo, data: u64) -> bool {
+    let width = (v.byte(data) | (v.byte(data + 1) << 8)).to_u64()
+    let height = (v.byte(data + 2) | (v.byte(data + 3) << 8)).to_u64()
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE { return false }
+    v.width = width
+    v.height = height
+    v.newest = .None
+    // Never smaller than C's buffer, since blocks may be moved from beyond the picture.
+    v.pixels = Vec.zeroed_u8(std.num.max(width * height * 8, PICTURE_BYTES))
+    v.blocks.clear()
+    for y in 0..(height + 15) / 16 {
+        for x in 0..(width + 15) / 16 { v.add_blocks(x * 16, y * 16, 16) }
+    }
+    let limit = width * height / 16
+    limit += limit / 4
+    if v.blocks.len() > limit { v.blocks.truncate(limit) }
+    true
+}
+
+/// recurseQuad
+priv fn RoqVideo.add_blocks(mut v: RoqVideo, x: u64, y: u64, size: u64) {
+    if x + size <= v.width && y + size <= v.height && size <= 8 { v.blocks.push(((y * v.width + x) * 4).to_i32()) }
+    if size == 4 { return }
+    let half = size / 2
+    v.add_blocks(x, y, half)
+    v.add_blocks(x + half, y, half)
+    v.add_blocks(x, y + half, half)
+    v.add_blocks(x + half, y + half, half)
+}
+
+@inline
+priv fn channel(v: i32) -> u8 { (if v < 0 { 0 } else if v > 255 { 255 } else { v }).to_u8() }
+
+/// ROQ_GenYUVTables and yuv_to_rgb24 for one pixel.
+priv fn put_pixel(mut out: [u8], at: u64, y: u32, u: u32, v: u32) {
+    let luma = ((y << 6) | (y >> 2)).to_i32()
+    let ub: f32 = 1.772f32 / 2.0 * 64.0 + 0.5
+    let vr: f32 = 1.402f32 / 2.0 * 64.0 + 0.5
+    let ug: f32 = 0.34414f32 / 2.0 * 64.0 + 0.5
+    let vg: f32 = 0.71414f32 / 2.0 * 64.0 + 0.5
+    let fu = (2 * u.to_i32() - 255).to_f32()
+    let fv = (2 * v.to_i32() - 255).to_f32()
+    out[at] = channel((luma + (vr * fv + 32.0).to_i32()) >> 6)
+    out[at + 1] = channel((luma + (-ug * fu).to_i32() + (-vg * fv + 32.0).to_i32()) >> 6)
+    out[at + 2] = channel((luma + (ub * fu + 32.0).to_i32()) >> 6)
+    out[at + 3] = 255
+}
+
+/// decodeCodeBook: up to 256 blocks of 2x2 pixels, then up to 256 of 4x4 made from four of those,
+/// which are kept doubled to 8x8 as well.
+priv fn RoqVideo.decode_codebook(mut v: RoqVideo, data: u64) {
+    let two: u64 = 256
+    let four: u64 = 256
+    if v.flags != 0 {
+        two = (v.flags >> 8).to_u64()
+        if two == 0 { two = 256 }
+        four = (v.flags & 0xff).to_u64()
+    }
+    let at = data
+    for i in 0..two {
+        let u = v.byte(at + 4)
+        let w = v.byte(at + 5)
+        for k in 0u64..4 {
+            let y = v.byte(at + k)
+            put_pixel(mut v.vq2, i * 16 + k * 4, y, u, w)
+        }
+        at += 6
+    }
+    // Each step makes the two upper or lower rows of a 4x4 block from two 2x2 blocks.
+    for i in 0..four * 2 {
+        let left = v.byte(at).to_u64() * 16
+        let right = v.byte(at + 1).to_u64() * 16
+        at += 2
+        for row in 0u64..2 {
+            let small = i * 32 + row * 16
+            let large = i * 128 + row * 64
+            v.vq4.copy_from_slice(small, v.vq2, left + row * 8, 8)
+            v.vq4.copy_from_slice(small + 8, v.vq2, right + row * 8, 8)
+            for x in 0u64..8 {
+                v.vq8.copy_from_slice(large + x * 4, v.vq4, small + x / 2 * 4, 4)
+            }
+            v.vq8.copy_within(large + 32, large, 32)
+        }
+    }
+}
+
+/// RoQPrepMcomp: how far away the block for each motion byte is.
+priv fn RoqVideo.set_motion(mut v: RoqVideo, other: i32) {
+    let line = (v.width * 4).to_i32()
+    let pixel: i32 = 4
+    if v.width == v.height * 4 {
+        line *= 2
+        pixel = 8
+    }
+    let x_mean = (v.flags >> 8).to_u8().to_i8().to_i32()
+    let y_mean = (v.flags & 0xff).to_u8().to_i8().to_i32()
+    for y in 0i32..16 {
+        for x in 0i32..16 {
+            v.motion[(x * 16 + y).to_u64()] = other - ((y + y_mean - 8) * line + (x + x_mean - 8) * pixel)
+        }
+    }
+}
+
+/// The RoQ chunk that holds a picture: blitVQQuad32fs and the frame part of RoQInterrupt.
+priv fn RoqVideo.decode_picture(mut v: RoqVideo, data: u64) {
+    if v.blocks.is_empty() { return }
+    let bytes = v.width * v.height * 4
+    let odd = v.frames & 1 != 0
+    let base: u64 = if odd { bytes } else { 0 }
+    v.set_motion(if odd { -bytes.to_i32() } else { bytes.to_i32() })
+    let at = data
+    let codes: u32 = 0
+    let left: u32 = 0
+    let index: u64 = 0
+    while index < v.blocks.len() {
+        let code = v.next_code(mut at, mut codes, mut left)
+        if code == 0 {
+            index += 5
+        } else if code == 1 {
+            v.move_block(base, index, v.byte(at).to_u64(), 8)
+            at += 1
+            index += 5
+        } else if code == 2 {
+            let from = v.byte(at).to_u64() * 256
+            v.paint_block(base, index, 0, from, 8)
+            at += 1
+            index += 5
+        } else {
+            index += 1
+            for _ in 0u64..4 {
+                let small = v.next_code(mut at, mut codes, mut left)
+                if small == 1 {
+                    v.move_block(base, index, v.byte(at).to_u64(), 4)
+                    at += 1
+                } else if small == 2 {
+                    let from = v.byte(at).to_u64() * 64
+                    v.paint_block(base, index, 0, from, 4)
+                    at += 1
+                } else if small == 3 {
+                    let line = v.width * 4
+                    for part in 0u64..4 {
+                        let from = v.byte(at).to_u64() * 16
+                        v.paint_block(base, index, part / 2 * line * 2 + part % 2 * 8, from, 2)
+                        at += 1
+                    }
+                }
+                index += 1
+            }
+        }
+    }
+    if v.frames == 0 { v.pixels.copy_within(bytes, 0, bytes) }
+    v.newest = .Some(if odd { 1 } else { 0 })
+    v.frames += 1
+}
+
+/// The next two bits of the block codes, which come sixteen bits at a time between the data.
+@inline
+priv fn RoqVideo.next_code(v: RoqVideo, mut at: u64, mut codes: u32, mut left: u32) -> u32 {
+    if left == 0 {
+        codes = v.byte(at) | (v.byte(at + 1) << 8)
+        at += 2
+        left = 8
+    }
+    left -= 1
+    (codes >> (left * 2)) & 3
+}
+
+/// blit8_32, blit4_32 and blit2_32: copies a codebook block of size by size pixels.
+priv fn RoqVideo.paint_block(mut v: RoqVideo, base: u64, index: u64, shift: u64, from: u64, size: u64) {
+    if index >= v.blocks.len() { return }
+    let line = v.width * 4
+    let to = base + v.blocks[index].to_u64() + shift
+    let row = size * 4
+    for y in 0..size {
+        match size {
+            8 => v.pixels.copy_from_slice(to + y * line, v.vq8, from + y * row, row),
+            4 => v.pixels.copy_from_slice(to + y * line, v.vq4, from + y * row, row),
+            _ => v.pixels.copy_from_slice(to + y * line, v.vq2, from + y * row, row),
+        }
+    }
+}
+
+/// move8_32 and move4_32: copies a block from the previous picture. Damaged files may point
+/// outside both pictures; those blocks are left alone.
+priv fn RoqVideo.move_block(mut v: RoqVideo, base: u64, index: u64, code: u64, size: u64) {
+    if index >= v.blocks.len() { return }
+    let line = v.width * 4
+    let to = base + v.blocks[index].to_u64()
+    let from = to.to_i64() + v.motion[code].to_i64()
+    if from < 0 { return }
+    let start = from.to_u64()
+    if start + (size - 1) * line + size * 4 > v.pixels.len() { return }
+    for y in 0..size { v.pixels.copy_within(to + y * line, start + y * line, size * 4) }
+}
+
+/// sqrTable: the difference a sound byte stands for.
+@inline
+priv fn sound_step(code: u32) -> i32 {
+    let z = (code & 127).to_i32()
+    if code < 128 { z * z } else { -(z * z) }
+}
+
+@inline
+priv fn wrap_short(v: i32) -> i32 { v.to_i16().to_i32() }
+
+priv fn push_sample(mut out: Vec<u8>, v: i32) {
+    let bits = v.to_u32()
+    out.push((bits & 0xff).to_u8())
+    out.push(((bits >> 8) & 0xff).to_u8())
+}
+
+/// RllDecodeMonoToStereo
+priv fn RoqVideo.decode_mono(mut v: RoqVideo, data: u64) {
+    let last = v.flags.to_i32()
+    for i in 0..v.size {
+        last = wrap_short(last + sound_step(v.byte(data + i)))
+        push_sample(mut v.sound, last)
+        push_sample(mut v.sound, last)
+    }
+}
+
+/// RllDecodeStereoToStereo
+priv fn RoqVideo.decode_stereo(mut v: RoqVideo, data: u64) {
+    let left = (v.flags & 0xff00).to_i32()
+    let right = ((v.flags & 0xff) << 8).to_i32()
+    for i in 0..v.size / 2 {
+        left = wrap_short(left + sound_step(v.byte(data + i * 2)))
+        right = wrap_short(right + sound_step(v.byte(data + i * 2 + 1)))
+        push_sample(mut v.sound, left)
+        push_sample(mut v.sound, right)
+    }
+}

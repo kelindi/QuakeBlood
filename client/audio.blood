@@ -1,0 +1,107 @@
+/// The client's use of the sound package: S_Update, and the files that sounds and music are in.
+namespace client
+
+/// Music being read from a file.
+struct Track {
+    stream: u32 = 0u32
+    data: Vec<u8> = []
+    at: u64 = 0u64
+}
+
+/// S_Update, with the sounds and the music the frame asked for.
+fn Client.update_sound(mut c: Client) fails { q.ComError } {
+    c.load_sounds()?
+    c.stream_music()
+    c.sound.recording_fps = if c.avi.open { c.vars.value("cl_aviFrameRate") } else { 0.0 }
+    c.sound.sync_cvars(mut c.vars)?
+    c.sound.update(c.sound_played, c.sound_ahead)
+    c.record_sound()
+    c.take_sound_log()
+}
+
+fn Client.take_sound_log(mut c: Client) {
+    if c.sound.log.is_empty() { return }
+    let text = std.mem.take(mut c.sound.log)
+    c.print_bytes(text)
+}
+
+fn Client.load_sounds(mut c: Client) fails { q.ComError } {
+    loop {
+        let .Some(sfx) = c.sound.next_wanted() else { return }
+        c.load_sound(sfx)?
+    }
+}
+
+/// S_CodecLoad: WAV here; compressed files go to the host, which has decoders for them.
+fn Client.load_sound(mut c: Client, sfx: i32) fails { q.ComError } {
+    let name = "${c.sound.name_of(sfx)}"
+    let found = c.fs.load_sound(name) catch { _ => .None }
+    if found is .Some(s) {
+        let good = true
+        c.sound.supply(sfx, s.sound.rate.to_u32(), s.sound.width, s.sound.channels, s.sound.data) catch { sound.BadPcm { .. } => good = false }
+        return if !good { c.no_sound(sfx)? }
+    }
+    let bare = assets.strip_extension(name)
+    for ext in ["ogg", "opus"] {
+        let other = "$bare.$ext"
+        if c.read_file(other) is .Some(data) {
+            c.requests.push(.DecodeSound { sfx, name: other, data })
+            return
+        }
+    }
+    c.no_sound(sfx)?
+}
+
+/// The file of a sound is missing or damaged: it becomes the default sound. The host calls this when it
+/// could not decode what Request.DecodeSound gave it.
+pub fn Client.no_sound(mut c: Client, sfx: i32) fails { q.ComError } {
+    c.sound.supply_missing(sfx) catch { sound.NoDefaultSound { .. } => fail fatal_error("Can't load default sound effect ${c.sound.name_of(sfx)}") }
+    c.take_sound_log()
+}
+
+/// S_CodecOpenStream, S_CodecReadStream and S_CodecCloseStream, for WAV files. Other music goes to the host,
+/// which answers through the sound package itself.
+fn Client.stream_music(mut c: Client) {
+    loop {
+        let .Some(request) = c.sound.next_stream_request() else { return }
+        match move request {
+            .Open { stream, name } => c.open_music(stream, name)
+            .Read { stream, bytes } => c.read_music(stream, bytes.to_u64())
+            .Close { stream } => {
+                c.tracks.retain { t => t.stream != stream }
+                c.requests.push(.CloseMusic(stream))
+            }
+        }
+    }
+}
+
+fn Client.open_music(mut c: Client, stream: u32, name: str) {
+    let found = c.fs.load_sound(name) catch { _ => .None }
+    if found is .Some(s) {
+        let good = true
+        c.sound.stream_opened(stream, s.sound.rate.to_u32(), s.sound.width, s.sound.channels) catch { sound.BadPcm { .. } => good = false }
+        if good { c.tracks.push(Track { stream, data: s.sound.data }) } else { c.sound.stream_failed(stream) }
+        return
+    }
+    let bare = assets.strip_extension(name)
+    for ext in ["ogg", "opus"] {
+        let other = "$bare.$ext"
+        if c.read_file(other) is .Some(data) {
+            c.requests.push(.OpenMusic { stream, name: other, data })
+            return
+        }
+    }
+    c.sound.stream_failed(stream)
+}
+
+fn Client.read_music(mut c: Client, stream: u32, bytes: u64) {
+    for i in 0..c.tracks.len() {
+        if c.tracks[i].stream != stream { continue }
+        let from = c.tracks[i].at
+        let to = std.num.min(from + bytes, c.tracks[i].data.len())
+        c.sound.stream_data(stream, c.tracks[i].data[from..to], to == c.tracks[i].data.len())
+        c.tracks[i].at = to
+        return
+    }
+    c.requests.push(.ReadMusic { stream, bytes: bytes.to_u32() })
+}

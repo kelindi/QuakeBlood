@@ -1,0 +1,80 @@
+/// Voice chat, joined to sound.Voip, which does the work. The Opus codec is the host's: it encodes what
+/// Request.EncodeVoice holds and answers with voice_encoded, and decodes Request.DecodeVoice and answers
+/// with voice_decoded. While sound.is_capturing() it passes the microphone to sound.push_capture.
+namespace client
+
+/// CL_InitVoip: once for a game. Without a host that has an Opus codec voice chat stays off.
+fn Client.start_voip(mut c: Client) fails { q.ComError } {
+    if c.config.voice { return c.conn.voip.start(mut c.vars)? }
+    if c.vars.integer(b"cl_voip") != 0 { c.dprint("Voice chat is off: there is no Opus codec here.\n") }
+}
+
+fn Client.sync_voip(mut c: Client) -> bool {
+    if !c.config.voice { return false }
+    c.conn.voip.active = c.conn.state == CA_ACTIVE
+    c.conn.voip.demo_playing = c.conn.playing
+    c.conn.voip.client_num = c.conn.client_num
+    c.conn.voip.enabled = c.conn.voice_enabled
+    true
+}
+
+/// The part of CL_Disconnect about voice.
+fn Client.stop_voip(mut c: Client) fails { q.ComError } {
+    if !c.sync_voip() { return }
+    if c.conn.voip.disconnect(mut c.sound, mut c.vars)? is .Some(last) { c.requests.push(.EncodeVoice(last)) }
+}
+
+/// CL_CaptureVoip
+fn Client.capture_voice(mut c: Client) fails { q.ComError } {
+    if !c.sync_voip() { return }
+    if c.conn.voip.wants_targets(c.vars) && !c.cgame.is_empty() {
+        c.conn.voip.last_attacker = c.call_cgame([CG_LAST_ATTACKER])?
+        c.conn.voip.crosshair_player = c.call_cgame([CG_CROSSHAIR_PLAYER])?
+    }
+    if c.conn.voip.capture(mut c.sound, mut c.vars)? is .Some(pcm) { c.requests.push(.EncodeVoice(pcm)) }
+    c.take_voice_output()?
+}
+
+/// What the voice code has to print and to tell the server.
+fn Client.take_voice_output(mut c: Client) fails { q.ComError } {
+    if c.conn.voip.log.len() > 0 {
+        let text = std.mem.take(mut c.conn.voip.log)
+        c.print_bytes(text)
+    }
+    let list = std.mem.take(mut c.conn.voip.commands)
+    for line in list { c.add_reliable_command(line, false)? }
+}
+
+/// The host's encoder made this packet; empty if it failed.
+pub fn Client.voice_encoded(mut c: Client, data: [u8]) { if c.config.voice { c.conn.voip.encoded(data) } }
+
+/// The host's decoder made this of a Request.DecodeVoice, with its sender and flags.
+pub fn Client.voice_decoded(mut c: Client, sender: i32, flags: u32, pcm: [i16]) { if c.config.voice { c.conn.voip.play(mut c.sound, sender, flags, pcm) } }
+
+/// The voice part of CL_WritePacket.
+fn Client.write_voice(mut c: Client, mut msg: q.Msg) {
+    if !c.sync_voip() { return }
+    // The server does not send our own voice back, so a demo being recorded gets a packet made up for it.
+    let recording = c.conn.recording && !c.conn.demo_waiting
+    let fake = if recording { q.Msg.new(q.MAX_MSGLEN) } else { q.Msg.new(5000) }
+    fake.bitstream()
+    fake.write_long(c.conn.reliable_acknowledge)
+    if c.conn.voip.write_packet(mut msg, mut fake) && recording {
+        fake.write_byte(q.SVC_EOF)
+        c.write_demo_message(fake, 0)
+    }
+}
+
+/// CL_ParseVoip
+fn Client.parse_voip(mut c: Client, mut msg: q.Msg, ignore: bool) {
+    // The bytes must be read even when nobody will hear them.
+    let off = !c.sync_voip()
+    if c.conn.voip.parse(mut msg, c.vars, ignore || off) is .Some(packet) { c.requests.push(.DecodeVoice(packet)) }
+}
+
+/// CL_Voip_f
+fn Client.voip_command(mut c: Client) fails { q.ComError } {
+    if !c.sync_voip() { return c.print("Voice chat is off.\n") }
+    let _ = c.conn.voip.command(mut c.vars, c.cmds.args)?
+    c.take_voice_output()?
+}

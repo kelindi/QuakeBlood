@@ -1,0 +1,92 @@
+/// The commands of cl_console.c and cl_keys.c: opening and closing the console and the chat line, and
+/// binding keys.
+namespace client
+
+/// Con_ToggleConsole_f
+fn Client.toggle_console(mut c: Client) fails { q.ComError } {
+    // Can't toggle the console when it's the only thing available.
+    if c.conn.state == CA_DISCONNECTED && c.keys.catcher == KEYCATCH_CONSOLE { return }
+    if c.vars.integer(b"con_autoclear") != 0 { c.line.clear() }
+    c.line.width = c.console_field_width()
+    c.console.clear_notify()
+    c.set_catcher(c.keys.catcher ^ KEYCATCH_CONSOLE)?
+}
+
+/// Con_Close
+fn Client.close_console(mut c: Client) fails { q.ComError } {
+    if !c.running { return }
+    c.line.clear()
+    c.console.clear_notify()
+    c.set_catcher(c.keys.catcher & ~KEYCATCH_CONSOLE)?
+    c.console.target = 0.0
+    c.console.shown = 0.0
+}
+
+/// Con_ToggleMenu_f
+fn Client.toggle_menu(mut c: Client) fails { q.ComError } {
+    c.key_event(K_ESCAPE, true, c.now)?
+    c.key_event(K_ESCAPE, false, c.now)?
+}
+
+/// Con_MessageMode_f and Con_MessageMode2_f: opens the chat line.
+fn Client.message_mode(mut c: Client, player: i32, team: bool, width: u64) fails { q.ComError } {
+    c.chat_player = player
+    c.chat_team = team
+    c.chat.clear()
+    c.chat.width = width
+    c.set_catcher(c.keys.catcher ^ KEYCATCH_MESSAGE)?
+}
+
+/// Con_MessageMode3_f and Con_MessageMode4_f: talk to whoever cgame names.
+fn Client.message_to(mut c: Client, export: i32) fails { q.ComError } {
+    let player = if c.cgame.is_empty() { -1 } else { c.call_cgame([export])? }
+    if player < 0 || player >= MAX_CLIENTS {
+        c.chat_player = -1
+        return
+    }
+    c.message_mode(player, false, 30)?
+}
+
+/// Con_Dump_f
+fn Client.dump_console(mut c: Client) {
+    if c.cmds.args.argc() != 2 { return c.print("usage: condump <filename>\n") }
+    let name = with_extension(c.cmds.args.argv(1), ".txt")
+    if !q.has_extension(name, ".txt") { return c.print("Con_Dump_f: Only the \".txt\" extension is supported by this command!\n") }
+    let d = c.console.dump()
+    let ok = c.fs.write_file(name, d) catch { _ => false }
+    c.print(if ok { "Dumped console text to $name.\n" } else { "ERROR: couldn't open $name.\n" })
+}
+
+/// Key_Unbind_f
+fn Client.unbind_command(mut c: Client) {
+    if c.cmds.args.argc() != 2 { return c.print("unbind <key> : remove commands from a key\n") }
+    let key = key_number(c.cmds.args.argv(1))
+    if key == -1 { return c.print("\"${q.text(c.cmds.args.argv(1))}\" isn't a valid key\n") }
+    c.keys.bind(key, b"")
+    c.vars.modified_flags |= q.CVAR_ARCHIVE
+}
+
+/// Key_Bind_f
+fn Client.bind_command(mut c: Client) {
+    let n = c.cmds.args.argc()
+    if n < 2 { return c.print("bind <key> [command] : attach a command to a key\n") }
+    let key = key_number(c.cmds.args.argv(1))
+    if key == -1 { return c.print("\"${q.text(c.cmds.args.argv(1))}\" isn't a valid key\n") }
+    if n == 2 {
+        let bound = q.text(c.keys.binding(key))
+        let name = key_name(key)
+        return c.print(if bound.len() > 0 { "\"$name\" = \"$bound\"\n" } else { "\"$name\" is not bound\n" })
+    }
+    // Copy the rest of the command line.
+    let line = c.cmds.args.args_from(2)
+    c.keys.bind(key, line)
+    c.vars.modified_flags |= q.CVAR_ARCHIVE
+}
+
+/// Key_Bindlist_f
+fn Client.list_bindings(mut c: Client) {
+    for i in 0..MAX_KEYS {
+        let bound = q.text(c.keys.binding(i))
+        if bound.len() > 0 { c.print("${key_name(i)} \"$bound\"\n") }
+    }
+}

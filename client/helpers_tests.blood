@@ -1,0 +1,53 @@
+/// What the tests share: content files, hashes and the C engine's recorded output.
+namespace client
+
+/// Relative to the workspace, where `blood test` runs.
+const ORACLE: str = "client/oracle"
+/// OpenArena's archives in name order, the order the engine mounts them.
+const PAKS: [str; 9] = [
+    "pak0", "pak1-maps", "pak2-players", "pak2-players-mature", "pak4-textures", "pak5-TA", "pak6-misc", "pak6-patch085",
+    "pak6-patch088",
+]
+const HASH_START: u32 = 2166136261
+
+struct TestError { what: str }
+
+@overflow(wrap)
+priv fn hash_bytes(h: u32, d: [u8]) -> u32 {
+    let x = h
+    for b in d { x = (x ^ b.to_u32()) * 16777619 }
+    x
+}
+
+priv fn load_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { TestError } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail TestError { what: "cannot read $path" } }
+}
+
+/// One of the C engine's recordings, as lines.
+priv fn load_lines(name: str) -> Vec<str> needs { std.sys.Fs } fails { TestError } {
+    q.text(load_file("$ORACLE/$name")?).lines()
+}
+
+/// One OpenArena archive added to a file system.
+priv fn mount_one(mut fs: assets.Vfs, name: str) needs { std.sys.Fs } fails { TestError } {
+    fs.mount_pak("baseoa", "$name.pk3", load_file("${q.OPENARENA}/baseoa/$name.pk3")?) catch { _ => fail TestError { what: "cannot mount $name" } }
+}
+
+priv fn read_all(mut fs: assets.Vfs, name: str) -> Vec<u8> fails { TestError } {
+    let found = fs.read_file(name) catch { _ => .None }
+    let .Some(d) = found else { fail TestError { what: "no file $name" } }
+    d
+}
+
+priv fn hex(v: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let started = false
+    for i in 0u32..8 {
+        let d = (v >> (28 - i * 4)) & 15
+        if d == 0 && !started && i < 7 { continue }
+        started = true
+        out.push(digits[d.to_u64()..d.to_u64() + 1])
+    }
+    out
+}

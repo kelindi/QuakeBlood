@@ -1,0 +1,188 @@
+/// The text of the console: cl_console.c without its drawing. Lines wrap at words, keep their
+/// colours, and stay in a fixed buffer that scrolls.
+namespace client
+
+const DEFAULT_CONSOLE_WIDTH: u64 = 78
+const CON_TEXTSIZE: u64 = 32768
+/// NUM_CON_TIMES: how many lines may show over the game, plus one.
+const NOTIFY_LINES: u64 = 17
+const BLANK: u16 = 0x0720
+
+/// console_t
+pub struct Console {
+    ready: bool = false
+    /// Characters in the low byte, colour numbers in the high one.
+    text: Vec<u16> = []
+    /// Line where the next message goes.
+    pub current: u64 = 0
+    /// Offset in that line.
+    pub x: u64 = 0
+    /// The line shown at the bottom.
+    pub display: u64 = 0
+    pub line_width: u64 = 0
+    pub total_lines: u64 = 0
+    /// How much of the screen the console covers, and where it is heading.
+    pub shown: f32 = 0.0
+    pub target: f32 = 0.0
+    /// When each recent line was printed, or 0 when it should not show over the game.
+    times: [i32; 17] = [0i32; 17]
+    /// Size of a character on screen: g_smallchar_width and g_smallchar_height.
+    pub char_width: u64 = 8
+    pub char_height: u64 = 16
+}
+
+/// Con_CheckResize: fits the console to a screen this many pixels wide, wrapping old text again.
+pub fn Console.fit(mut c: Console, screen_width: u64, scale: f32) {
+    if scale > 0.0 {
+        c.char_width = std.num.max((8.0 * scale).to_u64(), 1)
+        c.char_height = std.num.max((16.0 * scale).to_u64(), 1)
+    }
+    let columns = screen_width / c.char_width
+    if columns < 3 {
+        // The screen size is not known yet.
+        if c.ready && c.line_width == DEFAULT_CONSOLE_WIDTH { return }
+        c.reset(DEFAULT_CONSOLE_WIDTH)
+        return
+    }
+    let width = columns - 2
+    if c.ready && width == c.line_width { return }
+    if !c.ready {
+        c.reset(width)
+        return
+    }
+    let old = std.mem.take(mut c.text)
+    let old_width = c.line_width
+    let old_lines = c.total_lines
+    let old_current = c.current
+    c.reset(width)
+    let lines = std.num.min(old_lines, c.total_lines)
+    let chars = std.num.min(old_width, width)
+    for i in 0..lines {
+        let from = (old_current + old_lines - i) % old_lines * old_width
+        let to = (c.total_lines - 1 - i) * width
+        for k in 0..chars { c.text[to + k] = old[from + k] }
+    }
+    c.clear_notify()
+}
+
+fn Console.reset(mut c: Console, width: u64) {
+    c.ready = true
+    c.line_width = width
+    c.total_lines = CON_TEXTSIZE / width
+    c.text = Vec.filled(CON_TEXTSIZE, BLANK)
+    c.current = c.total_lines - 1
+    c.display = c.current
+}
+
+/// Con_ClearNotify
+pub fn Console.clear_notify(mut c: Console) { c.times = [0i32; 17] }
+
+/// When a line was printed; 0 when it is not to be shown over the game.
+pub fn Console.line_time(c: Console, line: u64) -> i32 { c.times[line % NOTIFY_LINES] }
+
+/// One line of text, line_width characters with their colours.
+pub fn Console.line(c: Console, line: u64) -> [u16] from { c } {
+    let at = line % c.total_lines * c.line_width
+    c.text.view_of()[at..at + c.line_width]
+}
+
+/// Con_Linefeed
+fn Console.next_line(mut c: Console, skip_notify: bool, now: i32) {
+    c.times[c.current % NOTIFY_LINES] = if skip_notify { 0 } else { now }
+    c.x = 0
+    if c.display == c.current { c.display += 1 }
+    c.current += 1
+    let at = c.current % c.total_lines * c.line_width
+    for i in 0..c.line_width { c.text[at + i] = BLANK }
+}
+
+/// CL_ConsolePrint. Text after "[skipnotify]" is not shown over the game. now is cls.realtime.
+pub fn Console.print(mut c: Console, message: [u8], now: i32) {
+    if !c.ready { c.fit(0, 1.0) }
+    let s = q.cstr(message)
+    let at: u64 = 0
+    let skip = s.starts_with("[skipnotify]")
+    if skip { at = 12 }
+    let color: u16 = 7
+    while at < s.len() {
+        if q.is_color_code(s, at) {
+            color = q.color_index(s[at + 1]).to_u16()
+            at += 2
+            continue
+        }
+        let word: u64 = 0
+        while word < c.line_width && at + word < s.len() && s[at + word] > 32 && s[at + word] < 128 { word += 1 }
+        if word != c.line_width && c.x + word >= c.line_width { c.next_line(skip, now) }
+        let ch = s[at]
+        at += 1
+        if ch == '\n' {
+            c.next_line(skip, now)
+        } else if ch == '\r' {
+            c.x = 0
+        } else {
+            c.text[c.current % c.total_lines * c.line_width + c.x] = (color << 8) | ch.to_u16()
+            c.x += 1
+            if c.x >= c.line_width { c.next_line(skip, now) }
+        }
+    }
+    if skip {
+        c.times[(c.current % NOTIFY_LINES + NOTIFY_LINES - 1) % NOTIFY_LINES] = 0
+    } else {
+        c.times[c.current % NOTIFY_LINES] = now
+    }
+}
+
+/// Con_Clear_f
+pub fn Console.clear(mut c: Console) {
+    for i in 0..c.text.len() { c.text[i] = BLANK }
+    c.bottom()
+}
+
+/// Con_PageUp
+pub fn Console.page_up(mut c: Console) {
+    c.display = c.display.saturating_sub(2)
+    c.stay_in_buffer()
+}
+
+fn Console.stay_in_buffer(mut c: Console) {
+    if c.current >= c.display + c.total_lines { c.display = c.current + 1 - c.total_lines }
+}
+
+/// Con_PageDown
+pub fn Console.page_down(mut c: Console) { c.display = std.num.min(c.display + 2, c.current) }
+
+/// Con_Top
+pub fn Console.top(mut c: Console) {
+    c.display = c.total_lines
+    c.stay_in_buffer()
+}
+
+/// Con_Bottom
+pub fn Console.bottom(mut c: Console) { c.display = c.current }
+
+/// The text of Con_Dump_f: every line from the first that is not empty.
+pub fn Console.dump(c: Console) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if !c.ready { return out }
+    let started = false
+    for line in c.current + 1 - c.total_lines..c.current + 1 {
+        let row = c.line(line)
+        let end = row.len()
+        while end > 0 && row[end - 1] & 0xff == 32 { end -= 1 }
+        if end == 0 && !started { continue }
+        started = true
+        for i in 0..end { out.push((row[i] & 0xff).to_u8()) }
+        out.push('\n')
+    }
+    out
+}
+
+/// Con_RunConsole: slides towards the target height.
+pub fn Console.slide(mut c: Console, wanted: bool, step: f32) {
+    c.target = if wanted { 0.5 } else { 0.0 }
+    if c.target < c.shown {
+        c.shown = std.f32.max(c.shown - step, c.target)
+    } else if c.target > c.shown {
+        c.shown = std.f32.min(c.shown + step, c.target)
+    }
+}

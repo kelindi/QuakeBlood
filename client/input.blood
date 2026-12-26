@@ -1,0 +1,401 @@
+/// From keys, mouse and joystick to the commands sent to the server: cl_input.c.
+namespace client
+
+/// kbutton_t: two keys can hold one button down.
+@derive(Copy)
+struct Button {
+    down: [i32; 2] = [0i32; 2]
+    /// When it went down.
+    down_time: i32 = 0i32
+    /// How long it was down this frame, if it came up again.
+    msec: i32 = 0i32
+    active: bool = false
+    /// Set when it goes down, cleared when a command has it.
+    was_pressed: bool = false
+}
+
+/// What +name and -name work on. The first fifteen are the numbered buttons.
+const BUTTON_NAMES: [str; 29] = [
+    "button0", "button1", "button2", "button3", "button4", "button5", "button6", "button7", "button8", "button9", "button10",
+    "button11", "button12", "button13", "button14", "attack", "moveup", "movedown", "left", "right", "forward", "back", "lookup",
+    "lookdown", "strafe", "moveleft", "moveright", "speed", "mlook",
+]
+const IN_ATTACK: u64 = 15
+const IN_UP: u64 = 16
+const IN_DOWN: u64 = 17
+const IN_LEFT: u64 = 18
+const IN_RIGHT: u64 = 19
+const IN_FORWARD: u64 = 20
+const IN_BACK: u64 = 21
+const IN_LOOKUP: u64 = 22
+const IN_LOOKDOWN: u64 = 23
+const IN_STRAFE: u64 = 24
+const IN_MOVELEFT: u64 = 25
+const IN_MOVERIGHT: u64 = 26
+const IN_SPEED: u64 = 27
+const IN_MLOOK: u64 = 28
+
+/// The commands made of +name and -name.
+fn Client.button_command(mut c: Client, which: u64, down: bool) fails { q.ComError } {
+    if which == IN_MLOOK {
+        c.mouse_looking = down
+        if !down && c.vars.integer(b"cl_freelook") == 0 { c.center_view() }
+        return
+    }
+    let i = if which == IN_ATTACK { 0 } else { which }
+    if down { c.key_down(i) } else { c.key_up(i) }
+}
+
+/// IN_KeyDown. The arguments are the key's number and when it went down.
+fn Client.key_down(mut c: Client, i: u64) {
+    // Typed manually at the console for continuous down.
+    let k = if c.cmds.args.argv(1).len() > 0 { q.atoi(c.cmds.args.argv(1)) } else { -1 }
+    let b = c.buttons[i]
+    if k == b.down[0] || k == b.down[1] { return }
+    if b.down[0] == 0 {
+        b.down[0] = k
+    } else if b.down[1] == 0 {
+        b.down[1] = k
+    } else {
+        c.print("Three keys down for a button!\n")
+        return
+    }
+    if !b.active {
+        b.down_time = q.atoi(c.cmds.args.argv(2))
+        b.active = true
+        b.was_pressed = true
+    }
+    c.buttons[i] = b
+}
+
+/// IN_KeyUp
+@overflow(wrap)
+fn Client.key_up(mut c: Client, i: u64) {
+    let b = c.buttons[i]
+    if c.cmds.args.argv(1).len() == 0 {
+        // Typed manually at the console, assume for unsticking, so clear all.
+        b.down = [0, 0]
+        b.active = false
+        c.buttons[i] = b
+        return
+    }
+    let k = q.atoi(c.cmds.args.argv(1))
+    if b.down[0] == k {
+        b.down[0] = 0
+    } else if b.down[1] == k {
+        b.down[1] = 0
+    } else {
+        // Key up without corresponding down.
+        return
+    }
+    if b.down[0] == 0 && b.down[1] == 0 {
+        b.active = false
+        // Save the time for partial frame summing.
+        let up_time = q.atoi(c.cmds.args.argv(2))
+        b.msec += if up_time != 0 { up_time - b.down_time } else { c.command_msec / 2 }
+    }
+    c.buttons[i] = b
+}
+
+/// CL_KeyState: the fraction of the frame that a button was down.
+@overflow(wrap)
+fn Client.key_state(mut c: Client, i: u64) -> f32 {
+    let msec = c.buttons[i].msec
+    c.buttons[i].msec = 0
+    if c.buttons[i].active {
+        msec = if c.buttons[i].down_time == 0 { c.now } else { msec + (c.now - c.buttons[i].down_time) }
+        c.buttons[i].down_time = c.now
+    }
+    q.clamp(0.0, 1.0, msec.to_f32() / c.command_msec.to_f32())
+}
+
+/// IN_CenterView
+fn Client.center_view(mut c: Client) { c.active.view_angles.x = -q.short_to_angle(c.active.snap.player.delta_angles[0]) }
+
+/// The speed that turning with keys and joystick has this frame.
+fn Client.angle_speed(c: Client) -> f32 {
+    let base = 0.001 * c.frame_time.to_f64()
+    if c.buttons[IN_SPEED].active { (base * c.vars.value(b"cl_anglespeedkey").to_f64()).to_f32() } else { base.to_f32() }
+}
+
+/// CL_AdjustAngles
+fn Client.adjust_angles(mut c: Client) {
+    let speed = c.angle_speed()
+    let yaw = c.vars.value(b"cl_yawspeed")
+    let pitch = c.vars.value(b"cl_pitchspeed")
+    if !c.buttons[IN_STRAFE].active {
+        c.active.view_angles.y -= speed * yaw * c.key_state(IN_RIGHT)
+        c.active.view_angles.y += speed * yaw * c.key_state(IN_LEFT)
+    }
+    c.active.view_angles.x -= speed * pitch * c.key_state(IN_LOOKUP)
+    c.active.view_angles.x += speed * pitch * c.key_state(IN_LOOKDOWN)
+}
+
+fn Client.is_walking(c: Client) -> bool { (if c.buttons[IN_SPEED].active { 1i32 } else { 0 }) ^ c.vars.integer(b"cl_run") == 0 }
+
+/// CL_KeyMove
+fn Client.key_move(mut c: Client, mut cmd: q.UserCmd) {
+    let walking = c.is_walking()
+    if walking { cmd.buttons |= q.BUTTON_WALKING } else { cmd.buttons &= ~q.BUTTON_WALKING }
+    let speed: f32 = if walking { 64.0 } else { 127.0 }
+    let side: i32 = 0
+    if c.buttons[IN_STRAFE].active {
+        side = (side.to_f32() + speed * c.key_state(IN_RIGHT)).to_i32()
+        side = (side.to_f32() - speed * c.key_state(IN_LEFT)).to_i32()
+    }
+    side = (side.to_f32() + speed * c.key_state(IN_MOVERIGHT)).to_i32()
+    side = (side.to_f32() - speed * c.key_state(IN_MOVELEFT)).to_i32()
+    let up = (speed * c.key_state(IN_UP)).to_i32()
+    up = (up.to_f32() - speed * c.key_state(IN_DOWN)).to_i32()
+    let forward = (speed * c.key_state(IN_FORWARD)).to_i32()
+    forward = (forward.to_f32() - speed * c.key_state(IN_BACK)).to_i32()
+    cmd.forward = q.clamp_char(forward).to_i8()
+    cmd.right = q.clamp_char(side).to_i8()
+    cmd.up = q.clamp_char(up).to_i8()
+}
+
+/// CL_MouseEvent: the mouse moved this far.
+pub fn Client.mouse(mut c: Client, dx: i32, dy: i32) fails { q.ComError } {
+    if !c.running { return }
+    let done = try c.mouse_event(dx, dy)
+    c.settle(move done)?
+}
+
+@overflow(wrap)
+fn Client.mouse_event(mut c: Client, dx: i32, dy: i32) fails { q.ComError } {
+    if (c.keys.catcher & KEYCATCH_UI) != 0 {
+        let _ = c.call_ui([UI_MOUSE_EVENT, dx, dy])?
+    } else if (c.keys.catcher & KEYCATCH_CGAME) != 0 {
+        let _ = c.call_cgame([CG_MOUSE_EVENT, dx, dy])?
+    } else {
+        c.active.mouse_dx[c.active.mouse_index] += dx
+        c.active.mouse_dy[c.active.mouse_index] += dy
+    }
+}
+
+/// CL_JoystickEvent: where an axis is now, from -32768 to 32767. The values stay until they are changed.
+pub fn Client.joystick(mut c: Client, axis: u64, value: i32) {
+    if axis < MAX_JOYSTICK_AXIS { c.active.joystick_axis[axis] = value }
+}
+
+fn Client.axis(c: Client, scale: [u8], which: [u8]) -> f32 {
+    let i = c.vars.integer(which)
+    if i < 0 || i.to_u64() >= MAX_JOYSTICK_AXIS { return 0.0 }
+    c.vars.value(scale) * c.active.joystick_axis[i.to_u64()].to_f32()
+}
+
+/// CL_JoystickMove
+fn Client.joystick_move(mut c: Client, mut cmd: q.UserCmd) {
+    let yaw = c.axis(b"j_yaw", b"j_yaw_axis")
+    let right = c.axis(b"j_side", b"j_side_axis")
+    let forward = c.axis(b"j_forward", b"j_forward_axis")
+    let pitch = c.axis(b"j_pitch", b"j_pitch_axis")
+    let up = c.axis(b"j_up", b"j_up_axis")
+    if c.is_walking() { cmd.buttons |= q.BUTTON_WALKING }
+    let speed = c.angle_speed()
+    if !c.buttons[IN_STRAFE].active {
+        c.active.view_angles.y += speed * yaw
+        cmd.right = add_move(cmd.right, right)
+    } else {
+        c.active.view_angles.y += speed * right
+        cmd.right = add_move(cmd.right, yaw)
+    }
+    if c.mouse_looking {
+        c.active.view_angles.x += speed * forward
+        cmd.forward = add_move(cmd.forward, pitch)
+    } else {
+        c.active.view_angles.x += speed * pitch
+        cmd.forward = add_move(cmd.forward, forward)
+    }
+    cmd.up = add_move(cmd.up, up)
+}
+
+fn add_move(was: i8, more: f32) -> i8 { q.clamp_char(was.to_i32().saturating_add(more.to_i32())).to_i8() }
+
+/// CL_MouseMove
+fn Client.mouse_move(mut c: Client, mut cmd: q.UserCmd) {
+    let i = c.active.mouse_index
+    let mx = c.active.mouse_dx[i].to_f32()
+    let my = c.active.mouse_dy[i].to_f32()
+    if c.vars.integer(b"m_filter") != 0 {
+        // Allow mouse smoothing.
+        mx = c.active.mouse_dx[0].saturating_add(c.active.mouse_dx[1]).to_f32() * 0.5
+        my = c.active.mouse_dy[0].saturating_add(c.active.mouse_dy[1]).to_f32() * 0.5
+    }
+    c.active.mouse_index = i ^ 1
+    c.active.mouse_dx[i ^ 1] = 0
+    c.active.mouse_dy[i ^ 1] = 0
+    if mx == 0.0 && my == 0.0 { return }
+    let sensitivity = c.vars.value(b"sensitivity")
+    let accel = c.vars.value(b"cl_mouseAccel")
+    let msec = c.command_msec.to_f32()
+    let show = c.vars.integer(b"cl_showmouserate") != 0
+    if accel != 0.0 && c.vars.integer(b"cl_mouseAccelStyle") == 0 {
+        let rate = std.f32.sqrt(mx * mx + my * my) / msec
+        let faster = sensitivity + rate * accel
+        mx *= faster
+        my *= faster
+        if show { c.print("rate: ${rate}, accelSensitivity: ${faster}\n") }
+    } else if accel != 0.0 {
+        // The rate is raised to a power, so that slow moves are exact and fast ones are far.
+        let offset = c.vars.value(b"cl_mouseAccelOffset")
+        let rate_x = std.f32.abs(mx) / msec
+        let rate_y = std.f32.abs(my) / msec
+        let power_x = std.f64.pow((rate_x / offset).to_f64(), accel.to_f64()).to_f32()
+        let power_y = std.f64.pow((rate_y / offset).to_f64(), accel.to_f64()).to_f32()
+        mx = sensitivity * (mx + (if mx < 0.0 { -power_x } else { power_x }) * offset)
+        my = sensitivity * (my + (if my < 0.0 { -power_y } else { power_y }) * offset)
+        if show { c.print("ratex: ${rate_x}, ratey: ${rate_y}, powx: ${power_x}, powy: ${power_y}\n") }
+    } else {
+        mx *= sensitivity
+        my *= sensitivity
+    }
+    // Ingame FOV.
+    mx *= c.active.sensitivity
+    my *= c.active.sensitivity
+    let strafing = c.buttons[IN_STRAFE].active
+    if strafing {
+        cmd.right = q.clamp_char((cmd.right.to_f32() + c.vars.value(b"m_side") * mx).to_i32()).to_i8()
+    } else {
+        c.active.view_angles.y -= c.vars.value(b"m_yaw") * mx
+    }
+    if (c.mouse_looking || c.vars.integer(b"cl_freelook") != 0) && !strafing {
+        c.active.view_angles.x += c.vars.value(b"m_pitch") * my
+    } else {
+        cmd.forward = q.clamp_char((cmd.forward.to_f32() - c.vars.value(b"m_forward") * my).to_i32()).to_i8()
+    }
+}
+
+/// CL_CmdButtons
+fn Client.command_buttons(mut c: Client, mut cmd: q.UserCmd) {
+    for i in 0u64..15 {
+        if c.buttons[i].active || c.buttons[i].was_pressed { cmd.buttons |= 1i32 << i.to_i32() }
+        c.buttons[i].was_pressed = false
+    }
+    if c.keys.catcher != 0 { cmd.buttons |= q.BUTTON_TALK }
+    // Allow the game to know if any key at all is currently pressed, even if it isn't bound to anything.
+    if c.keys.any_down != 0 && c.keys.catcher == 0 { cmd.buttons |= q.BUTTON_ANY }
+}
+
+/// CL_CreateCmd
+fn Client.create_command(mut c: Client) -> q.UserCmd {
+    let old = c.active.view_angles
+    c.adjust_angles()
+    let cmd = q.UserCmd {}
+    c.command_buttons(mut cmd)
+    c.key_move(mut cmd)
+    c.mouse_move(mut cmd)
+    c.joystick_move(mut cmd)
+    // Check to make sure the angles haven't wrapped.
+    if c.active.view_angles.x - old.x > 90.0 {
+        c.active.view_angles.x = old.x + 90.0
+    } else if old.x - c.active.view_angles.x > 90.0 {
+        c.active.view_angles.x = old.x - 90.0
+    }
+    cmd.weapon = (c.active.user_cmd_value & 255).to_u8()
+    cmd.server_time = c.active.server_time
+    let angles = c.active.view_angles
+    cmd.angles = [q.angle_to_short(angles.x), q.angle_to_short(angles.y), q.angle_to_short(angles.z)]
+    let watch = c.vars.integer(b"cl_debugMove")
+    if watch == 1 { c.debug_graph(std.f32.abs(angles.y - old.y)) }
+    if watch == 2 { c.debug_graph(std.f32.abs(angles.x - old.x)) }
+    cmd
+}
+
+/// CL_CreateNewCommands
+@overflow(wrap)
+fn Client.create_new_commands(mut c: Client) {
+    if c.conn.state < CA_PRIMED { return }
+    // If running less than 5fps, truncate the extra time to prevent unexpected moves after a hitch.
+    c.command_msec = std.num.clamp(c.now - c.last_command_time, 1, 200)
+    c.last_command_time = c.now
+    c.active.cmd_number += 1
+    let at = ring(c.active.cmd_number, CMD_BACKUP.to_i32())
+    c.active.cmds[at] = c.create_command()
+}
+
+/// CL_ReadyToSendPacket: the player may want fewer packets than frames.
+fn Client.ready_to_send(mut c: Client) -> bool fails { q.ComError } {
+    if c.conn.playing || c.conn.state == CA_CINEMATIC { return false }
+    let since = c.real_time - c.conn.last_packet_sent
+    let downloading = !c.conn.download.temp_name.is_empty()
+    // While downloading, send no less than 50ms between packets; while connecting, one a second.
+    if downloading && since < 50 { return false }
+    if c.conn.state != CA_ACTIVE && c.conn.state != CA_PRIMED && !downloading && since < 1000 { return false }
+    let to = c.conn.channel.remote
+    if to.is_local() || (c.vars.integer(b"cl_lanForcePackets") != 0 && c.net.is_lan(to)) { return true }
+    if c.vars.integer(b"cl_maxpackets") < 15 {
+        c.vars.set(b"cl_maxpackets", b"15")?
+    } else if c.vars.integer(b"cl_maxpackets") > 125 {
+        c.vars.set(b"cl_maxpackets", b"125")?
+    }
+    let last = c.active.sent[ring(c.conn.channel.outgoing_sequence - 1, q.PACKET_BACKUP.to_i32())]
+    c.real_time - last.real_time >= 1000 / c.vars.integer(b"cl_maxpackets")
+}
+
+/// CL_WritePacket: the reliable commands not known to have arrived, and the last few user commands. Old
+/// ones are repeated, so that a lost packet costs nothing.
+fn Client.write_packet(mut c: Client) fails { q.ComError } {
+    if c.conn.playing || c.conn.state == CA_CINEMATIC { return }
+    let msg = std.mem.replace(mut c.out_message, q.Msg.new(0))
+    if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
+    msg.clear()
+    msg.bitstream()
+    msg.write_long(c.active.server_id)
+    msg.write_long(c.conn.server_message)
+    msg.write_long(c.conn.server_command)
+    for i in c.conn.reliable_acknowledge + 1..=c.conn.reliable_sequence {
+        msg.write_byte(q.CLC_CLIENT_COMMAND)
+        msg.write_long(i)
+        msg.write_string(c.conn.reliable_commands[ring(i, RELIABLE)])
+    }
+    if c.vars.integer(b"cl_packetdup") < 0 {
+        c.vars.set(b"cl_packetdup", b"0")?
+    } else if c.vars.integer(b"cl_packetdup") > 5 {
+        c.vars.set(b"cl_packetdup", b"5")?
+    }
+    let backup = q.PACKET_BACKUP.to_i32()
+    let last = c.active.sent[ring(c.conn.channel.outgoing_sequence - 1 - c.vars.integer(b"cl_packetdup"), backup)]
+    let count = c.active.cmd_number - last.cmd_number
+    if count > q.MAX_PACKET_USERCMDS.to_i32() {
+        count = q.MAX_PACKET_USERCMDS.to_i32()
+        c.print("MAX_PACKET_USERCMDS\n")
+    }
+    c.write_voice(mut msg)
+    let show = c.vars.integer(b"cl_showSend") != 0
+    let old = q.UserCmd {}
+    if count >= 1 {
+        if show { c.print("($count)") }
+        let whole = c.vars.integer(b"cl_nodelta") != 0 || !c.active.snap.valid || c.conn.demo_waiting || c.conn.server_message != c.active.snap.message
+        msg.write_byte(if whole { q.CLC_MOVE_NO_DELTA } else { q.CLC_MOVE })
+        msg.write_byte(count)
+        // The key, which keeps the commands from being changed on their way.
+        let key = c.conn.checksum_feed ^ c.conn.server_message ^ q.msg_hash_key(c.conn.server_commands[ring(c.conn.server_command, RELIABLE)], 32)
+        for i in 0..count {
+            let cmd = c.active.cmds[ring(c.active.cmd_number - count + i + 1, CMD_BACKUP.to_i32())]
+            msg.write_delta_usercmd(key, old, cmd)
+            old = cmd
+        }
+    }
+    c.active.sent[ring(c.conn.channel.outgoing_sequence, backup)] = SentPacket {
+        cmd_number: c.active.cmd_number, server_time: old.server_time, real_time: c.real_time
+    }
+    c.conn.last_packet_sent = c.real_time
+    if show { c.print("${msg.cur_size} ") }
+    let sent = try c.conn.channel.client_transmit(mut c.net, mut msg, c.conn.server_commands)
+    c.out_message = move msg
+    c.take_logs()
+    sent?
+}
+
+/// CL_SendCmd: called every frame.
+fn Client.send_command(mut c: Client) fails { q.ComError } {
+    if c.conn.state < CA_CONNECTED { return }
+    if c.vars.integer(b"sv_running") != 0 && c.vars.integer(b"sv_paused") != 0 && c.vars.integer(b"cl_paused") != 0 { return }
+    c.create_new_commands()
+    if !c.ready_to_send()? {
+        if c.vars.integer(b"cl_showSend") != 0 { c.print(". ") }
+        return
+    }
+    c.write_packet()?
+}

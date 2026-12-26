@@ -1,0 +1,180 @@
+/// The client's use of the renderer: the shader half that world asks for, the files both halves read,
+/// and what CL_StartHunkUsers and the renderer's own start do.
+namespace client
+
+const SCREEN_WIDTH: f32 = 640.0
+const SCREEN_HEIGHT: f32 = 480.0
+const GLCONFIG_BYTES: u64 = 11332
+
+/// Lets world read models and skins. The files move in here for as long as a call lasts.
+struct GameFiles { fs: assets.Vfs }
+impl world.Files for GameFiles {
+    fn read_file(mut f: Self, name: str) -> Option<Vec<u8>> { f.fs.read_file(name) catch { _ => .None } }
+}
+
+/// A file of the game's; a damaged archive counts as a missing file.
+fn Client.read_file(mut c: Client, name: str) -> Option<Vec<u8>> { c.fs.read_file(name) catch { _ => .None } }
+
+/// CL_InitRenderer and R_Init: forgets every shader, model and picture and reads the scripts again.
+/// Every picture and mesh the host has uploaded is out of date after this; generation tells it so.
+fn Client.start_renderer(mut c: Client) fails { q.ComError } {
+    c.vars.modified_flags &= ~q.CVAR_LATCH
+    c.generation += 1
+    c.world = world.Renderer.new(c.world_config())
+    c.shading = world.Painter.new(render.Registry.new_with(c.render_settings()))
+    c.reload_scripts()
+    c.shading.resize(c.config.gpu, c.config.width, c.config.height)
+    c.world_changed = true
+    c.frame.clear()
+    c.in_2d = false
+    c.console.fit(c.config.width.to_u64(), c.vars.value(b"con_scale"))
+    c.char_set = c.shading.registry.register_shader("gfx/2d/bigchars")
+    c.white = c.shading.registry.register_shader("white")
+    c.console_shader = c.shading.registry.register_shader("console")
+}
+
+/// ScanAndLoadShaderFiles: every shader script and the names of every picture.
+fn Client.reload_scripts(mut c: Client) {
+    for name in c.fs.all_names() { if assets.PictureKind.from_extension(assets.extension(name)).is_some() { c.shading.registry.images.add_file(name) } }
+    for name in c.fs.list_files("scripts", ".shader") {
+        let path = "scripts/$name"
+        // A .mtr file beside it is made for this renderer.
+        let better = "scripts/${assets.strip_extension(name)}.mtr"
+        if c.fs.exists(better) { path = better }
+        if c.read_file(path) is .Some(text) {
+            if !c.shading.registry.add_script(path, text.clone()) { c.print("WARNING: could not read all of $path\n") }
+        } else { c.print("Couldn't load $path\n") }
+    }
+    c.shading.registry.load_external()
+    c.take_shader_warnings()
+}
+
+fn Client.take_shader_warnings(mut c: Client) {
+    if c.shading.registry.warnings.is_empty() { return }
+    let list = std.mem.take(mut c.shading.registry.warnings)
+    for w in list { c.dprint("WARNING: $w\n") }
+}
+
+/// RE_LoadWorldMap
+fn Client.load_world(mut c: Client, name: str) fails { q.ComError } {
+    let .Some(d) = c.read_file(name) else { fail drop_error("RE_LoadWorldMap: $name not found") }
+    std.mem.swap(mut c.fs, mut c.files.fs)
+    let done = try c.world.load_world(name, d, mut c.files, mut c.shading)
+    std.mem.swap(mut c.fs, mut c.files.fs)
+    if done is .Err(e) { fail drop_error("RE_LoadWorldMap: $name: ${e.reason}") }
+    c.world_changed = true
+    if !c.world.world.cubemaps.is_empty() {
+        c.world.render_probes(mut c.shading, mut c.frame) catch { world.NoWorld { .. } => {} }
+        c.in_2d = false
+    }
+}
+
+/// RE_RegisterModel and RE_RegisterSkin, which need the files and the shaders at once.
+fn Client.register_model(mut c: Client, name: str) -> i32 {
+    std.mem.swap(mut c.fs, mut c.files.fs)
+    let h = c.world.register_model(name, mut c.files, mut c.shading)
+    std.mem.swap(mut c.fs, mut c.files.fs)
+    h.to_i32()
+}
+
+fn Client.register_skin(mut c: Client, name: str) -> i32 {
+    std.mem.swap(mut c.fs, mut c.files.fs)
+    let h = c.world.register_skin(name, mut c.files, mut c.shading)
+    std.mem.swap(mut c.fs, mut c.files.fs)
+    h.to_i32()
+}
+
+/// CL_GetGlconfig: what a browser's screen can do, as glconfig_t.
+fn Client.write_glconfig(c: Client, mut d: [u8], at: u64) {
+    for i in at..at + GLCONFIG_BYTES { d[i] = 0 }
+    q.write_cstr(mut d, at, 1024, b"WebGL")
+    q.write_cstr(mut d, at + 1024, 1024, c.config.version)
+    q.write_cstr(mut d, at + 2048, 1024, b"1.0")
+    let n = at + 11264
+    q.write_i32(mut d, n, c.config.max_texture_size.to_i32())
+    q.write_i32(mut d, n + 4, 8)
+    q.write_i32(mut d, n + 8, 32)
+    q.write_i32(mut d, n + 12, 24)
+    q.write_i32(mut d, n + 16, 8)
+    q.write_i32(mut d, n + 28, 1)
+    q.write_i32(mut d, n + 36, 1)
+    q.write_i32(mut d, n + 40, c.config.width.to_i32())
+    q.write_i32(mut d, n + 44, c.config.height.to_i32())
+    q.write_f32(mut d, n + 48, c.config.width.to_f32() / c.config.height.to_f32())
+    q.write_i32(mut d, n + 52, 60)
+    q.write_i32(mut d, n + 56, c.vars.integer(b"r_fullscreen"))
+}
+
+/// RE_RenderScene
+fn Client.render_scene(mut c: Client, d: [u8], at: u64) fails { q.ComError } {
+    let refdef = world.RefDef.read(d, at) catch { world.BadRecord { what } => fail drop_error("RE_RenderScene: bad $what") }
+    c.upload_videos()?
+    c.world.render_scene(refdef, mut c.shading, mut c.frame) catch { world.NoWorld { .. } => fail drop_error("R_RenderScene: NULL worldmodel") }
+    // Pictures drawn next go over the scene.
+    c.in_2d = false
+}
+
+/// Makes ready for a picture in screen coordinates.
+fn Client.begin_2d(mut c: Client) {
+    if c.in_2d { return }
+    c.draw.begin(mut c.frame, c.shading.targets, c.real_time)
+    c.in_2d = true
+}
+
+/// RE_StretchPic
+fn Client.stretch_pic(mut c: Client, x: f32, y: f32, w: f32, h: f32, s1: f32, t1: f32, s2: f32, t2: f32, shader: u32) {
+    c.begin_2d()
+    c.draw.stretch_pic(c.shading.registry, mut c.frame, x, y, w, h, s1, t1, s2, t2, shader)
+}
+
+/// RE_RegisterFont: writes a fontInfo_t.
+fn Client.register_font(mut c: Client, size: i32, mut d: [u8], at: u64) {
+    let name = render.font_file(size)
+    let .Some(data) = c.read_file(name) else {
+        c.print("RE_RegisterFont: FreeType code not available\n")
+        return
+    }
+    let i = c.shading.registry.register_font(size, data) catch { _ => {
+        c.print("RE_RegisterFont: bad font $name\n")
+        return
+    } }
+    let font = c.shading.registry.fonts[i.to_u64()]
+    for g in 0..std.num.min(font.glyphs.len(), 256u64) {
+        let glyph = font.glyphs[g]
+        let p = at + g * 80
+        let ints = [glyph.height, glyph.top, glyph.bottom, glyph.pitch, glyph.x_skip, glyph.image_width, glyph.image_height]
+        for k in 0..7u64 { q.write_i32(mut d, p + k * 4, ints[k]) }
+        let floats = [glyph.s, glyph.t, glyph.s2, glyph.t2]
+        for k in 0..4u64 { q.write_f32(mut d, p + 28 + k * 4, floats[k]) }
+        q.write_u32(mut d, p + 44, glyph.shader)
+        q.write_cstr(mut d, p + 48, 32, glyph.shader_name)
+    }
+    q.write_f32(mut d, at + 20480, font.glyph_scale)
+    q.write_cstr(mut d, at + 20484, 64, font.name)
+}
+
+/// Reads the pictures asked for since the last call. C reads them on the spot; here everything a frame
+/// asked for is there before the host draws it.
+fn Client.load_pictures(mut c: Client) {
+    while c.shading.registry.images.wanted.len() > 0 {
+        let list = std.mem.take(mut c.shading.registry.images.wanted)
+        for id in list { c.load_image(id) }
+    }
+    c.take_shader_warnings()
+}
+
+fn Client.load_image(mut c: Client, id: u32) {
+    let path = c.shading.registry.images.list[id.to_u64()].path.clone()
+    let kind = assets.PictureKind.from_extension(assets.extension(path))
+    let picture: Option<assets.Picture> = .None
+    if kind is .Some(k) {
+        if c.read_file(path) is .Some(d) { picture = assets.decode_picture(d, k) catch { assets.BadPicture { .. } => .None } }
+    }
+    if picture is .Some(p) {
+        c.shading.registry.images.accept(id, p.width, p.height, p.pixels) catch { render.BadPixels { .. } => c.shading.registry.images.reject(id) }
+    } else {
+        c.print("WARNING: could not read picture $path\n")
+        c.shading.registry.images.reject(id)
+    }
+}
+

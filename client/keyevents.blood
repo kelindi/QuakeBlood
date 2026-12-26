@@ -1,0 +1,361 @@
+/// Where a key goes: the console, the chat line, the menu, the game or a binding (cl_keys.c).
+namespace client
+
+const COMMAND_HISTORY: u64 = 32
+const MAX_SAVED_HISTORY: u64 = 1024
+const MAX_CLIENTS: i32 = 64
+
+/// Lines typed in the console before.
+struct History {
+    lines: Vec<q.Field> = []
+    /// The line shown now, and the one the next command goes to.
+    line: u64 = 0u64
+    next: u64 = 0u64
+}
+
+/// CL_KeyEvent: a key went down or up. time is when, in the milliseconds of begin_frame.
+pub fn Client.key(mut c: Client, key: i32, down: bool, time: i32) fails { q.ComError } {
+    if !c.running || key < 0 || key >= MAX_KEYS { return }
+    let done = try c.key_event(key, down, time)
+    c.settle(move done)?
+}
+
+/// CL_CharEvent: a character was typed.
+pub fn Client.character(mut c: Client, ch: i32) fails { q.ComError } {
+    if !c.running || ch == 127 { return }
+    let done = try c.char_event(ch)
+    c.settle(move done)?
+}
+
+fn Client.char_event(mut c: Client, ch: i32) fails { q.ComError } {
+    if (c.keys.catcher & KEYCATCH_CONSOLE) != 0 {
+        field_char(mut c.line, ch, c.keys.overstrike, c.clipboard)
+    } else if (c.keys.catcher & KEYCATCH_UI) != 0 {
+        let _ = c.call_ui([UI_KEY_EVENT, ch | K_CHAR_FLAG, 1])?
+    } else if (c.keys.catcher & KEYCATCH_MESSAGE) != 0 {
+        field_char(mut c.chat, ch, c.keys.overstrike, c.clipboard)
+    } else if c.conn.state == CA_DISCONNECTED {
+        field_char(mut c.line, ch, c.keys.overstrike, c.clipboard)
+    }
+}
+
+fn Client.key_event(mut c: Client, key: i32, down: bool, time: i32) fails { q.ComError } { if down { c.key_down_event(key, time)? } else { c.key_up_event(key, time)? } }
+
+/// CL_KeyDownEvent
+fn Client.key_down_event(mut c: Client, pressed: i32, time: i32) fails { q.ComError } {
+    let key = pressed
+    c.keys.down[key.to_u64()] = true
+    c.keys.repeats[key.to_u64()] += 1
+    if c.keys.repeats[key.to_u64()] == 1 { c.keys.any_down += 1 }
+    if c.keys.is_down(K_ALT) && key == K_ENTER {
+        // Don't repeat fullscreen toggle when keys are held down.
+        if c.keys.repeats[K_ENTER.to_u64()] > 1 { return }
+        c.vars.set(b"r_fullscreen", if c.vars.integer(b"r_fullscreen") == 0 { b"1" } else { b"0" })?
+        return
+    }
+    // Console key is hardcoded, so the user can never unbind it.
+    if key == K_CONSOLE || (c.keys.is_down(K_SHIFT) && key == K_ESCAPE) {
+        c.toggle_console()?
+        c.clear_key_states()?
+        return
+    }
+    // Most keys during demos and cinematics bring up the menu.
+    if (key < 128 || key == K_MOUSE1) && (c.conn.playing || c.conn.state == CA_CINEMATIC) && c.keys.catcher == 0 && c.vars.value(b"com_cameraMode") == 0.0 {
+        c.vars.set(b"nextdemo", b"")?
+        key = K_ESCAPE
+    }
+    // Escape is always handled special.
+    if key == K_ESCAPE { return c.escape(key)? }
+    // Send the bound action.
+    c.parse_binding(key, true, time)
+    // Distribute the key down event to the appropriate handler.
+    if (c.keys.catcher & KEYCATCH_CONSOLE) != 0 {
+        c.console_key(key)?
+    } else if (c.keys.catcher & KEYCATCH_UI) != 0 {
+        let _ = c.call_ui([UI_KEY_EVENT, key, 1])?
+    } else if (c.keys.catcher & KEYCATCH_CGAME) != 0 {
+        let _ = c.call_cgame([CG_KEY_EVENT, key, 1])?
+    } else if (c.keys.catcher & KEYCATCH_MESSAGE) != 0 {
+        c.message_key(key)?
+    } else if c.conn.state == CA_DISCONNECTED {
+        c.console_key(key)?
+    }
+}
+
+fn Client.escape(mut c: Client, key: i32) fails { q.ComError } {
+    if (c.keys.catcher & KEYCATCH_MESSAGE) != 0 { return c.message_key(key)? }
+    // Escape always gets out of CGAME stuff.
+    if (c.keys.catcher & KEYCATCH_CGAME) != 0 {
+        c.set_catcher(c.keys.catcher & ~KEYCATCH_CGAME)?
+        let _ = c.call_cgame([CG_EVENT_HANDLING, 0])?
+        return
+    }
+    if (c.keys.catcher & KEYCATCH_UI) != 0 {
+        let _ = c.call_ui([UI_KEY_EVENT, key, 1])?
+        return
+    }
+    if c.conn.state == CA_ACTIVE && !c.conn.playing {
+        c.set_active_menu(UIMENU_INGAME)?
+    } else if c.conn.state != CA_DISCONNECTED {
+        // CL_Disconnect_f ends with an error, so what C does after it never runs.
+        c.disconnect_command()?
+    }
+}
+
+/// CL_KeyUpEvent
+fn Client.key_up_event(mut c: Client, key: i32, time: i32) fails { q.ComError } {
+    c.keys.repeats[key.to_u64()] = 0
+    c.keys.down[key.to_u64()] = false
+    c.keys.any_down = std.num.max(c.keys.any_down - 1, 0)
+    // Don't process key-up events for the console key.
+    if key == K_CONSOLE || (key == K_ESCAPE && c.keys.is_down(K_SHIFT)) { return }
+    // Key up events only perform actions if the game key binding is a button command (leading + sign).
+    c.parse_binding(key, false, time)
+    if (c.keys.catcher & KEYCATCH_UI) != 0 && !c.ui.is_empty() {
+        let _ = c.call_ui([UI_KEY_EVENT, key, 0])?
+    } else if (c.keys.catcher & KEYCATCH_CGAME) != 0 && !c.cgame.is_empty() {
+        let _ = c.call_cgame([CG_KEY_EVENT, key, 0])?
+    }
+}
+
+/// CL_ParseBinding: adds the bound commands to the buffer.
+fn Client.parse_binding(mut c: Client, key: i32, down: bool, time: i32) {
+    if c.conn.state == CA_DISCONNECTED && c.keys.catcher == 0 { return }
+    let bound = c.keys.binding(key).to_vec()
+    if bound.is_empty() { return }
+    // Run all bind commands if console, ui, etc aren't reading keys.
+    let all = c.keys.catcher == 0
+    // Allow button up commands if in game even if key catcher is set.
+    let ups = c.conn.state != CA_DISCONNECTED
+    let at: u64 = 0
+    while at <= bound.len() {
+        while at < bound.len() && bound[at] <= 32 { at += 1 }
+        let end = bound.view_of().find_byte(at, bound.len(), ';')
+        let one = bound.view_of()[at..end].to_vec()
+        at = end + 1
+        if one.is_empty() { continue }
+        if one[0] == '+' {
+            // Button commands add keynum and time as parameters, so that multiple sources can be
+            // discriminated and subframe corrected.
+            if all || (ups && !down) {
+                let line: Vec<u8> = [if down { '+' } else { '-' }]
+                line.push_bytes(one.view_of()[1..])
+                line.push_str(" $key $time\n")
+                c.cmds.add_text(line)
+            }
+        } else if down && (all || c.is_menu_command(one)) {
+            one.push('\n')
+            c.cmds.add_text(one)
+        }
+    }
+}
+
+/// CL_BindUICommand: commands that work while the menu has the keys.
+fn Client.is_menu_command(c: Client, s: [u8]) -> bool {
+    if (c.keys.catcher & KEYCATCH_CONSOLE) != 0 { return false }
+    q.same_name(s, b"toggleconsole") || q.same_name(s, b"togglemenu")
+}
+
+/// Key_ClearStates: lets go of every key.
+fn Client.clear_key_states(mut c: Client) fails { q.ComError } {
+    c.keys.any_down = 0
+    for i in 0..MAX_KEYS {
+        if c.keys.down[i.to_u64()] { c.key_event(i, false, 0)? }
+        c.keys.down[i.to_u64()] = false
+        c.keys.repeats[i.to_u64()] = 0
+    }
+}
+
+/// Lets go of every key, for a window that lost the focus.
+pub fn Client.release_keys(mut c: Client) fails { q.ComError } {
+    let done = try c.clear_key_states()
+    c.settle(move done)?
+}
+
+/// Key_SetCatcher: who takes keys. If the catcher state is changing, clear all key states.
+fn Client.set_catcher(mut c: Client, catcher: i32) fails { q.ComError } {
+    if catcher != c.keys.catcher { c.clear_key_states()? }
+    c.keys.catcher = catcher
+}
+
+/// Console_Key: handles history and console scrollback.
+fn Client.console_key(mut c: Client, key: i32) fails { q.ComError } {
+    let ctrl = c.keys.is_down(K_CTRL)
+    let shift = c.keys.is_down(K_SHIFT)
+    if key == 'l' && ctrl { return c.cmds.add_text(b"clear\n") }
+    if key == K_ENTER || key == K_KP_ENTER { return c.enter_line()? }
+    if key == K_TAB { return c.complete_line() }
+    let low = if key < 128 { q.to_lower(key.to_u8()).to_i32() } else { key }
+    if (key == K_MWHEELUP && shift) || key == K_UPARROW || key == K_KP_UPARROW || (low == 'p' && ctrl) {
+        if c.history.next - c.history.line < COMMAND_HISTORY && c.history.line > 0 { c.history.line -= 1 }
+        return c.recall()
+    }
+    if (key == K_MWHEELDOWN && shift) || key == K_DOWNARROW || key == K_KP_DOWNARROW || (low == 'n' && ctrl) {
+        c.history.line += 1
+        if c.history.line >= c.history.next {
+            c.history.line = c.history.next
+            c.line.clear()
+            c.line.width = c.console_field_width()
+            return
+        }
+        return c.recall()
+    }
+    match key {
+        K_PGUP => c.console.page_up()
+        K_PGDN => c.console.page_down()
+        K_MWHEELUP => for _ in 0..(if ctrl { 3u64 } else { 1 }) { c.console.page_up() }
+        K_MWHEELDOWN => for _ in 0..(if ctrl { 3u64 } else { 1 }) { c.console.page_down() }
+        _ => {
+            if key == K_HOME && ctrl { return c.console.top() }
+            if key == K_END && ctrl { return c.console.bottom() }
+            c.edit_key(false, key)
+        }
+    }
+}
+
+/// An editing key in the console's line or the chat line. Shift and insert paste.
+fn Client.edit_key(mut c: Client, chat: bool, key: i32) {
+    let paste = (key == K_INS || key == K_KP_INS) && c.keys.is_down(K_SHIFT)
+    let over = c.keys.overstrike
+    let f = std.mem.replace(mut if chat { c.chat } else { c.line }, q.Field {})
+    if paste { field_paste(mut f, over, c.clipboard) } else { field_key(mut f, key, mut over) }
+    if chat { c.chat = move f } else { c.line = move f }
+    c.keys.overstrike = over
+}
+
+/// g_console_field_width
+fn Client.console_field_width(c: Client) -> u64 { (c.config.width.to_u64() / c.console.char_width).saturating_sub(2) }
+
+fn Client.recall(mut c: Client) {
+    let at = c.history.line % COMMAND_HISTORY
+    if at < c.history.lines.len() { c.line = c.history.lines[at].clone() } else { c.line.clear() }
+}
+
+/// Enter in the console: runs the line, or says it.
+fn Client.enter_line(mut c: Client) fails { q.ComError } {
+    let chat = c.vars.integer(b"con_autochat") != 0
+    let first: u8 = if c.line.buffer.is_empty() { 0 } else { c.line.buffer[0] }
+    // If not in the game explicitly prepend a slash if needed.
+    if c.conn.state != CA_ACTIVE && chat && first != 0 && first != '\\' && first != '/' {
+        let with: Vec<u8> = ['\\']
+        with.push_bytes(c.line.buffer)
+        c.line.buffer = move with
+        c.line.cursor += 1
+        first = '\\'
+    }
+    let text = c.line.buffer.clone()
+    c.print("]${q.text(text)}\n")
+    if first == '\\' || first == '/' {
+        c.cmds.add_text(text.view_of()[1..])
+        c.cmds.add_text(b"\n")
+    } else {
+        // Other text will be chat messages.
+        if first == 0 { return }
+        if chat { c.cmds.add_text(b"cmd say ") }
+        c.cmds.add_text(text)
+        c.cmds.add_text(b"\n")
+    }
+    // Copy line to history buffer.
+    let at = c.history.next % COMMAND_HISTORY
+    while c.history.lines.len() <= at { c.history.lines.push(q.Field {}) }
+    c.history.lines[at] = c.line.clone()
+    c.history.next += 1
+    c.history.line = c.history.next
+    c.line.clear()
+    c.line.width = c.console_field_width()
+    c.save_history()
+}
+
+/// Field_AutoComplete for the console's line.
+fn Client.complete_line(mut c: Client) {
+    let f = std.mem.replace(mut c.line, q.Field {})
+    match c.cmds.complete(mut f, c.vars) {
+        .Done => {}
+        .Files(query) => {
+            let found = if query.filter.is_empty() { c.fs.list_files(query.dir, query.ext) } else { c.fs.list_matching(query.filter) }
+            let names: Vec<Vec<u8>> = []
+            for name in found { names.push(std.bytes.of_str(name)) }
+            c.cmds.complete_files(mut f, query, names)
+        }
+        .Keys => {
+            let names: Vec<Vec<u8>> = []
+            for (name, _) in KEY_NAMES { names.push(std.bytes.of_str(name)) }
+            c.cmds.complete_names(mut f, names)
+        }
+        .Players => {
+            let names = c.player_names()
+            names.retain { n => !n.is_empty() }
+            c.cmds.complete_player(mut f, names)
+        }
+    }
+    c.line = move f
+    c.take_logs()
+}
+
+/// Message_Key: in game talk message.
+fn Client.message_key(mut c: Client, key: i32) fails { q.ComError } {
+    if key != K_ESCAPE && key != K_ENTER && key != K_KP_ENTER { return c.edit_key(true, key) }
+    if key != K_ESCAPE && !c.chat.buffer.is_empty() && c.conn.state == CA_ACTIVE {
+        let line: Vec<u8> = []
+        line.push_str(if c.chat_player != -1 { "tell ${c.chat_player} \"" } else if c.chat_team { "say_team \"" } else { "say \"" })
+        line.push_bytes(c.chat.buffer)
+        line.push_str("\"\n")
+        c.add_reliable_command(line, false)?
+    }
+    c.set_catcher(c.keys.catcher & ~KEYCATCH_MESSAGE)?
+    c.chat.clear()
+}
+
+/// CL_LoadConsoleHistory
+fn Client.load_history(mut c: Client) {
+    let name = c.config.history_file.clone()
+    let .Some(d) = c.read_file(name) else { return c.dprint("Couldn't read $name.\n") }
+    if d.len() >= MAX_SAVED_HISTORY { return c.print("Couldn't read $name.\n") }
+    // Newest first.
+    let found: Vec<q.Field> = []
+    let at: u64 = 0
+    while found.len() < COMMAND_HISTORY {
+        let .Some(cursor) = next_number(d, mut at) else { break }
+        let .Some(scroll) = next_number(d, mut at) else { break }
+        let .Some(count) = next_number(d, mut at) else { break }
+        at += 1
+        if at + count > d.len() || count >= MAX_EDIT_LINE {
+            c.dprint("^3WARNING: probable corrupt history\n")
+            break
+        }
+        let buffer = d.view_of()[at..at + count].to_vec()
+        found.push(q.Field { cursor: std.num.min(cursor, count), scroll: std.num.min(scroll, count), width: c.console_field_width(), buffer })
+        at += count
+    }
+    let n = found.len()
+    c.history.lines.clear()
+    for i in 0..n { c.history.lines.push(found[n - 1 - i].clone()) }
+    c.history.next = n
+    c.history.line = n
+}
+
+fn next_number(d: [u8], mut at: u64) -> Option<u64> {
+    while at < d.len() && d[at] <= 32 { at += 1 }
+    let from = at
+    while at < d.len() && d[at] > 32 { at += 1 }
+    if from == at { return .None }
+    .Some(std.num.max(q.atoi(d[from..at]), 0).to_u64())
+}
+
+/// CL_SaveConsoleHistory
+fn Client.save_history(mut c: Client) {
+    let out: Vec<u8> = []
+    let n = c.history.next
+    for back in 1..std.num.min(n, COMMAND_HISTORY) + 1 {
+        let at = (n - back) % COMMAND_HISTORY
+        let len = c.history.lines[at].buffer.len()
+        if len == 0 { continue }
+        if out.len() + len + 13 >= MAX_SAVED_HISTORY { break }
+        out.push_str("${c.history.lines[at].cursor} ${c.history.lines[at].scroll} $len ")
+        out.push_bytes(c.history.lines[at].buffer)
+        out.push(' ')
+    }
+    let name = c.config.history_file.clone()
+    let ok = c.fs.write_file(name, out) catch { _ => false }
+    if !ok { c.print("Couldn't write $name.\n") }
+}

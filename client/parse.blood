@@ -1,0 +1,337 @@
+/// Reading what the server sends: cl_parse.c.
+namespace client
+
+const SVC_NAMES: [str; 11] = [
+    "svc_bad", "svc_nop", "svc_gamestate", "svc_configstring", "svc_baseline", "svc_serverCommand", "svc_download", "svc_snapshot",
+    "svc_EOF", "svc_voipSpeex", "svc_voipOpus",
+]
+/// Past every entity number: the old frame has no more.
+const NO_ENTITY: i32 = 99999
+/// The number that ends a list of entities, and that a removed entity gets.
+const END_ENTITY: i32 = q.ENTITYNUM_NONE
+
+/// SHOWNET
+fn Client.show_net(mut c: Client, msg: q.Msg, what: str) {
+    if c.shownet >= 2 { c.print("${pad3(msg.read_count.to_i64() - 1)}:$what\n") }
+}
+
+fn pad3(n: i64) -> str {
+    let s = "$n"
+    while s.len() < 3 { s = " $s" }
+    s
+}
+
+/// CL_ParseServerMessage
+pub fn Client.parse_server_message(mut c: Client, mut msg: q.Msg) fails { q.ComError } {
+    c.shownet = c.vars.integer(b"cl_shownet")
+    if c.shownet == 1 {
+        c.print("${msg.cur_size} ")
+    } else if c.shownet >= 2 {
+        c.print("------------------\n")
+    }
+    msg.bitstream()
+    c.conn.reliable_acknowledge = msg.read_long()
+    if c.conn.reliable_acknowledge < c.conn.reliable_sequence - RELIABLE { c.conn.reliable_acknowledge = c.conn.reliable_sequence }
+    loop {
+        if msg.read_past_end() { fail drop_error("CL_ParseServerMessage: read past end of server message") }
+        let cmd = msg.read_byte()
+        if cmd == q.SVC_EOF {
+            c.show_net(msg, "END OF MESSAGE")
+            return
+        }
+        if c.shownet >= 2 {
+            if cmd < 0 || cmd.to_u64() >= SVC_NAMES.len() {
+                c.print("${pad3(msg.read_count.to_i64() - 1)}:BAD CMD $cmd\n")
+            } else {
+                c.show_net(msg, SVC_NAMES[cmd.to_u64()])
+            }
+        }
+        match cmd {
+            q.SVC_NOP => {}
+            q.SVC_SERVER_COMMAND => c.parse_command_string(mut msg)
+            q.SVC_GAMESTATE => c.parse_gamestate(mut msg)?
+            q.SVC_SNAPSHOT => c.parse_snapshot(mut msg)?
+            q.SVC_DOWNLOAD => c.parse_download(mut msg)?
+            q.SVC_VOIP_SPEEX => c.parse_voip(mut msg, true)
+            q.SVC_VOIP_OPUS => {
+                let ignore = !c.conn.voice_enabled
+                c.parse_voip(mut msg, ignore)
+            }
+            _ => fail drop_error("CL_ParseServerMessage: Illegible server message")
+        }
+    }
+}
+
+/// CL_ParseCommandString: keeps a reliable command until cgame asks for it.
+fn Client.parse_command_string(mut c: Client, mut msg: q.Msg) {
+    let seq = msg.read_long()
+    let s = msg.read_string()
+    if c.conn.server_command >= seq { return }
+    c.conn.server_command = seq
+    c.conn.server_commands[ring(seq, RELIABLE)] = move s
+}
+
+/// A number that only grows, as a place in a ring whose size is a power of two.
+@inline
+fn ring(n: i32, size: i32) -> u64 { (n & (size - 1)).to_u64() }
+
+/// CL_ParseSnapshot: reads a frame, and keeps it if what it was a difference from is still known.
+fn Client.parse_snapshot(mut c: Client, mut msg: q.Msg) fails { q.ComError } {
+    let snap = Snapshot { server_command: c.conn.server_command, server_time: msg.read_long(), message: c.conn.server_message }
+    // When we were unpaused by the server we get a new snapshot.
+    if c.vars.find(b"cl_paused") is .Some(h) { c.vars.vars[h.to_u64()].modified = false }
+    let delta = msg.read_byte()
+    snap.delta = if delta == 0 { -1 } else { snap.message - delta }
+    snap.flags = msg.read_byte()
+    let old = Snapshot {}
+    let has_old = snap.delta > 0
+    if !has_old {
+        // An uncompressed frame. A demo being recorded may start here.
+        snap.valid = true
+        c.conn.demo_waiting = false
+    } else {
+        old = c.active.snapshots[ring(snap.delta, q.PACKET_BACKUP.to_i32())]
+        if !old.valid {
+            c.print("Delta from invalid frame (not supposed to happen!).\n")
+        } else if old.message != snap.delta {
+            c.print("Delta frame too old.\n")
+        } else if c.active.parse_entities_num - old.first_entity > (MAX_PARSE_ENTITIES - q.MAX_SNAPSHOT_ENTITIES).to_i32() {
+            c.print("Delta parseEntitiesNum too old.\n")
+        } else {
+            snap.valid = true
+        }
+    }
+    let len = msg.read_byte()
+    if len < 0 || len > 32 { fail drop_error("CL_ParseSnapshot: Invalid size $len for areamask") }
+    for i in 0..len.to_u64() { snap.area_mask[i] = msg.read_byte().to_u8() }
+    c.show_net(msg, "playerstate")
+    snap.player = msg.read_delta_player(old.player, c.limits)?
+    c.show_net(msg, "packet entities")
+    c.parse_packet_entities(mut msg, old, mut snap)?
+    if !snap.valid { return }
+
+    // Forget the frames in between, so that nothing is taken as a difference from a wrapped-over slot.
+    let backup = q.PACKET_BACKUP.to_i32()
+    let n = c.active.snap.message + 1
+    if snap.message - n >= backup { n = snap.message - (backup - 1) }
+    while n < snap.message {
+        c.active.snapshots[ring(n, backup)].valid = false
+        n += 1
+    }
+    snap.ping = 999
+    for i in 0..backup {
+        let sent = c.active.sent[ring(c.conn.channel.outgoing_sequence - 1 - i, backup)]
+        if snap.player.command_time >= sent.server_time {
+            snap.ping = c.real_time - sent.real_time
+            break
+        }
+    }
+    c.active.snap = snap.clone()
+    c.active.snapshots[ring(snap.message, backup)] = snap.clone()
+    if c.shownet == 3 { c.print("   snapshot:${snap.message}  delta:${snap.delta}  ping:${snap.ping}\n") }
+    c.active.new_snapshots = true
+}
+
+/// CL_ParsePacketEntities: both lists run in order of entity number.
+fn Client.parse_packet_entities(mut c: Client, mut msg: q.Msg, old: Snapshot, mut frame: Snapshot) fails { q.ComError } {
+    frame.first_entity = c.active.parse_entities_num
+    frame.entity_count = 0
+    let old_index: i32 = 0
+    let old_num = c.active.number_in(old, 0)
+    loop {
+        let new_num = msg.read_bits(q.GENTITYNUM_BITS)
+        if new_num == END_ENTITY { break }
+        if msg.read_past_end() { fail drop_error("CL_ParsePacketEntities: end of message") }
+        while old_num < new_num {
+            // Entities the server did not mention are as they were.
+            if c.shownet == 3 { c.print("${pad3(msg.read_count.to_i64())}:  unchanged: $old_num\n") }
+            c.active.keep_entity(mut frame, c.active.entity(old, old_index))
+            old_index += 1
+            old_num = c.active.number_in(old, old_index)
+        }
+        let from = if old_num == new_num {
+            if c.shownet == 3 { c.print("${pad3(msg.read_count.to_i64())}:  delta: $new_num\n") }
+            old_index += 1
+            c.active.entity(old, old_index - 1)
+        } else {
+            if c.shownet == 3 { c.print("${pad3(msg.read_count.to_i64())}:  baseline: $new_num\n") }
+            c.active.baselines[new_num.to_u64()]
+        }
+        if old_num == new_num { old_num = c.active.number_in(old, old_index) }
+        c.active.keep_entity(mut frame, msg.read_delta_entity(from, new_num)?)
+    }
+    while old_num != NO_ENTITY {
+        if c.shownet == 3 { c.print("${pad3(msg.read_count.to_i64())}:  unchanged: $old_num\n") }
+        c.active.keep_entity(mut frame, c.active.entity(old, old_index))
+        old_index += 1
+        old_num = c.active.number_in(old, old_index)
+    }
+}
+
+fn Active.number_in(a: Active, s: Snapshot, i: i32) -> i32 {
+    if i >= s.entity_count { return NO_ENTITY }
+    a.parse_entities[(s.first_entity + i).to_u32().to_u64() % MAX_PARSE_ENTITIES].number
+}
+
+/// CL_DeltaEntity's second half: an entity that was not removed joins the frame.
+fn Active.keep_entity(mut a: Active, mut frame: Snapshot, e: q.EntityState) {
+    a.parse_entities[a.parse_entities_num.to_u32().to_u64() % MAX_PARSE_ENTITIES] = e.clone()
+    if e.number == END_ENTITY { return }
+    a.parse_entities_num += 1
+    frame.entity_count += 1
+}
+
+/// CL_ParseGamestate: everything about a new map, after which the files are checked and cgame starts.
+fn Client.parse_gamestate(mut c: Client, mut msg: q.Msg) fails { q.ComError } {
+    c.close_console()?
+    c.conn.connect_packets = 0
+    c.active = Active.new()
+    c.conn.server_command = msg.read_long()
+    loop {
+        let cmd = msg.read_byte()
+        if cmd == q.SVC_EOF { break }
+        if cmd == q.SVC_CONFIGSTRING {
+            let i = msg.read_short()
+            if i < 0 || i.to_u64() >= q.MAX_CONFIGSTRINGS { fail drop_error("configstring > MAX_CONFIGSTRINGS") }
+            let s = msg.read_big_string()
+            c.active.add_string(i.to_u64(), s)?
+        } else if cmd == q.SVC_BASELINE {
+            let n = msg.read_bits(q.GENTITYNUM_BITS)
+            if n < 0 || n.to_u64() >= q.MAX_GENTITIES { fail drop_error("Baseline number out of range: $n") }
+            c.active.baselines[n.to_u64()] = msg.read_delta_entity(q.EntityState {}, n)?
+        } else {
+            fail drop_error("CL_ParseGamestate: bad command byte")
+        }
+    }
+    c.conn.client_num = msg.read_long()
+    c.conn.checksum_feed = msg.read_long()
+    let old_game = c.vars.string(b"fs_game").to_vec()
+
+    let info = c.active.config_string(q.CS_SERVERINFO).to_vec()
+    c.conn.download.allowed = q.atoi(q.info_value(info, b"sv_allowDownload")?)
+    c.conn.download.url = q.text(q.info_value(info, b"sv_dlURL")?)
+    c.system_info_changed()?
+
+    // Stop recording now so that the demo does not mix two maps.
+    if c.vars.integer(b"cl_autoRecordDemo") != 0 && c.conn.recording { c.stop_record() }
+    if !c.old_game_set && (c.vars.flags(b"fs_game") & q.CVAR_MODIFIED) != 0 {
+        c.old_game_set = true
+        c.old_game = move old_game
+    }
+    c.restart_files_if_needed(false)?
+    c.init_downloads()?
+    c.vars.set(b"cl_paused", b"0")?
+}
+
+/// CL_SystemInfoChanged: the server's settings, which hold from now on.
+fn Client.system_info_changed(mut c: Client) fails { q.ComError } {
+    let info = c.active.config_string(q.CS_SYSTEMINFO).to_vec()
+    c.active.server_id = q.atoi(q.info_value(info, b"sv_serverid")?)
+    c.conn.voice_enabled = !c.conn.compat && q.same_name(q.info_value(info, b"sv_voipProtocol")?, b"opus")
+    // A demo's settings are not applied.
+    if c.conn.playing { return }
+    c.cheats_allowed = q.atoi(q.info_value(info, b"sv_cheats")?) != 0
+    if !c.cheats_allowed { c.vars.set_cheat_state()? }
+    let paks = q.text(q.info_value(info, b"sv_paks")?)
+    c.fs.set_server_paks(paks) catch { e => fail file_error(e) }
+    c.fs.set_server_referenced_paks(q.text(q.info_value(info, b"sv_referencedPaks")?), q.text(q.info_value(info, b"sv_referencedPakNames")?))
+
+    let game_set = false
+    let at: u64 = 0
+    while at < info.len() {
+        let p = q.info_next(info, at)
+        if p.key == p.key_end || p.end <= at { break }
+        at = p.end
+        let key = info.view_of()[p.key..p.key_end]
+        let value = info.view_of()[p.value..p.end]
+        if q.same_name(key, b"fs_game") {
+            if bad_game_dir(value) {
+                c.print("^3WARNING: Server sent invalid fs_game value ${q.text(value)}\n")
+                continue
+            }
+            game_set = true
+        }
+        let flags = c.vars.flags(key)
+        if flags == q.CVAR_NONEXISTENT {
+            c.vars.get(key, value, q.CVAR_SERVER_CREATED | q.CVAR_ROM)?
+            continue
+        }
+        if (flags & (q.CVAR_SYSTEMINFO | q.CVAR_SERVER_CREATED | q.CVAR_USER_CREATED)) == 0
+            && !q.same_name(key, b"g_synchronousClients") && !q.same_name(key, b"pmove_fixed") && !q.same_name(key, b"pmove_msec") {
+            c.print("^3WARNING: server is not allowed to set ${q.text(key)}=${q.text(value)}\n")
+            continue
+        }
+        c.vars.set_safe(key, value)?
+    }
+    if !game_set && c.vars.string(b"fs_game").len() > 0 { c.vars.set(b"fs_game", b"")? }
+    c.pure_server = c.vars.value(b"sv_pure") != 0.0
+}
+
+/// FS_InvalidGameDir
+fn bad_game_dir(dir: [u8]) -> bool {
+    if dir.len() == 0 { return false }
+    if dir.eq(b".") || dir.eq(b"..") { return true }
+    for i in 0..dir.len() {
+        if dir[i] == '/' || dir[i] == '\\' || dir[i] == ':' { return true }
+        if i + 1 < dir.len() && dir[i] == '.' && dir[i + 1] == '.' && dir.len() == 2 { return true }
+    }
+    false
+}
+
+/// CL_ParseDownload: the next block of a file. An empty block is its end.
+fn Client.parse_download(mut c: Client, mut msg: q.Msg) fails { q.ComError } {
+    if c.conn.download.temp_name.is_empty() {
+        c.print("Server sending download, but no download was requested\n")
+        c.add_reliable_command(b"stopdl", false)?
+        return
+    }
+    let block = msg.read_short() & 0xffff
+    if block == 0 && c.conn.download.block == 0 {
+        // Block zero is special: it contains the file's size.
+        c.conn.download.size = msg.read_long()
+        c.vars.set_value(b"cl_downloadSize", c.conn.download.size.to_f32())?
+        if c.conn.download.size < 0 { fail drop_error(q.text(msg.read_string())) }
+    }
+    let size = msg.read_short()
+    if size < 0 || size.to_u64() > q.MAX_MSGLEN { fail drop_error("CL_ParseDownload: Invalid size $size for download chunk") }
+    let data = msg.read_data(size.to_u64())
+    if (c.conn.download.block & 0xffff) != block {
+        c.dprint("CL_ParseDownload: Expected block ${c.conn.download.block & 0xffff}, got $block\n")
+        return
+    }
+    if c.conn.download.file == 0 {
+        let name = c.conn.download.temp_name.clone()
+        c.conn.download.file = open_path(mut c.fs, name)
+        if c.conn.download.file == 0 {
+            c.print("Could not create $name\n")
+            c.add_reliable_command(b"stopdl", false)?
+            c.next_download()?
+            return
+        }
+    }
+    if size > 0 { c.fs.write(c.conn.download.file, data) catch { _ => fail drop_error("cannot write ${c.conn.download.temp_name}") } }
+    c.add_reliable_command(std.bytes.of_str("nextdl ${c.conn.download.block}"), false)?
+    c.conn.download.block += 1
+    c.conn.download.count += size
+    c.vars.set_value(b"cl_downloadCount", c.conn.download.count.to_f32())?
+    if size == 0 {
+        c.fs.close(c.conn.download.file)
+        c.conn.download.file = 0
+        c.fs.rename(c.conn.download.temp_name, c.conn.download.name, false) catch {
+            _ => fail drop_error("cannot rename ${c.conn.download.temp_name}")
+        }
+        // Two packets, so that the server is told even if one is lost.
+        c.write_packet()?
+        c.write_packet()?
+        c.next_download()?
+    }
+}
+
+/// FS_BaseDir_FOpenFileWrite_HomeData: a file named from the folder above the games. 0 on failure.
+fn open_path(mut fs: assets.Vfs, path: str) -> i32 {
+    let opened = try fs.open_write_path(path)
+    match opened {
+        .Ok(o) => o.handle
+        .Err(_) => 0
+    }
+}
