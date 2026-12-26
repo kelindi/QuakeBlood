@@ -1,0 +1,11 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +set timelimit 0 +set fraglimit 0 +map oa_dm6
+1500 console addbot grism 1
+1900 console addbot kyonshi 2
+2300 console addbot merman 3
+2700 console addbot penguin 4
+3100 console addbot sarge 5
+3500 console addbot angelyss 1
+3900 console addbot gargoyle 2
+4300 console addbot major 3
+6000 connect \name\Tester\rate\25000\snaps\40\model\sarge\headmodel\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF
+600000 end

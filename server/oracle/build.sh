@@ -25,6 +25,12 @@ sed -i '' 's/va("%s %s %s", Q3_VERSION, PLATFORM_STRING, PRODUCT_DATE )/"ioq3 1.
 sed -i '' 's/^void Sys_SendPacket(/void unused_send(/' qcommon/net_ip.c
 sed -i '' 's/^void CL_PacketEvent(/void unused_packet(/' null/null_client.c
 perl -0pi -e 's/^int Sys_Milliseconds/int unused_ms/m; s/^qboolean Sys_RandomBytes/qboolean unused_random/m; s/^void Sys_Sleep/void unused_sleep/m; s/^(char ?\*\s*)Sys_(\w*Home\w*Path|SteamPath|GogPath|MicrosoftStorePath)\(/$1unused_$2(/mg; s/^qboolean Sys_MigrateToXDG/qboolean unused_xdg/m' sys/sys_unix.c
+# float to int as x86 and WebAssembly do it: towards zero
+cat > ftol.h <<'END'
+static inline int qb_ftol(float v) { return v >= -2147483648.0f && v < 2147483648.0f ? (int)v : (int)0x80000000; }
+END
+sed -i '' 's/#define Q_ftol lrintf/#define Q_ftol qb_ftol/' qcommon/q_shared.h
+grep -q 'Q_ftol qb_ftol' qcommon/q_shared.h
 flags=(${=ORACLE_FLAGS:--O2} -DNDEBUG -DDEDICATED -DBOTLIB -DNO_GZIP -DUSE_VOIP -DPRODUCT_VERSION='"1.36"' -std=gnu99
   -fno-strict-aliasing -fwrapv -ffp-contract=off -ftrivial-auto-var-init=zero -w -Dsin=musl_sin -Dcos=musl_cos -Datan2=musl_atan2 -Datan=musl_atan
   -Dtime=oracle_time_fn -Dlocaltime=gmtime -DSys_SendPacket=oracle_send -DCL_PacketEvent=oracle_client_packet -Imusl -Ithirdparty/zlib-1.3.1)
@@ -34,12 +40,13 @@ files=(qcommon/{cm_load,cm_patch,cm_polylib,cm_test,cm_trace,cmd,common,cvar,fil
   server/sv_{bot,ccmds,client,game,init,main,net_chan,snapshot,world}.c botlib/{l_,be_}*.c null/*.c sys/sys_unix.c oracle/oracle.c musl/*.c
   thirdparty/zlib-1.3.1/{adler32,crc32,inffast,inflate,inftrees,zutil}.c)
 for f in $files; do
-  extra=(-Drand=oracle_rand -Dsrand=oracle_srand); [[ $f == botlib/* ]] && extra=(-Drand=oracle_bot_rand)
-  clang $flags $extra -include stdlib.h -include time.h -include math.h -c $f -o obj/${f//\//_}.o &
+  extra=(-Drand=oracle_rand -Dsrand=oracle_srand); [[ $f == botlib/* ]] && extra=(-Drand=oracle_bot_rand); [[ $f == server/sv_game.c ]] && extra+=(-DCvar_Register=oracle_register)
+  clang $flags $extra -include $out/src/ftol.h -include stdlib.h -include time.h -include math.h -c $f -o obj/${f//\//_}.o &
 done
 wait
 clang obj/*.o -o $out/oracle -lm
 if [[ $2 == fixtures ]]; then
   mkdir -p $here/fixtures
   for s in $here/scripts/*.txt; do rm -rf $out/home; mkdir $out/home; $out/oracle $s $out/base $out/home > $here/fixtures/${s:t} 2> $out/${s:t:r}.console; done
+  cp $out/home/handles.txt $here/fixtures/handles.txt
 fi

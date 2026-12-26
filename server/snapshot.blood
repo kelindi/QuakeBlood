@@ -321,7 +321,7 @@ priv fn send_snapshot(mut s: Server, i: u64) fails { q.ComError } {
     build_snapshot(mut s, i)?
     // bots read their snapshots here, without a message
     if s.clients[i].in_game && (s.stage.field.vm.load_i32(s.stage.field.entity(i.to_i32()) + ENT_SVFLAGS) & SVF_BOT) != 0 { return }
-    s.msg.clear()
+    fresh_message(mut s)
     s.msg.bitstream()
     s.msg.write_long(s.clients[i].last_command)
     write_server_commands(mut s, i)
@@ -332,7 +332,7 @@ priv fn send_snapshot(mut s: Server, i: u64) fails { q.ComError } {
         text.push_bytes(s.clients[i].name)
         text.push('\n')
         s.print(text)
-        s.msg.clear()
+        fresh_message(mut s)
     }
     send_message(mut s, i)?
 }

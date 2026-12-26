@@ -1,6 +1,6 @@
 /* Runs the unmodified C server against a script, on a made-up clock and without sockets, and
  * prints a line of hashes for every second of the match.
- *   oracle SCRIPT BASEPATH HOMEPATH [full]
+ *   oracle SCRIPT BASEPATH HOMEPATH [CLOCK]      with a line for every frame, entity and packet from CLOCK on
  * match_tests.blood does the same with the Blood server and must get the same lines.
  * Console text goes to stderr. */
 #include "../server/server.h"
@@ -8,7 +8,7 @@
 #include "../sys/sys_local.h"
 
 typedef unsigned long long u64;
-static int clock_ms = 1000, full;
+static int clock_ms = 1000, full, full_from;
 static char *base_path, *home_path;
 
 /* ---- what sys_main.c and the host provide ---- */
@@ -104,13 +104,14 @@ static void client_connect(const char *info) {
 
 void oracle_client_packet(netadr_t from, msg_t *m) {
 	cl.wire = hash(cl.wire, m->data, m->cursize);
-	if (full) printf("  packet %d %llx\n", m->cursize, cl.wire);
+	if (full && clock_ms >= full_from) printf("  packet %d %llx\n", m->cursize, cl.wire);
+	if (full && clock_ms >= full_from && m->cursize < 2000) { int k; printf("  bytes"); for (k = 0; k < m->cursize; k++) printf(" %x", m->data[k]); printf("\n"); }
 	if (*(int *)m->data == -1) {
 		if (cl.state == 1 && !strncmp((char *)m->data + 4, "connectResponse", 15)) {
 			netadr_t to; memset(&to, 0, sizeof to); to.type = NA_LOOPBACK;
 			Netchan_Setup(NS_CLIENT, &cl.chan, to, 77, 0, qfalse);
 			cl.state = 2;
-		} else if (full) { int k; printf("  oob "); for (k = 4; k < m->cursize; k++) putchar(m->data[k] == 10 ? 32 : m->data[k]); printf("\n"); };
+		} else if (full && clock_ms >= full_from) if (0) { int k; printf("  oob "); for (k = 4; k < m->cursize; k++) putchar(m->data[k] == 10 ? 32 : m->data[k]); printf("\n"); };
 		return;
 	}
 	if (cl.state < 2) return;
@@ -185,6 +186,7 @@ static void client_frame(void) {
 	while (cl.chan.unsentFragments) Netchan_TransmitNextFragment(&cl.chan);
 }
 
+static void write_handles(void);
 /* ---- the script ---- */
 static char *script;
 
@@ -208,9 +210,32 @@ static void run_script(void) {
 			MSG_Init(&m, data, sizeof data);
 			*(int *)data = -1; strcpy((char *)data + 4, text); m.cursize = 4 + strlen(text);
 			if (com_sv_running->integer) Com_RunAndTimeServerPacket(&from, &m);
-		} else if (!strcmp(what, "end")) { printf("end\n"); fflush(stdout); exit(0); }
+		} else if (!strcmp(what, "end")) { printf("end\n"); write_handles(); fflush(stdout); exit(0); }
 		else Com_Error(ERR_FATAL, "bad script line %s", what);
 	}
+}
+
+/* The number of a console variable depends on how many the host has, so it is left out of the hash of
+ * the game's memory. Their addresses go to HOMEPATH/handles.txt, for the other side to leave out too. */
+static int handles[4096], num_handles;
+void oracle_register(vmCvar_t *v, const char *name, const char *value, int flags) {
+	int i, at = v ? (byte *)v - gvm->dataBase : -1;
+	Cvar_Register(v, name, value, flags);
+	for (i = 0; i < num_handles; i++) if (handles[i] == at) return;
+	if (at >= 0 && at < gvm->dataMask + 1 - 0x10000) handles[num_handles++] = at;
+}
+static u64 memory_hash(void) {
+	int i, size = gvm->dataMask + 1 - 0x10000; u64 h;
+	byte *copy = malloc(size); memcpy(copy, gvm->dataBase, size);
+	for (i = 0; i < num_handles; i++) memset(copy + handles[i], 0, 4);
+	h = hash(START, copy, size); free(copy); return h;
+}
+static void write_handles(void) {
+	char path[1024]; FILE *f; int i;
+	snprintf(path, sizeof path, "%s/handles.txt", home_path);
+	if (!(f = fopen(path, "w"))) return;
+	for (i = 0; i < num_handles; i++) fprintf(f, "%d\n", handles[i]);
+	fclose(f);
 }
 
 /* ---- reports ---- */
@@ -229,12 +254,16 @@ static void report(void) {
 		last_id = sv.serverId;
 		for (i = 0; i < MAX_GENTITIES; i++) b = hash(b, &sv.svEntities[i].baseline, sizeof(entityState_t));
 		printf("map %s id=%d strings=%llx baselines=%llx text=%llx\n", sv_mapname->string, sv.serverId, string_hash(), b, hash(START, p, strlen(p)));
-		if (full) for (i = 0; i < MAX_CONFIGSTRINGS; i++) if (sv.configstrings[i] && *sv.configstrings[i]) printf("  string %d %s\n", i, sv.configstrings[i]);
+		if (full && clock_ms >= full_from) for (i = 0; i < MAX_CONFIGSTRINGS; i++) if (sv.configstrings[i] && *sv.configstrings[i]) printf("  string %d %s\n", i, sv.configstrings[i]);
 	}
-	if (full) {
-		int size = gvm->dataMask + 1 - 0x10000;
-		printf("  frame clock=%d mem=%llx bots=%llx rand=%llx\n", clock_ms, svs.time % 1000 == 0 ? hash(START, gvm->dataBase, size) : 0, bot_seed, seed);
+	if (full && clock_ms >= full_from) {
+		printf("  frame clock=%d mem=%llx bots=%llx rand=%llx\n", clock_ms, svs.time % 1000 == 0 ? memory_hash() : 0, bot_seed, seed);
 		for (i = 0; i < sv.num_entities; i++) printf("  e %d %llx\n", i, hash(START, SV_GentityNum(i), sv.gentitySize));
+		if (getenv("QB_DUMP") && atoi(getenv("QB_DUMP")) == clock_ms) {	/* CLOCK:ADDRESS:SIZE, or CLOCK:-ENTITY */
+			int at = atoi(strchr(getenv("QB_DUMP"), ':') + 1), n = 0;
+			if (at < 0) { at = (byte *)SV_GentityNum(-at) - gvm->dataBase; n = sv.gentitySize; } else n = atoi(strrchr(getenv("QB_DUMP"), ':') + 1);
+			for (i = 0; i < n; i += 4) printf("  d %d %08x\n", at + i, *(int *)(gvm->dataBase + at + i));
+		}
 		for (i = 0; i < sv_maxclients->integer; i++) if (svs.clients[i].state) {
 			playerState_t *p = SV_GameClientNum(i);
 			printf("  c %d %d time=%d at=%08x,%08x,%08x %llx\n", i, svs.clients[i].state, p->commandTime, *(int *)&p->origin[0], *(int *)&p->origin[1], *(int *)&p->origin[2], hash(START, p, sv.gameClientSize));
@@ -248,7 +277,7 @@ static void report(void) {
 		printf("t %d n=%d entities=%llx clients=%llx strings=%llx wire=%llx\n", svs.time, sv.num_entities, e, c, string_hash(), cl.wire);
 		if (last_second / 10 != last_ten) {
 			last_ten = last_second / 10;
-			printf("memory %llx\n", hash(START, gvm->dataBase, gvm->dataMask + 1 - 0x10000));
+			printf("memory %llx\n", memory_hash());
 		}
 	}
 }
@@ -256,7 +285,7 @@ static void report(void) {
 int main(int argc, char **argv) {
 	static char line[MAX_STRING_CHARS], text[65536]; char *end;
 	FILE *f = fopen(argv[1], "r");
-	base_path = argv[2]; home_path = argv[3]; full = argc > 4;
+	base_path = argv[2]; home_path = argv[3]; full = argc > 4; full_from = argc > 4 ? atoi(argv[4]) : 0;
 	text[fread(text, 1, sizeof text - 1, f)] = 0;
 	/* the first line is the command line */
 	end = strchr(text, '\n'); *end = 0; script = end + 1;

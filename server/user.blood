@@ -13,7 +13,7 @@ priv fn send_gamestate(mut s: Server, i: u64) fails { q.ComError } {
     s.clients[i].pure_authentic = false
     s.clients[i].got_checksums = false
     s.clients[i].gamestate_message = s.clients[i].link.chan.outgoing_sequence
-    s.msg.clear()
+    fresh_message(mut s)
     s.msg.bitstream()
     s.msg.write_long(s.clients[i].last_command)
     write_server_commands(mut s, i)

@@ -1,4 +1,4 @@
-+set net_enabled 0 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 10 +map oa_dm1
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 10 +map oa_dm1
 2000 console addbot grism 4
 2500 console addbot kyonshi 3
 3000 console addbot merman 5

@@ -1,0 +1,71 @@
+map oa_dm1 id=1050 strings=77c2f6babb8d732b baselines=7f9205c885d7fcb9 text=c7d56ab02739a962
+t 450 n=145 entities=5176cb4b65ccbb0f clients=33f1fe6375d24fa5 strings=77c2f6babb8d732b wire=0
+t 1000 n=145 entities=5176cb4b65ccbb0f clients=33f1fe6375d24fa5 strings=77c2f6babb8d732b wire=0
+t 2000 n=145 entities=5176cb4b65ccbb0f clients=33f1fe6375d24fa5 strings=77c2f6babb8d732b wire=0
+t 3000 n=147 entities=d292e7fcd7bbf02e clients=383feca6a2e59400 strings=849b10d1297b58e5 wire=0
+t 4000 n=150 entities=2119721befaeb2f clients=f0abdc70c327d7ff strings=d0bab06a3334f142 wire=0
+t 5000 n=151 entities=d2a5be3155b5503a clients=fba1b37139df6817 strings=d0bab06a3334f142 wire=0
+t 6000 n=153 entities=a292c041550f6f6e clients=5db14df8f88a11bc strings=60e2c1d3170f4ca3 wire=3f5f334a440387c7
+t 7000 n=163 entities=c6cae0ec4efacc0a clients=d8295d87f25c55cf strings=60e2c1d3170f4ca3 wire=b00fb20e5db53b32
+t 8000 n=165 entities=66530cfe51cc209e clients=691dcaa15be92b04 strings=eccdd307378a4806 wire=dcd1945572353f99
+t 9000 n=165 entities=9d5295d8dde2695d clients=f9d3f0dcafb912ce strings=eccdd307378a4806 wire=e97a0ef9586c8644
+out 10.0.0.2:27961 %ff%ff%ff%ffstatusResponse%0a\challenge\abc\sv_maxclients\10\version\ioq3 1.36 oracle\com_gamename\Quake3Arena\com_protocol\71\dmflags\0\fraglimit\20\timelimit\0\g_gametype\0\mapname\oa_dm1\sv_privateClients\0\sv_hostname\noname\sv_minRate\0\sv_maxRate\0\sv_dlRate\100\sv_minPing\0\sv_maxPing\0\sv_floodProtect\1\sv_allowDownload\0\bot_minplayers\0\gamename\baseoa\g_maxGameClients\0\videoflags\7\elimflags\0\voteflags\767\capturelimit\8\g_doWarmup\0\g_needpass\0\g_allowVote\1\g_voteGametypes\/0/1/3/4/5/6/7/8/9/10/11/12/\g_voteMaxTimelimit\1000\g_voteMinTimelimit\0\g_voteMaxFraglimit\0\g_voteMinFraglimit\0\g_obeliskRespawnDelay\10\g_enableDust\0\g_enableBreath\0\g_delagHitscan\0\elimination_roundtime\120\g_rockets\0\g_instantgib\0\g_lms_mode\0\g_altExcellent\0\g_timestamp\1970-01-01 00:00:00%0a0 0 "Grism"%0a0 0 "Kyonshi"%0a1 0 "Merman"%0a0 1 "Tester"%0a
+out 10.0.0.2:27961 %ff%ff%ff%ffinfoResponse%0a\voip\opus\g_needpass\0\pure\0\gametype\0\sv_maxclients\10\g_humanplayers\1\clients\4\mapname\oa_dm1\hostname\noname\protocol\68\gamename\Quake3Arena\challenge\xyz
+t 10000 n=169 entities=331d3be1b3764d20 clients=14da4c6d8e5ab4c6 strings=eccdd307378a4806 wire=de0d39ae61e91721
+memory 6e1bdb4d2233f843
+t 11000 n=169 entities=888c0c683fb10ef5 clients=5c9f95ba2bf52ed9 strings=eccdd307378a4806 wire=23f2a68916bbb039
+t 12000 n=172 entities=c22ea7483692139e clients=6150bbcccd2437ee strings=eccdd307378a4806 wire=629fe2fcd0b01706
+t 13000 n=185 entities=3bfb7e6cfbfec767 clients=3b5775efa38e223b strings=eccdd307378a4806 wire=9659573edf10b958
+t 14000 n=185 entities=f66bd7e3918c3ac clients=8fd10cc1a9ddf88c strings=eccdd307378a4806 wire=214463a505cc21f
+t 15000 n=185 entities=872add2bff387aa7 clients=d74ccdd31c88f222 strings=6bf093fdbc1f41fd wire=d22c80f3396f3f5a
+t 16000 n=185 entities=755f0897187fb0a1 clients=488d7ae452bc1f1d strings=6bf093fdbc1f41fd wire=a716b2d3fdf13f00
+t 17000 n=185 entities=8609af8b00eb2e3a clients=370b8804a03836b strings=6bf093fdbc1f41fd wire=183e036c1ca6f790
+t 18000 n=185 entities=80cea8b8fa4c9f76 clients=914d4893a9b96698 strings=6bf093fdbc1f41fd wire=518f9b336ce23e95
+t 19000 n=185 entities=bf54582fc1cb659b clients=6b4df54419c2b563 strings=6bf093fdbc1f41fd wire=24ea7dbbd63214ac
+t 20000 n=185 entities=3854de76f6176229 clients=b6a9d008b1be940e strings=6bf093fdbc1f41fd wire=543e7e4495192144
+memory 89c7f3a5ca33cc2d
+t 21000 n=185 entities=ff309acb3fb6fd50 clients=903e83bd9de186b2 strings=6bf093fdbc1f41fd wire=b00b555d9bfaa115
+t 22000 n=185 entities=f5f04a22c371cd2b clients=6a96f329f470487b strings=6bf093fdbc1f41fd wire=6fa6cad496ef09
+t 23000 n=185 entities=7c1ced98f977a0b9 clients=4f33d0a20dd84dbd strings=19e6cb7ed97b110a wire=d0f9c5c7ad5394cf
+t 24000 n=185 entities=1f3670d961d90e42 clients=38f27679139d93db strings=19e6cb7ed97b110a wire=a39a9706a4593979
+t 25000 n=185 entities=8e0c64162f94e9d1 clients=261711c207bf0f48 strings=19e6cb7ed97b110a wire=700362fb3a754c11
+t 26000 n=185 entities=e5341536140b127a clients=7ba66092cb6945e4 strings=19e6cb7ed97b110a wire=6c732d65a3d603a3
+t 27000 n=185 entities=65945a1f5c34f9a4 clients=b118cb51f2135964 strings=19e6cb7ed97b110a wire=97a5f95677ed3dd8
+t 28000 n=185 entities=e367892ba596320c clients=3b1e575689e9b6de strings=d02227ce028d27db wire=7d018f70fb5df23f
+t 29000 n=185 entities=bd32f79b7cdbca02 clients=702a238d2a310b13 strings=586dd0e48b98225c wire=41540b4e8f64456d
+t 30000 n=185 entities=726bea020b6cd264 clients=bd3c610bfe9cfe66 strings=586dd0e48b98225c wire=f56820b0f587ec5b
+memory 202a283cd04e49dd
+t 31000 n=185 entities=7ace52a988dfe5c6 clients=943e1bb076ef6648 strings=586dd0e48b98225c wire=b2e7e1ea6617cb97
+t 32000 n=185 entities=fd85fb0e4b4939b4 clients=f67e8e8adb71eea3 strings=586dd0e48b98225c wire=1f7dd50c45927144
+t 33000 n=185 entities=657f3df0dd93f0b7 clients=c4562709c1c00cf8 strings=586dd0e48b98225c wire=5bff482fea3aa54f
+t 34000 n=185 entities=69fc75b373b54d91 clients=727114097f36599 strings=586dd0e48b98225c wire=8be0b44fdeb594d3
+t 35000 n=185 entities=d0711ec845382e17 clients=9f2a73a25a05a9d3 strings=a9ee127a091137e0 wire=f91643cf48dfb78
+t 36000 n=185 entities=68ff62fb685a70c clients=5ac2cb278f1e6d75 strings=a9ee127a091137e0 wire=f7361848ba51e140
+t 37000 n=185 entities=ecef616436d665c clients=1a9e56a6fe8fa247 strings=a9ee127a091137e0 wire=5b7c99edb28500e4
+t 38000 n=185 entities=73347dac6acab8c4 clients=9bd26b841dcdff9c strings=a9ee127a091137e0 wire=29cb722efc3ddf3f
+t 39000 n=185 entities=5061a5706b69d39f clients=841f5c0573ad9eb9 strings=a9ee127a091137e0 wire=aabd767d8ed5671d
+t 40000 n=185 entities=e2f6f2163423ae4c clients=38d3976699a2af09 strings=a9ee127a091137e0 wire=cc2f2a93e9654e17
+memory 6ca12800002c8db3
+t 41000 n=185 entities=1dc1be79f6b4865 clients=9f5a04256d40921e strings=a9ee127a091137e0 wire=44193899aba1a7d6
+t 42000 n=185 entities=867673a47f40f2db clients=743b4b90c68c2083 strings=a9ee127a091137e0 wire=c020dca58f9093b0
+t 43000 n=185 entities=4404b6def088581d clients=670194ec1295a96d strings=a9ee127a091137e0 wire=44699beb8e8aa4e
+t 44000 n=185 entities=75e62e2c471bd38a clients=25136704eae7aec8 strings=a9ee127a091137e0 wire=778e895cfd96202
+t 45000 n=185 entities=f4d6a597287f702 clients=eec327343f48c530 strings=6b7992b02a67ec19 wire=ae377376c740188
+t 46000 n=185 entities=e286b39acca9ae29 clients=c04b193203ebcf03 strings=6b7992b02a67ec19 wire=752cc35ea16d7752
+t 47000 n=185 entities=d16351d754166d23 clients=3e572ca8c0b35cfd strings=6b7992b02a67ec19 wire=4fcd358fef1f09ce
+t 48000 n=185 entities=47e49e758e0e89e7 clients=5e0436f2d64b1820 strings=6b7992b02a67ec19 wire=4944b5b8771848af
+t 49000 n=185 entities=b68d1774f8bfab92 clients=4aee935acb58b633 strings=6b7992b02a67ec19 wire=d531e0695acfbdd
+t 50000 n=185 entities=99d00e57de6872d0 clients=6e5e6943c71fafad strings=6b7992b02a67ec19 wire=406ed49cc495e457
+memory 5c4275bb639ef287
+t 51000 n=185 entities=c72ff75a27002b40 clients=95b3b7af40a50a51 strings=e5f4d2658c42b17a wire=bf84658f08b8f6ca
+t 52000 n=185 entities=c8e5facb1d1f4fb6 clients=f344727e6925271e strings=e5f4d2658c42b17a wire=948fe494a67ca513
+t 53000 n=185 entities=bca9d1065b305258 clients=4eb54ebd80bacb18 strings=e5f4d2658c42b17a wire=6a4ced270786d77d
+t 54000 n=185 entities=6d151b5edce0ffc9 clients=c3d62b1235ecf4d9 strings=e5f4d2658c42b17a wire=b06744ee8bd4fee9
+t 55000 n=185 entities=e3408d9ba7b4ed02 clients=f6609df03888d9d strings=937311b0cc99e7f3 wire=d916de203b30e102
+t 56000 n=185 entities=6416622b91a9b38a clients=807f7155e536804b strings=937311b0cc99e7f3 wire=f653ba9196a8d1f2
+t 57000 n=185 entities=4fb3b60866b3d840 clients=51995d1bc488216a strings=937311b0cc99e7f3 wire=52cb24d78d139b68
+t 58000 n=185 entities=57c8ae932002031a clients=87f4fe893296a4d7 strings=937311b0cc99e7f3 wire=e31742539a40098d
+t 59000 n=185 entities=53d57f24bc3351f clients=31c95b622840acf6 strings=937311b0cc99e7f3 wire=21f4e4f1eaaf86c2
+t 60000 n=185 entities=ece8b9d8976ccafd clients=dca913c6e829d7cc strings=937311b0cc99e7f3 wire=6056ebd6bcaafea7
+memory 3dd1e8b5491bd3cc
+end

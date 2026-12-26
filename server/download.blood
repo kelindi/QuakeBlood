@@ -177,7 +177,7 @@ priv fn send_downloads(mut s: Server) -> i32 fails { q.ComError } {
     let count: i32 = 0
     for i in 0..max_clients(s) {
         if s.clients[i].state == .Free || s.clients[i].download.name.len() == 0 { continue }
-        s.msg.clear()
+        fresh_message(mut s)
         s.msg.bitstream()
         s.msg.write_long(s.clients[i].last_command)
         if write_download(mut s, i)? {

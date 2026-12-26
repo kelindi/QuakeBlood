@@ -177,6 +177,14 @@ pub fn Server.new(move settings: Settings, move fs: assets.Vfs) -> Server fails 
     }
 }
 
+/// Empties the outgoing message. A message can end with a byte that was counted but never written, so what
+/// another client was sent is wiped too.
+priv fn fresh_message(mut s: Server) {
+    let used = std.num.min(s.msg.cur_size + 1, s.msg.data.len())
+    for i in 0..used { s.msg.data[i] = 0 }
+    s.msg.clear()
+}
+
 /// rand(): xorshift64*
 @overflow(wrap)
 priv fn random_bits(mut s: Server) -> i32 {

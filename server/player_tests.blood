@@ -31,6 +31,9 @@ pub struct Player {
     mine: Vec<Vec<u8>> = Vec.filled(64, [])
     last: q.UserCmd = q.UserCmd {}
     wire: u64 = 0
+    quiet: bool = true
+    /// The size of every packet and the hash after it
+    log: Vec<str> = []
     // what the C client doesn't keep
     strings: Vec<Vec<u8>> = Vec.filled(1024, [])
     baselines: Vec<q.EntityState> = Vec.filled(1024, q.EntityState {})
@@ -58,8 +61,8 @@ priv fn hash_bytes(start: u64, data: [u8]) -> u64 {
 priv const HASH_START: u64 = 14695981039346656037
 
 pub fn Player.connect(mut p: Player, mut s: Server, info: str) {
-    let wire = p.wire
-    p = Player { wire, stage: .Asking }
+    let (wire, quiet) = (p.wire, p.quiet)
+    p = Player { wire, quiet, stage: .Asking }
     s.net.out_of_band_data(.Client, .Loopback, "connect \"$info\\protocol\\71\\qport\\77\\challenge\\0\"")
 }
 
@@ -70,6 +73,12 @@ pub fn Player.command(mut p: Player, text: [u8]) {
 
 pub fn Player.packet(mut p: Player, mut s: Server, mut m: q.Msg) {
     p.wire = hash_bytes(p.wire, m.bytes())
+    if !p.quiet { p.log.push("  packet ${m.cur_size} ${hex(p.wire)}") }
+    if !p.quiet && m.cur_size < 2000 {
+        let line: str = "  bytes"
+        for c in m.bytes() { line.push(" ${hex(c.to_u64())}") }
+        p.log.push(line)
+    }
     if q.read_i32(m.bytes(), 0) == -1 {
         let text = m.bytes()[4..].to_vec()
         if p.stage == .Asking && text.view_of().starts_with(b"connectResponse") {

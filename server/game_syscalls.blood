@@ -35,8 +35,17 @@ priv fn game_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
         }
         5 => {
             // G_CVAR_SET
-            let value = if b == 0 { b"" } else { s.stage.field.vm.cstr(b) }
-            s.vars.set_safe(s.stage.field.vm.cstr(a), value)?
+            let name = s.stage.field.vm.cstr(a)
+            if b != 0 {
+                s.vars.set_safe(name, s.stage.field.vm.cstr(b))?
+            } else {
+                // a null pointer means the default
+                let flags = s.vars.flags(name)
+                if flags != q.CVAR_NONEXISTENT && (flags & q.CVAR_PROTECTED) != 0 {
+                    fail drop_error("Restricted source tried to modify \"${q.text(name)}\"")
+                }
+                let _ = s.vars.set2(name, .None, true)?
+            }
             print_logs(mut s)
         }
         // G_CVAR_VARIABLE_INTEGER_VALUE
