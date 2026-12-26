@@ -68,12 +68,8 @@ priv fn shot_name(n: u32, ext: str) -> str { "screenshots/shot${n / 1000 % 10}${
 
 priv fn Game.give_file(mut g: Game, name: str) needs { Page } {
     if name.is_empty() { return g.c.print("usage: savefile <file>, such as screenshots/shot0000.tga\n") }
-    let found = g.c.fs.read_file(name) catch {
-        assets.BadPak { why, .. } => { return g.c.print("$name: $why\n") }
-        // opening for reading has no other way to fail
-        assets.FsError.EmptyName => .None
-        _ => { return g.c.print("$name cannot be read\n") }
-    }
+    let read: Option<Option<Vec<u8>>> = try g.c.fs.read_file(name)
+    let found = read ?? { return g.c.print("$name cannot be read\n") }
     if found is .Some(data) { Page.ask(ASK_GIVE, 0, name, data) } else { g.c.print("usage: savefile <file>, such as screenshots/shot0000.tga\n") }
 }
 

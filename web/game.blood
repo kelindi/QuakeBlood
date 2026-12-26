@@ -12,8 +12,6 @@ pub struct GameSettings {
     pub height: u32 = 480u32
     pub gpu: render.Gpu = render.Gpu {}
     pub sound_rate: u32 = 48000u32
-    /// The browser can encode and decode Opus.
-    pub voice: bool = false
 }
 
 const VERSION: str = "ioq3 1.36 blood"
@@ -32,8 +30,6 @@ pub struct Game {
     /// Compiled modules of game, cgame and ui; 0 for none.
     priv modules: [u32; 3] = [0u32; 3]
     priv packet: q.Packet
-    /// Music that the page has decoded.
-    pub music: Vec<Music> = []
     pub shots: Shots = Shots {}
     pub graphics: Graphics = Graphics {}
     pub pad: [i32; 6] = [0i32; 6]
@@ -97,7 +93,7 @@ pub fn Game.start(settings: GameSettings, move fs: assets.Vfs, now: i32) -> Game
     let config = client.Config {
         base_game: settings.base_game.clone(), game_name: s.settings.game_name.clone(), version: VERSION, config_file: CONFIG_FILE
         width: settings.width, height: settings.height, sound_rate: settings.sound_rate, max_texture_size: settings.gpu.max_size, gpu: settings.gpu
-        voice: settings.voice, game_vars: player_vars(), loading_pictures: 1
+        game_vars: player_vars(), loading_pictures: 1
     }
     let none = assets.Vfs.new("none") catch { _ => fail q.ComError { fatal: true, message: "no file system" } }
     let spare = q.Cvars.new()

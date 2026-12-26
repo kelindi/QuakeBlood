@@ -16,7 +16,7 @@ export const SAY = {
 };
 
 // ASK_* there
-export const ASK = { RESOLVE: 1, FETCH: 2, SOUND: 3, MUSIC: 4, GAME: 5, SAVE: 6, REMOVE: 7, GIVE: 8, VOICE: 9 };
+export const ASK = { RESOLVE: 1, FETCH: 2, GAME: 5, SAVE: 6, REMOVE: 7, GIVE: 8 };
 // FRAME_* in web/game_exports.blood, beside the four bits that say who takes the keys
 export const FRAME = { RECORDS_VOICE: 0x100, CONNECTED: 0x200, RECORDS_VIDEO: 0x400 };
 

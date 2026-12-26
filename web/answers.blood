@@ -1,19 +1,6 @@
 /// The page's answers to ASK_ jobs, and what else it brings while the game runs.
 namespace web
 
-@export("qb_sound")
-pub fn qb_sound(h: u64, number: i32, rate: u32, channels: u32, pcm: [u8]) needs { Page } {
-    std.hot.with_box_mut<Engine, ()>(h) { e =>
-        if e.game.is_empty() { return }
-        let _ = stopped(try e.game[0].sound_decoded(number, rate, channels, pcm))
-    }
-}
-
-@export("qb_music")
-pub fn qb_music(h: u64, number: i32, rate: u32, channels: u32, pcm: [u8]) {
-    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].music_opened(number.to_u32(), rate, channels, pcm) } }
-}
-
 /// How much of a fetched file is here.
 @export("qb_fetch_progress")
 pub fn qb_fetch_progress(h: u64, received: f64, total: f64) needs { Page } {
@@ -67,18 +54,6 @@ pub fn qb_pixels(h: u64, id: u32, width: u32, height: u32, pixels: [u8]) {
 @export("qb_jpeg")
 pub fn qb_jpeg(h: u64, id: u32, data: [u8]) {
     std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].jpeg(id, data) } }
-}
-
-/// One Opus packet, for js_voice.
-@export("qb_voice_encoded")
-pub fn qb_voice_encoded(h: u64, data: [u8]) {
-    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].c.voice_encoded(data) } }
-}
-
-/// 48000 samples a second, for ASK_VOICE.
-@export("qb_voice_decoded")
-pub fn qb_voice_decoded(h: u64, sender: i32, flags: u32, pcm: [i16]) {
-    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].c.voice_decoded(sender, flags, pcm) } }
 }
 
 /// 48000 samples a second, while qb_frame gives FRAME_RECORDS_VOICE.

@@ -20,14 +20,14 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | snd_codec, _wav, _ogg, _opus | assets | done | |
 | snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | done | not yet run in a real browser; host must act on s_initsound and device choice; 8-bit, mono and multichannel device formats and s_alDriver dropped (Web Audio decides) |
 | snd_adpcm, snd_wavelet (and mu-law) | sound | done | |
-| VoIP (client, server, Opus encode, mixing, targeting) | sound + client + server | part | voice packets byte-identical with libopus 1.5.2 (hybrid SILK and CELT), no error correction; two clients on one server heard each other in a test; page not tested yet |
+| VoIP (client, server, Opus encode, mixing, targeting) | sound + client + server + web | done | voice packets byte-identical with libopus 1.5.2, no error correction; two Chromium pages heard each other through quake-ded with a made-up microphone; no real microphone, no voice in WebKit tried |
 | cm_* | cm | done | |
 | vm, vm_interpreted | vm | done | |
 | vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | done | replaced by a WebAssembly translator, used by the page in Chromium and WebKit; native builds interpret |
 | be_aas_* including reach and debug | aas | done | not yet run against the real cm and server; per-frame reachability cost unmeasured |
 | be_ai_*, be_ea, be_interface, l_* | bot | done | crouch, ladder, BFG-jump and func_bobbing movement compared only on made-up navigation; unused helpers and debug-only messages left out |
 | tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | done | TrueType fonts are off in stock builds |
-| tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | part | 575 programs compile in Chromium on Metal; gfxinfo, modellist, skinlist, exportCubemaps and cubemaps from files to connect; no side by side pictures with stock |
+| tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | part | 575 programs compile in Chromium on Metal; gfxinfo, modellist, skinlist, exportCubemaps and cubemaps from files to connect; 29 pictures of one demo within 0.005 of 255 of the stock renderer, once both round floats alike; other maps and settings to come |
 | tr_postprocess, tr_flares, tr_shadows, sun shadows, SSAO, HDR tonemap, bokeh, cubemaps, normal/parallax/specular/PBR modes | render + world | part | 39 frames equal C, with stereo and flares; flare fades arrive a frame or two late; r_stereoEnabled, and the normal, deluxe, specular, shadow and cube image slots, not compared; damaged probe files not yet replaced |
 | tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | done | draw lists equal gl2 on 29 frames; stereo and flares not compared with C |
 | tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | done | MDR and IQM compared on synthetic models only |

@@ -7,7 +7,6 @@ import { listGames, loadGame, addFiles } from './files.js';
 import { openStore } from './store.js';
 import { createNetwork } from './net.js';
 import { createJobs } from './jobs.js';
-import { canUseVoice, createVoice } from './voice.js';
 import { listenForInput } from './input.js';
 import { listenForTouch } from './touch.js';
 import { createGamepad } from './gamepad.js';
@@ -52,11 +51,6 @@ const audio = new AudioPlayer();
 const programs = createPrograms();
 const say = text => { if (!engine.dead) engine.call('qb_print', text); };
 const network = createNetwork({ onPacket: (from, bytes) => { if (!engine.dead) engine.call('qb_packet', from, bytes); }, onProblem: text => say(text + '\n') });
-const voice = createVoice({
-  onEncoded: packet => { if (!engine.dead) engine.call('qb_voice_encoded', packet); },
-  onDecoded: (sender, flags, pcm) => { if (!engine.dead) engine.call('qb_voice_decoded', sender, flags, pcm); },
-  onProblem: text => say(text + '\n'),
-});
 // for the tests in web/test, and for trying things in the browser's console
 const show = window.game = { frames: 0, catcher: 0, slowest: 0, work: 0, log: '', problems, video, audio, programs, network, ended: false };
 // milliseconds since the page opened: the engine's clock
@@ -192,7 +186,6 @@ async function run() {
         const bytes = new Uint8Array(e().memory.buffer);
         runJob(what, number, latinOf(bytes.subarray(name >>> 0, (name >>> 0) + nameLength)), bytes.slice(at >>> 0, (at >>> 0) + length));
       },
-      js_voice: (flags, at, length) => { const pcm = new Int16Array(e().memory.buffer, at >>> 0, length).slice(); setTimeout(() => voice.encode(!!(flags & 1), pcm)); },
     }),
     onSay(what, bytes) {
       if (video.say(what, bytes)) return;
@@ -205,7 +198,7 @@ async function run() {
   });
   programs.attach(engine.exports);
   const store = show.store = await openStore(wanted.game, text => console.warn(text));
-  runJob = createJobs({ engine: () => engine, audio, store, network, voice, loadFolder, say });
+  runJob = createJobs({ engine: () => engine, store, network, loadFolder, say });
 
   mounted.add(wanted.game);
   if (chosen) await addFiles(engine, wanted.game, chosen, megabytes(wanted.game));
@@ -222,7 +215,7 @@ async function run() {
   let args = wanted.args;
   const server = wanted.get('connect');
   if (server) args += ' +connect ' + (/^wss?:/i.test(server) ? network.addressOf(server) : server);
-  if (!engine.call('qb_start', args, random, canvas.width, canvas.height, gpu.floatTargets, gpu.maxSamples, gpu.maxSize, gpu.blocks, audio.rate, await canUseVoice(), now())) return end('The game could not start');
+  if (!engine.call('qb_start', args, random, canvas.width, canvas.height, gpu.floatTargets, gpu.maxSamples, gpu.maxSize, gpu.blocks, audio.rate, now())) return end('The game could not start');
   started = true;
   engine.call('qb_graphics', ...video.describe());
   video.setFilter();
