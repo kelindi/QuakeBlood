@@ -1,0 +1,186 @@
+namespace assets
+
+/// A source of one archive.
+priv layer PakSource.Held(bytes: Vec<u8>): PakSource {
+    fn read_pak(key: str, at: u64, mut out: [u8]) -> bool {
+        if key != "disk:p" || at + out.len() > bytes.len() { return false }
+        std.slice.copy_bytes(mut out, bytes[at..at + out.len()]) == out.len()
+    }
+}
+
+/// A source that reads real files.
+priv layer PakSource.Disk: PakSource needs { std.sys.Fs } {
+    fn read_pak(key: str, at: u64, mut out: [u8]) -> bool {
+        let got = (try read_disk(key, at, out.len())).ok()
+        let .Some(data) = got else { return false }
+        std.slice.copy_bytes(mut out, data) == out.len()
+    }
+}
+
+priv fn read_disk(path: str, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.close_quiet(move fd)
+    std.sys.Fs.read_exact_at(fd, at, len)?
+}
+
+/// Why read_file failed, or "".
+priv fn why_not(mut fs: Vfs, name: str) -> str fails { FsError } {
+    try {
+        fs.read_file(name)?
+        ""
+    } catch {
+        BadPak { why, .. } => why.clone(),
+        _ => ?,
+    }
+}
+
+priv fn try_file(mut fs: Vfs, name: str) -> Option<Vec<u8>> needs { PakSource } fails { BadPak, FsError } { fs.fetch_file(name)? }
+
+test "an archive can stay with the host" {
+    let zip = zip_of([("a.txt", "one"), ("dir/b.txt", "two two two two two two"), ("empty", "")], true)
+    zip = (b"in front").to_vec()
+    zip.push_bytes(zip_of([("a.txt", "one"), ("dir/b.txt", "two two two two two two"), ("empty", "")], true))
+    let whole = Pak.open("base", "p.pk3", zip.clone(), 5)?
+    let fs = Vfs.new("base")?
+    fs.checksum_feed = 5
+    provide { PakSource.Held(zip) } {
+        fs.mount_from_source("base", "p.pk3", "disk:p", zip.len())?
+        assert fs.paks[0].checksum == whole.checksum && fs.paks[0].pure_checksum == whole.pure_checksum
+        assert fs.file_length("a.txt") == .Some(3) && fs.exists("dir/b.txt") && fs.list_files("dir", ".txt") == ["b.txt"]
+        // nothing pretends to have the bytes
+        assert why_not(mut fs, "a.txt")? == "not fetched"
+        assert fs.fetch_file("a.txt")? == .Some(std.bytes.of_str("one"))
+        assert fs.fetch_file("EMPTY")? == .Some([]) && fs.fetch_file("no")? == .None
+        assert fs.wanted("a.txt")?.is_some() && fs.wanted("no")?.is_none()
+        assert fs.paks[0].referenced == GENERAL_REF
+        // read ahead, then every other call works
+        fs.fetch("dir/b.txt")?
+        assert fs.wanted("dir/b.txt")?.is_none()
+        assert text_of(mut fs, "dir/b.txt")? == "two two two two two two"
+        // handles
+        let o = fs.open_read("dir/b.txt")?
+        let part: Vec<u8> = Vec.filled(7, 0u8)
+        assert o.length == 23 && fs.fetch_read(o.handle, mut part)? == 7 && part == std.bytes.of_str("two two")
+        assert fs.seek(o.handle, -3, .End)? == -3 && fs.fetch_read(o.handle, mut part)? == 3 && fs.fetch_read(o.handle, mut part)? == 0
+        // the archive itself, as a server sends it
+        let all = fs.open_read_path("base/p.pk3")?
+        assert all.length.to_u64() == zip.len()
+        let back: Vec<u8> = []
+        loop {
+            let n = fs.fetch_read(all.handle, mut part)?
+            if n == 0 { break }
+            back.push_bytes(part[0..n])
+        }
+        assert back == zip
+    }
+}
+
+
+test "without a source nothing is read" {
+    let fs = Vfs.new("base")?
+    let zip = zip_of([("a", "one")], true)
+    fs.mount_end("base", "p.pk3", "k", zip.len(), zip)?
+    provide { PakSource.None } {
+        let got: Option<()> = try fs.fetch("a")
+        assert got.is_none()
+    }
+}
+
+test "files read ahead make room for each other" {
+    let zip = zip_of([("a", "0123456789"), ("b", "abcdefghij"), ("c", "ABCDEFGHIJ")], false)
+    let fs = Vfs.new("base")?
+    fs.fetch_budget = 20
+    provide { PakSource.Held(zip) } {
+        fs.mount_from_source("base", "p.pk3", "disk:p", zip.len())?
+        fs.fetch("a")?
+        fs.fetch("b")?
+        assert fs.wanted("a")?.is_none() && fs.wanted("b")?.is_none()
+        fs.fetch("c")?
+        assert fs.wanted("a")?.is_some() && fs.wanted("b")?.is_none() && fs.wanted("c")?.is_none()
+        fs.fetch_budget = 5
+        fs.fetch("a")?
+        assert fs.wanted("a")?.is_none() && fs.wanted("c")?.is_some()
+    }
+}
+
+test "a host that must wait can bring the bytes itself" {
+    let zip = zip_of([("a.txt", "one"), ("b.txt", "two")], true)
+    let tail = zip.len() - std.num.min(zip.len(), 65557)
+    let need = pak_end_size("p.pk3", zip.len(), zip[tail..])?
+    assert need < zip.len()
+    let fs = Vfs.new("base")?
+    fs.mount_end("base", "p.pk3", "k", zip.len(), zip[zip.len() - need..])?
+    let .Some(piece) = fs.wanted("b.txt")? else {
+        assert false
+        return
+    }
+    assert piece.key == "k"
+    fs.supply(piece, zip[piece.at..piece.at + piece.len])?
+    assert text_of(mut fs, "b.txt")? == "two"
+}
+
+test "an archive that changes on disk gives errors and nothing worse" {
+    let zip = zip_of([("a.txt", "a text of some length, a text of some length"), ("b.txt", "another, and it is another text")], true)
+    let good: u64 = 0
+    let refused: u64 = 0
+    let seed: u32 = 1
+    // cut at every length, then with bytes changed, after the table of contents was read
+    for i in 0..zip.len() + 3000 {
+        let fs = Vfs.new("base")?
+        provide { PakSource.Held(zip) } { fs.mount_from_source("base", "p.pk3", "disk:p", zip.len())? }
+        let now = zip.clone()
+        if i < zip.len() {
+            now = zip[0..i].to_vec()
+        } else {
+            for _ in 0..1 + i % 4 {
+                seed = next_seed(seed)
+                now[(seed >> 8).to_u64() % now.len()] = (seed >> 24).to_u8()
+            }
+        }
+        provide { PakSource.Held(now) } {
+            for (name, text) in [("a.txt", "a text of some length, a text of some length"), ("b.txt", "another, and it is another text")] {
+                let got: Option<Option<Vec<u8>>> = try try_file(mut fs, name)
+                match move got {
+                    .Some(d) => {
+                        assert d == .Some(std.bytes.of_str(text))
+                        good += 1
+                    },
+                    .None => refused += 1,
+                }
+            }
+        }
+    }
+    assert good > 1000 && refused > 1000
+    // the same damage before mounting
+    for i in 0..3000u64 {
+        let now = zip.clone()
+        for _ in 0..1 + i % 4 {
+            seed = next_seed(seed)
+            now[(seed >> 8).to_u64() % now.len()] = (seed >> 24).to_u8()
+        }
+        let size = now.len()
+        let fs = Vfs.new("base")?
+        provide { PakSource.Held(now) } {
+            let _mounted: Option<()> = try fs.mount_from_source("base", "p.pk3", "disk:p", size)
+            for name in ["a.txt", "b.txt"] { let _file: Option<Option<Vec<u8>>> = try try_file(mut fs, name) }
+        }
+    }
+}
+
+test "real archives read the same from disk as from memory" {
+    provide { std.sys.SystemFs, PakSource.Disk } {
+        let whole = openarena()?
+        let fs = Vfs.new("baseoa")?
+        for name in BASE_PAKS_HERE {
+            let path = "${q.OPENARENA}/baseoa/$name.pk3"
+            fs.mount_from_source("baseoa", "$name.pk3", path, std.sys.Fs.stat(path)?.len)?
+        }
+        assert fs.loaded_pak_checksums() == whole.loaded_pak_checksums()
+        let count: u64 = 0
+        for name in whole.all_names() {
+            assert fs.fetch_file(name)? == whole.read_file(name)?
+            count += 1
+        }
+        assert count > 4500
+    }
+}

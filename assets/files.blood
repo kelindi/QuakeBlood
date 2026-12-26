@@ -1,5 +1,5 @@
 /// files.c in memory: mounted archives, loose files and the files the game writes, seen as one tree.
-/// There is no disk. The host mounts bytes, and saves whatever take_changes reports.
+/// There is no disk. The host mounts bytes (or see source.blood), and saves whatever take_changes reports.
 ///
 /// Search order, first match wins, as FS_Startup builds it: for the active mod, then the base
 /// game: written files, archives among them, loose files, and the archives beside those. Archives and
@@ -86,6 +86,9 @@ pub struct Vfs {
     /// Checksums a pure server allows; empty when any archive will do.
     priv server_paks: Vec<i32> = []
     priv wanted_paks: Vec<WantedPak> = []
+    /// How many bytes of files read ahead with fetch or supply to keep.
+    pub fetch_budget: u64 = 8_388_608u64
+    priv fetched: Vec<Fetched> = []
 }
 
 /// FS_InitFilesystem for one base game folder, such as "baseq3". Mount archives next.
@@ -120,8 +123,13 @@ pub fn Vfs.set_games(mut fs: Vfs, second_base: str, game: str) fails { FsError }
 pub fn Vfs.mount_pak(mut fs: Vfs, game: str, file_name: str, move bytes: Vec<u8>) fails { BadPak, FsError } {
     check_game(game)?
     let pak = Pak.open(game, file_name, move bytes, fs.checksum_feed)?
+    mount_opened(mut fs, move pak)?
+}
+
+priv fn mount_opened(mut fs: Vfs, move pak: Pak) fails { FsError } {
+    check_game(pak.game)?
     for p in fs.paks {
-        if !p.home && same_name(p.game, game) && same_name(p.name, pak.name) { fail FsError.AlreadyMounted { name: pak.name.clone() } }
+        if !p.home && same_name(p.game, pak.game) && same_name(p.name, pak.name) { fail FsError.AlreadyMounted { name: pak.name.clone() } }
     }
     fs.paks.push(move pak)
     rebuild_mounts(mut fs)
@@ -198,12 +206,13 @@ pub fn Vfs.written_files(fs: Vfs) -> Vec<str> {
 /// The content of a written file, for the host to save.
 pub fn Vfs.written_data(fs: Vfs, path: str) -> Option<Vec<u8>> {
     if fs.written.lookup(file_key(path)) is .Some(i) { return .Some(fs.nodes[i.to_u64()].data.clone()) }
-    if archive_at(fs, path, true) is .Some(i) { return .Some(fs.paks[i.to_u64()].bytes.clone()) }
+    if archive_at(fs, path, true) is .Some(i) && fs.paks[i.to_u64()].source.is_none() { return .Some(fs.paks[i.to_u64()].bytes.clone()) }
     .None
 }
 
 /// FS_AddGameDirectories for every active game: the plain order, before any pure server's.
 priv fn rebuild_mounts(mut fs: Vfs) {
+    fs.fetched.clear()
     fs.reordered = false
     let mounts: Vec<Mount> = []
     let folders: Vec<Folder> = []
@@ -350,6 +359,7 @@ priv fn read_found(mut fs: Vfs, found: Found, name: str) -> Option<Vec<u8>> fail
         .InNode(node) => .Some(fs.nodes[node.to_u64()].data.clone()),
         .InPak { pak, entry } => {
             mark_used(mut fs.paks[pak.to_u64()], strip_slash(name))
+            if fetched_at(fs, pak, entry) is .Some(i) { return .Some(fs.fetched[i].data.clone()) }
             .Some(fs.paks[pak.to_u64()].read(entry)?)
         },
     }

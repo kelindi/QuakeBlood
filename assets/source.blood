@@ -1,0 +1,152 @@
+/// Archives that stay where they are, on a disk or in a browser's storage. Only the table of contents is
+/// in memory, and files are read one at a time.
+///
+/// This package can't open files itself. A host that can read at any moment provides [[PakSource]],
+/// mounts with [[Vfs.mount_from_source]] and reads with [[Vfs.fetch_file]] and [[Vfs.fetch_read]]. One that
+/// has to wait for its bytes, as a page does, asks [[Vfs.wanted]] what a file needs and hands that to
+/// [[Vfs.supply]]; or calls [[Vfs.fetch]] first. After either, every call that reads that file works as
+/// it does for archives in memory. Without, it fails with BadPak and "not fetched".
+///
+/// A file that no longer matches the table of contents is refused with BadPak, so an archive that is
+/// changed, cut short or removed can't do more than that.
+namespace assets
+
+/// What reads the archives. The key is the one given to mount_from_source.
+pub service PakSource {
+    /// Fills out with the bytes from `at` on. False if they can't all be read.
+    fn read_pak(key: str, at: u64, mut out: [u8]) -> bool;
+}
+
+/// For a host whose archives are all in memory, or that uses wanted and supply.
+pub layer PakSource.None: PakSource {
+    fn read_pak(key: str, at: u64, mut out: [u8]) -> bool { false }
+}
+
+/// How far from the end of an archive its end record can be: 22 bytes and the longest comment.
+const LONGEST_END: u64 = 65557
+
+/// A part of an archive that has to be read to go on.
+pub struct PakPiece {
+    pub key: str
+    pub at: u64
+    pub len: u64
+    priv pak: u32
+    priv entry: u32
+}
+
+/// A file read ahead.
+priv struct Fetched { pak: u32, entry: u32, data: Vec<u8> }
+
+/// How many of the last bytes of an archive mount_end needs, when tail holds its last 65557 bytes, or
+/// all of it if it is shorter.
+pub fn pak_end_size(file_name: str, size: u64, tail: [u8]) -> u64 fails { BadPak } {
+    let .Some(end) = find_end_record(tail) else { fail BadPak { name: file_name.clone(), why: "not a zip file" } }
+    let need = tail.len() - end + q.read_u32(tail, end + 12).to_u64()
+    if need > size { fail BadPak { name: file_name.clone(), why: "bad directory" } }
+    need
+}
+
+/// Mounts an archive of which only the last bytes are at hand: as many as pak_end_size says, or more.
+/// key is what the host calls the file. The rest is as for mount_pak.
+pub fn Vfs.mount_end(mut fs: Vfs, game: str, file_name: str, key: str, size: u64, end: [u8]) fails { BadPak, FsError } {
+    if end.len() > size { fail BadPak { name: file_name.clone(), why: "bad directory" } }
+    let pak = pak_from_end(game, file_name, end, size, fs.checksum_feed)?
+    pak.source = .Some(key.clone())
+    mount_opened(mut fs, move pak)?
+}
+
+/// Mounts an archive of a given size, reading only its table of contents.
+pub fn Vfs.mount_from_source(mut fs: Vfs, game: str, file_name: str, key: str, size: u64) needs { PakSource } fails { BadPak, FsError } {
+    let end = read_piece(file_name, key, size - std.num.min(size, LONGEST_END), std.num.min(size, LONGEST_END))?
+    let need = pak_end_size(file_name, size, end)?
+    if need > end.len() { end = read_piece(file_name, key, size - need, need)? }
+    fs.mount_end(game, file_name, key, size, end)?
+}
+
+priv fn read_piece(name: str, key: str, at: u64, len: u64) -> Vec<u8> needs { PakSource } fails { BadPak } {
+    let out: Vec<u8> = []
+    out.resize_u8(len, 0)
+    if !PakSource.read_pak(key, at, mut out) { fail BadPak { name: name.clone(), why: "can't be read" } }
+    out
+}
+
+/// What must be read before a file can be; .None if it is ready, or there is no such file.
+pub fn Vfs.wanted(fs: Vfs, name: str) -> Option<PakPiece> fails { BadPak } { piece_of(fs, find_file(fs, name, false))? }
+
+/// The same for read_file_at.
+pub fn Vfs.wanted_at(fs: Vfs, place: VmPlace, name: str, unpure: bool) -> Option<PakPiece> fails { BadPak } {
+    if place.mount.to_u64() >= fs.mounts.len() { return .None }
+    piece_of(fs, find_in(fs, fs.mounts[place.mount.to_u64()], name, unpure))?
+}
+
+priv fn piece_of(fs: Vfs, found: Found) -> Option<PakPiece> fails { BadPak } {
+    let .InPak { pak, entry } = found else { return .None }
+    let p = fs.paks[pak.to_u64()]
+    let .Some(key) = p.source else { return .None }
+    if fetched_at(fs, pak, entry).is_some() { return .None }
+    let e = p.entries[entry.to_u64()]
+    if e.at + 30 + e.packed.to_u64() > e.until { fail BadPak { name: e.name.clone(), why: "cut short" } }
+    // the local header has a name and an extra field of its own, each up to 65535 bytes
+    let len = std.num.min(e.until - e.at, 30 + 2 * 65535 + e.packed.to_u64())
+    .Some(PakPiece { key: key.clone(), at: e.at, len, pak, entry })
+}
+
+priv fn fetched_at(fs: Vfs, pak: u32, entry: u32) -> Option<u64> {
+    for i in 0..fs.fetched.len() { if fs.fetched[i].pak == pak && fs.fetched[i].entry == entry { return .Some(i) } }
+    .None
+}
+
+/// Takes the bytes of a piece that wanted asked for. The file is then ready to read. It stays so until
+/// files read later need the room: fetch_budget says how much they may take together, and the last one
+/// always stays.
+pub fn Vfs.supply(mut fs: Vfs, piece: PakPiece, data: [u8]) fails { BadPak } {
+    let file = unpack_piece(fs, piece, data)?
+    if fetched_at(fs, piece.pak, piece.entry).is_some() { return }
+    let size = file.len()
+    for f in fs.fetched { size += f.data.len() }
+    let old: u64 = 0
+    while size > fs.fetch_budget && old < fs.fetched.len() {
+        size -= fs.fetched[old].data.len()
+        old += 1
+    }
+    let i: u64 = 0
+    fs.fetched.retain { _ =>
+        i += 1
+        i > old
+    }
+    fs.fetched.push(Fetched { pak: piece.pak, entry: piece.entry, data: move file })
+}
+
+/// Inflates a piece, and checks that it is what the table of contents promised.
+priv fn unpack_piece(fs: Vfs, piece: PakPiece, data: [u8]) -> Vec<u8> fails { BadPak } {
+    let p = piece.pak.to_u64()
+    // the archives may have changed since wanted
+    if p >= fs.paks.len() || (fs.paks[p].source ?? "") != piece.key || piece.entry.to_u64() >= fs.paks[p].entries.len() || fs.paks[p].entries[piece.entry.to_u64()].at != piece.at {
+        fail BadPak { name: piece.key.clone(), why: "no longer mounted" }
+    }
+    let e = fs.paks[p].entries[piece.entry.to_u64()]
+    if data.len() != piece.len { fail BadPak { name: e.name.clone(), why: "cut short" } }
+    let out = unpack(e, data, 0)?
+    if std.hash.crc32(out) != e.crc { fail BadPak { name: e.name.clone(), why: "has changed" } }
+    out
+}
+
+/// Makes a file ready for the calls that read it, such as read_file or load_sound. Does nothing if it is
+/// ready, or there is no such file.
+pub fn Vfs.fetch(mut fs: Vfs, name: str) needs { PakSource } fails { BadPak } {
+    if fs.wanted(name)? is .Some(piece) { fs.supply(piece, read_piece(name, piece.key, piece.at, piece.len)?)? }
+}
+
+/// read_file, wherever the file is. Nothing stays in memory.
+pub fn Vfs.fetch_file(mut fs: Vfs, name: str) -> Option<Vec<u8>> needs { PakSource } fails { FsError, BadPak } {
+    let .Some(piece) = fs.wanted(name)? else { return fs.read_file(name)? }
+    mark_used(mut fs.paks[piece.pak.to_u64()], strip_slash(name))
+    .Some(unpack_piece(fs, piece, read_piece(name, piece.key, piece.at, piece.len)?)?)
+}
+
+/// read_file_at, wherever the file is.
+pub fn Vfs.fetch_file_at(mut fs: Vfs, place: VmPlace, name: str, unpure: bool) -> Option<Vec<u8>> needs { PakSource } fails { BadPak } {
+    let .Some(piece) = fs.wanted_at(place, name, unpure)? else { return fs.read_file_at(place, name, unpure)? }
+    mark_used(mut fs.paks[piece.pak.to_u64()], strip_slash(name))
+    .Some(unpack_piece(fs, piece, read_piece(name, piece.key, piece.at, piece.len)?)?)
+}

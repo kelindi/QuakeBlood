@@ -61,7 +61,7 @@ priv fn Vfs.mount_new_files(mut fs: Vfs) {
         let slash = path.find("/") ?? continue
         let file = path[slash + 1..].clone()
         if file.contains("/") { continue }
-        let readable: Option<Vec<PakEntry>> = try read_directory(file, fs.nodes[i].data)
+        let readable: Option<Vec<PakEntry>> = try read_directory(file, fs.nodes[i].data, fs.nodes[i].data.len())
         if readable.is_none() { continue }
         let data = std.mem.take(mut fs.nodes[i].data)
         let opened: Option<Pak> = try Pak.open(path[..slash].clone(), file, move data, fs.checksum_feed)
@@ -178,7 +178,7 @@ pub fn Vfs.read_file_at(mut fs: Vfs, place: VmPlace, name: str, unpure: bool) ->
 /// asked for?
 pub fn Vfs.is_wanted_pak(fs: Vfs, path: str) -> bool {
     let .Some(i) = fs.written.lookup(file_key(path)) else { return false }
-    let entries: Option<Vec<PakEntry>> = try read_directory(path, fs.nodes[i.to_u64()].data)
+    let entries: Option<Vec<PakEntry>> = try read_directory(path, fs.nodes[i.to_u64()].data, fs.nodes[i.to_u64()].data.len())
     let .Some(e) = entries else { return false }
     let sum = block_checksum(crc_list(e))
     for w in fs.wanted_paks { if w.checksum == sum { return true } }

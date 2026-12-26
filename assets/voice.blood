@@ -1,5 +1,12 @@
 /// Speech as Opus packets, as cl_main.c, cl_cgame.c and cl_parse.c use libopus for voice chat: one
 /// channel at 48000 samples a second.
+///
+/// The decoder plays every packet libopus can make. The encoder has a limit: it writes CELT packets only.
+/// libopus would choose SILK with CELT on top (hybrid) for most speech with these settings, which this
+/// can't. Any Opus decoder plays both, so players of the stock game hear this
+/// encoder. Its packets are those of libopus 1.5.2 with the mode forced to CELT and complexity 6. It has no
+/// forward error correction, no variable rate setting, and leaves out the tonality analysis of higher
+/// complexities.
 namespace assets
 
 /// OpusDecoder: what it takes to hear one speaker. Keep one for each player who talks.
@@ -68,7 +75,7 @@ pub struct VoiceEncoder {
 
 /// opus_encoder_create for one channel at 48000 Hz and OPUS_APPLICATION_VOIP. The packets are Opus that
 /// any decoder plays, at the rate libopus picks by itself (49000 to 51000 bits a second for 60 to 20 ms),
-/// but always in its CELT mode.
+/// but always in its CELT mode, never SILK or hybrid (see the top of this file).
 pub fn new_voice_encoder() -> VoiceEncoder {
     VoiceEncoder { celt: new_celt_writer(), coder: new_range_coder(), filter: [0.0; 2], waiting: Vec.filled(192, 0.0f32), pcm: Vec.filled(192 + 960, 0.0f32) }
 }
