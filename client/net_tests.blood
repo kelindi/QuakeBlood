@@ -1,0 +1,107 @@
+/// Client and server as two programs that only exchange packets: pure files, downloads, the server browser.
+namespace client
+
+const SERVER_ADR: q.NetAdr = .Ip { ip: [10u8, 0u8, 0u8, 1u8], port: 27960u16 }
+const CLIENT_ADR: q.NetAdr = .Ip { ip: [10u8, 0u8, 0u8, 2u8], port: 27961u16 }
+const MASTER_ADR: q.NetAdr = .Ip { ip: [10u8, 0u8, 0u8, 9u8], port: 27950u16 }
+const EXTRA_PAK: str = "client/oracle/zz-extra.pk3"
+
+struct Pair {
+    c: Client
+    s: server.Server
+    now: i32 = 1000i32
+    /// How many packets went each way, and how many to throw away: every nth.
+    sent: i32 = 0i32
+    lose: i32 = 0i32
+    fetches: Vec<str> = []
+    /// What the master server was sent, without the four bytes in front.
+    asked: Vec<str> = []
+}
+
+fn Pair.lost(mut p: Pair) -> bool {
+    p.sent += 1
+    p.lose > 0 && p.sent % p.lose == 0
+}
+
+fn Pair.frame(mut p: Pair, msec: i32) needs { vm.Native, std.sys.Fs } fails { q.ComError, TestError } {
+    p.now += msec
+    p.c.sound_played += (msec * 48).to_i64()
+    p.c.update(p.now)?
+    p.c.shading.registry.images.uploads.clear()
+    for r in std.mem.take(mut p.c.requests) {
+        if r is .Fetch { url, name } {
+            p.fetches.push("$url $name")
+            p.c.fetched(name, .Some(load_file(EXTRA_PAK)?))?
+        }
+    }
+    let packet = q.Packet.new()
+    while p.c.net.take_outgoing(mut packet) {
+        if packet.to.same(MASTER_ADR) { p.asked.push(q.text(packet.data.view_of()[4..])) }
+        if p.lost() { continue }
+        if packet.to.same(SERVER_ADR) || packet.to == q.NetAdr.Broadcast(27960) { p.s.receive(CLIENT_ADR, packet.data) }
+    }
+    let _ = p.s.step(p.now)
+    while p.s.net.take_outgoing(mut packet) { if !p.lost() && packet.to.same(CLIENT_ADR) { p.c.receive(SERVER_ADR, packet.data)? } }
+    for note in p.s.take_notes() { if note is .NeedFile(path) { p.s.provide_file(path, .Some(load_file(EXTRA_PAK)?)) } }
+}
+
+fn Pair.run(mut p: Pair, line: str, frames: i32) needs { vm.Native, std.sys.Fs } fails { q.ComError, TestError } {
+    p.c.cmds.add_text("$line\n")
+    for _ in 0..frames { p.frame(16)? }
+}
+
+/// Joins the server; false when it takes more than a minute.
+fn Pair.join(mut p: Pair) -> bool needs { vm.Native, std.sys.Fs, std.sys.Stdio } fails { q.ComError, TestError } {
+    p.run("set cl_allowDownload 1;connect 10.0.0.1", 10)?
+    for _ in 0..4000 {
+        if p.c.conn.state == CA_ACTIVE { return true }
+        p.frame(16)?
+    }
+    std.sys.Stdio.eprintln("state ${p.c.conn.state}, ${p.c.conn.download.count} bytes, block ${p.c.conn.download.block}")
+    p.show()
+    false
+}
+
+fn sample_pair(line: str) -> Pair needs { vm.Native, std.sys.Fs } fails { TestError, q.ComError } {
+    let fs = assets.Vfs.new("baseoa") catch { _ => fail TestError { what: "no file system" } }
+    for name in PAKS { mount_one(mut fs, name)? }
+    fs.mount_pak("baseoa", "zz-extra.pk3", load_file(EXTRA_PAK)?) catch { _ => fail TestError { what: "no extra pak" } }
+    let s = server.Server.new(server.Settings { base_game: "baseoa", dedicated: 2, standalone: true }, move fs)?
+    s.net.now = 1000
+    s.net.open4 = true
+    s.init("+set sv_pure 1 +set sv_allowDownload 1 +set rconPassword secret +set sv_hostname Sample $line +map oa_dm3")
+    let c = sample_client("")?
+    c.net.open4 = true
+    let p = Pair { c: move c, s: move s }
+    for _ in 0..10 { p.frame(16)? }
+    p
+}
+
+fn Pair.show(mut p: Pair) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(q.text(p.s.take_console()))
+    std.sys.Stdio.eprintln("---- client\n${q.text(p.c.output)}")
+}
+
+test "joins a pure server that lacks nothing but a download, over a bad line" {
+    provide { std.sys.Host, Interpreted } {
+        let p = sample_pair("")?
+        p.lose = 23
+        assert p.join()?
+        assert p.c.fs.exists("extra/hello.txt")
+        assert p.fetches.is_empty()
+        p.run("rcon status", 60)?
+        p.run("rconPassword secret;rcon status;serverstatus;ping 10.0.0.1", 60)?
+        p.run("disconnect", 30)?
+        p.show()
+        assert p.c.conn.state == CA_DISCONNECTED
+    }
+}
+
+test "fetches a missing archive from the web when the server names a place" {
+    provide { std.sys.Host, Interpreted } {
+        let p = sample_pair("+set sv_dlURL \"http://files.test/oa\"")?
+        assert p.join()?
+        assert p.fetches == ["http://files.test/oa/baseoa/zz-extra.pk3 baseoa/zz-extra.pk3"]
+        assert p.c.fs.exists("extra/hello.txt")
+    }
+}

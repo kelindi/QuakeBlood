@@ -7,17 +7,53 @@ const SCREEN_HEIGHT: f32 = 480.0
 const GLCONFIG_BYTES: u64 = 11332
 
 /// Lets world read models and skins. The files move in here for as long as a call lasts.
-struct GameFiles { fs: assets.Vfs }
+struct GameFiles {
+    fs: assets.Vfs
+    /// Files that could not be read, for the console.
+    log: Vec<u8> = []
+}
 impl world.Files for GameFiles {
-    fn read_file(mut f: Self, name: str) -> Option<Vec<u8>> { f.fs.read_file(name) catch { _ => .None } }
+    fn read_file(mut f: Self, name: str) -> Option<Vec<u8>> {
+        f.fs.read_file(name) catch {
+            assets.BadPak { why, .. } => {
+                f.log.push_str("^3WARNING: $name: $why\n")
+                .None
+            }
+            e => {
+                f.log.push_str("^3WARNING: $name: $e\n")
+                .None
+            }
+        }
+    }
 }
 
 /// A file of the game's; a damaged archive counts as a missing file.
-fn Client.read_file(mut c: Client, name: str) -> Option<Vec<u8>> { c.fs.read_file(name) catch { _ => .None } }
+fn Client.read_file(mut c: Client, name: str) -> Option<Vec<u8>> {
+    c.fs.read_file(name) catch {
+        assets.BadPak { why, .. } => {
+            c.print("^3WARNING: $name: $why\n")
+            .None
+        }
+        e => {
+            c.print("^3WARNING: $name: $e\n")
+            .None
+        }
+    }
+}
+
+/// Replaces a file of the game's; false, with a message, when that fails.
+fn Client.save_file(mut c: Client, name: str, d: [u8]) -> bool {
+    let ok = c.fs.write_file(name, d) catch { e => {
+        c.print("Couldn't write $name: $e\n")
+        return false
+    } }
+    if !ok { c.print("Couldn't write $name.\n") }
+    ok
+}
 
 /// CL_InitRenderer and R_Init: forgets every shader, model and picture and reads the scripts again.
 /// Every picture and mesh the host has uploaded is out of date after this; generation tells it so.
-fn Client.start_renderer(mut c: Client) fails { q.ComError } {
+fn Client.start_renderer(mut c: Client) {
     c.vars.modified_flags &= ~q.CVAR_LATCH
     c.generation += 1
     c.world = world.Renderer.new(c.world_config())
@@ -67,7 +103,7 @@ fn Client.load_world(mut c: Client, name: str) fails { q.ComError } {
     c.world_changed = true
     c.probes.clear()
     if !c.world.world.cubemaps.is_empty() {
-        c.world.render_probes(mut c.shading, mut c.probes) catch { world.NoWorld { .. } => {} }
+        c.world.render_probes(mut c.shading, mut c.probes) catch { world.NoWorld { .. } => fail drop_error("RE_LoadWorldMap: $name has no world") }
     }
 }
 
@@ -137,10 +173,10 @@ fn Client.register_font(mut c: Client, size: i32, mut d: [u8], at: u64) {
         c.print("RE_RegisterFont: FreeType code not available\n")
         return
     }
-    let i = c.shading.registry.register_font(size, data) catch { _ => {
-        c.print("RE_RegisterFont: bad font $name\n")
-        return
-    } }
+    let i = c.shading.registry.register_font(size, data) catch {
+        render.FontError.TooMany => return c.print("^3WARNING: RE_RegisterFont: Too many fonts registered already.\n")
+        render.FontError.BadFile => return c.print("RE_RegisterFont: bad font $name\n")
+    }
     let font = c.shading.registry.fonts[i.to_u64()]
     for g in 0..std.num.min(font.glyphs.len(), 256u64) {
         let glyph = font.glyphs[g]

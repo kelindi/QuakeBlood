@@ -85,10 +85,10 @@ fn Client.say_to(mut c: Client) fails { q.ComError } {
 fn Client.player_names(c: Client) -> Vec<Vec<u8>> {
     let out: Vec<Vec<u8>> = []
     let info = c.active.config_string(q.CS_SERVERINFO)
-    let count = q.atoi(q.info_value(info, b"sv_maxclients") catch { _ => info[0..0] })
+    let count = q.atoi(q.info_value(info, b"sv_maxclients") ?? b"")
     for i in 0..std.num.clamp(count, 0, 64).to_u64() {
         let player = c.active.config_string(CS_PLAYERS + i)
-        let name = q.info_value(player, b"n") catch { _ => player[0..0] }
+        let name = q.info_value(player, b"n") ?? b""
         out.push(q.clean_str(name))
     }
     out

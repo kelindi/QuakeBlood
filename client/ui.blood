@@ -138,7 +138,7 @@ fn Client.run_ui(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 needs 
                     let a = [held[0].arg(1), held[0].arg(2), held[0].arg(3), held[0].arg(4), held[0].arg(5), held[0].arg(6)]
                     let name = if number == UI_CIN_PLAYCINEMATIC { held[0].text(a[0]) } else { "" }
                     std.mem.swap(mut c.ui, mut held)
-                    let done = try c.reentrant_call(number == UI_UPDATESCREEN, number == UI_KEY_SETCATCHER, name, a)
+                    let done = try c.reentrant_call(if number == UI_UPDATESCREEN { .UpdateScreen } else if number == UI_KEY_SETCATCHER { .SetCatcher } else { .PlayCinematic }, name, a)
                     std.mem.swap(mut c.ui, mut held)
                     answer = done?
                 } else {

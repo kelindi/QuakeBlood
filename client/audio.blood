@@ -32,10 +32,28 @@ fn Client.load_sounds(mut c: Client) fails { q.ComError } {
     }
 }
 
+/// A WAV file; .None, with a message for a damaged one, when it cannot be used.
+fn Client.read_sound(mut c: Client, name: str) -> Option<assets.LoadedSound> {
+    c.fs.load_sound(name) catch {
+        assets.BadSound { why } => {
+            c.print("^3WARNING: $name: $why\n")
+            .None
+        }
+        assets.BadPak { why, .. } => {
+            c.print("^3WARNING: $name: $why\n")
+            .None
+        }
+        e => {
+            c.print("^3WARNING: $name: $e\n")
+            .None
+        }
+    }
+}
+
 /// S_CodecLoad: WAV here; compressed files go to the host, which has decoders for them.
 fn Client.load_sound(mut c: Client, sfx: i32) fails { q.ComError } {
     let name = "${c.sound.name_of(sfx)}"
-    let found = c.fs.load_sound(name) catch { _ => .None }
+    let found = c.read_sound(name)
     if found is .Some(s) {
         let good = true
         c.sound.supply(sfx, s.sound.rate.to_u32(), s.sound.width, s.sound.channels, s.sound.data) catch { sound.BadPcm { .. } => good = false }
@@ -76,7 +94,7 @@ fn Client.stream_music(mut c: Client) {
 }
 
 fn Client.open_music(mut c: Client, stream: u32, name: str) {
-    let found = c.fs.load_sound(name) catch { _ => .None }
+    let found = c.read_sound(name)
     if found is .Some(s) {
         let good = true
         c.sound.stream_opened(stream, s.sound.rate.to_u32(), s.sound.width, s.sound.channels) catch { sound.BadPcm { .. } => good = false }

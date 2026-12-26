@@ -180,7 +180,10 @@ fn Client.draw_cinematic(mut c: Client, handle: i32) {
     let (x, y) = (c.videos.list[at].x.to_f32() * sx, c.videos.list[at].y.to_f32() * sy)
     let (w, h) = (c.videos.list[at].width.to_f32() * sx, c.videos.list[at].height.to_f32() * sy)
     // The first sixteen scratch pictures belong to the renderer's own videos.
-    c.draw.stretch_raw(mut c.shading.registry, mut c.frame, x, y, w, h, cols, rows, move pixels, MAX_VIDEOS + at) catch { render.BadPixels { .. } => {} }
+    c.draw.stretch_raw(mut c.shading.registry, mut c.frame, x, y, w, h, cols, rows, move pixels, MAX_VIDEOS + at) catch { render.BadPixels { .. } => return c.dprint("CIN_DrawCinematic: a picture of $cols by $rows cannot be drawn\n") }
+    // The host has this picture already.
+    let uploads = c.shading.registry.images.uploads.len()
+    if !c.videos.list[at].dirty && uploads > 0 { c.shading.registry.images.uploads.truncate(uploads - 1) }
     c.videos.list[at].dirty = false
 }
 
@@ -188,7 +191,7 @@ fn Client.draw_cinematic(mut c: Client, handle: i32) {
 /// whether or not they are in sight.
 fn Client.upload_videos(mut c: Client) needs { vm.Native } fails { q.ComError } {
     for i in 0..std.num.min(c.shading.registry.videos.len(), MAX_VIDEOS) {
-        while c.videos.of_shaders.len() <= i { c.videos.of_shaders.push(-2) }
+        if c.videos.of_shaders.len() <= i { c.videos.of_shaders.push(-2) }
         if c.videos.of_shaders[i] == -2 {
             let name = c.shading.registry.videos[i].clone()
             c.videos.of_shaders[i] = c.play_cinematic(name, 0, 0, 256, 256, CIN_LOOP | CIN_SILENT | CIN_SHADER)?
@@ -209,7 +212,7 @@ fn Client.upload_video(mut c: Client, at: u64, scratch: u64) {
         let (w, h) = (c.videos.list[at].video[0].width.to_u32(), c.videos.list[at].video[0].height.to_u32())
         let pixels = c.videos.list[at].video[0].picture().to_vec()
         let image = c.shading.registry.images.scratch[scratch]
-        c.shading.registry.images.update(image, w, h, move pixels) catch { render.BadPixels { .. } => {} }
+        c.shading.registry.images.update(image, w, h, move pixels) catch { render.BadPixels { .. } => return c.dprint("CIN_UploadCinematic: a picture of $w by $h cannot be used\n") }
         c.videos.list[at].dirty = false
     }
     if c.vars.integer(b"r_inGameVideo") != 0 {

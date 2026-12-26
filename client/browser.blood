@@ -394,7 +394,7 @@ fn Client.find_local_servers(mut c: Client) {
 }
 
 /// CL_GlobalServers_f
-fn Client.ask_master(mut c: Client) fails { q.ComError } {
+fn Client.ask_master(mut c: Client) {
     let count = c.cmds.args.argc()
     let number = q.atoi(c.cmds.args.argv(1))
     if count < 3 || number < 0 || number > MAX_MASTER_SERVERS { return c.print("usage: globalservers <master# 0-$MAX_MASTER_SERVERS> <protocol> [keywords]\n") }
@@ -578,9 +578,9 @@ fn Client.status_for(c: Client, from: q.NetAdr) -> u64 {
 
 /// CL_ServerStatus without an address: resets every request.
 pub fn Browser.clear_statuses(mut b: Browser) {
-    for i in 0..b.statuses.len() {
-        b.statuses[i].address = .Bad
-        b.statuses[i].retrieved = true
+    for s in mut b.statuses {
+        s.address = .Bad
+        s.retrieved = true
     }
 }
 
@@ -674,8 +674,9 @@ fn Client.save_server_cache(mut c: Client) {
             out.push('\n')
         }
     }
-    let f = c.fs.open_write_path(SERVER_CACHE) catch { _ => return }
-    let _ = c.fs.write(f.handle, out) catch { _ => 0 }
+    let f = c.fs.open_write_path(SERVER_CACHE) catch { e => return c.print("Couldn't write $SERVER_CACHE: $e\n") }
+    let written = try c.fs.write(f.handle, out)
+    if written is .Err(e) { c.print("Couldn't write $SERVER_CACHE: $e\n") }
     c.fs.close(f.handle)
 }
 
@@ -684,11 +685,7 @@ fn Client.load_server_cache(mut c: Client) {
     c.browser.global_count = 0
     c.browser.favorite_count = 0
     c.browser.more.clear()
-    let f = c.fs.open_read_path(SERVER_CACHE) catch { _ => return }
-    if f.handle == 0 { return }
-    let d = Vec.zeroed_u8(std.num.max(f.length, 0).to_u64())
-    let _ = c.fs.read(f.handle, mut d.slice_mut(0, d.len())) catch { _ => 0 }
-    c.fs.close(f.handle)
+    let d = c.fs.written_data(SERVER_CACHE) ?? Vec.new<u8>()
     let at: u64 = 0
     while at < d.len() {
         let end = d.view_of().find_byte(at, d.len(), '\n')

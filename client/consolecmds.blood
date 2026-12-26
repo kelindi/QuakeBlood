@@ -53,7 +53,7 @@ fn Client.dump_console(mut c: Client) {
     let name = with_extension(c.cmds.args.argv(1), ".txt")
     if !q.has_extension(name, ".txt") { return c.print("Con_Dump_f: Only the \".txt\" extension is supported by this command!\n") }
     let d = c.console.dump()
-    let ok = c.fs.write_file(name, d) catch { _ => false }
+    let ok = c.save_file(name, d)
     c.print(if ok { "Dumped console text to $name.\n" } else { "ERROR: couldn't open $name.\n" })
 }
 

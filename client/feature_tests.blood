@@ -1,0 +1,220 @@
+/// Recording, videos and the server browser.
+namespace client
+
+fn made_up(n: i32, size: i32) -> Vec<u8> {
+    let d: Vec<u8> = []
+    for i in 0..size { d.push(((n + i * 3) & 255).to_u8()) }
+    d
+}
+
+fn sample_value(n: i32, i: i32) -> i16 { ((((n * 1000 + i * 37) + 32768) & 0xffff) - 32768).to_i16() }
+
+@derive(Copy)
+enum Made { JpegWithSound, RawSilent }
+
+/// client/oracle/avi_oracle.c, with the port.
+fn made_up_avi(format: Made) -> Vec<u8> fails { q.ComError, TestError } {
+    let full = format is .JpegWithSound
+    let fs = assets.Vfs.new("none") catch { _ => fail TestError { what: "no file system" } }
+    let c = Client.new(Config { base_game: "none", width: 50, height: 34, sound_rate: 8000 }, move fs, 1000)?
+    c.vars.set("cl_aviFrameRate", "25")?
+    c.vars.set("cl_aviMotionJpeg", if full { "1" } else { "0" })?
+    c.vars.set("s_initsound", if full { "1" } else { "0" })?
+    c.vars.set("s_backend", "base")?
+    c.open_avi("videos/sample.avi")
+    c.avi.rate = if full { 8000 } else { 0 }
+    for n in 0..12i32 {
+        let frames = 130 + n * 17
+        c.sound.out_frames = frames.to_u64()
+        c.sound.out_i16.clear()
+        for i in 0..frames * 2 { c.sound.out_i16.push(sample_value(n, i)) }
+        c.record_sound()
+        c.captured(.Jpeg(made_up(n, 700 + n * 31)))
+    }
+    c.close_avi()
+    read_all(mut c.fs, "videos/sample.avi")?
+}
+
+test "video files are byte for byte those of C" {
+    provide { std.sys.Host } {
+        assert made_up_avi(.JpegWithSound)? == load_file("$ORACLE/jpeg.avi")?
+        assert made_up_avi(.RawSilent)? == load_file("$ORACLE/raw.avi")?
+    }
+}
+
+test "a demo recorded in a local match plays back the same" {
+    provide { std.sys.Host, Interpreted } {
+        let b = sample_both()?
+        b.c.cmds.add_text("devmap oa_dm3\n")
+        for _ in 0..100 { b.frame(16)? }
+        b.c.cmds.add_text("addbot sarge 3\nteam free\n+forward\nrecord mine\n")
+        let seen: Map<i32, u32> = Map.new()
+        for _ in 0..400 {
+            b.frame(16)?
+            if b.c.conn.recording && !b.c.conn.demo_waiting { seen.insert(b.c.active.snap.message, hash_player(b.c.active.snap.player)) }
+        }
+        b.c.cmds.add_text("-forward\nstoprecord\n")
+        b.frame(16)?
+        let demo = read_all(mut b.c.fs, "demos/mine.dm_71")?
+        let r = Rig { c: sample_client("")? }
+        r.c.fs.put_loose("baseoa/demos/mine.dm_71", move demo)
+        r.c.cmds.add_text("demo mine\n")
+        r.frame(16)?
+        assert r.c.conn.playing
+        let same: i32 = 0
+        while r.c.conn.playing {
+            let s = r.c.active.snap
+            if seen.lookup(s.message) is .Some(h) {
+                assert h == hash_player(s.player)
+                same += 1
+            }
+            r.frame(16)?
+        }
+        assert same > 200
+        assert r.c.vars.string("com_errorMessage").len() == 0
+        // Again as fast as it goes, with the count at the end, and as a video.
+        r.c.output.clear()
+        r.c.cmds.add_text("timedemo 1;demo mine\n")
+        r.frame(16)?
+        while r.c.conn.playing { r.frame(5)? }
+        assert q.text(r.c.output).contains(" fps ")
+        r.c.cmds.add_text("timedemo 0;s_useOpenAL 0;cl_aviMotionJpeg 0;cl_avidemo 25;demo mine\n")
+        r.frame(16)?
+        r.c.cmds.add_text("video clip\n")
+        for _ in 0..40 { r.frame(16)? }
+        assert r.captures > 30
+        r.c.cmds.add_text("stopvideo\n")
+        r.frame(16)?
+        let clip = read_all(mut r.c.fs, "videos/clip.avi")?
+        assert q.read_i32(clip, 4) == clip.len().to_i32() - 8
+        assert q.read_i32(clip, 48) == r.captures
+    }
+}
+
+test "a video plays on the screen and on a surface" {
+    provide { std.sys.Host, Interpreted } {
+        let r = Rig { c: sample_client("")? }
+        r.c.cmds.add_text("set nextmap \"set after 1\";cinematic idlogo.RoQ\n")
+        r.frame(16)?
+        assert r.c.conn.state == CA_CINEMATIC
+        r.loudest = 0.0
+        let pictures: i32 = 0
+        while r.c.conn.state == CA_CINEMATIC && r.frames < 5000 {
+            r.frame(16)?
+            pictures += r.uploads
+        }
+        std.sys.Stdio.eprintln("frames ${r.frames} pictures $pictures loudest ${r.loudest}")
+        assert pictures > 100 && pictures < 200
+        assert r.loudest > 0.0
+        r.frame(16)?
+        assert r.c.vars.string("after") == b"1"
+        assert r.c.conn.state == CA_DISCONNECTED
+        // A shader with a video keeps playing it, at its own speed.
+        r.c.shading.registry.add_script("scripts/film.shader", std.bytes.of_str("film\n{\n{\nvideoMap idlogo.RoQ\n}\n}\n"))
+        assert r.c.shading.registry.register_shader("film") != 0
+        let shown: i32 = 0
+        for _ in 0..125 {
+            r.now += 16
+            r.c.now = r.now
+            r.c.upload_videos()?
+            for u in r.c.shading.registry.images.uploads { if u.width == 512 { shown += 1 } }
+            r.c.shading.registry.images.uploads.clear()
+        }
+        assert shown > 50 && shown < 70
+    }
+}
+
+test "the server browser finds servers" {
+    provide { std.sys.Host, Interpreted } {
+        let p = sample_pair("")?
+        p.run("localservers", 5)?
+        assert p.c.browser.count(AS_LOCAL) == 1
+        // The menu shows a server once it is marked, and asks each for its details.
+        p.c.browser.mark_visible(AS_LOCAL, 0, true)
+        for _ in 0..80 {
+            let _ = p.c.update_visible_pings(AS_LOCAL)
+            p.frame(16)?
+        }
+        assert p.c.browser.lists[LOCAL][0].host_name == b"Sample"
+        assert p.c.browser.lists[LOCAL][0].map_name == b"oa_dm3"
+        assert p.c.browser.address(AS_LOCAL, 0) == "10.0.0.1:27960"
+        // A master server names two servers, one of them real.
+        p.c.vars.set("sv_master1", "10.0.0.9")?
+        p.asked.clear()
+        p.run("globalservers 1 71 full empty", 1)?
+        assert p.asked == ["getservers Quake3Arena 71 full empty"]
+        let answer: Vec<u8> = b"\xff\xff\xff\xffgetserversResponse\\\x0a\x00\x00\x01\x6d\x38\\\x0a\x00\x00\x07\x6d\x38\\EOT\x00\x00\x00"
+        p.c.receive(MASTER_ADR, answer)?
+        assert p.c.browser.count(AS_GLOBAL) == 2
+        for i in 0..2i32 { p.c.browser.mark_visible(AS_GLOBAL, i, true) }
+        for _ in 0..80 {
+            let _ = p.c.update_visible_pings(AS_GLOBAL)
+            p.frame(16)?
+        }
+        assert p.c.browser.ping_of(AS_GLOBAL, 0) > 0
+        assert p.c.browser.lists[GLOBAL][0].host_name == b"Sample"
+        assert p.c.browser.lists[GLOBAL][1].host_name.is_empty()
+        // Favourites live on in a file.
+        assert p.c.browser.add(AS_FAVORITES, b"mine", SERVER_ADR) == 1
+        assert p.c.browser.add(AS_FAVORITES, b"mine", SERVER_ADR) == 0
+        p.c.save_server_cache()
+        p.c.browser = Browser.new()
+        p.c.load_server_cache()
+        assert p.c.browser.count(AS_FAVORITES) == 1
+        assert p.c.browser.address(AS_FAVORITES, 0) == "10.0.0.1:27960"
+        // As the menu does, forget old requests first.
+        p.c.browser.clear_statuses()
+        assert p.c.server_status(b"10.0.0.1", true).is_none()
+        p.run("", 5)?
+        let .Some(status) = p.c.server_status(b"10.0.0.1", true) else { fail TestError { what: "no status" } }
+        assert q.text(status).contains("sv_hostname\\Sample")
+    }
+}
+
+test "a map's progress shows frame by frame" {
+    provide { std.sys.Host, Interpreted } {
+        let b = sample_both()?
+        b.c.config.loading_pictures = 1
+        b.c.cmds.add_text("devmap oa_dm3\n")
+        let shown: i32 = 0
+        for _ in 0..200 {
+            b.frame(16)?
+            if !b.c.is_loading() { continue }
+            shown += 1
+            assert !b.c.frame.draws.is_empty()
+            // Input waits, and so do commands.
+            if shown == 3 {
+                b.c.key(96, true, b.now)?
+                b.c.key(96, false, b.now)?
+                b.c.cmds.add_text("set later 1\n")
+            }
+            assert b.c.keys.catcher & KEYCATCH_CONSOLE == 0
+            assert b.c.vars.string("later").len() == 0
+        }
+        assert shown > 10
+        assert b.c.conn.state == CA_ACTIVE
+        assert b.c.keys.catcher & KEYCATCH_CONSOLE != 0
+        assert b.c.vars.string("later") == b"1"
+        // Leaving in the middle, and another map after it.
+        b.c.cmds.add_text("map oa_dm3\n")
+        for _ in 0..50 { if !b.c.is_loading() { b.frame(16)? } }
+        assert b.c.is_loading()
+        b.c.resize(800, 600)?
+        assert b.c.is_loading()
+        b.c.server_stopped(true)?
+        assert !b.c.is_loading()
+        assert b.c.conn.state == CA_DISCONNECTED
+        b.c.cmds.add_text("map oa_dm3\n")
+        for _ in 0..200 { b.frame(16)? }
+        assert b.c.conn.state == CA_ACTIVE
+        assert b.c.vars.string("com_errorMessage").len() == 0
+        // A demo loads the same way.
+        let r = Rig { c: sample_client(STOCK_CGAME)? }
+        r.c.config.loading_pictures = 1
+        r.c.cmds.add_text("demo flyby_oa_dm3\n")
+        r.frame(16)?
+        assert r.c.is_loading()
+        for _ in 0..100 { r.frame(16)? }
+        assert r.c.conn.state == CA_ACTIVE && r.c.conn.playing
+    }
+}

@@ -98,9 +98,13 @@ fn Client.generate_key(mut c: Client, random: [u8]) {
     let d: Vec<u8> = []
     if random.len() > 0 { for i in 0..QKEY_SIZE { d.push(random[i % random.len()]) } }
     let handle = open_path(mut c.fs, QKEY_FILE)
-    let written = if handle == 0 { 0u64 } else { c.fs.write(handle, d) catch { _ => 0u64 } }
-    if handle != 0 { c.fs.close(handle) }
-    c.print(if written == QKEY_SIZE { "QKEY generated\n" } else { "QKEY could not open $QKEY_FILE for write\n" })
+    let good = false
+    if handle != 0 {
+        let written = try c.fs.write(handle, d)
+        good = written is .Ok(n) && n == QKEY_SIZE
+        c.fs.close(handle)
+    }
+    c.print(if good { "QKEY generated\n" } else { "QKEY could not open $QKEY_FILE for write\n" })
 }
 
 /// CL_Disconnect_f
@@ -299,7 +303,7 @@ fn Client.connectionless_packet(mut c: Client, from: q.NetAdr, mut msg: q.Msg) f
     let name = q.lower_case(a.argv(0))
     c.dprint("CL packet ${from.to_text()}: ${q.text(name)}\n")
     if name.eq(b"challengeresponse") { return c.challenge_response(from, a) }
-    if name.eq(b"connectresponse") { return c.connect_response(from, a)? }
+    if name.eq(b"connectresponse") { return c.connect_response(from, a) }
     if name.eq(b"inforesponse") { return c.server_info_packet(from, mut msg)? }
     if name.eq(b"statusresponse") { return c.server_status_response(from, mut msg) }
     if name.eq(b"echo") {
@@ -361,7 +365,7 @@ fn Client.challenge_response(mut c: Client, from: q.NetAdr, a: q.Args) {
     c.dprint("challengeResponse: ${c.conn.challenge}\n")
 }
 
-fn Client.connect_response(mut c: Client, from: q.NetAdr, a: q.Args) fails { q.ComError } {
+fn Client.connect_response(mut c: Client, from: q.NetAdr, a: q.Args) {
     if c.conn.state >= CA_CONNECTED {
         c.print("Dup connect received. Ignored.\n")
         return
@@ -425,7 +429,7 @@ fn Client.check_userinfo(mut c: Client) fails { q.ComError } {
 }
 
 /// CL_Rcon_f: sends the rest of the line to a server to be run there.
-fn Client.rcon(mut c: Client) fails { q.ComError } {
+fn Client.rcon(mut c: Client) {
     let password = c.vars.string(b"rconPassword").to_vec()
     if password.is_empty() {
         c.print("You must set 'rconpassword' before\nissuing an rcon command.\n")

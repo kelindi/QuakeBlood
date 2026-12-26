@@ -17,10 +17,10 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | tr_image_dds, tr_image_pvr | assets | done | render still has to load DDS files through it |
 | r_imageUpsample paths (tr_image) | assets | done | not yet used by render |
 | JPEG and PNG writing (screenshots, avi) | assets | done | |
-| snd_codec, _wav, _ogg, _opus | assets | part | Vorbis done, whole and streaming; Opus decoding, then encoding, in progress |
+| snd_codec, _wav, _ogg, _opus | assets | done | |
 | snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | done | not yet run in a real browser; host must act on s_initsound and device choice; 8-bit, mono and multichannel device formats and s_alDriver dropped (Web Audio decides) |
 | snd_adpcm, snd_wavelet (and mu-law) | sound | done | |
-| VoIP (client, server, Opus encode, mixing, targeting) | sound | part | logic done and compared with C; needs Opus from assets and the calls from client and server |
+| VoIP (client, server, Opus encode, mixing, targeting) | sound | part | logic and codec done; the encoder writes CELT frames only, where stock libopus would choose hybrid SILK (valid Opus either way, not byte-equal); client and page still to connect it |
 | cm_* | cm | done | |
 | vm, vm_interpreted | vm | done | |
 | vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | part | replaced by a WebAssembly translator, trace-identical with C in node; server, client and web still have to switch to it; no browser tried |

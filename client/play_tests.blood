@@ -4,13 +4,12 @@ namespace client
 /// The C engine's own modules, whose version the older demos name.
 const STOCK_CGAME: str = ".reference/build/Release/baseq3/vm/cgame.qvm"
 
-/// The sample game: a client over its archives, as a host would make it.
 /// A host that compiles no programs.
 layer Interpreted: vm.Native {
     fn enter(handle: u32, mut mem: [u8]) -> u32 { vm.NATIVE_NO_STACK }
 }
 
-priv struct Rig {
+struct Rig {
     c: Client
     now: i32 = 1000i32
     frames: i32 = 0i32
@@ -21,11 +20,15 @@ priv struct Rig {
     quiet_frames: i32 = 0i32
     empty_frames: i32 = 0i32
     quitting: bool = false
+    uploads: i32 = 0i32
+    captures: i32 = 0i32
 }
 
+/// The sample game: a client over its archives, as a host would make it.
 fn sample_config() -> Config {
     Config {
         base_game: "baseoa"
+        game_name: "Quake3Arena"
         game_vars: [("name", "UnnamedPlayer", q.CVAR_USERINFO | q.CVAR_ARCHIVE), ("model", "sarge", q.CVAR_USERINFO | q.CVAR_ARCHIVE), ("headmodel", "sarge", q.CVAR_USERINFO | q.CVAR_ARCHIVE)]
     }
 }
@@ -51,8 +54,15 @@ fn Rig.frame(mut r: Rig, msec: i32) needs { vm.Native } fails { q.ComError } {
     r.c.sound_ahead = 4800
     r.c.update(r.now)?
     r.frames += 1
+    r.uploads = r.c.shading.registry.images.uploads.len().to_i32()
     r.c.shading.registry.images.uploads.clear()
-    for ask in std.mem.take(mut r.c.requests) { if ask is .Quit { r.quitting = true } }
+    for ask in std.mem.take(mut r.c.requests) {
+        if ask is .Quit { r.quitting = true }
+        if ask is .Capture {
+            r.captures += 1
+            r.c.captured(.Rgba(Vec.filled((r.c.config.width * r.c.config.height * 4).to_u64(), 9u8)))
+        }
+    }
     r.draws += r.c.frame.draws.len()
     if r.c.frame.draws.is_empty() { r.empty_frames += 1 }
     let loud: f32 = 0.0
@@ -62,32 +72,39 @@ fn Rig.frame(mut r: Rig, msec: i32) needs { vm.Native } fails { q.ComError } {
 }
 
 /// Plays one demo to its end; what the client printed goes to the terminal when it goes wrong.
-fn Rig.play(mut r: Rig, name: str) -> bool needs { vm.Native, std.sys.Stdio } fails { q.ComError } {
+fn Rig.play(mut r: Rig, name: str, msec: i32) -> bool needs { vm.Native, std.sys.Stdio } fails { q.ComError } {
     r.c.cmds.add_text("demo $name\n")
     r.frame(16)?
-    while r.c.conn.playing && r.frames < 40000 { r.frame(16)? }
+    while r.c.conn.playing && r.frames < 40000 { r.frame(msec)? }
     std.sys.Stdio.eprintln("$name: frames ${r.frames} draws ${r.draws} loudest ${r.loudest} quiet ${r.quiet_frames} empty ${r.empty_frames}")
     std.sys.Stdio.eprintln(q.text(r.c.output))
     r.c.vars.string("com_errorMessage").len() == 0
 }
 
-const OLD_DEMOS: [str; 9] = ["flyby_compromise", "flyby_hydronex", "flyby_oaspirit", "flyby_oa_dm3", "flyby_suspended", "stress_bases3", "stress_q3dm6ishv2", "stress_sago", "stress_schism"]
+const FLYBYS: [str; 5] = ["flyby_compromise", "flyby_hydronex", "flyby_oaspirit", "flyby_oa_dm3", "flyby_suspended"]
+const STRESSES: [str; 4] = ["stress_bases3", "stress_q3dm6ishv2", "stress_sago", "stress_schism"]
 
-test "old demos play from start to end" {
-    provide { std.sys.Host, Interpreted } {
-        for name in OLD_DEMOS {
-            let r = Rig { c: sample_client(STOCK_CGAME)? }
-            r.frame(16)?
-            let _ = r.play(name)?
-        }
+fn play_old(names: [str]) needs { vm.Native, std.sys.Fs, std.sys.Stdio } fails { TestError, q.ComError } {
+    for name in names {
+        let r = Rig { c: sample_client(STOCK_CGAME)? }
+        r.frame(16)?
+        let _ = r.play(name, 16)?
     }
+}
+
+test "old demos of a flying camera play from start to end" {
+    provide { std.sys.Host, Interpreted } { play_old(FLYBYS)? }
+}
+
+test "old demos with much going on play from start to end" {
+    provide { std.sys.Host, Interpreted } { play_old(STRESSES)? }
 }
 
 test "a new demo plays from start to end" {
     provide { std.sys.Host, Interpreted } {
         let r = Rig { c: sample_client("")? }
         r.frame(16)?
-        assert r.play("demo088-test1")?
+        assert r.play("demo088-test1", 40)?
     }
 }
 

@@ -16,6 +16,7 @@ struct History {
 /// CL_KeyEvent: a key went down or up. time is when, in the milliseconds of begin_frame.
 pub fn Client.key(mut c: Client, key: i32, down: bool, time: i32) needs { vm.Native } fails { q.ComError } {
     if !c.running || key < 0 || key >= MAX_KEYS { return }
+    if c.hold(.Key { key, down, time }) { return }
     let wanted = if c.is_console_key(key, 0) { K_CONSOLE } else { key }
     c.last_key_down = if down { wanted } else { 0 }
     let done = try c.key_event(wanted, down, time)
@@ -53,6 +54,7 @@ fn hex_value(s: str) -> i32 {
 /// a key that did so types nothing.
 pub fn Client.character(mut c: Client, ch: i32) needs { vm.Native } fails { q.ComError } {
     if !c.running || ch == 127 { return }
+    if c.hold(.Character(ch)) { return }
     if c.last_key_down == K_CONSOLE { return }
     if c.is_console_key(0, ch) {
         let toggled = try c.key_event(K_CONSOLE, true, c.now)
@@ -106,7 +108,7 @@ fn Client.key_down_event(mut c: Client, pressed: i32, time: i32) needs { vm.Nati
     c.parse_binding(key, true, time)
     // Distribute the key down event to the appropriate handler.
     if (c.keys.catcher & KEYCATCH_CONSOLE) != 0 {
-        c.console_key(key)?
+        c.console_key(key)
     } else if (c.keys.catcher & KEYCATCH_UI) != 0 {
         let _ = c.call_ui([UI_KEY_EVENT, key, 1])?
     } else if (c.keys.catcher & KEYCATCH_CGAME) != 0 {
@@ -114,7 +116,7 @@ fn Client.key_down_event(mut c: Client, pressed: i32, time: i32) needs { vm.Nati
     } else if (c.keys.catcher & KEYCATCH_MESSAGE) != 0 {
         c.message_key(key)?
     } else if c.conn.state == CA_DISCONNECTED {
-        c.console_key(key)?
+        c.console_key(key)
     }
 }
 
@@ -215,11 +217,11 @@ fn Client.set_catcher(mut c: Client, catcher: i32) needs { vm.Native } fails { q
 }
 
 /// Console_Key: handles history and console scrollback.
-fn Client.console_key(mut c: Client, key: i32) fails { q.ComError } {
+fn Client.console_key(mut c: Client, key: i32) {
     let ctrl = c.keys.is_down(K_CTRL)
     let shift = c.keys.is_down(K_SHIFT)
     if key == 'l' && ctrl { return c.cmds.add_text(b"clear\n") }
-    if key == K_ENTER || key == K_KP_ENTER { return c.enter_line()? }
+    if key == K_ENTER || key == K_KP_ENTER { return c.enter_line() }
     if key == K_TAB { return c.complete_line() }
     let low = if key < 128 { q.to_lower(key.to_u8()).to_i32() } else { key }
     if (key == K_MWHEELUP && shift) || key == K_UPARROW || key == K_KP_UPARROW || (low == 'p' && ctrl) {
@@ -268,7 +270,7 @@ fn Client.recall(mut c: Client) {
 }
 
 /// Enter in the console: runs the line, or says it.
-fn Client.enter_line(mut c: Client) fails { q.ComError } {
+fn Client.enter_line(mut c: Client) {
     let chat = c.vars.integer(b"con_autochat") != 0
     let first: u8 = if c.line.buffer.is_empty() { 0 } else { c.line.buffer[0] }
     // If not in the game explicitly prepend a slash if needed.
@@ -293,7 +295,8 @@ fn Client.enter_line(mut c: Client) fails { q.ComError } {
     }
     // Copy line to history buffer.
     let at = c.history.next % COMMAND_HISTORY
-    while c.history.lines.len() <= at { c.history.lines.push(q.Field {}) }
+    // One line at a time: it grows by one until it goes round.
+    if c.history.lines.len() <= at { c.history.lines.push(q.Field {}) }
     c.history.lines[at] = c.line.clone()
     c.history.next += 1
     c.history.line = c.history.next
@@ -392,6 +395,5 @@ fn Client.save_history(mut c: Client) {
         out.push(' ')
     }
     let name = c.config.history_file.clone()
-    let ok = c.fs.write_file(name, out) catch { _ => false }
-    if !ok { c.print("Couldn't write $name.\n") }
+    let _ = c.save_file(name, out)
 }

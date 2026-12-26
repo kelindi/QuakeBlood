@@ -50,6 +50,9 @@ pub struct Config {
     pub gpu: render.Gpu = render.Gpu {}
     /// Sizes the game's compiled files were built with.
     pub limits: q.Limits = q.Limits {}
+    /// While a map loads, end the frame at every so manieth picture of the progress, so that the host can
+    /// show it; see is_loading. 0 loads everything in one frame.
+    pub loading_pictures: u32 = 0u32
 }
 
 /// Things only the host can do. It empties the list when it has done them.
@@ -58,6 +61,9 @@ pub enum Request {
     Quit
     /// Stop a server running in this program, for this reason.
     KillServer(str)
+    /// Only from a client with no server beside it: open or close sockets as q.NetSettings.read says, and set
+    /// open4 and open6 in net. Nothing is sent to other machines before that.
+    Network(q.NetChange)
     /// Look up a host name and answer with Client.resolved.
     Resolve(str)
     /// Fetch a file by HTTP and answer with Client.fetched.
@@ -86,6 +92,7 @@ pub enum Request {
 }
 
 /// What Client.run_commands wants the host to do before it is called again.
+@derive(Copy)
 pub enum Ask {
     None
     /// Carry out one of the host's own commands; its words are in cmds.args.
@@ -118,6 +125,8 @@ pub struct Client {
     /// com_cl_running
     pub running: bool = false
     pub requests: Vec<Request> = []
+
+    loading: Loading = Loading {}
 
     pub keys: Keys
     pub console: Console = Console {}
@@ -270,7 +279,9 @@ pub fn Client.start(mut c: Client, random: [u8]) needs { vm.Native } fails { q.C
     c.vars.set(b"cl_running", b"1")?
     c.generate_key(random)
     c.update_guid(b"")?
-    c.start_renderer()?
+    let change = c.net.configure(mut c.vars, true, .Client)?
+    if change.stop || change.start { c.requests.push(.Network(change)) }
+    c.start_renderer()
     c.print("----- Client Initialization Complete -----\n")
     let started = try c.start_users()
     c.settle(move started)?
@@ -302,8 +313,7 @@ fn Client.save_config(mut c: Client) {
 
 fn Client.write_config(mut c: Client, name: str) {
     let d = c.config_text()
-    let ok = c.fs.write_file(name, d) catch { _ => false }
-    if !ok { c.print("Couldn't write $name.\n") }
+    let _ = c.save_file(name, d)
 }
 
 /// Com_Printf
@@ -333,6 +343,10 @@ fn Client.take_logs(mut c: Client) {
         let d = std.mem.take(mut c.net.log)
         c.print_bytes(d)
     }
+    if c.files.log.len() > 0 {
+        let d = std.mem.take(mut c.files.log)
+        c.print_bytes(d)
+    }
     if c.log.len() > 0 {
         let d = std.mem.take(mut c.log)
         c.print_bytes(d)
@@ -354,6 +368,7 @@ fn Client.settle(mut c: Client, move done: Result<(), q.ComError>) needs { vm.Na
     c.handling_error = true
     // The programs may be in the middle of a call; they start again from their files.
     c.cgame.clear()
+    c.loading.resting = false
     c.ui.clear()
     c.ui_started = false
     let second = try c.recover()
@@ -400,13 +415,14 @@ fn Client.start_frame(mut c: Client, now: i32) needs { vm.Native } fails { q.Com
     c.sound.begin_frame(now)
     if c.running { c.sync_settings() }
     c.save_config()
+    c.use_held()?
     c.read_local_packets()?
 }
 
 fn Client.read_local_packets(mut c: Client) needs { vm.Native } fails { q.ComError } {
     let msg = std.mem.replace(mut c.packet_message, q.Msg.new(0))
     if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
-    while c.running && c.net.receive(.Client, mut msg) {
+    while c.running && !c.loading.resting && c.net.receive(.Client, mut msg) {
         let done = try c.packet_event(.Loopback, mut msg)
         if done is .Err(e) {
             c.packet_message = move msg
@@ -420,6 +436,7 @@ fn Client.read_local_packets(mut c: Client) needs { vm.Native } fails { q.ComErr
 /// use the same port; here that is done already.
 pub fn Client.receive(mut c: Client, from: q.NetAdr, data: [u8]) needs { vm.Native } fails { q.ComError } {
     if !c.running { return }
+    if (c.loading.resting || !c.loading.held.is_empty()) && c.hold(.Packet { from, data: data.to_vec() }) { return }
     let msg = std.mem.replace(mut c.packet_message, q.Msg.new(0))
     if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
     let sender = c.net.accept(from, data, mut msg)
@@ -438,13 +455,15 @@ pub fn Client.run_commands(mut c: Client) -> Ask needs { vm.Native } fails { q.C
                 return ask
             }
             .Ok(.None) => c.take_logs()
-            .Err(e) => c.settle(.Err(e))?
+            .Err(e) => c.settle(.Err(e.clone()))?
         }
     }
 }
 
 /// One line of the buffer; .None to go on with the next.
 fn Client.next_command(mut c: Client) -> Option<Ask> needs { vm.Native } fails { q.ComError } {
+    // Commands wait until the map is loaded.
+    if c.loading.resting { return .Some(.None) }
     let .Some(line) = c.cmds.next_line() else { return .Some(.None) }
     let run = c.cmds.execute(mut c.vars, line)?
     match move run {
@@ -469,7 +488,7 @@ fn Client.next_command(mut c: Client) -> Option<Ask> needs { vm.Native } fails {
 
 /// Cmd_Exec_f, once the name is known.
 fn Client.exec(mut c: Client, path: Vec<u8>, quiet: bool) {
-    let data = c.fs.read_file(q.text(path)) catch { _ => .None }
+    let data = c.read_file(q.text(path))
     if data is .Some(d) { c.cmds.exec_text(path, quiet, d) } else { c.cmds.exec_missing(path) }
 }
 
@@ -526,7 +545,7 @@ fn Client.leave_server(mut c: Client, flush: bool) needs { vm.Native } fails { q
 }
 
 fn Client.own_command(mut c: Client, id: u32) needs { vm.Native } fails { q.ComError } {
-    if id >= FIRST_BUTTON { return c.button_command(((id - FIRST_BUTTON) / 2).to_u64(), (id & 1) == 0)? }
+    if id >= FIRST_BUTTON { return c.button_command(((id - FIRST_BUTTON) / 2).to_u64(), (id & 1) == 0) }
     let name = COMMANDS[(id - FIRST_COMMAND).to_u64()]
     match name {
         "cmd" => c.forward_to_server()?
@@ -542,8 +561,8 @@ fn Client.own_command(mut c: Client, id: u32) needs { vm.Native } fails { q.ComE
         "connect" => c.connect_command()?
         "reconnect" => c.reconnect()?
         "localservers" => c.find_local_servers()
-        "globalservers" => c.ask_master()?
-        "rcon" => c.rcon()?
+        "globalservers" => c.ask_master()
+        "rcon" => c.rcon()
         "ping" => c.ping_command()
         "serverstatus" => c.server_status_command()
         "showip" => c.show_ip()
@@ -592,6 +611,7 @@ pub fn Client.finish_frame(mut c: Client) needs { vm.Native } fails { q.ComError
 fn Client.run_frame(mut c: Client) needs { vm.Native } fails { q.ComError } {
     // Again, so that what a local server sent in this frame is seen without delay.
     c.read_local_packets()?
+    if c.loading.resting { return c.loading_frame()? }
     if c.conn.state == CA_DISCONNECTED && (c.keys.catcher & KEYCATCH_UI) == 0 && c.vars.integer(b"sv_running") == 0 && !c.ui.is_empty() {
         // If disconnected, bring up the menu.
         c.sound.stop_all_sounds()
@@ -657,7 +677,7 @@ fn Client.flush_memory(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.shutdown_ui()?
     c.registered = false
     if c.vars.integer(b"sv_running") == 0 { c.map = cm.Map.empty() }
-    c.start_renderer()?
+    c.start_renderer()
     c.start_users()?
 }
 
@@ -702,11 +722,10 @@ fn Client.restart_video(mut c: Client) needs { vm.Native } fails { q.ComError } 
     c.restart_files_if_needed(false)?
     c.registered = false
     c.vars.set(b"cl_paused", b"0")?
-    c.start_renderer()?
+    c.start_renderer()
     c.start_users()?
     if c.conn.state > CA_CONNECTED && c.conn.state != CA_CINEMATIC {
-        c.start_cgame()?
-        c.send_pure_checksums()?
+        c.start_cgame(.Checksums)?
     }
 }
 

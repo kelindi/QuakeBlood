@@ -11,7 +11,10 @@ cp $here/*.c $here/*.h(N) $out/src/client/
 flags=(-O2 -std=gnu99 -fno-strict-aliasing -ffp-contract=off -w -DARCH_STRING='"arm64"' -DPRODUCT_VERSION='"oracle"' -I$out/src/client -I$out/src/qcommon)
 clang $flags $out/src/client/cin_oracle.c $out/src/qcommon/q_shared.c $out/src/qcommon/q_math.c -o $out/cin_oracle -lm
 clang $flags $out/src/client/parse_oracle.c $out/src/qcommon/{msg,huffman,q_shared,q_math}.c -o $out/parse_oracle -lm
+clang $flags $out/src/client/avi_oracle.c $out/src/qcommon/{q_shared,q_math}.c -o $out/avi_oracle -lm
 if [[ $2 == fixture ]]; then
+  $out/avi_oracle $here/jpeg.avi 1 1; $out/avi_oracle $here/raw.avi 0 0
+  # zz-extra.pk3 is a made-up archive for the download tests: botfiles/rnd.c from OpenArena and two files of its own.
   data=.reference/openarena/data/openarena-0.8.8
   mkdir -p $out/demos
   for p in baseoa/pak6-misc baseoa/pak6-patch088 missionpack/mp-pak0; do unzip -oqj $data/$p.pk3 'demos/*' -d $out/demos; done

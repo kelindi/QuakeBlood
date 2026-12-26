@@ -76,13 +76,21 @@ fn Client.set_download(mut c: Client, local: str) fails { q.ComError } {
 
 /// The host's answer to Request.Fetch: the file, or .None when it could not be had.
 pub fn Client.fetched(mut c: Client, name: str, data: Option<Vec<u8>>) needs { vm.Native } fails { q.ComError } {
+    let done = try c.store_fetched(name, data)
+    c.settle(move done)?
+}
+
+fn Client.store_fetched(mut c: Client, name: str, data: Option<Vec<u8>>) needs { vm.Native } fails { q.ComError } {
     if c.conn.download.name != name { return }
     let .Some(d) = data else { fail drop_error("Download Error: could not fetch $name") }
-    let handle = open_path(mut c.fs, name)
+    // As with a download by packets, it only gets its name when it is complete.
+    let temporary = c.conn.download.temp_name.clone()
+    let handle = open_path(mut c.fs, temporary)
     if handle == 0 { fail drop_error("Could not create $name") }
-    let written = c.fs.write(handle, d) catch { _ => 0u64 }
+    let written = try c.fs.write(handle, d)
     c.fs.close(handle)
-    if written != d.len() { fail drop_error("could not store $name") }
+    if !(written is .Ok(n) && n == d.len()) { fail drop_error("could not store $name") }
+    c.fs.rename(temporary, name, false) catch { _ => fail drop_error("cannot rename $temporary") }
     c.next_download()?
 }
 
@@ -100,7 +108,7 @@ fn Client.downloaded_pak_is_right(mut c: Client, name: str) -> bool {
     let opened = try assets.Pak.open(game, file_name, move data, c.conn.checksum_feed)
     let .Ok(pak) = opened else { return false }
     // FS_CompareZipChecksum: the server must have named it.
-    let named = q.text(q.info_value(c.active.config_string(q.CS_SYSTEMINFO), b"sv_referencedPaks") catch { _ => return false })
+    let named = q.text(q.info_value(c.active.config_string(q.CS_SYSTEMINFO), b"sv_referencedPaks") ?? b"")
     named.split(" ").contains("${pak.checksum}")
 }
 
@@ -117,7 +125,7 @@ fn split_path(name: str) -> (str, str) {
 fn Client.downloads_complete(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if c.conn.download.restart {
         c.conn.download.restart = false
-        c.mount_downloads()?
+        c.mount_downloads()
         c.restart_files()?
         // Inform the server so we get new gamestate info.
         c.add_reliable_command(b"donedl", false)?
@@ -127,20 +135,27 @@ fn Client.downloads_complete(mut c: Client) needs { vm.Native } fails { q.ComErr
     c.vars.set(b"r_uiFullScreen", b"0")?
     // Flush client memory and start loading stuff. This will also (re)load the UI.
     c.flush_memory()?
-    c.start_cgame()?
-    c.send_pure_checksums()?
-    for _ in 0..3 { c.write_packet()? }
+    c.start_cgame(.ChecksumsNow)?
 }
 
 /// Opens the paks among the files that arrived.
-fn Client.mount_downloads(mut c: Client) fails { q.ComError } {
+fn Client.mount_downloads(mut c: Client) {
     for path in c.fs.written_files() {
         if !path.ends_with(".pk3") || c.mounted.contains(path) { continue }
         let .Some(data) = c.fs.written_data(path) else { continue }
         let (game, file_name) = split_path(path)
-        let ok = true
-        c.fs.mount_pak(game, file_name, move data) catch { _ => ok = false }
-        if ok { let _ = c.mounted.insert(path.clone()) } else { c.print("^3WARNING: $path is not a usable pak file\n") }
+        let _ = c.mounted.insert(path.clone())
+        c.fs.mount_pak(game, file_name, move data) catch {
+            assets.FsError.AlreadyMounted { name } => c.dprint("$name is open already\n")
+            assets.BadPak { why, .. } => {
+                let _ = c.mounted.remove(path)
+                c.print("^3WARNING: $path is not a usable pak file: $why\n")
+            }
+            e => {
+                let _ = c.mounted.remove(path)
+                c.print("^3WARNING: $path cannot be used: $e\n")
+            }
+        }
     }
 }
 

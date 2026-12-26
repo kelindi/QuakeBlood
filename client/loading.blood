@@ -1,0 +1,113 @@
+/// Starting cgame. CG_Init loads everything a map needs and asks for pictures of its progress on the way.
+/// C shows them as they are drawn; a browser shows one only when the frame is over. So with
+/// Config.loading_pictures the program may rest at such a request, and goes on in the next frame.
+namespace client
+
+/// What waits for cgame to be ready.
+@derive(Copy, Eq)
+enum AfterLoading {
+    Nothing
+    /// Tell the server about our paks.
+    Checksums
+    /// The same, and send it at once.
+    ChecksumsNow
+}
+
+/// Input and packets that came while cgame was resting; in C they wait in the system's queues.
+enum Held {
+    Packet { from: q.NetAdr, data: Vec<u8> }
+    Key { key: i32, down: bool, time: i32 }
+    Character(i32)
+}
+
+/// As many as wait before more are lost, as with a full socket.
+const MAX_HELD: u64 = 1024
+
+struct Loading {
+    /// cgame rests in the middle of CG_Init.
+    resting: bool = false
+    after: AfterLoading = .Nothing
+    /// How many pictures it has asked for.
+    pictures: u32 = 0u32
+    held: Vec<Held> = []
+}
+
+/// Whether a map is still being loaded, over several frames. Until it is done a server in the same program
+/// should rest too, as it does in C.
+pub fn Client.is_loading(c: Client) -> bool { c.loading.resting }
+
+/// CL_InitCGame
+fn Client.start_cgame(mut c: Client, after: AfterLoading) needs { vm.Native } fails { q.ComError } {
+    c.close_console()?
+    let map = q.text(q.info_value(c.active.config_string(q.CS_SERVERINFO), b"mapname")?)
+    c.active.map_name = "maps/$map.bsp"
+    let program = c.load_program("cgame", .Cgame)?
+    c.cgame.clear()
+    c.cgame.push(move program)
+    c.conn.state = CA_LOADING
+    c.loading.after = after
+    c.loading.pictures = 0
+    // CG_Init calls back to load everything, and draws the screen now and then.
+    c.cgame[0].call([CG_INIT, c.conn.server_message, c.conn.last_executed_command, c.conn.client_num])
+    if c.config.loading_pictures == 0 { c.load_more(false)? } else { c.loading.resting = true }
+}
+
+/// Goes on with CG_Init, to its end or, with rest, to the next picture that is to be shown.
+fn Client.load_more(mut c: Client, rest: bool) needs { vm.Native } fails { q.ComError } {
+    if c.cgame.is_empty() { return }
+    // The request it rested at is answered now.
+    if c.loading.pictures > 0 { c.cgame[0].set_result(0) }
+    c.loading.resting = false
+    let held = std.mem.take(mut c.cgame)
+    let done = try c.advance_cgame(mut held, rest)
+    c.cgame = move held
+    if done?.is_none() {
+        c.loading.resting = true
+        return
+    }
+    // Reset any cheat variables, now that everything has registered its own.
+    if !c.conn.playing && !c.cheats_allowed { c.vars.set_cheat_state()? }
+    // We will send a usercmd this frame, which will cause the server to send us the first snapshot.
+    c.conn.state = CA_PRIMED
+    c.print("CL_InitCGame: ${c.active.map_name}\n")
+    c.console.clear_notify()
+    if c.loading.after != .Nothing { c.send_pure_checksums()? }
+    if c.loading.after == .ChecksumsNow { for _ in 0..3 { c.write_packet()? } }
+}
+
+/// A frame while cgame loads: nothing but the next picture, and the sounds and images wanted so far.
+fn Client.loading_frame(mut c: Client) needs { vm.Native } fails { q.ComError } {
+    c.real_time += c.frame_time
+    c.load_more(true)?
+    // At its end there is no picture yet: the connect screen stays for one more frame.
+    if !c.loading.resting { c.update_screen()? }
+    c.update_sound()?
+    c.load_pictures()
+    c.frame_count += 1
+}
+
+/// Keeps something for later while cgame loads; false when it can be used now.
+fn Client.hold(mut c: Client, move what: Held) -> bool {
+    // What came earlier goes first.
+    if !c.loading.resting && c.loading.held.is_empty() { return false }
+    if c.loading.held.len() < MAX_HELD { c.loading.held.push(move what) }
+    true
+}
+
+/// Uses what was kept, once cgame is ready or gone.
+fn Client.use_held(mut c: Client) needs { vm.Native } fails { q.ComError } {
+    if c.loading.resting || c.loading.held.is_empty() { return }
+    let all = std.mem.take(mut c.loading.held)
+    for h in move all {
+        // One of them may have started another map.
+        if c.loading.resting {
+            c.loading.held.push(move h)
+            continue
+        }
+        match move h {
+            .Packet { from, data } => c.receive(from, data)?
+            .Key { key, down, time } => c.key(key, down, time)?
+            .Character(ch) => c.character(ch)?
+        }
+    }
+}

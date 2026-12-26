@@ -107,7 +107,7 @@ const MAX_ENTITIES_IN_SNAPSHOT: i32 = 256
 
 /// VM_Call for cgame; 0 when it is not running.
 fn Client.call_cgame(mut c: Client, args: [i32]) -> i32 needs { vm.Native } fails { q.ComError } {
-    if c.cgame.is_empty() { return 0 }
+    if c.cgame.is_empty() || c.loading.resting { return 0 }
     let held = std.mem.take(mut c.cgame)
     let done = try c.run_cgame(mut held, args)
     c.cgame = move held
@@ -118,9 +118,14 @@ fn Client.call_cgame(mut c: Client, args: [i32]) -> i32 needs { vm.Native } fail
 /// both be written to; it goes back for the calls that may run it again.
 fn Client.run_cgame(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 needs { vm.Native } fails { q.ComError } {
     held[0].call(args)
+    c.advance_cgame(mut held, false)? ?? 0
+}
+
+/// Goes on to the end of the call; .None when it rests after a picture (load_more).
+fn Client.advance_cgame(mut c: Client, mut held: Vec<vm.Vm>, rest: bool) -> Option<i32> needs { vm.Native } fails { q.ComError } {
     loop {
         match held[0].run_module_native(.Cgame) {
-            .Done { value } => return value
+            .Done { value } => return .Some(value)
             .Fault { kind } => fail program_fault("cgame", held[0], kind)
             .Syscall { number } => {
                 let answer: i32 = 0
@@ -128,9 +133,13 @@ fn Client.run_cgame(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 nee
                     let a = [held[0].arg(1), held[0].arg(2), held[0].arg(3), held[0].arg(4), held[0].arg(5), held[0].arg(6)]
                     let name = if number == CG_CIN_PLAYCINEMATIC { held[0].text(a[0]) } else { "" }
                     std.mem.swap(mut c.cgame, mut held)
-                    let done = try c.reentrant_call(number == CG_UPDATESCREEN, number == CG_KEY_SETCATCHER, name, a)
+                    let done = try c.reentrant_call(if number == CG_UPDATESCREEN { .UpdateScreen } else if number == CG_KEY_SETCATCHER { .SetCatcher } else { .PlayCinematic }, name, a)
                     std.mem.swap(mut c.cgame, mut held)
                     answer = done?
+                    if number == CG_UPDATESCREEN && rest {
+                        c.loading.pictures += 1
+                        if c.loading.pictures % c.config.loading_pictures == 0 { return .None }
+                    }
                 } else {
                     answer = c.cgame_trap(mut held[0], number)?
                 }
@@ -141,14 +150,15 @@ fn Client.run_cgame(mut c: Client, mut held: Vec<vm.Vm>, args: [i32]) -> i32 nee
 }
 
 /// The calls either program can make that may lead back into it.
-fn Client.reentrant_call(mut c: Client, screen: bool, catcher: bool, name: str, a: [i32; 6]) -> i32 needs { vm.Native } fails { q.ComError } {
-    if screen {
-        c.update_screen()?
-    } else if catcher {
+@derive(Copy)
+enum Reentry { UpdateScreen, SetCatcher, PlayCinematic }
+
+fn Client.reentrant_call(mut c: Client, call: Reentry, name: str, a: [i32; 6]) -> i32 needs { vm.Native } fails { q.ComError } {
+    match call {
+        .UpdateScreen => c.update_screen()?
         // Don't allow the program to take the console away.
-        c.set_catcher(a[0] | (c.keys.catcher & KEYCATCH_CONSOLE))?
-    } else {
-        return c.play_cinematic(name, a[1], a[2], a[3], a[4], a[5])?
+        .SetCatcher => c.set_catcher(a[0] | (c.keys.catcher & KEYCATCH_CONSOLE))?
+        .PlayCinematic => return c.play_cinematic(name, a[1], a[2], a[3], a[4], a[5])?
     }
     0
 }
@@ -201,8 +211,8 @@ fn Client.cgame_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 needs { vm
         CG_CM_TEMPBOXMODEL => return c.map.temp_box_model(m.load_vec3(m.arg(1)), m.load_vec3(m.arg(2)), false)
         CG_CM_POINTCONTENTS => return c.map.point_contents(m.load_vec3(m.arg(1)), m.arg(2)) catch { cm.BadModel { why, .. } => fail drop_error(why) }
         CG_CM_TRANSFORMEDPOINTCONTENTS => return c.map.transformed_point_contents(m.load_vec3(m.arg(1)), m.arg(2), m.load_vec3(m.arg(3)), m.load_vec3(m.arg(4))) catch { cm.BadModel { why, .. } => fail drop_error(why) }
-        CG_CM_BOXTRACE => c.trap_trace(mut m, false, false)?
-        CG_CM_TRANSFORMEDBOXTRACE => c.trap_trace(mut m, true, false)?
+        CG_CM_BOXTRACE => c.trap_trace(mut m, number)?
+        CG_CM_TRANSFORMEDBOXTRACE => c.trap_trace(mut m, number)?
         CG_CM_MARKFRAGMENTS => return c.trap_marks(mut m)?
         CG_S_STARTSOUND => c.sound.start(if m.arg(1) == 0 { .None } else { .Some(m.load_vec3(m.arg(1))) }, m.arg(2), m.arg(3), m.arg(4)) catch { sound.BadEntity { entity } => fail drop_error("S_StartSound: bad entitynum $entity") }
         CG_S_STARTLOCALSOUND => c.sound.start_local(m.arg(1), m.arg(2))
@@ -306,8 +316,8 @@ fn Client.cgame_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 needs { vm
         CG_S_ADDREALLOOPINGSOUND => c.sound.add_real_looping_sound(m.arg(1), m.load_vec3(m.arg(2)), m.load_vec3(m.arg(3)), m.arg(4)) catch { sound.BadEntity { entity } => fail drop_error("S_AddRealLoopingSound: bad entitynum $entity"), sound.EmptySound { sfx } => fail drop_error("${c.sound.name_of(sfx)} has length 0") }
         CG_S_STOPLOOPINGSOUND => c.sound.stop_looping_sound(m.arg(1)) catch { sound.BadEntity { entity } => fail drop_error("S_StopLoopingSound: bad entitynum $entity") }
         CG_CM_TEMPCAPSULEMODEL => return c.map.temp_box_model(m.load_vec3(m.arg(1)), m.load_vec3(m.arg(2)), true)
-        CG_CM_CAPSULETRACE => c.trap_trace(mut m, false, true)?
-        CG_CM_TRANSFORMEDCAPSULETRACE => c.trap_trace(mut m, true, true)?
+        CG_CM_CAPSULETRACE => c.trap_trace(mut m, number)?
+        CG_CM_TRANSFORMEDCAPSULETRACE => c.trap_trace(mut m, number)?
         CG_R_ADDADDITIVELIGHTTOSCENE => c.trap_light(m, true)
         CG_GET_ENTITY_TOKEN => {
             let token = c.world.entity_token()
@@ -328,7 +338,9 @@ fn Client.cgame_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 needs { vm
 
 /// CM_BoxTrace and its relatives: arguments are the trace_t to fill, start, end, mins, maxs, model, mask
 /// and, for a model that has moved, its origin and angles.
-fn Client.trap_trace(mut c: Client, mut m: vm.Vm, moved: bool, capsule: bool) fails { q.ComError } {
+fn Client.trap_trace(mut c: Client, mut m: vm.Vm, number: i32) fails { q.ComError } {
+    let moved = number == CG_CM_TRANSFORMEDBOXTRACE || number == CG_CM_TRANSFORMEDCAPSULETRACE
+    let capsule = number == CG_CM_CAPSULETRACE || number == CG_CM_TRANSFORMEDCAPSULETRACE
     let at = span(m, m.arg(1), 56)?
     let (start, end) = (m.load_vec3(m.arg(2)), m.load_vec3(m.arg(3)))
     let mins = if m.arg(4) == 0 { q.Vec3.ZERO } else { m.load_vec3(m.arg(4)) }
@@ -501,25 +513,6 @@ fn Client.config_string_modified(mut c: Client) fails { q.ComError } {
     if at == q.CS_SYSTEMINFO { c.system_info_changed()? }
 }
 
-/// CL_InitCGame
-fn Client.start_cgame(mut c: Client) needs { vm.Native } fails { q.ComError } {
-    c.close_console()?
-    let map = q.text(q.info_value(c.active.config_string(q.CS_SERVERINFO), b"mapname")?)
-    c.active.map_name = "maps/$map.bsp"
-    let program = c.load_program("cgame", .Cgame)?
-    c.cgame.clear()
-    c.cgame.push(move program)
-    c.conn.state = CA_LOADING
-    // CG_Init calls back to load everything, and draws the screen now and then.
-    let _ = c.call_cgame([CG_INIT, c.conn.server_message, c.conn.last_executed_command, c.conn.client_num])?
-    // Reset any cheat variables, now that everything has registered its own.
-    if !c.conn.playing && !c.cheats_allowed { c.vars.set_cheat_state()? }
-    // We will send a usercmd this frame, which will cause the server to send us the first snapshot.
-    c.conn.state = CA_PRIMED
-    c.print("CL_InitCGame: $map\n")
-    c.console.clear_notify()
-}
-
 /// VM_Create: a program from the game's files.
 fn Client.load_program(mut c: Client, name: str, module: vm.Module) -> vm.Vm fails { q.ComError } {
     let path = "vm/$name.qvm"
@@ -543,9 +536,10 @@ fn is_compile(r: Request, wanted: vm.Module) -> bool {
 /// CL_ShutdownCGame
 fn Client.shutdown_cgame(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.set_catcher(c.keys.catcher & ~KEYCATCH_CGAME)?
-    if c.cgame.is_empty() { return }
-    let _ = c.call_cgame([CG_SHUTDOWN])?
+    // One that is not ready yet has nothing to shut down.
+    if !c.cgame.is_empty() && !c.loading.resting { let _ = c.call_cgame([CG_SHUTDOWN])? }
     c.cgame.clear()
+    c.loading.resting = false
 }
 
 /// stereoFrame_t

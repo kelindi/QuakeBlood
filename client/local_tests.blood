@@ -1,7 +1,7 @@
 /// A match against bots with the server in the same program, as a page would run it.
 namespace client
 
-priv struct Both {
+struct Both {
     c: Client
     s: server.Server
     now: i32 = 1000i32
@@ -43,10 +43,12 @@ fn Both.frame(mut b: Both, msec: i32) needs { vm.Native } fails { q.ComError } {
             }
         }
     }
-    b.trade()
-    let _ = b.s.step(b.now)
-    b.trade()
-    b.notes()?
+    if !b.c.is_loading() {
+        b.trade()
+        let _ = b.s.step(b.now)
+        b.trade()
+        b.notes()?
+    }
     b.c.output.push_bytes(b.s.take_console())
     b.c.sound_played += (msec * 48).to_i64()
     b.c.finish_frame()?

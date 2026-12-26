@@ -134,7 +134,7 @@ pub fn Console.print(mut c: Console, message: [u8], now: i32) {
 
 /// Con_Clear_f
 pub fn Console.clear(mut c: Console) {
-    for i in 0..c.text.len() { c.text[i] = BLANK }
+    for cell in mut c.text { cell = BLANK }
     c.bottom()
 }
 

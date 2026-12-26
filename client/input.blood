@@ -36,7 +36,7 @@ const IN_SPEED: u64 = 27
 const IN_MLOOK: u64 = 28
 
 /// The commands made of +name and -name.
-fn Client.button_command(mut c: Client, which: u64, down: bool) fails { q.ComError } {
+fn Client.button_command(mut c: Client, which: u64, down: bool) {
     if which == IN_MLOOK {
         c.mouse_looking = down
         if !down && c.vars.integer(b"cl_freelook") == 0 { c.center_view() }

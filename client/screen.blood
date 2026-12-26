@@ -98,7 +98,7 @@ fn Client.draw_state(mut c: Client) needs { vm.Native } fails { q.ComError } {
             c.draw_demo_recording()
             let meter = if !c.config.voice { Option<str>.None } else { c.conn.voip.meter(c.vars) }
             if meter is .Some(text) {
-                c.draw_string((320 - text.len().to_i32() * 4).to_f32(), 10.0, 8.0, text, COLORS[7], true, false)
+                c.draw_string((320 - text.len().to_i32() * 4).to_f32(), 10.0, 8.0, text, COLORS[7], .OneColor)
             }
         }
         _ => fail fatal_error("SCR_DrawScreenField: bad clc.state")
@@ -125,15 +125,25 @@ fn Client.draw_char(mut c: Client, x: f32, y: f32, w: f32, h: f32, ch: u8) {
     c.stretch_pic(x, y, w, h, s, t, s + CELL, t + CELL, c.char_set)
 }
 
+/// What codes such as ^1 in a text do.
+@derive(Copy, Eq)
+enum ColorCodes {
+    Colors
+    /// They are left out, but the text keeps its colour.
+    OneColor
+    /// They color the text and are drawn too, for a line being typed.
+    Shown
+}
+
 /// SCR_DrawStringExt: text with a drop shadow, on a screen of 640 by 480.
-fn Client.draw_string(mut c: Client, x: f32, y: f32, size: f32, s: [u8], color: [f32; 4], force_color: bool, no_escape: bool) {
+fn Client.draw_string(mut c: Client, x: f32, y: f32, size: f32, s: [u8], color: [f32; 4], codes: ColorCodes) {
     let (sx, sy) = c.scale_from_640()
     // Draw the drop shadow.
     c.draw.set_color(.Some([0.0, 0.0, 0.0, color[3]]))
     let at: u64 = 0
     let xx = x
     while at < s.len() {
-        if !no_escape && q.is_color_code(s, at) {
+        if codes != .Shown && q.is_color_code(s, at) {
             at += 2
             continue
         }
@@ -147,8 +157,8 @@ fn Client.draw_string(mut c: Client, x: f32, y: f32, size: f32, s: [u8], color: 
     c.draw.set_color(.Some(color))
     while at < s.len() {
         if q.is_color_code(s, at) {
-            if !force_color { c.set_text_color(s[at + 1], color[3]) }
-            if !no_escape {
+            if codes != .OneColor { c.set_text_color(s[at + 1], color[3]) }
+            if codes != .Shown {
                 at += 2
                 continue
             }
@@ -188,13 +198,13 @@ fn Client.draw_field(mut c: Client, mut f: q.Field, x: f32, y: f32, big: bool) {
     }
     if from + shown > len { shown = len - from }
     let text = f.buffer.view_of()[from..from + shown].to_vec()
-    if big { c.draw_string(x, y, BIG_CHAR, text, COLORS[7], false, true) } else { c.draw_small_string(x, y, text) }
+    if big { c.draw_string(x, y, BIG_CHAR, text, COLORS[7], .Shown) } else { c.draw_small_string(x, y, text) }
     // The cursor blinks.
     if ((c.real_time >> 8) & 1) != 0 { return }
     let cursor: u8 = if c.keys.overstrike { 11 } else { 10 }
     let columns = f.cursor.to_f32() - from.to_f32()
     if big {
-        c.draw_string(x + columns * BIG_CHAR, y, BIG_CHAR, [cursor], COLORS[7], false, false)
+        c.draw_string(x + columns * BIG_CHAR, y, BIG_CHAR, [cursor], COLORS[7], .Colors)
     } else {
         let (w, h) = (c.console.char_width.to_f32(), c.console.char_height.to_f32())
         c.draw_char(x + columns * w, y, w, h, cursor)
@@ -205,7 +215,7 @@ fn Client.draw_field(mut c: Client, mut f: q.Field, x: f32, y: f32, big: bool) {
 fn Client.draw_demo_recording(mut c: Client) {
     if !c.conn.recording || c.conn.single_player_recording { return }
     let text = "RECORDING ${c.conn.demo_name}: ${c.conn.record_size / 1024}k"
-    c.draw_string((320 - text.len().to_i32() * 4).to_f32(), 20.0, 8.0, text, COLORS[7], true, false)
+    c.draw_string((320 - text.len().to_i32() * 4).to_f32(), 20.0, 8.0, text, COLORS[7], .OneColor)
 }
 
 /// SCR_DebugGraph: one more value for the graph.
@@ -340,7 +350,7 @@ fn Client.draw_notify(mut c: Client) {
     if caught || (c.keys.catcher & KEYCATCH_MESSAGE) == 0 { return }
     let label = if c.chat_team { "say_team:" } else { "say:" }
     let skip: f32 = if c.chat_team { 10.0 } else { 5.0 }
-    c.draw_string(8.0, v, BIG_CHAR, label, COLORS[7], false, false)
+    c.draw_string(8.0, v, BIG_CHAR, label, COLORS[7], .Colors)
     let f = std.mem.replace(mut c.chat, q.Field {})
     c.draw_field(mut f, skip * BIG_CHAR, v, true)
     c.chat = move f

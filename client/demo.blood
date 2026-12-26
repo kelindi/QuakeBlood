@@ -172,7 +172,7 @@ fn Client.demo_completed(mut c: Client) needs { vm.Native } fails { q.ComError }
                 let out: Vec<u8> = []
                 out.push_str("# $line")
                 for d in c.conn.time_demo_durations { out.push_str("$d\n") }
-                let ok = c.fs.write_file(path, out) catch { _ => false }
+                let ok = c.save_file(path, out)
                 c.print(if ok { "$path written\n" } else { "Couldn't open $path for writing\n" })
             }
         }
@@ -226,7 +226,7 @@ fn Client.walk_demo(mut c: Client, name: str, mut found: str) -> i32 {
 }
 
 fn Client.load_demo(mut c: Client, path: str) -> bool {
-    let data = c.fs.read_file(path) catch { _ => .None }
+    let data = c.read_file(path)
     let .Some(d) = data else { return false }
     c.conn.demo = move d
     c.conn.demo_at = 0
@@ -267,7 +267,7 @@ pub fn Client.play_demo(mut c: Client) needs { vm.Native } fails { q.ComError } 
     c.conn.playing = true
     c.conn.server_name = move name
     c.conn.compat = protocol <= c.vars.integer(b"com_legacyprotocol")
-    while c.conn.state >= CA_CONNECTED && c.conn.state < CA_PRIMED { c.read_demo_message()? }
+    while c.conn.state >= CA_CONNECTED && c.conn.state < CA_PRIMED && !c.loading.resting { c.read_demo_message()? }
     // The first frame after this is long: loading time is not game time.
     c.conn.first_demo_frame_skipped = false
 }

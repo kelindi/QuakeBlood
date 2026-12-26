@@ -34,7 +34,10 @@ priv fn mount_one(mut fs: assets.Vfs, name: str) needs { std.sys.Fs } fails { Te
 }
 
 priv fn read_all(mut fs: assets.Vfs, name: str) -> Vec<u8> fails { TestError } {
-    let found = fs.read_file(name) catch { _ => .None }
+    let found = fs.read_file(name) catch {
+        assets.BadPak { why, .. } => fail TestError { what: "$name: $why" }
+        e => fail TestError { what: "$name: $e" }
+    }
     let .Some(d) = found else { fail TestError { what: "no file $name" } }
     d
 }
