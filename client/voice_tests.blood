@@ -1,0 +1,85 @@
+/// Two players on one server who talk to each other.
+namespace client
+
+/// How much of a tone there is in a sound with two channels at 48000 frames a second.
+fn tone(sound: [f32], hertz: f64) -> f64 {
+    let n = sound.len() / 2
+    if n == 0 { return 0.0 }
+    let step = hertz * 6.283185307179586 / 48000.0
+    let (a, b) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        let x = sound[i * 2].to_f64()
+        a += x * std.f64.cos(step * i.to_f64())
+        b += x * std.f64.sin(step * i.to_f64())
+    }
+    std.f64.sqrt(a * a + b * b) / n.to_f64()
+}
+
+/// The same measured in pieces of 20 ms, so that a gap in the sound counts only for its own length: a gap also
+/// moves the phase of what follows, which over the whole length would look like silence.
+fn loudness(sound: [f32], hertz: f64) -> f64 {
+    let pieces = sound.len() / 1920
+    if pieces == 0 { return 0.0 }
+    let sum = 0.0f64
+    for i in 0..pieces { sum += tone(sound[i * 1920..(i + 1) * 1920], hertz) }
+    sum / pieces.to_f64()
+}
+
+/// Holds a 600 Hz tone in front of the first player's microphone; how loud the other one hears it.
+fn Pair.talk(mut p: Pair, frames: i32, mut at: u64) -> f64 needs { vm.Native, std.sys.Fs, assets.PakSource } fails { q.ComError, TestError } {
+    let heard: Vec<f32> = []
+    for _ in 0..frames {
+        if p.c.sound.is_capturing() {
+            let pcm: Vec<i16> = []
+            for _ in 0u64..768 {
+                pcm.push((8000.0 * std.f64.sin(at.to_f64() * 600.0 * 6.283185307179586 / 48000.0)).to_i32().to_i16())
+                at += 1
+            }
+            p.c.sound.push_capture(pcm)
+        }
+        p.frame(16)?
+        for v in p.other[0].sound.out_f32 { heard.push(v) }
+    }
+    loudness(heard, 600.0)
+}
+
+test "one player talks and the other hears it, over a bad line" {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
+        let p = sample_pair("+set sv_pure 0")?
+        let other = sample_player("", b"another player's")?
+        other.net.open4 = true
+        p.other.push(move other)
+        p.run("set name Talker", 1)?
+        p.other[0].cmds.add_text("set name Listener;set cl_allowDownload 1;connect 10.0.0.1\n")
+        assert p.join()?
+        for _ in 0..600 { if p.other[0].conn.state != CA_ACTIVE { p.frame(16)? } }
+        assert p.other[0].conn.state == CA_ACTIVE
+        p.run("", 200)?
+        // The microphone is only on while the player wants to speak.
+        let at: u64 = 0
+        assert !p.c.sound.is_capturing()
+        let before = p.talk(60, mut at)?
+        assert at == 0
+        p.lose = 29
+        p.c.cmds.add_text("set cl_voipSendTarget all;+voiprecord\n")
+        p.frame(16)?
+        assert p.c.sound.is_capturing()
+        let during = p.talk(120, mut at)?
+        p.c.cmds.add_text("-voiprecord\n")
+        let _ = p.talk(40, mut at)?
+        assert !p.c.sound.is_capturing()
+        let after = p.talk(60, mut at)?
+        std.sys.Stdio.eprintln("before $before during $during after $after")
+        assert during > 0.1
+        assert before < during / 20.0
+        assert after < during / 20.0
+        // The listener turns the speaker off.
+        p.other[0].cmds.add_text("voip ignore 0;voip ignore 1\n")
+        p.c.cmds.add_text("+voiprecord\n")
+        p.frame(16)?
+        let ignored = p.talk(60, mut at)?
+        assert ignored < during / 20.0
+        p.run("disconnect", 20)?
+        assert !p.c.sound.is_capturing()
+    }
+}

@@ -218,3 +218,75 @@ test "a map's progress shows frame by frame" {
         assert r.c.conn.state == CA_ACTIVE && r.c.conn.playing
     }
 }
+
+test "the renderer's commands" {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
+        let b = sample_both()?
+        b.c.cmds.add_text("exportCubemaps\n")
+        b.frame(16)?
+        assert q.text(b.c.output).contains("Nothing to export!")
+        b.c.cmds.add_text("set r_cubeMapping 1;devmap oa_dm3\n")
+        for _ in 0..100 { b.frame(16)? }
+        assert b.c.conn.state == CA_ACTIVE
+        b.c.output.clear()
+        b.c.cmds.add_text("exportCubemaps;skinlist;modelist;modellist;gfxmeminfo\n")
+        b.frame(16)?
+        let reads: Vec<u32> = []
+        for v in b.c.frame.views { if v.flags & render.VIEW_READ != 0 { reads.push(v.source) } }
+        assert reads.len() >= 6 && reads.len() % 6 == 0
+        for i in 0..reads.len() { assert reads[i] == PROBE_READS + i.to_u32() }
+        for id in reads { b.c.probe_pixels(id, 4, Vec.filled(64, (id & 255).to_u8())) }
+        let first = render.cubemap_path(b.c.world.world.cubemaps[0].name, "oa_dm3", 0)
+        assert b.c.fs.exists(first)
+        assert b.c.fs.exists(render.cubemap_path(b.c.world.world.cubemaps[reads.len() / 6 - 1].name, "oa_dm3", reads.len().to_u32() / 6 - 1))
+        b.c.graphics_info(render.GfxInfo { vendor: "Maker" })
+        let said = q.text(b.c.output)
+        assert said.contains("Saved cubemap 0 as $first\n") && said.contains("GL_VENDOR: Maker\n") && said.contains("MODE: -2, 640 x 480 ")
+        assert said.contains("Mode  3: 640x480\n") && said.contains(render.GFX_MEM_INFO)
+        assert said.contains(" : Total models\n") && said.contains(" : (3) models/players/") && said.contains(" surfaces)\n")
+        // The files are used at the next start, and a broken one is drawn again.
+        assert b.c.save_file(first, b"not a picture")
+        b.c.probes.clear()
+        b.c.cmds.add_text("vid_restart\n")
+        for _ in 0..20 { b.frame(16)? }
+        assert b.c.probes.draws.len() > 0
+        let broken = b.c.shading.context.cubemaps[0].image
+        let sides = 0u32
+        for v in b.c.probes.views { if v.target == render.TARGET_CUBE && v.face != 0 {
+            assert v.face / 8 == broken
+            sides |= 1 << (v.face % 8)
+        } }
+        assert sides == 63
+        for i in 1u32..7 { assert b.c.shading.probe_found(i) }
+    }
+}
+
+test "compressed music plays, and starts again at its end" {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
+        let r = Rig { c: sample_client("")? }
+        for _ in 0..5 { r.frame(16)? }
+        let name = ""
+        for file in r.c.fs.list_files("music", ".ogg") { if name.is_empty() { name = "music/${assets.strip_extension(file)}" } }
+        assert !name.is_empty()
+        r.c.cmds.add_text("set s_musicvolume 1;music $name\n")
+        r.frame(16)?
+        r.loudest = 0.0
+        r.quiet_frames = 0
+        for _ in 0..300 { r.frame(16)? }
+        std.sys.Stdio.eprintln("$name loudest ${r.loudest} quiet ${r.quiet_frames}")
+        assert r.loudest > 0.01
+        assert r.c.tracks.len() == 1
+        // A piece shorter than a second, for five seconds: it goes round.
+        let short = "sound/player/neko/fall1"
+        assert r.c.fs.exists("$short.ogg")
+        r.c.cmds.add_text("music $short\n")
+        for _ in 0..250 { r.frame(16)? }
+        r.loudest = 0.0
+        for _ in 0..60 { r.frame(16)? }
+        std.sys.Stdio.eprintln("$short loudest ${r.loudest}")
+        assert r.loudest > 0.01
+        r.c.cmds.add_text("stopmusic\n")
+        for _ in 0..30 { r.frame(16)? }
+        assert r.c.tracks.is_empty()
+    }
+}

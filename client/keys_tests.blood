@@ -1,0 +1,133 @@
+/// Keys, the mouse, the console and chat, against the C engine's cl_input.c, cl_keys.c and cl_console.c.
+namespace client
+
+fn hash_console(c: Console) -> u32 {
+    let h = HASH_START
+    let row: Vec<u8> = []
+    for i in 0..c.total_lines {
+        row.clear()
+        for v in c.line(c.current + c.total_lines - i) {
+            row.push((v & 0xff).to_u8())
+            row.push((v >> 8).to_u8())
+        }
+        h = hash_bytes(h, row)
+    }
+    h
+}
+
+fn hex8(v: u32) -> str {
+    let s = hex(v)
+    let out = ""
+    for _ in s.len()..8 { out.push("0") }
+    out.push(s)
+    out
+}
+
+fn show_console(mut c: Client, mut out: Vec<u8>) {
+    out.push_str("console ${hex8(hash_console(c.console))} ${c.console.current} ${c.console.x} ${c.console.display} ${c.console.line_width} times")
+    for t in c.console.times { out.push_str(" $t") }
+    out.push('\n')
+    for back in 0u64..6 {
+        let row = c.console.line(c.console.current + c.console.total_lines - 5 + back)
+        let end = row.len()
+        while end > 0 && row[end - 1] & 0xff == 32 { end -= 1 }
+        out.push('|')
+        for i in 0..end { out.push((row[i] & 0xff).to_u8()) }
+        out.push('\n')
+    }
+    out.push_str("line ${c.line.cursor} ${c.line.scroll} [")
+    out.push_bytes(c.line.buffer)
+    out.push_str("] chat ${c.chat.cursor} ${c.chat.scroll} [")
+    out.push_bytes(c.chat.buffer)
+    out.push_str("] to ${c.chat_player} ${truth(c.chat_team)} over ${truth(c.keys.overstrike)} catcher ${c.keys.catcher} any ${c.keys.any_down}\nhistory [")
+    out.push_bytes(c.fs.written_data("none/q3history") ?? Vec.new<u8>())
+    out.push_str("]\ndump [")
+    out.push_bytes(c.fs.written_data("none/out.txt") ?? Vec.new<u8>())
+    out.push_str("]\n")
+}
+
+/// The reliable commands made since the last look.
+fn show_sent(mut c: Client, mut seen: i32, mut out: Vec<u8>) {
+    while seen < c.conn.reliable_sequence {
+        seen += 1
+        out.push_str("server ")
+        out.push_bytes(c.conn.reliable_commands[ring(seen, 64)])
+        out.push('\n')
+    }
+    // A server that has them all, so that they can go on.
+    c.conn.reliable_acknowledge = seen
+}
+
+test "keys, mouse, console and chat do what they do in C" {
+    provide { std.sys.Host, Interpreted } {
+        let fs = assets.Vfs.new("none") catch { _ => fail TestError { what: "no file system" } }
+        let c = Client.new(Config { base_game: "none", history_file: "q3history" }, move fs, 0)?
+        c.running = true
+        c.active.sensitivity = 1.0
+        c.clipboard = b"pasted text\nnever"
+        c.console = Console {}
+        c.load_history()
+        c.chat_player = 0
+        c.line.width = 78
+        let out: Vec<u8> = []
+        let sent: i32 = 0
+        let script = load_file("$ORACLE/keys.script")?
+        let at: u64 = 0
+        while at < script.len() {
+            let end = script.view_of().find_byte(at, script.len(), '\n')
+            let line = script.view_of()[at..end]
+            at = end + 1
+            let rest = line[std.num.min(2, line.len())..]
+            let words = q.text(rest).split(" ")
+            let n = [0i32, 0, 0]
+            for i in 0..std.num.min(words.len(), 3) { n[i] = q.atoi(words[i]) }
+            match line[0] {
+                'c' => {
+                    c.cmds.add_text(rest)
+                    c.cmds.add_text(b"\n")
+                    c.run_all_commands()?
+                }
+                'k' => c.key(n[0], n[1] != 0, n[2])?
+                'h' => c.character(n[0])?
+                'm' => c.mouse(n[0], n[1])?
+                'j' => c.joystick(n[0].to_u64(), n[1])
+                'w' => {
+                    c.active.user_cmd_value = n[0]
+                    c.active.sensitivity = q.atof(words[1]).to_f32()
+                }
+                'o' => {
+                    c.conn.state = n[0]
+                    c.set_catcher(n[1])?
+                }
+                'r' => {
+                    c.config.width = n[0].to_u32()
+                    c.console.fit(n[0].to_u64(), 1.0)
+                }
+                'p' => {
+                    let text = rest.to_vec()
+                    text.push('\n')
+                    c.print_bytes(text)
+                }
+                'd' => show_console(mut c, mut out)
+                _ => {
+                    c.frame_time = n[0] - c.now
+                    c.real_time += c.frame_time
+                    c.now = n[0]
+                    c.active.server_time = n[0]
+                    c.run_all_commands()?
+                    show_sent(mut c, mut sent, mut out)
+                    c.create_new_commands()
+                    let u = c.active.cmds[ring(c.active.cmd_number, CMD_BACKUP.to_i32())]
+                    let v = c.active.view_angles
+                    out.push_str("${c.active.cmd_number}: ${u.server_time} ${u.angles[0]} ${u.angles[1]} ${u.angles[2]} ${hex8(u.buttons.to_u32())} ${u.weapon} ${u.forward} ${u.right} ${u.up} ${hex8(v.x.to_bits())} ${hex8(v.y.to_bits())}\n")
+                }
+            }
+            show_sent(mut c, mut sent, mut out)
+        }
+        let expected = load_file("$ORACLE/keys.txt")?
+        if out != expected {
+            std.sys.Fs.write("out/keys.txt", out) catch { std.sys.IoError { .. } => fail TestError { what: "cannot write out/keys.txt" } }
+            fail TestError { what: "compare out/keys.txt with client/oracle/keys.txt" }
+        }
+    }
+}

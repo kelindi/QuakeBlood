@@ -5,6 +5,8 @@ struct Both {
     c: Client
     s: server.Server
     now: i32 = 1000i32
+    /// How often the client's part of the frames took memory.
+    allocations: u64 = 0u64
 }
 
 /// Hands what the two share to the other one.
@@ -51,7 +53,9 @@ fn Both.frame(mut b: Both, msec: i32) needs { vm.Native, assets.PakSource } fail
     }
     b.c.output.push_bytes(b.s.take_console())
     b.c.sound_played += (msec * 48).to_i64()
+    let before = std.perf.heap_allocs()
     b.c.finish_frame()?
+    b.allocations += std.perf.heap_allocs() - before
     b.c.shading.registry.images.uploads.clear()
     for r in std.mem.take(mut b.c.requests) {
         if r is .KillServer(why) {
@@ -90,10 +94,13 @@ test "a local match with bots" {
         b.c.cmds.add_text("addbot sarge 3\naddbot grism 3\n")
         for i in 0..1500 {
             if i == 300 { b.c.cmds.add_text("team free\n+forward\n+attack\n") }
+            if i == 1000 { b.allocations = 0 }
             b.frame(16)?
         }
+        std.sys.Stdio.eprintln("allocations ${b.allocations} in 500 frames")
         std.sys.Stdio.eprintln("state ${b.c.conn.state} snap ${b.c.active.snap.message} draws ${b.c.frame.draws.len()} health ${b.c.active.snap.player.stats[0]}")
         std.sys.Stdio.eprintln(q.text(b.c.output))
         assert b.c.conn.state == CA_ACTIVE
+        assert b.allocations < 500
     }
 }

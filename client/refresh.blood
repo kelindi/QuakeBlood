@@ -53,7 +53,8 @@ fn Client.save_file(mut c: Client, name: str, d: [u8]) -> bool {
 
 /// CL_InitRenderer and R_Init: forgets every shader, model and picture and reads the scripts again.
 /// Every picture and mesh the host has uploaded is out of date after this; generation tells it so.
-fn Client.start_renderer(mut c: Client) {
+fn Client.start_renderer(mut c: Client) fails { q.ComError } {
+    c.take_latched()?
     c.vars.modified_flags &= ~q.CVAR_LATCH
     c.generation += 1
     c.world = world.Renderer.new(c.world_config())
@@ -198,6 +199,12 @@ fn Client.load_pictures(mut c: Client) {
     while c.shading.registry.images.wanted.len() > 0 {
         let list = std.mem.take(mut c.shading.registry.images.wanted)
         for id in list { c.load_image(id) }
+        // A reflection probe whose file is of no use is drawn instead.
+        if c.shading.replace_failed_probes() {
+            c.probes.clear()
+            // There are no probes without a world.
+            c.world.render_probes(mut c.shading, mut c.probes) catch { world.NoWorld { .. } => return }
+        }
     }
     c.take_shader_warnings()
 }
@@ -205,7 +212,20 @@ fn Client.load_pictures(mut c: Client) {
 fn Client.load_image(mut c: Client, id: u32) {
     let path = c.shading.registry.images.list[id.to_u64()].path.clone()
     let compressed = c.shading.registry.settings.compressed_textures
-    let found: Option<assets.LoadedTexture> = c.fs.load_texture(path, compressed) catch { _ => .None }
+    let found: Option<assets.LoadedTexture> = c.fs.load_texture(path, compressed) catch {
+        assets.BadPicture { why } => {
+            c.print("^3WARNING: $path: $why\n")
+            .None
+        }
+        assets.BadPak { why, .. } => {
+            c.print("^3WARNING: $path: $why\n")
+            .None
+        }
+        e => {
+            c.print("^3WARNING: $path: $e\n")
+            .None
+        }
+    }
     if move found is .Some(p) {
         c.shading.registry.images.accept_texture(id, move p.texture) catch { render.BadPixels { .. } => c.shading.registry.images.reject(id) }
     } else {

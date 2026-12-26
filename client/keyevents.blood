@@ -282,7 +282,7 @@ fn Client.enter_line(mut c: Client) {
         first = '\\'
     }
     let text = c.line.buffer.clone()
-    c.print("]${q.text(text)}\n")
+    c.print_around("]", text, "\n")
     if first == '\\' || first == '/' {
         c.cmds.add_text(text.view_of()[1..])
         c.cmds.add_text(b"\n")
@@ -348,7 +348,7 @@ fn Client.message_key(mut c: Client, key: i32) needs { vm.Native } fails { q.Com
 /// CL_LoadConsoleHistory
 fn Client.load_history(mut c: Client) {
     let name = c.config.history_file.clone()
-    let .Some(d) = c.read_file(name) else { return c.dprint("Couldn't read $name.\n") }
+    let .Some(d) = c.read_file(name) else { return c.print("Couldn't read $name.\n") }
     if d.len() >= MAX_SAVED_HISTORY { return c.print("Couldn't read $name.\n") }
     // Newest first.
     let found: Vec<q.Field> = []

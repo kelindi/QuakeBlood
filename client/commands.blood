@@ -15,8 +15,8 @@ fn Client.forward_to_server(mut c: Client) fails { q.ComError } {
 fn Client.list_config_strings(mut c: Client) {
     if c.conn.state != CA_ACTIVE { return c.print("Not connected to a server.\n") }
     for i in 0..q.MAX_CONFIGSTRINGS {
-        let s = q.text(c.active.config_string(i))
-        if !s.is_empty() { c.print("${pad_left(i.to_i32(), 4)}: $s\n") }
+        let s = c.active.config_string(i).to_vec()
+        if !s.is_empty() { c.print_around("${pad_left(i.to_i32(), 4)}: ", s, "\n") }
     }
 }
 
@@ -30,14 +30,27 @@ fn pad_left(n: i32, width: u64) -> str {
 fn Client.show_client_info(mut c: Client) fails { q.ComError } {
     c.print("--------- Client Information ---------\nstate: ${c.conn.state}\nServer: ${c.conn.server_name}\nUser info settings:\n")
     let info = c.vars.info_string(q.CVAR_USERINFO)?
-    // Info_Print
-    let words = q.text(info).split("\\")
-    let i: u64 = 1
-    while i < words.len() {
-        c.print("${pad_right(words[i], 20)}${if i + 1 < words.len() { words[i + 1].clone() } else { "MISSING VALUE" }}\n")
-        i += 2
-    }
+    c.print_pairs(info, 20, "MISSING VALUE")
     c.print("--------------------------------------\n")
+}
+
+/// Info_Print: "\\name\\value" pairs, one a line, the names filled up to a width.
+fn Client.print_pairs(mut c: Client, info: [u8], width: u64, missing: str) {
+    let at: u64 = 1
+    while at < info.len() {
+        let middle = info.find_byte(at, info.len(), '\\')
+        let line = info[at..middle].to_vec()
+        for _ in line.len()..width { line.push(' ') }
+        at = middle + 1
+        if at <= info.len() {
+            let end = info.find_byte(at, info.len(), '\\')
+            line.push_bytes(info[at..end])
+            at = end + 1
+        } else {
+            line.push_str(missing)
+        }
+        c.print_around("", line, "\n")
+    }
 }
 
 /// CL_Reconnect_f
@@ -59,7 +72,7 @@ fn Client.show_ip(mut c: Client) {
 /// CL_SetModel_f
 fn Client.set_model(mut c: Client) fails { q.ComError } {
     let name = c.cmds.args.argv(1).to_vec()
-    if name.is_empty() { return c.print("model is set to ${q.text(c.vars.string(b"model"))}\n") }
+    if name.is_empty() { return c.print_around("model is set to ", c.vars.string(b"model").to_vec(), "\n") }
     c.vars.set(b"model", name)?
     c.vars.set(b"headmodel", name)?
 }
@@ -78,7 +91,7 @@ fn Client.say_to(mut c: Client) fails { q.ComError } {
         line.push('"')
         return c.add_reliable_command(line, false)?
     }
-    c.print("No such player name: ${q.text(name)}.\n")
+    c.print_around("No such player name: ", name, ".\n")
 }
 
 /// The names in the players' configstrings, by client number; empty where there is nobody.

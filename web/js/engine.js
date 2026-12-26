@@ -28,7 +28,7 @@ export const latinOf = bytes => { let s = ''; for (const b of bytes) s += String
 export class EngineTrap extends Error {}
 
 export async function loadEngine(source, hooks) {
-  let e, handle, dead = null, value = '', inside = false;
+  let e, handle, dead = null, value = '', inside = false, emptying = false;
   const later = [];
   const view = (at, length) => new Uint8Array(e.memory.buffer, at >>> 0, length >>> 0);
   const env = {
@@ -79,7 +79,11 @@ export async function loadEngine(source, hooks) {
       inside = false;
       if (!dead) for (const [at, length] of held) e.blood_free(at, length);
     }
-    while (later.length) later.shift()();
+    // work may call the engine itself; what waits behind it must not start in its middle
+    if (!emptying) {
+      emptying = true;
+      try { while (later.length) later.shift()(); } finally { emptying = false; }
+    }
     return answer;
   }
 

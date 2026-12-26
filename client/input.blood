@@ -337,7 +337,7 @@ fn Client.ready_to_send(mut c: Client) -> bool fails { q.ComError } {
 /// ones are repeated, so that a lost packet costs nothing.
 fn Client.write_packet(mut c: Client) fails { q.ComError } {
     if c.conn.playing || c.conn.state == CA_CINEMATIC { return }
-    let msg = std.mem.replace(mut c.out_message, q.Msg.new(0))
+    let msg = std.mem.replace(mut c.out_message, q.Msg {})
     if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
     msg.clear()
     msg.bitstream()

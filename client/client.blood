@@ -31,7 +31,8 @@ pub struct Config {
     pub held_videos: Vec<str> = []
     /// What to call this game to master servers that only know its old protocol.
     pub legacy_master_name: str = ""
-    /// The host can record and play Opus voice.
+    /// The host has an Opus codec of its own and wants Request.EncodeVoice and DecodeVoice. Otherwise the
+    /// client encodes and decodes voice itself.
     pub voice: bool = false
     /// Shown in the console's corner.
     pub version: str = "Blood"
@@ -68,7 +69,7 @@ pub enum Request {
     Resolve(str)
     /// Fetch a file by HTTP and answer with Client.fetched.
     Fetch { url: str, name: str }
-    /// Decode a compressed sound file and answer with sound.supply or Client.no_sound.
+    /// No longer sent: the client decodes every sound itself. A host may drop its answer.
     DecodeSound { sfx: i32, name: str, data: Vec<u8> }
     /// The game folder changed: mount its archives, then call Client.files_changed.
     GameChanged(str)
@@ -80,15 +81,16 @@ pub enum Request {
     /// is in Client.cgame or Client.ui, and file is what it was loaded from. The host compiles it, then calls
     /// use_compiled on it; it may take its time. The module made for the program before this one can go then.
     Compile { module: vm.Module, file: Vec<u8> }
-    /// Open a compressed music file and answer with sound.stream_opened or sound.stream_failed; then read
-    /// decoded music from it and answer with sound.stream_data; then forget it.
+    /// These three are no longer sent either: the client reads every kind of music itself.
     OpenMusic { stream: u32, name: str, data: Vec<u8> }
     ReadMusic { stream: u32, bytes: u32 }
     CloseMusic(u32)
-    /// Encode voice with Opus and answer with Client.voice_encoded.
+    /// With Config.voice only: encode voice with Opus and answer with Client.voice_encoded.
     EncodeVoice(sound.ToEncode)
-    /// Decode voice and answer with Client.voice_decoded.
+    /// With Config.voice only: decode voice and answer with Client.voice_decoded.
     DecodeVoice(sound.ToDecode)
+    /// Answer with Client.graphics_info.
+    GraphicsInfo
 }
 
 /// What Client.run_commands wants the host to do before it is called again.
@@ -178,6 +180,9 @@ pub struct Client {
     pub sound_played: i64 = 0i64
     pub sound_ahead: u32 = 4800u32
     tracks: Vec<Track> = []
+    music: Vec<u8> = []
+    voices: Voices = Voices {}
+    probe_export: ProbeExport = ProbeExport {}
     /// Seconds since 1970 and the seconds to add for local time. The host keeps them up to date.
     pub unix_time: i64 = 0i64
     pub utc_offset: i32 = 0i32
@@ -217,13 +222,13 @@ pub struct Client {
 /// Client commands have numbers of their own, so that the host's can be told apart.
 const FIRST_COMMAND: u32 = 0x1000
 const FIRST_BUTTON: u32 = 0x2000
-const COMMANDS: [str; 50] = [
+const COMMANDS: [str; 56] = [
     "cmd", "configstrings", "clientinfo", "snd_restart", "vid_restart", "disconnect", "record", "demo", "cinematic", "stoprecord",
     "connect", "reconnect", "localservers", "globalservers", "rcon", "ping", "serverstatus", "showip", "fs_openedList",
     "fs_referencedList", "model", "video", "stopvideo", "sayto", "toggleconsole", "togglemenu", "messagemode", "messagemode2",
     "messagemode3", "messagemode4", "clear", "condump", "bind", "unbind", "unbindall", "bindlist", "centerview", "voip", "quit",
     "writeconfig", "play", "music", "stopmusic", "s_list", "s_stop", "s_info", "shaderlist", "imagelist", "+voiprecord",
-    "-voiprecord",
+    "-voiprecord", "gfxinfo", "gfxmeminfo", "exportCubemaps", "skinlist", "modelist", "modellist",
 ]
 
 /// Makes a client over files that are already mounted. Call start before anything else.
@@ -247,7 +252,7 @@ pub fn Client.beside(move config: Config, move vars: q.Cvars, move cmds: q.Comma
     }
     c.conn.state = CA_DISCONNECTED
     c.register_cvars()?
-    c.start_sound()
+    c.start_sound()?
     for i in 0..COMMANDS.len() { c.cmds.add(COMMANDS[i], FIRST_COMMAND + i.to_u32()) }
     for i in 0..BUTTON_NAMES.len() {
         c.cmds.add("+${BUTTON_NAMES[i]}", FIRST_BUTTON + i.to_u32() * 2)
@@ -281,7 +286,7 @@ pub fn Client.start(mut c: Client, random: [u8]) needs { vm.Native } fails { q.C
     c.update_guid(b"")?
     let change = c.net.configure(mut c.vars, true, .Client)?
     if change.stop || change.start { c.requests.push(.Network(change)) }
-    c.start_renderer()
+    c.start_renderer()?
     c.print("----- Client Initialization Complete -----\n")
     let started = try c.start_users()
     c.settle(move started)?
@@ -324,6 +329,14 @@ fn Client.print_bytes(mut c: Client, s: [u8]) {
     if c.vars.integer(b"cl_noprint") != 0 { return }
     c.console.fit(c.config.width.to_u64(), c.vars.value(b"con_scale"))
     c.console.print(s, c.real_time)
+}
+
+/// The same with a text of the player's or the server's in the middle, whose bytes may be any.
+fn Client.print_around(mut c: Client, before: str, text: [u8], after: str) {
+    let d = std.bytes.of_str(before)
+    d.push_bytes(text)
+    d.push_str(after)
+    c.print_bytes(d)
 }
 
 /// Com_DPrintf
@@ -420,7 +433,7 @@ fn Client.start_frame(mut c: Client, now: i32) needs { vm.Native } fails { q.Com
 }
 
 fn Client.read_local_packets(mut c: Client) needs { vm.Native } fails { q.ComError } {
-    let msg = std.mem.replace(mut c.packet_message, q.Msg.new(0))
+    let msg = std.mem.replace(mut c.packet_message, q.Msg {})
     if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
     while c.running && !c.loading.resting && c.net.receive(.Client, mut msg) {
         let done = try c.packet_event(.Loopback, mut msg)
@@ -437,7 +450,7 @@ fn Client.read_local_packets(mut c: Client) needs { vm.Native } fails { q.ComErr
 pub fn Client.receive(mut c: Client, from: q.NetAdr, data: [u8]) needs { vm.Native } fails { q.ComError } {
     if !c.running { return }
     if (c.loading.resting || !c.loading.held.is_empty()) && c.hold(.Packet { from, data: data.to_vec() }) { return }
-    let msg = std.mem.replace(mut c.packet_message, q.Msg.new(0))
+    let msg = std.mem.replace(mut c.packet_message, q.Msg {})
     if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
     let sender = c.net.accept(from, data, mut msg)
     let done: Result<(), q.ComError> = if sender is .Some(adr) { try c.packet_event(adr, mut msg) } else { .Ok(()) }
@@ -597,6 +610,12 @@ fn Client.own_command(mut c: Client, id: u32) needs { vm.Native } fails { q.ComE
         }
         "shaderlist" => c.list_shaders()
         "imagelist" => c.list_images()
+        "skinlist" => c.list_skins()
+        "modelist" => c.list_video_modes()
+        "gfxinfo" => c.requests.push(.GraphicsInfo)
+        "gfxmeminfo" => c.print(render.GFX_MEM_INFO)
+        "exportCubemaps" => c.probe_export.wanted = true
+        "modellist" => c.print(c.world.model_listing())
         _ => {}
     }
 }
@@ -638,6 +657,7 @@ fn Client.run_frame(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.check_for_resend()?
     c.set_cgame_time()?
     c.update_screen()?
+    c.read_probes()
     c.update_sound()?
     c.capture_voice()?
     c.run_screen_cinematic()?
@@ -677,7 +697,7 @@ fn Client.flush_memory(mut c: Client) needs { vm.Native } fails { q.ComError } {
     c.shutdown_ui()?
     c.registered = false
     if c.vars.integer(b"sv_running") == 0 { c.map = cm.Map.empty() }
-    c.start_renderer()
+    c.start_renderer()?
     c.start_users()?
 }
 
@@ -694,7 +714,8 @@ fn Client.start_users(mut c: Client) needs { vm.Native } fails { q.ComError } {
 }
 
 /// S_Init
-fn Client.start_sound(mut c: Client) {
+fn Client.start_sound(mut c: Client) fails { q.ComError } {
+    c.take_latched()?
     let config = sound.config_from_cvars(c.vars, c.config.sound_rate)
     config.silent_missing = c.config.silent_missing
     c.sound = sound.System.new(config)
@@ -705,7 +726,7 @@ fn Client.start_sound(mut c: Client) {
 
 /// CL_Snd_Restart_f
 fn Client.restart_sound(mut c: Client) needs { vm.Native } fails { q.ComError } {
-    c.start_sound()
+    c.start_sound()?
     c.restart_video()?
 }
 
@@ -722,7 +743,7 @@ fn Client.restart_video(mut c: Client) needs { vm.Native } fails { q.ComError } 
     c.restart_files_if_needed(false)?
     c.registered = false
     c.vars.set(b"cl_paused", b"0")?
-    c.start_renderer()
+    c.start_renderer()?
     c.start_users()?
     if c.conn.state > CA_CONNECTED && c.conn.state != CA_CINEMATIC {
         c.start_cgame(.Checksums)?

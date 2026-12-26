@@ -83,6 +83,12 @@ export function createVideo(canvas, { onProblem, onPixels, onRestored, followsMo
       video.setFilter();
       return back.gpu;
     },
+    // For gfxinfo: vendor, renderer, version, extensions and how many pictures a program can use.
+    describe() {
+      const gl = canvas.getContext('webgl2'), more = gl.getExtension('WEBGL_debug_renderer_info');
+      return [gl.getParameter(more?.UNMASKED_VENDOR_WEBGL ?? gl.VENDOR), gl.getParameter(more?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER),
+        gl.getParameter(gl.VERSION), gl.getSupportedExtensions().join(' '), gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)];
+    },
     // r_textureMode and the anisotropy settings
     setFilter() {
       const anisotropy = +engine.cvar('r_ext_texture_filter_anisotropic') ? +engine.cvar('r_ext_max_anisotropy') : 1;

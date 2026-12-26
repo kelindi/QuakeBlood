@@ -100,6 +100,14 @@ const VARS_AC: [(str, str); 1] = [
     ("r_lodCurveError", "250"),
 ]
 
+/// R_Register and S_Init ask for their variables at every start, which is when latched values count.
+fn Client.take_latched(mut c: Client) fails { q.ComError } {
+    for (name, value) in VARS_AL { let _ = c.vars.get(name, value, q.CVAR_ARCHIVE | q.CVAR_LATCH)? }
+    for (name, value) in VARS_L { let _ = c.vars.get(name, value, q.CVAR_LATCH)? }
+    for (name, value) in VARS_CL { let _ = c.vars.get(name, value, q.CVAR_CHEAT | q.CVAR_LATCH)? }
+    sound.register_cvars(mut c.vars)?
+}
+
 fn Client.register_cvars(mut c: Client) fails { q.ComError } {
     for (name, value) in VARS_PLAIN { let _ = c.vars.get(name, value, 0)? }
     for (name, value) in VARS_T { let _ = c.vars.get(name, value, q.CVAR_TEMP)? }
@@ -113,11 +121,8 @@ fn Client.register_cvars(mut c: Client) fails { q.ComError } {
     for (name, value) in VARS_CY { let _ = c.vars.get(name, value, q.CVAR_CHEAT | q.CVAR_SYSTEMINFO)? }
     for (name, value) in VARS_RY { let _ = c.vars.get(name, value, q.CVAR_ROM | q.CVAR_SYSTEMINFO)? }
     for (name, value) in VARS_Y { let _ = c.vars.get(name, value, q.CVAR_SYSTEMINFO)? }
-    for (name, value) in VARS_AL { let _ = c.vars.get(name, value, q.CVAR_ARCHIVE | q.CVAR_LATCH)? }
-    for (name, value) in VARS_L { let _ = c.vars.get(name, value, q.CVAR_LATCH)? }
-    for (name, value) in VARS_CL { let _ = c.vars.get(name, value, q.CVAR_CHEAT | q.CVAR_LATCH)? }
     for (name, value) in VARS_AC { let _ = c.vars.get(name, value, q.CVAR_ARCHIVE | q.CVAR_CHEAT)? }
-    sound.register_cvars(mut c.vars)?
+    c.take_latched()?
     sound.register_voip_cvars(mut c.vars)?
     let config = c.config.clone()
     let _ = c.vars.get(b"com_protocol", "${config.protocol}", q.CVAR_SERVERINFO | q.CVAR_INIT)?

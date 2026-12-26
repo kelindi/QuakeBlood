@@ -31,9 +31,9 @@ function state(text, part) {
 const megabytes = what => (got, total) => state('Loading ' + what + ': ' + Math.round(got / 1e6) + ' of ' + Math.round(total / 1e6) + ' MB', total ? got / total : 1);
 const nextFrame = () => new Promise(done => requestAnimationFrame(done));
 
-// pixels of a frame: 1 and 3 go to the engine as they are, 2 and 4 as JPEG files (READ_* in web/shots.blood)
+// pixels of a frame: 2 and 4 go to the engine as JPEG files, the others as they are (READ_* in web/shots.blood and listings.blood)
 async function pixelsCame(id, pixels, width, height) {
-  if (id === 1 || id === 3) return engine.call('qb_pixels', id, width, height, pixels);
+  if (id === 1 || id === 3 || id >= 0x10000) return engine.call('qb_pixels', id, width, height, pixels);
   const picture = new ImageData(width, height), row = width * 4;
   for (let y = 0; y < height; y++) picture.data.set(pixels.subarray((height - 1 - y) * row, (height - y) * row), y * row);
   for (let i = 3; i < picture.data.length; i += 4) picture.data[i] = 255;
@@ -224,6 +224,7 @@ async function run() {
   if (server) args += ' +connect ' + (/^wss?:/i.test(server) ? network.addressOf(server) : server);
   if (!engine.call('qb_start', args, random, canvas.width, canvas.height, gpu.floatTargets, gpu.maxSamples, gpu.maxSize, gpu.blocks, audio.rate, await canUseVoice(), now())) return end('The game could not start');
   started = true;
+  engine.call('qb_graphics', ...video.describe());
   video.setFilter();
   listenForInput(canvas, engine, now);
   listenForTouch(canvas, engine, now, () => show.catcher);

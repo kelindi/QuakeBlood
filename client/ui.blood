@@ -184,8 +184,8 @@ fn Client.ui_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 needs { vm.Na
         UI_CVAR_SET => c.vars.set_safe(m.cstr(m.arg(1)), m.cstr(m.arg(2)))?
         UI_CVAR_VARIABLEVALUE => return c.vars.value(m.cstr(m.arg(1))).to_bits().to_i32()
         UI_CVAR_VARIABLESTRINGBUFFER => {
-            let name = m.cstr(m.arg(1)).to_vec()
-            give(mut m, 2, c.vars.string(name))?
+            let found = c.vars.find(m.cstr(m.arg(1)))
+            if found is .Some(h) { give(mut m, 2, c.vars.vars[h.to_u64()].string)? } else { give(mut m, 2, b"")? }
         }
         UI_CVAR_SETVALUE => c.vars.set_value_safe(m.cstr(m.arg(1)), m.arg_f32(2))?
         UI_CVAR_RESET => c.vars.reset(m.cstr(m.arg(1)))?

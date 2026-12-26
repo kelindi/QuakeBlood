@@ -21,6 +21,7 @@ pub fn Game.answer_requests(mut g: Game) needs { Page, Programs, vm.Native, asse
             // only a client without a server beside it asks
             .Network(_) => {}
             .Capture => g.shots.video = true
+            .GraphicsInfo => g.gfx_info()
             .EncodeVoice(v) => Page.voice(if v.reset { VOICE_RESET } else { 0 }, v.pcm)
             .DecodeVoice(v) => {
                 let flags = if v.reset { VOICE_RESET } else { 0u32 }

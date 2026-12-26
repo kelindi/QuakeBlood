@@ -75,6 +75,8 @@ pub fn Video.load_pictures(mut v: Video, mut files: GameFiles, count: u32) -> u3
     for i in done..v.painter.registry.images.wanted.len() { rest.push(v.painter.registry.images.wanted[i]) }
     v.painter.registry.images.wanted = move rest
     send_uploads(mut v.painter.registry.images)
+    // a probe whose file was of no use is drawn instead
+    if v.painter.replace_failed_probes() { let _ = v.draw_probes() }
     v.painter.registry.images.wanted.len().to_u32()
 }
 

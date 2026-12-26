@@ -67,7 +67,13 @@ pub fn Game.shot_command(mut g: Game, id: u32, line: [u8]) needs { Page } {
 priv fn shot_name(n: u32, ext: str) -> str { "screenshots/shot${n / 1000 % 10}${n / 100 % 10}${n / 10 % 10}${n % 10}.$ext" }
 
 priv fn Game.give_file(mut g: Game, name: str) needs { Page } {
-    let found = g.c.fs.read_file(name) catch { _ => .None }
+    if name.is_empty() { return g.c.print("usage: savefile <file>, such as screenshots/shot0000.tga\n") }
+    let found = g.c.fs.read_file(name) catch {
+        assets.BadPak { why, .. } => { return g.c.print("$name: $why\n") }
+        // opening for reading has no other way to fail
+        assets.FsError.EmptyName => .None
+        _ => { return g.c.print("$name cannot be read\n") }
+    }
     if found is .Some(data) { Page.ask(ASK_GIVE, 0, name, data) } else { g.c.print("usage: savefile <file>, such as screenshots/shot0000.tga\n") }
 }
 
@@ -86,6 +92,7 @@ pub fn Game.read_screen(mut g: Game) {
 
 /// Pixels of a frame, bottom row first, for READ_SHOT and READ_VIDEO.
 pub fn Game.pixels(mut g: Game, id: u32, width: u32, height: u32, pixels: [u8]) {
+    if id >= client.PROBE_READS { return g.c.probe_pixels(id, width, pixels) }
     if id == READ_VIDEO {
         let row = width.to_u64() * 4
         let turned: Vec<u8> = []
@@ -112,7 +119,16 @@ priv fn Game.next_shot(mut g: Game, jpeg: bool) -> Option<Shot> {
     .None
 }
 
-priv fn Game.write_shot(mut g: Game, path: str, data: [u8]) {
-    let ok = g.c.fs.write_file(path, data) catch { _ => false }
+/// False, with a message, if the file system refuses.
+pub fn Game.write_file(mut g: Game, path: str, data: [u8]) -> bool {
+    let ok = g.c.fs.write_file(path, data) catch { e => {
+        g.c.print("$path: $e\n")
+        false
+    } }
     if !ok { g.c.print("Couldn't write $path\n") }
+    ok
+}
+
+priv fn Game.write_shot(mut g: Game, path: str, data: [u8]) {
+    let _ = g.write_file(path, data)
 }

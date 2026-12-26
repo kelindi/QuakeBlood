@@ -147,7 +147,7 @@ fn Client.read_demo_message(mut c: Client) needs { vm.Native } fails { q.ComErro
         c.print("Demo file was truncated.\n")
         return c.demo_completed()?
     }
-    let msg = std.mem.replace(mut c.demo_message, q.Msg.new(0))
+    let msg = std.mem.replace(mut c.demo_message, q.Msg {})
     if msg.max_size == 0 { msg = q.Msg.new(q.MAX_MSGLEN) }
     msg.load(c.conn.demo.view_of()[at + 8..at + 8 + size.to_u64()])
     c.conn.demo_at = at + 8 + size.to_u64()

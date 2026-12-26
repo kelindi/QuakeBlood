@@ -52,6 +52,13 @@ pub fn qb_restore(h: u64, path: [u8], data: [u8]) {
     std.hot.with_box_mut<Engine, ()>(h) { e => e.files.fs.restore_written(q.text(path), data.to_vec()) }
 }
 
+/// What the browser says of its graphics, for gfxinfo. "extensions" are names with a space between them.
+@export("qb_graphics")
+pub fn qb_graphics(h: u64, vendor: [u8], renderer: [u8], version: [u8], extensions: [u8], texture_units: u32) {
+    let graphics = Graphics { vendor: q.text(vendor), renderer: q.text(renderer), version: q.text(version), extensions: q.text(extensions), texture_units }
+    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].graphics = graphics.clone() } }
+}
+
 @export("qb_pixels")
 pub fn qb_pixels(h: u64, id: u32, width: u32, height: u32, pixels: [u8]) {
     std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].pixels(id, width, height, pixels) } }

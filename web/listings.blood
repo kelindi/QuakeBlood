@@ -1,0 +1,21 @@
+/// gfxinfo: what only the browser knows of its graphics.
+namespace web
+
+pub struct Graphics {
+    pub vendor: str = ""
+    pub renderer: str = ""
+    pub version: str = ""
+    /// Names with a space between them.
+    pub extensions: str = ""
+    pub texture_units: u32 = 0u32
+}
+
+/// The answer to client.Request.GraphicsInfo; the client adds its settings and prints it.
+pub fn Game.gfx_info(mut g: Game) {
+    let extensions: Vec<str> = []
+    for e in g.graphics.extensions.split(" ") { extensions.push(e.clone()) }
+    g.c.graphics_info(render.GfxInfo {
+        vendor: g.graphics.vendor.clone(), renderer: g.graphics.renderer.clone(), version: g.graphics.version.clone(), extensions
+        max_texture_size: g.c.config.max_texture_size, texture_units: g.graphics.texture_units
+    })
+}

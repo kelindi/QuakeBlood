@@ -22,6 +22,8 @@ struct Rig {
     quitting: bool = false
     uploads: i32 = 0i32
     captures: i32 = 0i32
+    /// How often playing a demo took memory, after its first frames.
+    allocations: u64 = 0u64
 }
 
 /// The sample game: a client over its archives, as a host would make it.
@@ -34,7 +36,10 @@ fn sample_config() -> Config {
 }
 
 /// `cgame` replaces the archives' newest cgame, for demos made with another.
-fn sample_client(cgame: str) -> Client needs { vm.Native, std.sys.Fs } fails { TestError, q.ComError } {
+fn sample_client(cgame: str) -> Client needs { vm.Native, std.sys.Fs } fails { TestError, q.ComError } { sample_player(cgame, b"0123456789abcdef")? }
+
+/// Players need random bytes of their own, which make their GUIDs.
+fn sample_player(cgame: str, random: [u8]) -> Client needs { vm.Native, std.sys.Fs } fails { TestError, q.ComError } {
     let fs = assets.Vfs.new("baseoa") catch { _ => fail TestError { what: "no file system" } }
     for name in PAKS { mount_one(mut fs, name)? }
     if !cgame.is_empty() { fs.put_loose("baseoa/vm/cgame.qvm", load_file(cgame)?) }
@@ -42,7 +47,7 @@ fn sample_client(cgame: str) -> Client needs { vm.Native, std.sys.Fs } fails { T
     c.vars.set("s_initsound", "1")?
     c.run_config()
     c.run_all_commands()?
-    c.start(b"0123456789abcdef")?
+    c.start(random)?
     c
 }
 
@@ -75,7 +80,10 @@ fn Rig.frame(mut r: Rig, msec: i32) needs { vm.Native } fails { q.ComError } {
 fn Rig.play(mut r: Rig, name: str, msec: i32) -> bool needs { vm.Native, std.sys.Stdio } fails { q.ComError } {
     r.c.cmds.add_text("demo $name\n")
     r.frame(16)?
+    for _ in 0..50 { if r.c.conn.playing { r.frame(msec)? } }
+    let before = std.perf.heap_allocs()
     while r.c.conn.playing && r.frames < 40000 { r.frame(msec)? }
+    r.allocations = std.perf.heap_allocs() - before
     std.sys.Stdio.eprintln("$name: frames ${r.frames} draws ${r.draws} loudest ${r.loudest} quiet ${r.quiet_frames} empty ${r.empty_frames}")
     std.sys.Stdio.eprintln(q.text(r.c.output))
     r.c.vars.string("com_errorMessage").len() == 0
@@ -88,7 +96,7 @@ fn play_old(names: [str]) needs { vm.Native, std.sys.Fs, std.sys.Stdio } fails {
     for name in names {
         let r = Rig { c: sample_client(STOCK_CGAME)? }
         r.frame(16)?
-        let _ = r.play(name, 16)?
+        let _ = r.play(name, 33)?
     }
 }
 
@@ -104,7 +112,10 @@ test "a new demo plays from start to end" {
     provide { std.sys.Host, Interpreted } {
         let r = Rig { c: sample_client("")? }
         r.frame(16)?
-        assert r.play("demo088-test1", 40)?
+        // Frames take no memory of their own: only what is new does, such as a console line.
+        assert r.play("demo088-test1", 80)?
+        std.sys.Stdio.eprintln("allocations ${r.allocations}")
+        assert r.allocations < r.frames.to_u64() * 3
     }
 }
 

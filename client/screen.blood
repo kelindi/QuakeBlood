@@ -96,8 +96,7 @@ fn Client.draw_state(mut c: Client) needs { vm.Native } fails { q.ComError } {
         CA_ACTIVE => {
             c.draw_game()?
             c.draw_demo_recording()
-            let meter = if !c.config.voice { Option<str>.None } else { c.conn.voip.meter(c.vars) }
-            if meter is .Some(text) {
+            if c.conn.voip.meter(c.vars) is .Some(text) {
                 c.draw_string((320 - text.len().to_i32() * 4).to_f32(), 10.0, 8.0, text, COLORS[7], .OneColor)
             }
         }

@@ -182,8 +182,8 @@ fn Client.cgame_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 needs { vm
         }
         CG_CVAR_SET => c.vars.set_safe(m.cstr(m.arg(1)), m.cstr(m.arg(2)))?
         CG_CVAR_VARIABLESTRINGBUFFER => {
-            let name = m.cstr(m.arg(1)).to_vec()
-            give(mut m, 2, c.vars.string(name))?
+            let found = c.vars.find(m.cstr(m.arg(1)))
+            if found is .Some(h) { give(mut m, 2, c.vars.vars[h.to_u64()].string)? } else { give(mut m, 2, b"")? }
         }
         CG_ARGC => return c.cmds.args.argc().to_i32()
         CG_ARGV => give(mut m, 2, c.cmds.args.argv(if m.arg(1) < 0 { 0xffffffffu64 } else { m.arg(1).to_u64() }))?

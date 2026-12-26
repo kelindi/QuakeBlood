@@ -23,7 +23,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | VoIP (client, server, Opus encode, mixing, targeting) | sound | part | logic and codec done; the encoder writes CELT frames only, where stock libopus would choose hybrid SILK (valid Opus either way, not byte-equal); client and page still to connect it |
 | cm_* | cm | done | |
 | vm, vm_interpreted | vm | done | |
-| vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | part | replaced by a WebAssembly translator, trace-identical with C in node; server, client and web still have to switch to it; no browser tried |
+| vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | done | replaced by a WebAssembly translator, used by the page in Chromium and WebKit; native builds interpret |
 | be_aas_* including reach and debug | aas | done | not yet run against the real cm and server; per-frame reachability cost unmeasured |
 | be_ai_*, be_ea, be_interface, l_* | bot | done | crouch, ladder, BFG-jump and func_bobbing movement compared only on made-up navigation; unused helpers and debug-only messages left out |
 | tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | done | TrueType fonts are off in stock builds |
@@ -34,7 +34,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | common | server | done | journal byte-identical with C; meminfo, zone and hunk logs, CD keys left out; com_speeds accepted but not timed |
 | sv_* | server | done | equal to C on 45 scripts; compared with ioq3ded over UDP; heartbeats and authorization never tried against a master server; sv_rankings left out |
 | sv_rankings | - | out | needs the closed GRank library, which no longer exists; not compiled by ioquake3 either |
-| cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | part | demos, snapshots, network play with losses, downloads, server browser and demo recording done; tests for keys, console and chat, and voice, still to come |
+| cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | done | equal to C on 11 demos and one long key, console and chat session; minimize left out; stock ui.qvm not tried |
 | cl_cin (RoQ video, in-world video shaders) | client | done | |
 | cl_avi (video recording) | client | done | files byte for byte equal to C; the page does not offer it yet |
 | cl_http_* | web | done | fetch; the download address must allow other origins |

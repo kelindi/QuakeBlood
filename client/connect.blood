@@ -29,7 +29,7 @@ pub fn Client.forward_command(mut c: Client) fails { q.ComError } {
     let name = c.cmds.args.argv(0).to_vec()
     if name.len() > 0 && name[0] == '-' { return }
     if c.conn.playing || c.conn.state < CA_CONNECTED || (name.len() > 0 && name[0] == '+') {
-        c.print("Unknown command \"${q.text(name)}^7\"\n")
+        c.print_around("Unknown command \"", name, "^7\"\n")
         return
     }
     let line = if c.cmds.args.argc() > 1 { c.cmds.args.line.clone() } else { move name }

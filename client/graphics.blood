@@ -1,0 +1,67 @@
+/// The renderer's own console commands that need the host's help or its pixels: tr_init.c.
+namespace client
+
+/// Pixels of a frame with a number from here on are a reflection probe's: pass them to Client.probe_pixels.
+pub const PROBE_READS: u32 = 0x10000
+
+/// r_vidModes
+const VIDEO_MODES: [str; 12] = [
+    "Mode  0: 320x240", "Mode  1: 400x300", "Mode  2: 512x384", "Mode  3: 640x480", "Mode  4: 800x600", "Mode  5: 960x720",
+    "Mode  6: 1024x768", "Mode  7: 1152x864", "Mode  8: 1280x1024", "Mode  9: 1600x1200", "Mode 10: 2048x1536",
+    "Mode 11: 856x480 (wide)",
+]
+
+/// exportCubemaps at work.
+struct ProbeExport {
+    wanted: bool = false
+    /// The sides of the next probe that have come.
+    sides: Vec<u8> = []
+    next: u32 = 0u32
+}
+
+/// R_ModeList_f
+fn Client.list_video_modes(mut c: Client) {
+    c.print("\n")
+    for mode in VIDEO_MODES { c.print("$mode\n") }
+    c.print("\n")
+}
+
+/// R_SkinList_f
+fn Client.list_skins(mut c: Client) { c.print(c.world.skin_listing(c.shading.registry)) }
+
+/// GfxInfo_f, the answer to Request.GraphicsInfo. The host fills in what only it can know: vendor, renderer,
+/// version, extensions, max_texture_size, texture_units and hertz.
+pub fn Client.graphics_info(mut c: Client, info: render.GfxInfo) {
+    let all = info.clone()
+    all.mode = c.vars.integer(b"r_mode")
+    all.width = c.config.width
+    all.height = c.config.height
+    all.fullscreen = c.vars.integer(b"r_fullscreen") == 1
+    all.texture_mode = q.text(c.vars.string(b"r_textureMode"))
+    all.finish = c.vars.integer(b"r_finish") != 0
+    c.print(c.shading.registry.gfx_info(all))
+}
+
+/// RB_ExportCubemaps, its first half: asks for the pixels of every probe at the end of this frame.
+fn Client.read_probes(mut c: Client) {
+    if !c.probe_export.wanted { return }
+    c.probe_export = ProbeExport {}
+    if c.shading.targets.export_cubemaps(mut c.frame, c.shading.context, PROBE_READS) == 0 { c.print("Nothing to export!\n") }
+}
+
+/// Its second half: one side of a probe, "size" by "size" pixels in RGBA. Each probe is written as a .dds file once
+/// its six sides are here; the sides come in the order of their numbers.
+pub fn Client.probe_pixels(mut c: Client, id: u32, size: u32, pixels: [u8]) {
+    let n = id.saturating_sub(PROBE_READS)
+    // Something is missing: wait for the first side of another probe.
+    if n % 6 == 0 { c.probe_export.sides.clear() } else if n != c.probe_export.next { return }
+    c.probe_export.next = n + 1
+    c.probe_export.sides.push_bytes(pixels)
+    if n % 6 != 5 { return }
+    let probe = n / 6
+    if probe.to_u64() >= c.world.world.cubemaps.len() { return }
+    let path = render.cubemap_path(c.world.world.cubemaps[probe.to_u64()].name, c.world.world.base_name(), probe)
+    let sides = std.mem.take(mut c.probe_export.sides)
+    let d = render.cubemap_dds(sides, size) catch { render.BadPixels { .. } => return c.print("^3WARNING: the picture of cubemap $probe is not usable\n") }
+    if c.save_file(path, d) { c.print("Saved cubemap $probe as $path\n") }
+}

@@ -3,12 +3,15 @@ namespace client
 
 const SERVER_ADR: q.NetAdr = .Ip { ip: [10u8, 0u8, 0u8, 1u8], port: 27960u16 }
 const CLIENT_ADR: q.NetAdr = .Ip { ip: [10u8, 0u8, 0u8, 2u8], port: 27961u16 }
+const FRIEND_ADR: q.NetAdr = .Ip { ip: [10u8, 0u8, 0u8, 3u8], port: 27961u16 }
 const MASTER_ADR: q.NetAdr = .Ip { ip: [10u8, 0u8, 0u8, 9u8], port: 27950u16 }
 const EXTRA_PAK: str = "client/oracle/zz-extra.pk3"
 
 struct Pair {
     c: Client
     s: server.Server
+    /// Another player, or nobody.
+    other: Vec<Client> = []
     now: i32 = 1000i32
     /// How many packets went each way, and how many to throw away: every nth.
     sent: i32 = 0i32
@@ -35,13 +38,23 @@ fn Pair.frame(mut p: Pair, msec: i32) needs { vm.Native, std.sys.Fs, assets.PakS
         }
     }
     let packet = q.Packet.new()
+    if p.other.len() > 0 {
+        p.other[0].sound_played += (msec * 48).to_i64()
+        p.other[0].update(p.now)?
+        p.other[0].shading.registry.images.uploads.clear()
+        while p.other[0].net.take_outgoing(mut packet) { if !p.lost() { p.s.receive(FRIEND_ADR, packet.data) } }
+    }
     while p.c.net.take_outgoing(mut packet) {
         if packet.to.same(MASTER_ADR) { p.asked.push(q.text(packet.data.view_of()[4..])) }
         if p.lost() { continue }
         if packet.to.same(SERVER_ADR) || packet.to == q.NetAdr.Broadcast(27960) { p.s.receive(CLIENT_ADR, packet.data) }
     }
     let _ = p.s.step(p.now)
-    while p.s.net.take_outgoing(mut packet) { if !p.lost() && packet.to.same(CLIENT_ADR) { p.c.receive(SERVER_ADR, packet.data)? } }
+    while p.s.net.take_outgoing(mut packet) {
+        if p.lost() { continue }
+        if packet.to.same(CLIENT_ADR) { p.c.receive(SERVER_ADR, packet.data)? }
+        if packet.to.same(FRIEND_ADR) && p.other.len() > 0 { p.other[0].receive(SERVER_ADR, packet.data)? }
+    }
     for note in p.s.take_notes() { if note is .NeedFile(path) { p.s.provide_file(path, .Some(load_file(EXTRA_PAK)?)) } }
 }
 

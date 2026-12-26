@@ -626,12 +626,7 @@ fn Client.server_status_response(mut c: Client, from: q.NetAdr, mut msg: q.Msg) 
     let text = msg.read_string_line()
     if print {
         c.print("Server settings:\n")
-        let words = q.text(text).split("\\")
-        let i: u64 = 1
-        while i < words.len() {
-            c.print("${pad_right(words[i], 24)}${if i + 1 < words.len() { words[i + 1].clone() } else { "" }}\n")
-            i += 2
-        }
+        c.print_pairs(text, 24, "")
         c.print("\nPlayers:\nnum: score: ping: name:\n")
     }
     text.push('\\')
@@ -642,12 +637,11 @@ fn Client.server_status_response(mut c: Client, from: q.NetAdr, mut msg: q.Msg) 
         text.push('\\')
         text.push_bytes(s)
         if print {
-            let line = q.text(s)
-            let words = line.split(" ")
-            let score = if words.len() > 0 { q.atoi(words[0]) } else { 0 }
-            let ping = if words.len() > 1 { q.atoi(words[1]) } else { 0 }
-            let name = if words.len() > 2 { std.text.join(words.slice(2, words.len()), " ") } else { "unknown" }
-            c.print("${pad_right("$number", 2)}   ${pad_right("$score", 3)}    ${pad_right("$ping", 3)}   $name\n")
+            let first = s.view_of().find_byte(0, s.len(), ' ')
+            let second = if first < s.len() { s.view_of().find_byte(first + 1, s.len(), ' ') } else { first }
+            let ping = if first < s.len() { q.atoi(s.view_of()[first + 1..]) } else { 0 }
+            let name = if second < s.len() { s.view_of()[second + 1..].to_vec() } else { b"unknown".to_vec() }
+            c.print_around("${pad_right("$number", 2)}   ${pad_right("${q.atoi(s)}", 3)}    ${pad_right("$ping", 3)}   ", name, "\n")
         }
         number += 1
     }

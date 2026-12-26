@@ -12,7 +12,9 @@ flags=(-O2 -std=gnu99 -fno-strict-aliasing -ffp-contract=off -w -DARCH_STRING='"
 clang $flags $out/src/client/cin_oracle.c $out/src/qcommon/q_shared.c $out/src/qcommon/q_math.c -o $out/cin_oracle -lm
 clang $flags $out/src/client/parse_oracle.c $out/src/qcommon/{msg,huffman,q_shared,q_math}.c -o $out/parse_oracle -lm
 clang $flags $out/src/client/avi_oracle.c $out/src/qcommon/{q_shared,q_math}.c -o $out/avi_oracle -lm
+clang $flags $out/src/client/{keys_oracle,cl_input,cl_keys}.c $out/src/qcommon/{cmd,cvar,q_shared,q_math}.c -o $out/keys_oracle -lm
 if [[ $2 == fixture ]]; then
+  python3 -I $here/keys.py > $here/keys.script; $out/keys_oracle $here/keys.script > $here/keys.txt
   $out/avi_oracle $here/jpeg.avi 1 1; $out/avi_oracle $here/raw.avi 0 0
   # zz-extra.pk3 is a made-up archive for the download tests: botfiles/rnd.c from OpenArena and two files of its own.
   data=.reference/openarena/data/openarena-0.8.8
