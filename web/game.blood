@@ -108,7 +108,7 @@ pub fn Game.start(settings: GameSettings, move fs: assets.Vfs, now: i32) -> Game
     let g = Game { c: move c, s: move s, packet: q.Packet.new() }
     register_render_cvars(mut g.c.vars)?
     // IN_Init
-    for (name, value) in [("in_mouse", "1"), ("in_joystick", "0"), ("in_joystickThreshold", "0.15"), ("in_joystickUseAnalog", "0")] {
+    for (name, value) in [("in_mouse", "1"), ("in_joystick", "0"), ("joy_threshold", "0.15"), ("in_joystickUseAnalog", "0")] {
         let _ = g.c.vars.get(name, value, q.CVAR_ARCHIVE)?
     }
     g.c.run_config()

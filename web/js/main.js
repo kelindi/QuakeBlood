@@ -135,7 +135,10 @@ function runFrames() {
 // r_fullscreen follows the page, and the page follows it after vid_restart.
 function followFullscreen() {
   const wants = +engine.cvar('r_fullscreen') !== 0, is = !!document.fullscreenElement;
-  if (wants && !is) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => navigator.keyboard?.lock?.(['Escape'])).catch(error => say('No fullscreen: ' + error.message + '\n'));
+  if (wants && !is) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => navigator.keyboard?.lock?.(['Escape'])).catch(error => {
+    say('No fullscreen: ' + error.message + '\n');
+    if (!engine.dead) engine.call('qb_command', 'r_fullscreen 0');
+  });
   if (!wants && is) document.exitFullscreen();
 }
 

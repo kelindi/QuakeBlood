@@ -37,9 +37,9 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | part | demos, snapshots, network play with losses, downloads, server browser and demo recording done; tests for keys, console and chat, and voice, still to come |
 | cl_cin (RoQ video, in-world video shaders) | client | done | |
 | cl_avi (video recording) | client | done | files byte for byte equal to C; the page does not offer it yet |
-| cl_http_* | web | todo | browser: fetch |
+| cl_http_* | web | done | fetch; the download address must allow other origins |
 | libmumblelink | - | out | shares memory with a native Mumble app; a browser page cannot |
-| sdl_*, qal | web | todo | browser: canvas, keyboard, mouse, pointer lock, gamepad, touch, fullscreen, Web Audio |
+| sdl_*, qal | web | part | checked in headless Chromium and WebKit; pointer lock, voice, pasting, file picker, real gamepads and touch screens not checked; Firefox not tried |
 | sys_main, sys_unix, con_tty, con_log, null_* | host | part | works on macOS arm64 and compared with ioq3ded; Linux only compiled, never linked or run; archives held in memory (425 MB against 29 MB in C); heartbeats and downloads not tested over the network; host/socks.blood repeats q.Socks for want of a constructor |
 | sys_win32, con_win32, sys_osx, sys_autoupdater, sys_loadlib, asm/* | - | out | platform glue with no counterpart; asm speedups are covered by ordinary code |
 | renderergl1 | render | done | its looks are settings: r_classicMipMaps, r_classicLights |

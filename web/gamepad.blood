@@ -8,7 +8,8 @@ const POSITIVE: [i32; 6] = [1i32, 3, 5, 7, 8, 9]
 
 /// KeyToAxisAndSign: the axis that a key's command stands for, and its direction.
 priv fn Game.axis_of(g: Game, key: i32) -> Option<(u64, i32)> {
-    let bound = q.text(g.c.keys.binding(key))
+    // C compares without regard to case
+    let bound = q.text(q.lower_case(g.c.keys.binding(key)))
     let (variable, turn) = match bound {
         "+forward" => ("j_forward", 1i32)
         "+back" => ("j_forward", -1i32)
@@ -30,7 +31,7 @@ priv fn Game.axis_of(g: Game, key: i32) -> Option<(u64, i32)> {
 /// Where the six axes of a standard gamepad are now: left stick, right stick, triggers, each from -32768 to 32767.
 pub fn Game.gamepad(mut g: Game, axes: [i32], now: i32) needs { vm.Native } fails { q.ComError } {
     let analog = g.c.vars.integer("in_joystickUseAnalog") != 0
-    let edge = std.f32.clamp(g.c.vars.value("in_joystickThreshold"), 0.0, 0.99)
+    let edge = std.f32.clamp(g.c.vars.value("joy_threshold"), 0.0, 0.99)
     let moved: [Option<i32>; 16] = [Option.None; 16]
     for i in 0..std.num.min(axes.len(), 6) {
         // Smoothly ramp from dead zone to maximum value

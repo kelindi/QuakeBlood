@@ -1,11 +1,12 @@
 // Runs the game and takes pictures:
-//   node web/test/play.mjs --game name=folder --out folder [--driver metal] [--args "+map oa_dm3"] [--connect server]
+//   node web/test/play.mjs --game name=folder --out folder [--browser webkit] [--driver metal] [--args "+map oa_dm3"] [--connect server]
 //     [--port 0] [--profile folder] [--base game] step...
 // A step is wait:<seconds>, shot:<name>, key:<code>, hold:<code>:<seconds>, type:<text>, click, move:<dx>,<dy>, tap:<x>,<y>, command:<line>, reload,
 // dump:<kept file>:<name>, or until:<JavaScript>.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { openBrowser } from './browser.mjs';
+import { openWebkit } from './webkit.mjs';
 import { serve } from '../serve.mjs';
 
 const options = { driver: 'metal', args: '', out: '.', games: {}, width: '1280', height: '720' }, steps = [], args = process.argv.slice(2);
@@ -19,7 +20,7 @@ await mkdir(options.out, { recursive: true });
 const server = await serve({ port: +(options.port ?? 0), games: options.games }), wait = s => new Promise(done => setTimeout(done, s * 1000));
 let browser;
 try {
-  browser = await openBrowser({ profile: options.profile, width: +options.width, height: +options.height, args: ['--use-angle=' + options.driver, '--enable-gpu', '--ignore-gpu-blocklist'] });
+  browser = options.browser === 'webkit' ? await openWebkit({ width: +options.width, height: +options.height }) : await openBrowser({ profile: options.profile, width: +options.width, height: +options.height, args: ['--use-angle=' + options.driver, '--enable-gpu', '--ignore-gpu-blocklist'] });
   const page = await browser.openPage('http://127.0.0.1:' + server.port + '/?' + new URLSearchParams({ args: options.args, ...(options.connect ? { connect: options.connect } : {}), ...(options.base ? { game: options.base } : {}) }));
   await page.until('window.game && (game.frames > 2 || game.ended)', 300);
   let x = 640, y = 360;
