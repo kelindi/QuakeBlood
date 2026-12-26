@@ -1,0 +1,350 @@
+/// The functions every compiled module has besides the program's, and the words through which a module and
+/// its Vm speak (at Layout.link in Vm's buffer).
+namespace vm
+
+/// How many functions are waiting to go on. The innermost is last in the list at LINK_WAITING.
+priv const LINK_COUNT: u32 = 0
+/// How many of them belong to calls begun before the innermost Vm.call.
+priv const LINK_BASE: u32 = 4
+/// Why the module trapped (see [[fault_code]]), 0 if it can't say; then where.
+priv const LINK_FAULT: u32 = 8
+priv const LINK_FAULT_PS: u32 = 12
+priv const LINK_FAULT_PLACE: u32 = 16
+/// Bytes in use at LINK_SAVES.
+priv const LINK_SAVED: u32 = 20
+/// Operand stack entries of functions in the middle of a call.
+priv const LINK_SAVES: u32 = 24
+/// Three words each: function, label, stack pointer.
+priv const LINK_WAITING: u32 = 24 + MAX_SAVES.to_u32() * 4
+priv const LINK_BYTES: u32 = LINK_WAITING + MAX_FRAMES.to_u32() * 12
+
+priv const FAULTS: [FaultKind; 7] = [.StackOverflow, .StackCorrupt, .BadJump, .DivideByZero, .BadBlockCopy, .BadAddress, .NotRunning]
+
+priv fn fault_code(kind: FaultKind) -> u32 {
+    for i in 0..FAULTS.len() { if FAULTS[i] == kind { return i.to_u32() + 1 } }
+    0
+}
+
+/// Bodies of the functions from F_FAULT to F_RUN.
+priv fn put_helpers(p: Decoded) -> Vec<Vec<u8>> {
+    let link = p.base + p.layout.link
+    [fault_body(link), suspend_body(link), memset_body(p), memcpy_body(p), strncpy_body(p), find_body(p), run_body(p, link)]
+}
+
+priv fn fault_body(link: u32) -> Vec<u8> {
+    let out: Vec<u8> = [0]
+    for (k, offset) in [(0u32, LINK_FAULT), (1u32, LINK_FAULT_PS), (2u32, LINK_FAULT_PLACE)] {
+        w_const(mut out, 0)
+        w_local(mut out, W_GET, k)
+        w_memory(mut out, W_I32_STORE, link + offset)
+    }
+    out.push_bytes([W_UNREACHABLE, W_END])
+    out
+}
+
+priv fn suspend_body(link: u32) -> Vec<u8> {
+    let out: Vec<u8> = [1, 2, T_I32]
+    let (count, at) = (3u32, 4u32)
+    w_const(mut out, 0)
+    w_memory(mut out, W_I32_LOAD, link + LINK_COUNT)
+    w_local(mut out, W_TEE, count)
+    w_const(mut out, MAX_FRAMES.to_u32())
+    out.push(W_GE_U)
+    out.push_bytes([W_IF, T_VOID])
+    w_const(mut out, fault_code(.StackOverflow))
+    w_local(mut out, W_GET, 2)
+    w_const(mut out, 0)
+    w_call(mut out, F_FAULT)
+    out.push(W_END)
+    w_local(mut out, W_GET, count)
+    w_const(mut out, 12)
+    out.push(W_MUL)
+    w_local(mut out, W_SET, at)
+    for k in 0..3u32 {
+        w_local(mut out, W_GET, at)
+        w_local(mut out, W_GET, k)
+        w_memory(mut out, W_I32_STORE, link + LINK_WAITING + k * 4)
+    }
+    w_const(mut out, 0)
+    w_local(mut out, W_GET, count)
+    w_const(mut out, 1)
+    out.push(W_ADD)
+    w_memory(mut out, W_I32_STORE, link + LINK_COUNT)
+    out.push(W_END)
+    out
+}
+
+/// The loop of vm_x86's VM_CallCompiled: goes on with the innermost waiting function, then its callers.
+priv fn run_body(p: Decoded, link: u32) -> Vec<u8> {
+    let out: Vec<u8> = [2, 7, T_I32, 1, T_I64]
+    let (count, value, status, low, high, word, at) = (0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32)
+    let long: u32 = 7
+    let waiting = link + LINK_WAITING
+    let ret = p.base + p.layout.ret
+    out.push_bytes([W_LOOP, T_VOID])
+    w_const(mut out, 0)
+    w_const(mut out, 0)
+    w_memory(mut out, W_I32_LOAD, link + LINK_COUNT)
+    w_const(mut out, 1)
+    out.push(W_SUB)
+    w_local(mut out, W_TEE, count)
+    w_memory(mut out, W_I32_STORE, link + LINK_COUNT)
+    w_local(mut out, W_GET, count)
+    w_const(mut out, 12)
+    out.push(W_MUL)
+    w_local(mut out, W_TEE, at)
+    w_memory(mut out, W_I32_LOAD, waiting + 8)
+    w_local(mut out, W_GET, at)
+    w_memory(mut out, W_I32_LOAD, waiting + 4)
+    w_const(mut out, 0)
+    w_memory(mut out, W_I32_LOAD, ret)
+    w_local(mut out, W_GET, at)
+    w_memory(mut out, W_I32_LOAD, waiting)
+    out.push_bytes([W_CALL_INDIRECT, TYPE_SUSPENDING, 0])
+    w_local(mut out, W_SET, status)
+    w_local(mut out, W_SET, value)
+    w_local(mut out, W_GET, status)
+    out.push(W_EQZ)
+    out.push_bytes([W_IF, T_VOID])
+    w_const(mut out, 0)
+    w_local(mut out, W_GET, value)
+    w_memory(mut out, W_I32_STORE, ret)
+    w_local(mut out, W_GET, count)
+    w_const(mut out, 0)
+    w_memory(mut out, W_I32_LOAD, link + LINK_BASE)
+    out.push(W_NE)
+    out.push_bytes([W_BR_IF, 1])
+    w_const(mut out, 0)
+    out.push(W_RETURN)
+    out.push(W_END)
+    out.push(W_END)
+    // Functions noted themselves on their way out, innermost first: turn their part of the list round.
+    w_local(mut out, W_GET, at)
+    w_local(mut out, W_SET, low)
+    w_const(mut out, 0)
+    w_memory(mut out, W_I32_LOAD, link + LINK_COUNT)
+    w_const(mut out, 12)
+    out.push(W_MUL)
+    w_const(mut out, 12)
+    out.push(W_SUB)
+    w_local(mut out, W_SET, high)
+    out.push_bytes([W_BLOCK, T_VOID, W_LOOP, T_VOID])
+    w_local(mut out, W_GET, low)
+    w_local(mut out, W_GET, high)
+    out.push(W_GE_U)
+    out.push_bytes([W_BR_IF, 1])
+    w_local(mut out, W_GET, low)
+    w_memory(mut out, W_I64_LOAD, waiting)
+    w_local(mut out, W_SET, long)
+    w_local(mut out, W_GET, low)
+    w_memory(mut out, W_I32_LOAD, waiting + 8)
+    w_local(mut out, W_SET, word)
+    w_local(mut out, W_GET, low)
+    w_local(mut out, W_GET, high)
+    w_memory(mut out, W_I64_LOAD, waiting)
+    w_memory(mut out, W_I64_STORE, waiting)
+    w_local(mut out, W_GET, low)
+    w_local(mut out, W_GET, high)
+    w_memory(mut out, W_I32_LOAD, waiting + 8)
+    w_memory(mut out, W_I32_STORE, waiting + 8)
+    w_local(mut out, W_GET, high)
+    w_local(mut out, W_GET, long)
+    w_memory(mut out, W_I64_STORE, waiting)
+    w_local(mut out, W_GET, high)
+    w_local(mut out, W_GET, word)
+    w_memory(mut out, W_I32_STORE, waiting + 8)
+    for (l, step) in [(low, 12u32), (high, 0xFFFF_FFF4u32)] {
+        w_local(mut out, W_GET, l)
+        w_const(mut out, step)
+        out.push(W_ADD)
+        w_local(mut out, W_SET, l)
+    }
+    out.push_bytes([W_BR, 0, W_END, W_END])
+    w_const(mut out, 1)
+    out.push(W_END)
+    out
+}
+
+/// A search among the functions' first instructions, as nested ifs.
+priv fn find_body(p: Decoded) -> Vec<u8> {
+    let out: Vec<u8> = [0]
+    find_among(p, 0, p.functions.len(), mut out)
+    out.push(W_END)
+    out
+}
+
+priv fn find_among(p: Decoded, low: u64, high: u64, mut out: Vec<u8>) {
+    if high - low == 1 {
+        w_const(mut out, low.to_u32())
+        w_const(mut out, 0xFFFF_FFFF)
+        w_local(mut out, W_GET, 0)
+        w_const(mut out, p.functions[low].start.to_u32())
+        out.push(W_EQ)
+        out.push(W_SELECT)
+        return
+    }
+    let middle = (low + high) / 2
+    w_local(mut out, W_GET, 0)
+    w_const(mut out, p.functions[middle].start.to_u32())
+    out.push(W_LT_U)
+    out.push_bytes([W_IF, T_I32])
+    find_among(p, low, middle, mut out)
+    out.push(W_ELSE)
+    find_among(p, middle, high, mut out)
+    out.push(W_END)
+}
+
+// The shared system calls that touch memory. Each takes the stack pointer; see shared.blood for the rules.
+
+/// Argument `i` of the system call.
+priv fn put_arg(mut out: Vec<u8>, p: Decoded, i: u32) {
+    w_local(mut out, W_GET, 0)
+    w_memory(mut out, W_I32_LOAD, p.base + 4 + i * 4)
+}
+
+/// Faults unless `len` bytes at `address` (locals) are the program's: Vm.usable.
+priv fn put_usable(mut out: Vec<u8>, p: Decoded, address: u32, len: u32) {
+    let size = p.layout.mask + 1
+    w_local(mut out, W_GET, address)
+    w_const(mut out, p.layout.mask)
+    out.push(W_GT_U)
+    w_local(mut out, W_GET, len)
+    w_const(mut out, size)
+    w_local(mut out, W_GET, address)
+    out.push(W_SUB)
+    out.push(W_GT_U)
+    out.push(W_OR)
+    w_local(mut out, W_GET, address)
+    out.push(W_EQZ)
+    w_local(mut out, W_GET, len)
+    w_const(mut out, 0)
+    out.push(W_NE)
+    out.push(W_AND)
+    out.push(W_OR)
+    out.push_bytes([W_IF, T_VOID])
+    w_const(mut out, fault_code(.BadAddress))
+    w_local(mut out, W_GET, 0)
+    w_local(mut out, W_GET, 0)
+    w_memory(mut out, W_I32_LOAD, p.base)
+    w_call(mut out, F_FAULT)
+    out.push(W_END)
+}
+
+/// The engine's address of the program address in a local.
+priv fn put_real(mut out: Vec<u8>, p: Decoded, address: u32) {
+    w_local(mut out, W_GET, address)
+    w_const(mut out, p.base)
+    out.push(W_ADD)
+}
+
+/// Loads arguments 1, 2 and 3 into locals 1, 2 and 3.
+priv fn put_args(mut out: Vec<u8>, p: Decoded) {
+    for i in 1..4u32 {
+        put_arg(mut out, p, i)
+        w_local(mut out, W_SET, i)
+    }
+}
+
+priv fn memset_body(p: Decoded) -> Vec<u8> {
+    let out: Vec<u8> = [1, 3, T_I32]
+    put_args(mut out, p)
+    put_usable(mut out, p, 1, 3)
+    put_real(mut out, p, 1)
+    w_local(mut out, W_GET, 2)
+    w_local(mut out, W_GET, 3)
+    w_memory_fill(mut out)
+    w_const(mut out, 0)
+    out.push(W_END)
+    out
+}
+
+priv fn memcpy_body(p: Decoded) -> Vec<u8> {
+    let out: Vec<u8> = [1, 3, T_I32]
+    put_args(mut out, p)
+    put_usable(mut out, p, 1, 3)
+    put_usable(mut out, p, 2, 3)
+    put_real(mut out, p, 1)
+    put_real(mut out, p, 2)
+    w_local(mut out, W_GET, 3)
+    w_memory_copy(mut out)
+    w_const(mut out, 0)
+    out.push(W_END)
+    out
+}
+
+priv fn strncpy_body(p: Decoded) -> Vec<u8> {
+    let out: Vec<u8> = [1, 5, T_I32]
+    let (k, c) = (4u32, 5u32)
+    put_args(mut out, p)
+    put_usable(mut out, p, 1, 3)
+    put_usable(mut out, p, 2, k)
+    out.push_bytes([W_BLOCK, T_VOID, W_LOOP, T_VOID])
+    // Until n bytes, the end of memory, or the terminator.
+    w_local(mut out, W_GET, k)
+    w_local(mut out, W_GET, 3)
+    out.push(W_GE_U)
+    out.push_bytes([W_BR_IF, 1])
+    w_local(mut out, W_GET, 2)
+    w_local(mut out, W_GET, k)
+    out.push(W_ADD)
+    w_const(mut out, p.layout.mask)
+    out.push(W_GT_U)
+    out.push_bytes([W_BR_IF, 1])
+    w_local(mut out, W_GET, 2)
+    w_local(mut out, W_GET, k)
+    out.push(W_ADD)
+    w_memory(mut out, W_LOAD8_U, p.base)
+    w_local(mut out, W_TEE, c)
+    out.push(W_EQZ)
+    out.push_bytes([W_BR_IF, 1])
+    w_local(mut out, W_GET, 1)
+    w_local(mut out, W_GET, k)
+    out.push(W_ADD)
+    w_local(mut out, W_GET, c)
+    w_memory(mut out, W_STORE8, p.base)
+    w_local(mut out, W_GET, k)
+    w_const(mut out, 1)
+    out.push(W_ADD)
+    w_local(mut out, W_SET, k)
+    out.push_bytes([W_BR, 0, W_END, W_END])
+    // Zeros for the rest.
+    put_real(mut out, p, 1)
+    w_local(mut out, W_GET, k)
+    out.push(W_ADD)
+    w_const(mut out, 0)
+    w_local(mut out, W_GET, 3)
+    w_local(mut out, W_GET, k)
+    out.push(W_SUB)
+    w_memory_fill(mut out)
+    w_local(mut out, W_GET, 1)
+    out.push(W_END)
+    out
+}
+
+/// Leaves the answer to a shared system call that compiled code makes itself. See [[Vm.shared_syscall]].
+priv fn put_answer(mut out: Vec<u8>, p: Decoded, number: u32) {
+    if number <= 102 {
+        w_local(mut out, W_GET, L_PS)
+        w_call(mut out, F_MEMSET + number - 100)
+        return
+    }
+    let x = p.base + 8
+    w_local(mut out, W_GET, L_PS)
+    w_memory(mut out, W_F32_LOAD, x)
+    let game = p.module == .Some(.Game)
+    if number == 106 { out.push(W_F32_SQRT) }
+    else if number == (if game { 110u32 } else { 107u32 }) { out.push(W_F32_FLOOR) }
+    else if number == (if game { 111u32 } else { 108u32 }) { out.push(W_F32_CEIL) }
+    else {
+        out.push(W_F64_PROMOTE)
+        if number == 105 {
+            w_local(mut out, W_GET, L_PS)
+            w_memory(mut out, W_F32_LOAD, x + 4)
+            out.push(W_F64_PROMOTE)
+        }
+        // Q_acos clamps to pi, which rounding to a float has already done.
+        w_call(mut out, if number == 103 { F_SIN } else if number == 104 { F_COS } else if number == 105 { F_ATAN2 } else { F_ACOS })
+        out.push(W_F32_DEMOTE)
+    }
+    out.push(W_I32_BITS)
+}

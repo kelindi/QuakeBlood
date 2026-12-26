@@ -1,0 +1,153 @@
+/// Running a program as the WebAssembly that [[Vm.compile]] makes of it.
+///
+/// Only the host can start a WebAssembly module, so it provides [[Native]]. To switch a loaded program over:
+///
+/// ```
+/// let bytes = m.compile(file, .Some(.Game), address of m.whole_memory())
+/// // the host compiles and instantiates bytes, giving it a handle
+/// m.use_compiled(.Some(handle))
+/// ```
+///
+/// From then on [[Vm.run_native]] and [[Vm.run_module_native]] use it for every call begun afterwards. They
+/// return for system calls exactly as Vm.run does, so nothing re-enters the engine: a program keeps all its
+/// state in its memory, and one abandoned in the middle of a system call leaves nothing behind.
+///
+/// Compiled code differs from the interpreter only for programs no compiler makes: a computed jump goes only to
+/// places the file's jump table lists, where the interpreter allows any statement; and return addresses are read
+/// from the program's stack for a stack trace, where the interpreter has copies.
+///
+/// The code has the address of the Vm's buffer built in. That buffer never moves while the Vm exists: not when
+/// the Vm itself is moved, not on Vm.restart, and not when the engine's memory grows. Another Vm.load needs
+/// another Vm.compile.
+namespace vm
+
+/// The host's way into compiled modules (web/js/vm.js).
+pub service Native {
+    /// Calls the `run` export of module `handle`, whose program is in `mem`, and returns one of the NATIVE_ codes.
+    fn enter(handle: u32, mut mem: [u8]) -> u32
+}
+
+pub const NATIVE_DONE: u32 = 0
+pub const NATIVE_SYSCALL: u32 = 1
+/// The module trapped.
+pub const NATIVE_TRAP: u32 = 2
+/// The host's own stack ran out, or it has no such module at this address.
+pub const NATIVE_NO_STACK: u32 = 3
+
+/// Whether the vm_* cvar of `module` asks for compiled code: anything but 1 does, as in VM_Create.
+pub fn wants_compiled(vars: q.Cvars, module: Module) -> bool {
+    let name = match module {
+        .Cgame => CVARS[0]
+        .Game => CVARS[1]
+        .Ui => CVARS[2]
+    }
+    vars.value(std.bytes.of_str(name)).to_i32() != 1
+}
+
+/// Chooses the compiled module for calls that haven't run yet, or with .None the interpreter. Calls in
+/// progress finish the way they began, so the host may do this whenever its module is ready, but must keep
+/// an old module until call_level is 0.
+pub fn Vm.use_compiled(mut m: Vm, handle: Option<u32>) { m.compiled = handle }
+
+/// The buffer whose address Vm.compile needs: program memory and the words after it.
+pub fn Vm.whole_memory(m: Vm) -> [u8] { m.mem }
+
+/// Vm.run, in the compiled module if there is one.
+pub fn Vm.run_native(mut m: Vm) -> Exit needs { Native } {
+    let level = m.activations.len()
+    if m.fault is .Some(_) || level == 0 { return m.run() }
+    let runner = m.activations[level - 1].runner
+    let .Some(handle) = m.compiled else { return m.run() }
+    if runner == Runner.Interpreter { return m.run() }
+    if runner == Runner.Undecided {
+        m.activations[level - 1].runner = .Compiled
+        let n = m.link(LINK_COUNT)
+        if n >= MAX_FRAMES.to_u32() {
+            fault_later(mut m, .StackOverflow)
+            return m.run()
+        }
+        m.set_link(LINK_WAITING + n * 12, 0)
+        m.set_link(LINK_WAITING + n * 12 + 4, 0)
+        m.set_link(LINK_WAITING + n * 12 + 8, m.regs.ps)
+        m.set_link(LINK_COUNT, n + 1)
+        m.activations[level - 1].base = n
+    }
+    let base = m.activations[level - 1].base
+    m.set_link(LINK_BASE, base)
+    m.set_link(LINK_FAULT, 0)
+    m.in_syscall = false
+    let start = m.activations[level - 1].start
+    match Native.enter(handle, mut m.mem) {
+        NATIVE_DONE => {
+            // What the interpreter's last LEAVE checks.
+            if m.load_i32(start.to_i32()) != -1 { return m.native_fault(.StackCorrupt, start, 0) }
+            let value = m.result()
+            finish(mut m)
+            .Done(value)
+        }
+        NATIVE_SYSCALL => {
+            m.regs.ps = m.link(LINK_WAITING + (m.link(LINK_COUNT) - 1) * 12 + 8)
+            m.in_syscall = true
+            .Syscall(m.arg(0))
+        }
+        code => {
+            let kind = m.link(LINK_FAULT)
+            if kind > 0 && kind.to_u64() <= FAULTS.len() {
+                return m.native_fault(FAULTS[kind.to_u64() - 1], m.link(LINK_FAULT_PS), m.link(LINK_FAULT_PLACE))
+            }
+            m.native_fault(if code == NATIVE_NO_STACK { .StackOverflow } else { .BadJump }, start, 0)
+        }
+    }
+}
+
+/// Vm.run_module, in the compiled module if there is one.
+pub fn Vm.run_module_native(mut m: Vm, module: Module) -> Exit needs { Native } {
+    loop {
+        let exit = m.run_native()
+        let handled = if exit is .Syscall(n) { m.shared_syscall(module, n) } else { false }
+        if !handled { return exit }
+    }
+}
+
+priv fn Vm.native_fault(mut m: Vm, kind: FaultKind, ps: u32, place: u32) -> Exit {
+    m.regs.ps = ps
+    m.native_place = place
+    fault_later(mut m, .NotRunning)
+    .Fault(kind)
+}
+
+@inline
+priv fn Vm.link(m: Vm, at: u32) -> u32 { std.bytes.load_u32_le(m.mem, (m.layout.link + at).to_u64()) }
+
+@inline
+priv fn Vm.set_link(mut m: Vm, at: u32, value: u32) {
+    let i = (m.layout.link + at).to_u64()
+    std.bytes.store_u32_le(mut m.mem.items, i, value)
+}
+
+/// Forgets every compiled call in progress.
+priv fn clear_link(mut m: Vm) {
+    m.set_link(LINK_COUNT, 0)
+    m.set_link(LINK_SAVED, 0)
+}
+
+/// Where the callers of a compiled call are, innermost first: the return addresses on the program stack.
+priv fn native_trace(m: Vm, mut out: Vec<str>) {
+    let ps = m.regs.ps
+    let place = if m.in_syscall { m.load_i32(ps.to_i32()).to_u32() } else { m.native_place }
+    loop {
+        out.push(m.symbol_at(place.to_i32()))
+        if out.len() >= MAX_TRACE { return }
+        // The function is the last to start at or before the place; its frame leads to its caller's.
+        let i = m.words.len()
+        while i > 0 && m.words[i - 1] > place { i -= 1 }
+        while i > 0 && !m.enters(i - 1) { i -= 1 }
+        if i == 0 { return }
+        ps = ps.wrapping_add(m.code[m.starts[i - 1].to_u64()].b)
+        if ps > m.layout.mask { return }
+        place = m.load_i32(ps.to_i32()).to_u32()
+        if place == 0xFFFF_FFFF { return }
+    }
+}
+
+priv fn Vm.enters(m: Vm, i: u64) -> bool { m.starts[i] != NOWHERE && m.code[m.starts[i].to_u64()].op == Op.Enter }

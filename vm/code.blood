@@ -162,12 +162,15 @@ pub struct Layout {
     pub mask: u32
     pub temps: u32
     pub ret: u32
+    /// What Vm and a compiled module tell each other; see helpers.blood.
+    pub link: u32
     pub pool: u32
 }
 
 pub fn Layout.of(mask: u32) -> Layout {
     let temps = mask + 1 + GUARD_BYTES
-    Layout { mask, temps, ret: temps + TEMP_WORDS * 4, pool: temps + TEMP_WORDS * 4 + 4 }
+    let ret = temps + TEMP_WORDS * 4
+    Layout { mask, temps, ret, link: ret + 4, pool: ret + 4 + LINK_BYTES }
 }
 
 @inline

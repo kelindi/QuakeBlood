@@ -1,0 +1,495 @@
+/// Control flow for the translator to WebAssembly, which has loops and blocks to break out of but no goto.
+///
+/// A function becomes a graph of nodes. [[Graph.make_reducible]] gives every loop a single way in: where a
+/// loop can be entered in the middle (because a system call inside it returned to the host, or through a
+/// switch), all ways in go to a new dispatch node that passes control on by the number in a label
+/// variable. The rest follows Ramsey, "Beyond Relooper" (2022): each node's code is nested by dominance,
+/// so the result has no more jumps than the graph has edges.
+namespace vm
+
+priv const NONE: u32 = 0xFFFF_FFFF
+
+@derive(Copy, Eq)
+pub enum Way {
+    /// Leaves the function; the code sees to it.
+    End
+    /// To `to`.
+    Goto
+    /// To `to` if the value the code leaves is not 0, else to `other`.
+    Branch
+    /// By the value the code leaves: an index into `table`, or `to` when past its end.
+    Switch
+    /// By the label variable minus `first`: an index into `table`, or `to` when it is outside.
+    Dispatch
+}
+
+pub struct Node {
+    /// Its code, in Graph.code.
+    at: u64 = 0u64
+    len: u64 = 0u64
+    exit: Way = .End
+    to: u32 = NONE
+    other: u32 = NONE
+    first: u32 = 0u32
+    table: Vec<u32> = []
+    /// Its number in the label variable; 0 for a node that nothing dispatches to.
+    label: u32 = 0u32
+    /// Not a branch of the program's own, so not evidence of where a loop starts.
+    synthetic: bool = false
+}
+
+pub struct Graph {
+    nodes: Vec<Node> = []
+    code: Vec<u8> = []
+    /// The next unused label.
+    labels: u32 = 1u32
+    /// Scratch, by node.
+    group: Vec<u32> = []
+    groups: u32 = 0u32
+}
+
+/// Nodes control can go to from `n`, with repeats.
+priv fn successors(n: Node, mut out: Vec<u32>) {
+    out.clear()
+    if n.to != NONE { out.push(n.to) }
+    if n.other != NONE { out.push(n.other) }
+    for t in n.table { out.push(t) }
+}
+
+pub fn Graph.add(mut g: Graph, move n: Node) -> u32 {
+    g.nodes.push(move n)
+    (g.nodes.len() - 1).to_u32()
+}
+
+pub fn Graph.label_of(mut g: Graph, n: u32) -> u32 {
+    let i = n.to_u64()
+    if g.nodes[i].label == 0 {
+        g.nodes[i].label = g.labels
+        g.labels += 1
+    }
+    g.nodes[i].label
+}
+
+/// Nodes reachable from node 0, in reverse postorder.
+pub fn Graph.order(g: Graph) -> Vec<u32> {
+    let seen: Vec<bool> = Vec.filled(g.nodes.len(), false)
+    let post: Vec<u32> = []
+    // A node and how many of its successors have been followed.
+    let path: Vec<(u32, u64)> = [(0, 0)]
+    let next: Vec<u32> = []
+    seen[0] = true
+    while path.len() > 0 {
+        let (n, k) = path[path.len() - 1]
+        successors(g.nodes[n.to_u64()], mut next)
+        let i = k
+        // The last successor first, so that a branch's fall-through comes right after it.
+        while i < next.len() && seen[next[next.len() - 1 - i].to_u64()] { i += 1 }
+        if i < next.len() {
+            let to = next[next.len() - 1 - i]
+            path[path.len() - 1] = (n, i + 1)
+            seen[to.to_u64()] = true
+            path.push((to, 0))
+        } else {
+            post.push(n)
+            path.truncate(path.len() - 1)
+        }
+    }
+    post.reverse()
+    post
+}
+
+/// Strongly connected groups of more than one node within `part` (Tarjan). Marks members in g.group.
+pub fn Graph.cycles(mut g: Graph, part: [u32]) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    let here = g.groups + 1
+    g.groups += 1
+    for n in part { g.group[n.to_u64()] = here }
+    let index: Map<u32, u32> = Map.new()
+    let low: Vec<u32> = []
+    let on_stack: Vec<bool> = []
+    let stack: Vec<u32> = []
+    let next: Vec<u32> = []
+    for root in part {
+        if index.contains(root) { continue }
+        let path: Vec<(u32, u64)> = [(root, 0)]
+        index.insert(root, low.len().to_u32())
+        low.push(low.len().to_u32())
+        on_stack.push(true)
+        stack.push(root)
+        while path.len() > 0 {
+            let (n, k) = path[path.len() - 1]
+            let ni = (index.get_cloned(n) ?? 0).to_u64()
+            successors(g.nodes[n.to_u64()], mut next)
+            let i = k
+            let down = NONE
+            while i < next.len() && down == NONE {
+                let s = next[i]
+                i += 1
+                if g.group[s.to_u64()] != here && !index.contains(s) { continue }
+                if index.get_cloned(s) is .Some(at) {
+                    if on_stack[at.to_u64()] { low[ni] = std.num.min(low[ni], at) }
+                } else {
+                    down = s
+                }
+            }
+            path[path.len() - 1] = (n, i)
+            if down != NONE {
+                index.insert(down, low.len().to_u32())
+                low.push(low.len().to_u32())
+                on_stack.push(true)
+                stack.push(down)
+                path.push((down, 0))
+                continue
+            }
+            path.truncate(path.len() - 1)
+            if path.len() > 0 {
+                let above = (index.get_cloned(path[path.len() - 1].0) ?? 0).to_u64()
+                low[above] = std.num.min(low[above], low[ni])
+            }
+            if low[ni].to_u64() == ni {
+                let members: Vec<u32> = []
+                loop {
+                    let m = stack[stack.len() - 1]
+                    stack.truncate(stack.len() - 1)
+                    on_stack[(index.get_cloned(m) ?? 0).to_u64()] = false
+                    members.push(m)
+                    if m == n { break }
+                }
+                if members.len() > 1 {
+                    g.groups += 1
+                    for m in members { g.group[m.to_u64()] = g.groups }
+                    out.push(move members)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Gives every loop among `part` one entry. `header` is the only node outside with edges into it.
+pub fn Graph.make_reducible(mut g: Graph, part: [u32], header: Option<u32>) {
+    let loops = g.cycles(part)
+    if loops.is_empty() { return }
+    let sources: Vec<u32> = part.to_vec()
+    if header is .Some(h) { sources.push(h) }
+
+    // Where each loop is entered: by group, (node, entered by the program's own branch).
+    let first = g.groups
+    for l in loops { first = std.num.min(first, g.group[l[0].to_u64()]) }
+    let entries: Vec<Vec<(u32, bool)>> = []
+    for _ in first..g.groups + 1 { entries.push([]) }
+    let next: Vec<u32> = []
+    for p in sources {
+        successors(g.nodes[p.to_u64()], mut next)
+        for s in next {
+            let c = g.group[s.to_u64()]
+            if c < first || c == g.group[p.to_u64()] { continue }
+            let own = !g.nodes[p.to_u64()].synthetic
+            let list = (c - first).to_u64()
+            let found = false
+            for k in 0..entries[list].len() {
+                if entries[list][k].0 == s {
+                    found = true
+                    if own { entries[list][k] = (s, true) }
+                }
+            }
+            if !found { entries[list].push((s, own)) }
+        }
+    }
+
+    let heads: Vec<u32> = []
+    for l in loops {
+        let c = g.group[l[0].to_u64()]
+        let ways = entries[(c - first).to_u64()].clone()
+        if ways.len() == 1 {
+            heads.push(ways[0].0)
+            continue
+        }
+        let main = ways[0]
+        for w in ways { if (w.1 && !main.1) || (w.1 == main.1 && w.0 < main.0) { main = w } }
+        heads.push(g.add_dispatch(sources, l, ways, main.0, c))
+    }
+    for k in 0..loops.len() {
+        // Without its head, or with all ways to its main entry through the dispatch, the loop is cut.
+        let inner: Vec<u32> = []
+        for n in loops[k] { if n != heads[k] { inner.push(n) } }
+        g.make_reducible(inner, .Some(heads[k]))
+    }
+}
+
+/// Puts a dispatch node in front of loop `members` (group `c`), which is entered at each of `ways`.
+pub fn Graph.add_dispatch(mut g: Graph, sources: [u32], members: [u32], ways: [(u32, bool)], main: u32, c: u32) -> u32 {
+    let low = NONE
+    let high: u32 = 0
+    for w in ways {
+        if w.0 == main && g.nodes[main.to_u64()].label == 0 { continue }
+        let l = g.label_of(w.0)
+        low = std.num.min(low, l)
+        high = std.num.max(high, l)
+    }
+    let table: Vec<u32> = Vec.filled((high - low + 1).to_u64(), main)
+    for w in ways {
+        let l = g.nodes[w.0.to_u64()].label
+        if l != 0 { table[(l - low).to_u64()] = w.0 }
+    }
+    let d = g.add(Node { exit: .Dispatch, to: main, first: low, table: move table, synthetic: true })
+    g.group.push(0)
+    for p in sources {
+        let i = p.to_u64()
+        if g.group[i] == c { continue }
+        let dispatch = g.nodes[i].exit == Way.Dispatch
+        let (to, other) = (g.nodes[i].to, g.nodes[i].other)
+        if to != NONE && g.group[to.to_u64()] == c { g.nodes[i].to = g.way_in(to, main, d) }
+        if other != NONE && g.group[other.to_u64()] == c { g.nodes[i].other = g.way_in(other, main, d) }
+        for k in 0..g.nodes[i].table.len() {
+            let t = g.nodes[i].table[k]
+            if g.group[t.to_u64()] != c { continue }
+            // The label variable already names the node when it comes from another dispatch.
+            let labelled = dispatch && g.nodes[t.to_u64()].label == g.nodes[i].first + k.to_u32()
+            let via = if labelled { d } else { g.way_in(t, main, d) }
+            let label = g.nodes[t.to_u64()].label
+            for j in k..g.nodes[i].table.len() {
+                let own = dispatch && label == g.nodes[i].first + j.to_u32()
+                if g.nodes[i].table[j] == t && own == labelled { g.nodes[i].table[j] = via }
+            }
+        }
+    }
+    for p in members {
+        let i = p.to_u64()
+        if g.nodes[i].to == main { g.nodes[i].to = d }
+        if g.nodes[i].other == main { g.nodes[i].other = d }
+        for k in 0..g.nodes[i].table.len() { if g.nodes[i].table[k] == main { g.nodes[i].table[k] = d } }
+    }
+    d
+}
+
+/// Where a jump to `t`, in the loop behind dispatch node `d`, should go instead.
+pub fn Graph.way_in(mut g: Graph, t: u32, main: u32, d: u32) -> u32 {
+    if t == main { return d }
+    let label = g.label_of(t)
+    let at = g.code.len()
+    w_const(mut g.code, label)
+    w_local(mut g.code, W_SET, L_LABEL)
+    let len = g.code.len() - at
+    g.group.push(0)
+    g.add(Node { at, len, exit: .Goto, to: d })
+}
+
+/// The function's shape: who dominates whom, and which nodes need a label to jump to.
+pub struct Shape {
+    /// Position in reverse postorder, by node.
+    place: Vec<u32>
+    /// Nodes immediately dominated that are jumped to from several places, last in order first.
+    follow: Vec<Vec<u32>>
+    merge: Vec<bool>
+    head: Vec<bool>
+}
+
+/// .None if some loop has two entries, which make_reducible rules out.
+pub fn Graph.shape(g: Graph) -> Option<Shape> {
+    let order = g.order()
+    let n = g.nodes.len()
+    let place: Vec<u32> = Vec.filled(n, NONE)
+    for i in 0..order.len() { place[order[i].to_u64()] = i.to_u32() }
+    // Predecessors as lists in one array, by place.
+    let next: Vec<u32> = []
+    let start: Vec<u32> = Vec.filled(order.len() + 1, 0u32)
+    for p in order {
+        successors(g.nodes[p.to_u64()], mut next)
+        for s in next { start[place[s.to_u64()].to_u64() + 1] += 1 }
+    }
+    for i in 0..order.len() { start[i + 1] += start[i] }
+    let fill = start.clone()
+    let preds: Vec<u32> = Vec.filled(start[order.len()].to_u64(), 0u32)
+    let merge: Vec<bool> = Vec.filled(n, false)
+    let head: Vec<bool> = Vec.filled(n, false)
+    let forward: Vec<u32> = Vec.filled(n, 0u32)
+    for i in 0..order.len() {
+        let node = order[i].to_u64()
+        successors(g.nodes[node], mut next)
+        let table = g.nodes[node].exit == Way.Switch || g.nodes[node].exit == Way.Dispatch
+        for s in next {
+            let to = place[s.to_u64()]
+            preds[fill[to.to_u64()].to_u64()] = i.to_u32()
+            fill[to.to_u64()] += 1
+            if to <= i.to_u32() {
+                head[s.to_u64()] = true
+            } else {
+                forward[s.to_u64()] += 1
+                if table || forward[s.to_u64()] > 1 { merge[s.to_u64()] = true }
+            }
+        }
+    }
+    // Cooper, Harvey and Kennedy's dominators, over places.
+    let dom: Vec<u32> = Vec.filled(order.len(), NONE)
+    dom[0] = 0
+    let changed = true
+    while changed {
+        changed = false
+        for i in 1..order.len() {
+            let best = NONE
+            for k in start[i]..start[i + 1] {
+                let p = preds[k.to_u64()]
+                if dom[p.to_u64()] == NONE { continue }
+                best = if best == NONE { p } else { common(dom, p, best) }
+            }
+            if dom[i] != best {
+                dom[i] = best
+                changed = true
+            }
+        }
+    }
+    for i in 0..order.len() {
+        for k in start[i]..start[i + 1] {
+            let p = preds[k.to_u64()]
+            if p >= i.to_u32() && common(dom, p, i.to_u32()) != i.to_u32() { return .None }
+        }
+    }
+    let follow: Vec<Vec<u32>> = []
+    for _ in 0..n { follow.push([]) }
+    let i = order.len()
+    while i > 1 {
+        i -= 1
+        let node = order[i]
+        if merge[node.to_u64()] { follow[order[dom[i].to_u64()].to_u64()].push(node) }
+    }
+    .Some(Shape { place: move place, follow: move follow, merge: move merge, head: move head })
+}
+
+priv fn common(dom: [u32], a: u32, b: u32) -> u32 {
+    let (x, y) = (a, b)
+    while x != y {
+        while x > y { x = dom[x.to_u64()] }
+        while y > x { y = dom[y.to_u64()] }
+    }
+    x
+}
+
+/// What is left to write, innermost last.
+@derive(Copy)
+priv enum Task {
+    Tree { node: u32 }
+    /// The node's code inside blocks for its followers from `k` on.
+    Within { node: u32, k: u32 }
+    /// A jump from a node.
+    Jump { from: u32, to: u32 }
+    Else
+    End
+}
+
+/// Appends the whole function's code, structured. Every path must leave through a return.
+pub fn Graph.write(g: Graph, shape: Shape, mut out: Vec<u8>) {
+    let tasks: Vec<Task> = [.Tree { node: 0 }]
+    // The node each enclosing block or loop jumps to; NONE for an `if`.
+    let scopes: Vec<u32> = []
+    loop {
+        if tasks.is_empty() { break }
+        let task = tasks[tasks.len() - 1]
+        tasks.truncate(tasks.len() - 1)
+        match task {
+            .End => {
+                out.push(W_END)
+                scopes.truncate(scopes.len() - 1)
+            }
+            .Else => out.push(W_ELSE)
+            .Tree { node } => {
+                if shape.head[node.to_u64()] {
+                    out.push_bytes([W_LOOP, T_VOID])
+                    scopes.push(node)
+                    tasks.push(.End)
+                }
+                tasks.push(.Within { node, k: 0 })
+            }
+            .Within { node, k } => {
+                let follow = shape.follow[node.to_u64()].view_of()
+                if k.to_u64() < follow.len() {
+                    let y = follow[k.to_u64()]
+                    out.push_bytes([W_BLOCK, T_VOID])
+                    scopes.push(y)
+                    tasks.push(.Tree { node: y })
+                    tasks.push(.End)
+                    tasks.push(.Within { node, k: k + 1 })
+                    continue
+                }
+                g.write_node(shape, node, mut out, mut tasks, mut scopes)
+            }
+            .Jump { from, to } => {
+                if shape.far(from, to) {
+                    out.push(W_BR)
+                    leb(mut out, depth_of(scopes, to))
+                } else { tasks.push(.Tree { node: to }) }
+            }
+        }
+    }
+}
+
+pub fn Graph.write_node(g: Graph, shape: Shape, node: u32, mut out: Vec<u8>, mut tasks: Vec<Task>, mut scopes: Vec<u32>) {
+    let n = g.nodes[node.to_u64()]
+    if n.label != 0 {
+        // Arrived: the label must not steer the next dispatch.
+        w_const(mut out, 0)
+        w_local(mut out, W_SET, L_LABEL)
+    }
+    out.push_bytes(g.code.view_of()[n.at..n.at + n.len])
+    match n.exit {
+        .End => {}
+        .Goto => tasks.push(.Jump { from: node, to: n.to })
+        .Branch => {
+            if n.to == n.other {
+                out.push(W_DROP)
+                tasks.push(.Jump { from: node, to: n.to })
+            } else if shape.far(node, n.to) {
+                out.push(W_BR_IF)
+                leb(mut out, depth_of(scopes, n.to))
+                tasks.push(.Jump { from: node, to: n.other })
+            } else if shape.far(node, n.other) {
+                out.push(W_EQZ)
+                out.push(W_BR_IF)
+                leb(mut out, depth_of(scopes, n.other))
+                tasks.push(.Jump { from: node, to: n.to })
+            } else {
+                out.push_bytes([W_IF, T_VOID])
+                scopes.push(NONE)
+                tasks.push(.End)
+                tasks.push(.Jump { from: node, to: n.other })
+                tasks.push(.Else)
+                tasks.push(.Jump { from: node, to: n.to })
+            }
+        }
+        .Switch | .Dispatch => {
+            if n.exit == Way.Dispatch {
+                if n.first > 0 {
+                    // Usually a loop going round, with no label set.
+                    w_local(mut out, W_GET, L_LABEL)
+                    out.push(W_EQZ)
+                    out.push(W_BR_IF)
+                    leb(mut out, depth_of(scopes, n.to))
+                }
+                w_local(mut out, W_GET, L_LABEL)
+                w_const(mut out, n.first)
+                out.push(W_SUB)
+            }
+            out.push(W_BR_TABLE)
+            leb(mut out, n.table.len().to_u32())
+            let (last, depth) = (NONE, 0u32)
+            for t in n.table {
+                if t != last {
+                    last = t
+                    depth = depth_of(scopes, t)
+                }
+                leb(mut out, depth)
+            }
+            leb(mut out, depth_of(scopes, n.to))
+        }
+    }
+}
+
+/// Whether going from one node to another takes a jump, rather than the code simply coming next.
+@inline
+pub fn Shape.far(s: Shape, from: u32, to: u32) -> bool { s.merge[to.to_u64()] || s.place[to.to_u64()] <= s.place[from.to_u64()] }
+
+priv fn depth_of(scopes: [u32], target: u32) -> u32 {
+    let d: u64 = 0
+    while scopes[scopes.len() - 1 - d] != target { d += 1 }
+    d.to_u32()
+}

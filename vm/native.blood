@@ -1,0 +1,723 @@
+/// Translates one program function to WebAssembly (what vm_x86.c does for x86).
+///
+/// Program memory is used exactly as the interpreter uses it, down to the return addresses, so either can
+/// run any call. Entries of the operand stack become WebAssembly expressions.
+///
+/// A system call has to return to the host, through every function in progress. It can, because a program
+/// keeps its variables in its own memory: each function records where to go on (a label and its stack
+/// pointer, see [[LINK_COUNT]]) and returns. Later the module's run function calls the innermost one
+/// again with that label, and its callers as they are returned to. Functions that can't reach a system
+/// call the host has to answer do without all this.
+namespace vm
+
+// Local variables of every function. The first three are the parameters of one that can suspend.
+/// The program stack pointer: the caller's until the function's own frame is made.
+priv const L_PS: u32 = 0
+/// Where to go on, or 0 to start; see [[Graph.make_reducible]].
+priv const L_LABEL: u32 = 1
+/// The value of the last call.
+priv const L_VALUE: u32 = 2
+priv const L_STATUS: u32 = 3
+priv const L_A: u32 = 4
+priv const L_B: u32 = 5
+priv const L_C: u32 = 6
+priv const L_F32: u32 = 7
+priv const L_I64: u32 = 8
+priv const L_V128: u32 = 9
+/// Operand stack entries that outlive a statement, by depth.
+priv const L_STACK: u32 = 13
+
+// Function indices: imports, helpers, then the program's.
+priv const F_SIN: u32 = 0
+priv const F_COS: u32 = 1
+priv const F_ATAN2: u32 = 2
+priv const F_ACOS: u32 = 3
+/// (kind, stack pointer, place): records a fault and stops.
+priv const F_FAULT: u32 = 4
+/// (function, label, stack pointer): records where a suspending function goes on.
+priv const F_SUSPEND: u32 = 5
+priv const F_MEMSET: u32 = 6
+priv const F_MEMCPY: u32 = 7
+priv const F_STRNCPY: u32 = 8
+/// The number of the function that starts at an instruction, or -1.
+priv const F_FIND: u32 = 9
+priv const F_RUN: u32 = 10
+priv const F_PROGRAM: u32 = 11
+
+/// The most entries in a br_table browsers accept is 65520.
+priv const MAX_TABLE: u32 = 65000
+
+/// Why a program that loads can't be compiled. It can still be interpreted.
+@derive(Copy, Eq, Show)
+pub enum CompileError {
+    /// The bytes aren't those of the file the Vm was loaded from.
+    OtherFile
+    /// The Vm was loaded with Options.profile, which only the interpreter does.
+    Profiling
+    /// Code no known compiler makes: a jump from one function into another, code outside functions,
+    /// or a switch over more than 65000 instructions.
+    Unsupported { at: u64 }
+}
+
+/// An operand stack entry.
+@derive(Copy, Eq)
+pub enum Form {
+    /// `imm` itself.
+    Const
+    /// The program stack pointer plus `imm`.
+    Address
+    /// The int the code computes, plus `imm`.
+    Int
+    /// The float the code computes.
+    Float
+    /// What is in memory at the address the code computes; `op` says how much of it.
+    Memory
+}
+
+@derive(Copy)
+pub struct Entry {
+    form: Form
+    imm: u32 = 0u32
+    op: u8 = 0u8
+    /// Where its code is in Maker.text, and for Memory the constant offset of the load.
+    at: u64 = 0u64
+    len: u64 = 0u64
+    offset: u32 = 0u32
+    /// It is no more than local variable L_STACK plus its depth.
+    settled: bool = false
+    /// Computing it can fault, so it can't just be dropped.
+    faults: bool = false
+}
+
+@derive(Copy)
+pub struct Function {
+    start: u64
+    end: u64
+    /// More of it, that lies after another function.
+    tail: (u64, u64)
+    /// Bytes of its stack frame.
+    frame: u32
+    /// It may return without having finished.
+    suspends: bool
+}
+
+/// The whole program, decoded.
+pub struct Decoded {
+    ops: Vec<u8>
+    args: Vec<u32>
+    /// See Translated.words.
+    words: Vec<u32>
+    functions: Vec<Function>
+    /// Which function each instruction is in.
+    owner: Vec<u32>
+    /// Instructions a switch may jump to.
+    listed: Vec<bool>
+    module: Option<Module>
+    round_floats: bool
+    layout: Layout
+    /// Where program memory starts in the engine's memory.
+    base: u32
+}
+
+/// The function being translated.
+pub struct Maker {
+    g: Graph = Graph {}
+    stack: Vec<Entry> = []
+    /// Code of stack entries.
+    text: Vec<u8> = []
+    /// The most L_STACK locals used.
+    depth: u64 = 0u64
+    /// Number of the function.
+    number: u32 = 0u32
+    /// Its first instruction.
+    start: u64 = 0u64
+    /// Where its instructions are, as ranges.
+    ranges: [(u64, u64); 2]
+}
+
+/// By instruction of the whole program; each function uses its own part.
+pub struct Places {
+    /// The node that starts there, or NONE.
+    node_at: Vec<u32>
+    /// Operand stack entries expected there, or ANY_DEPTH.
+    depths: Vec<u16>
+}
+
+pub fn Decoded.is_const_jump(p: Decoded, i: u64) -> bool { i > 0 && p.ops[i - 1] == OP_CONST }
+
+/// The system call made at instruction `i`, if it is one with a constant number.
+pub fn Decoded.syscall_at(p: Decoded, i: u64) -> Option<u32> {
+    if p.ops[i] == OP_CALL && p.is_const_jump(i) && p.args[i - 1].to_i32() < 0 { .Some(~p.args[i - 1]) } else { .None }
+}
+
+/// Whether compiled code answers a system call by itself.
+pub fn Decoded.answers(p: Decoded, number: u32) -> bool {
+    if number < 100 || number > 111 { return false }
+    match p.module {
+        .None => false
+        .Some(.Game) => number <= 106 || number >= 110
+        .Some(.Cgame) => number <= 108 || number == 111
+        .Some(.Ui) => number <= 108
+    }
+}
+
+/// Whether the call at instruction `i` can suspend.
+pub fn Decoded.call_suspends(p: Decoded, i: u64) -> bool {
+    if p.syscall_at(i) is .Some(number) { return !p.answers(number) }
+    if !p.is_const_jump(i) { return true }
+    p.functions[p.owner[p.args[i - 1].to_u64()].to_u64()].suspends
+}
+
+// Entries
+
+pub fn Maker.pop(mut m: Maker, at: u64) -> Entry fails { CompileError } {
+    let n = m.stack.len()
+    if n == 0 { fail CompileError.Unsupported { at } }
+    let e = m.stack[n - 1]
+    m.stack.truncate(n - 1)
+    e
+}
+
+/// Appends an entry's code to m.text or m.g.code, leaving an int.
+priv fn put_int(mut out: Vec<u8>, text: [u8], e: Entry) {
+    match e.form {
+        .Const => w_const(mut out, e.imm)
+        .Address => {
+            w_local(mut out, W_GET, L_PS)
+            add_const(mut out, e.imm)
+        }
+        .Int => {
+            out.push_bytes(text[e.at..e.at + e.len])
+            add_const(mut out, e.imm)
+        }
+        .Float => {
+            out.push_bytes(text[e.at..e.at + e.len])
+            out.push(W_I32_BITS)
+        }
+        .Memory => {
+            out.push_bytes(text[e.at..e.at + e.len])
+            w_memory(mut out, e.op, e.offset)
+        }
+    }
+}
+
+priv fn put_float(mut out: Vec<u8>, text: [u8], e: Entry) {
+    if e.form == Form.Const {
+        out.push(W_F32_CONST)
+        out.push_u32_le(e.imm)
+    } else if e.form == Form.Float {
+        out.push_bytes(text[e.at..e.at + e.len])
+    } else if e.form == Form.Memory && e.op == W_I32_LOAD {
+        out.push_bytes(text[e.at..e.at + e.len])
+        w_memory(mut out, W_F32_LOAD, e.offset)
+    } else {
+        put_int(mut out, text, e)
+        out.push(W_F32_BITS)
+    }
+}
+
+priv fn add_const(mut out: Vec<u8>, imm: u32) {
+    if imm == 0 { return }
+    w_const(mut out, imm)
+    out.push(W_ADD)
+}
+
+/// Appends the address an entry stands for, except a constant part, which is returned: what a load or
+/// store at that address takes as its offset.
+priv fn put_address(p: Decoded, mut out: Vec<u8>, text: [u8], e: Entry) -> u32 {
+    if e.form == Form.Const {
+        w_const(mut out, 0)
+        return p.base + (e.imm & p.layout.mask)
+    }
+    if e.form == Form.Address && e.imm < LOCAL_LIMIT {
+        w_local(mut out, W_GET, L_PS)
+        return p.base + e.imm
+    }
+    put_int(mut out, text, e)
+    w_const(mut out, p.layout.mask)
+    out.push(W_AND)
+    p.base
+}
+
+/// Puts entries that a store, a call or another entry's local could change into locals of their own.
+pub fn Maker.settle(mut m: Maker) {
+    for i in 0..m.stack.len() {
+        let e = m.stack[i]
+        if e.settled || e.form == Form.Const || e.form == Form.Address { continue }
+        put_int(mut m.g.code, m.text, e)
+        w_local(mut m.g.code, W_SET, L_STACK + i.to_u32())
+        m.stack[i] = m.held(i)
+    }
+}
+
+/// The entry for the local that holds depth `i`.
+pub fn Maker.held(mut m: Maker, i: u64) -> Entry {
+    let at = m.text.len()
+    w_local(mut m.text, W_GET, L_STACK + i.to_u32())
+    m.depth = std.num.max(m.depth, i + 1)
+    Entry { form: .Int, at, len: m.text.len() - at, settled: true }
+}
+
+/// Settles everything, constants too, so that the next node finds each entry in its local.
+pub fn Maker.settle_all(mut m: Maker) {
+    for i in 0..m.stack.len() {
+        let e = m.stack[i]
+        if e.settled { continue }
+        put_int(mut m.g.code, m.text, e)
+        w_local(mut m.g.code, W_SET, L_STACK + i.to_u32())
+        m.stack[i] = m.held(i)
+    }
+}
+
+priv fn put_fault(mut out: Vec<u8>, kind: FaultKind, place: u32) {
+    w_const(mut out, fault_code(kind))
+    w_local(mut out, W_GET, L_PS)
+    w_const(mut out, place)
+    w_call(mut out, F_FAULT)
+}
+
+/// if (top of stack) fault
+priv fn put_fault_if(mut out: Vec<u8>, kind: FaultKind, place: u32) {
+    out.push_bytes([W_IF, T_VOID])
+    put_fault(mut out, kind, place)
+    out.push(W_END)
+}
+
+// Operators
+
+@derive(Copy)
+priv struct Operator {
+    code: u8
+    float: bool = false
+}
+
+priv fn operator(op: u8) -> Operator {
+    match op {
+        OP_ADD => Operator { code: W_ADD }
+        OP_SUB => Operator { code: W_SUB }
+        OP_DIVI => Operator { code: W_DIV_S }
+        OP_DIVU => Operator { code: W_DIV_U }
+        OP_MODI => Operator { code: W_REM_S }
+        OP_MODU => Operator { code: W_REM_U }
+        OP_MULI | OP_MULU => Operator { code: W_MUL }
+        OP_BAND => Operator { code: W_AND }
+        OP_BOR => Operator { code: W_OR }
+        OP_BXOR => Operator { code: W_XOR }
+        OP_LSH => Operator { code: W_SHL }
+        OP_RSHI => Operator { code: W_SHR_S }
+        OP_RSHU => Operator { code: W_SHR_U }
+        OP_ADDF => Operator { code: W_F32_ADD, float: true }
+        OP_SUBF => Operator { code: W_F32_SUB, float: true }
+        OP_MULF => Operator { code: W_F32_MUL, float: true }
+        _ => Operator { code: W_F32_DIV, float: true }
+    }
+}
+
+@overflow(wrap)
+pub fn Maker.binary(mut m: Maker, op: u8, place: u32, i: u64) fails { CompileError } {
+    let b = m.pop(i)?
+    let a = m.pop(i)?
+    // Constants gather in an entry's imm.
+    if b.form == Form.Const && (op == OP_ADD || op == OP_SUB) && (a.form == Form.Const || a.form == Form.Address || a.form == Form.Int) {
+        m.stack.push(Entry { imm: if op == OP_ADD { a.imm + b.imm } else { a.imm - b.imm }, settled: false, ..a })
+        return
+    }
+    if op == OP_ADD && a.form == Form.Const && (b.form == Form.Address || b.form == Form.Int) {
+        m.stack.push(Entry { imm: a.imm + b.imm, settled: false, ..b })
+        return
+    }
+    let o = operator(op)
+    let out: Vec<u8> = []
+    if o.float {
+        put_float(mut out, m.text, a)
+        put_float(mut out, m.text, b)
+        out.push(o.code)
+        m.keep(.Float, out, a.faults || b.faults)
+        return
+    }
+    if op >= OP_DIVI && op <= OP_MODU {
+        m.divide(op, a, b, place)
+        return
+    }
+    if op == OP_ADD {
+        // Constant parts stay outside, where a load can take them as its offset.
+        if a.form != Form.Const { put_int(mut out, m.text, Entry { imm: 0, ..a }) }
+        if b.form != Form.Const { put_int(mut out, m.text, Entry { imm: 0, ..b }) }
+        if a.form != Form.Const && b.form != Form.Const { out.push(W_ADD) }
+        m.keep(.Int, out, a.faults || b.faults)
+        m.stack[m.stack.len() - 1].imm = a.imm + b.imm
+        return
+    }
+    put_int(mut out, m.text, a)
+    put_int(mut out, m.text, b)
+    out.push(o.code)
+    m.keep(.Int, out, a.faults || b.faults)
+}
+
+/// Pushes an entry with code `out`.
+pub fn Maker.keep(mut m: Maker, form: Form, out: [u8], faults: bool) {
+    let at = m.text.len()
+    m.text.push_bytes(out)
+    m.stack.push(Entry { form, at, len: out.len(), faults })
+}
+
+pub fn Maker.divide(mut m: Maker, op: u8, a: Entry, b: Entry, place: u32) {
+    let out: Vec<u8> = []
+    let code = operator(op).code
+    put_int(mut out, m.text, a)
+    put_int(mut out, m.text, b)
+    if b.form == Form.Const && b.imm != 0 && b.imm != 0xFFFF_FFFF {
+        out.push(code)
+        m.keep(.Int, out, a.faults)
+        return
+    }
+    w_local(mut out, W_TEE, L_B)
+    out.push(W_EQZ)
+    put_fault_if(mut out, .DivideByZero, place)
+    if op == OP_DIVI {
+        // WebAssembly traps on MIN / -1; the machine wraps.
+        w_local(mut out, W_SET, L_A)
+        w_local(mut out, W_GET, L_B)
+        w_const(mut out, 0xFFFF_FFFF)
+        out.push(W_EQ)
+        out.push_bytes([W_IF, T_I32])
+        w_const(mut out, 0)
+        w_local(mut out, W_GET, L_A)
+        out.push(W_SUB)
+        out.push(W_ELSE)
+        w_local(mut out, W_GET, L_A)
+        w_local(mut out, W_GET, L_B)
+        out.push(code)
+        out.push(W_END)
+    } else {
+        w_local(mut out, W_GET, L_B)
+        out.push(code)
+    }
+    m.keep(.Int, out, true)
+}
+
+pub fn Maker.unary(mut m: Maker, op: u8, round_floats: bool, i: u64) fails { CompileError } {
+    let a = m.pop(i)?
+    if a.form == Form.Memory && ((op == OP_SEX8 && a.op == W_LOAD8_U) || (op == OP_SEX16 && a.op == W_LOAD16_U)) {
+        m.stack.push(Entry { op: a.op - 1, ..a })
+        return
+    }
+    let out: Vec<u8> = []
+    match op {
+        OP_NEGF => {
+            put_float(mut out, m.text, a)
+            out.push(W_F32_NEG)
+            m.keep(.Float, out, a.faults)
+        }
+        OP_CVIF => {
+            put_int(mut out, m.text, a)
+            out.push(W_F32_FROM_I32)
+            m.keep(.Float, out, a.faults)
+        }
+        OP_CVFI => {
+            put_float(mut out, m.text, a)
+            if round_floats {
+                out.push(W_F32_NEAREST)
+                w_truncate(mut out)
+            } else {
+                // truncate_to_int: too large and NaN give MIN, as does saturating when too small.
+                w_local(mut out, W_TEE, L_F32)
+                w_truncate(mut out)
+                w_const(mut out, 0x8000_0000)
+                w_local(mut out, W_GET, L_F32)
+                out.push(W_F32_CONST)
+                out.push_u32_le(0x4F00_0000)
+                out.push(W_F32_LT)
+                out.push(W_SELECT)
+            }
+            m.keep(.Int, out, a.faults)
+        }
+        OP_NEGI => {
+            w_const(mut out, 0)
+            put_int(mut out, m.text, a)
+            out.push(W_SUB)
+            m.keep(.Int, out, a.faults)
+        }
+        OP_BCOM => {
+            put_int(mut out, m.text, a)
+            w_const(mut out, 0xFFFF_FFFF)
+            out.push(W_XOR)
+            m.keep(.Int, out, a.faults)
+        }
+        _ => {
+            put_int(mut out, m.text, a)
+            out.push(if op == OP_SEX8 { W_EXTEND8 } else { W_EXTEND16 })
+            m.keep(.Int, out, a.faults)
+        }
+    }
+}
+
+pub fn Maker.load(mut m: Maker, p: Decoded, op: u8, i: u64) fails { CompileError } {
+    let address = m.pop(i)?
+    let out: Vec<u8> = []
+    let offset = put_address(p, mut out, m.text, address)
+    m.keep(.Memory, out, address.faults)
+    let top = m.stack.len() - 1
+    m.stack[top].offset = offset
+    m.stack[top].op = if op == OP_LOAD1 { W_LOAD8_U } else if op == OP_LOAD2 { W_LOAD16_U } else { W_I32_LOAD }
+}
+
+// Statements. These write to m.g.code.
+
+pub fn Maker.store(mut m: Maker, p: Decoded, op: u8, i: u64) fails { CompileError } {
+    let value = m.pop(i)?
+    let address = m.pop(i)?
+    m.settle()
+    let offset = put_address(p, mut m.g.code, m.text, address)
+    m.store_value(op, value, offset)
+}
+
+pub fn Maker.store_value(mut m: Maker, op: u8, value: Entry, offset: u32) {
+    if op == OP_STORE4 && value.form == Form.Float {
+        put_float(mut m.g.code, m.text, value)
+        w_memory(mut m.g.code, W_F32_STORE, offset)
+        return
+    }
+    put_int(mut m.g.code, m.text, value)
+    w_memory(mut m.g.code, if op == OP_STORE1 { W_STORE8 } else if op == OP_STORE2 { W_STORE16 } else { W_I32_STORE }, offset)
+}
+
+/// OP_BLOCK_COPY. Everything is read before anything is written, so overlap does no harm.
+pub fn Maker.block_copy(mut m: Maker, p: Decoded, n: u32, place: u32, i: u64) fails { CompileError } {
+    let from = m.pop(i)?
+    let to = m.pop(i)?
+    m.settle()
+    let mask = p.layout.mask
+    put_int(mut m.g.code, m.text, to)
+    put_int(mut m.g.code, m.text, from)
+    w_local(mut m.g.code, W_SET, L_B)
+    w_local(mut m.g.code, W_SET, L_A)
+    if n > mask {
+        put_fault(mut m.g.code, .BadBlockCopy, place)
+        return
+    }
+    for l in [L_A, L_B] {
+        w_local(mut m.g.code, W_GET, l)
+        w_const(mut m.g.code, mask - n)
+        m.g.code.push(W_GT_U)
+    }
+    m.g.code.push(W_OR)
+    put_fault_if(mut m.g.code, .BadBlockCopy, place)
+    if n > 76 || n % 4 != 0 {
+        for l in [L_A, L_B] {
+            w_local(mut m.g.code, W_GET, l)
+            w_const(mut m.g.code, p.base)
+            m.g.code.push(W_ADD)
+        }
+        w_const(mut m.g.code, n)
+        w_memory_copy(mut m.g.code)
+        return
+    }
+    let wide = n / 16
+    let long = n % 16 >= 8
+    let word = n % 8 >= 4
+    let rest = p.base + wide * 16
+    for k in 0..wide {
+        w_local(mut m.g.code, W_GET, L_B)
+        w_v128(mut m.g.code, 0, p.base + k * 16)
+        w_local(mut m.g.code, W_SET, L_V128 + k)
+    }
+    if long {
+        w_local(mut m.g.code, W_GET, L_B)
+        w_memory(mut m.g.code, W_I64_LOAD, rest)
+        w_local(mut m.g.code, W_SET, L_I64)
+    }
+    if word {
+        w_local(mut m.g.code, W_GET, L_B)
+        w_memory(mut m.g.code, W_I32_LOAD, rest + n % 16 - 4)
+        w_local(mut m.g.code, W_SET, L_C)
+    }
+    for k in 0..wide {
+        w_local(mut m.g.code, W_GET, L_A)
+        w_local(mut m.g.code, W_GET, L_V128 + k)
+        w_v128(mut m.g.code, 11, p.base + k * 16)
+    }
+    if long {
+        w_local(mut m.g.code, W_GET, L_A)
+        w_local(mut m.g.code, W_GET, L_I64)
+        w_memory(mut m.g.code, W_I64_STORE, rest)
+    }
+    if word {
+        w_local(mut m.g.code, W_GET, L_A)
+        w_local(mut m.g.code, W_GET, L_C)
+        w_memory(mut m.g.code, W_I32_STORE, rest + n % 16 - 4)
+    }
+}
+
+/// Stores a constant at the stack pointer plus `offset`.
+priv fn store_word(mut out: Vec<u8>, p: Decoded, offset: u32, value: u32) {
+    w_local(mut out, W_GET, L_PS)
+    w_const(mut out, value)
+    w_memory(mut out, W_I32_STORE, p.base + offset)
+}
+
+/// Records where to go on and returns unfinished.
+pub fn Maker.suspend(mut m: Maker, label: u32) {
+    w_const(mut m.g.code, m.number)
+    w_const(mut m.g.code, label)
+    w_local(mut m.g.code, W_GET, L_PS)
+    w_call(mut m.g.code, F_SUSPEND)
+    w_const(mut m.g.code, 0)
+    w_const(mut m.g.code, 1)
+    m.g.code.push(W_RETURN)
+}
+
+/// The call at instruction `i`. Gives true if control goes on only by way of `label`.
+pub fn Maker.call(mut m: Maker, p: Decoded, i: u64, label: u32) -> bool fails { CompileError } {
+    let target = m.pop(i)?
+    m.settle()
+    let after = p.words[i] + 1
+    if p.syscall_at(i) is .Some(number) {
+        store_word(mut m.g.code, p, 0, after)
+        store_word(mut m.g.code, p, 4, number)
+        if p.answers(number) {
+            put_answer(mut m.g.code, p, number)
+            w_local(mut m.g.code, W_SET, L_VALUE)
+            return false
+        }
+        m.save_live(p)
+        m.suspend(label)
+        return true
+    }
+    if p.is_const_jump(i) {
+        let callee = p.owner[p.args[i - 1].to_u64()]
+        if p.functions[callee.to_u64()].start != p.args[i - 1].to_u64() { fail CompileError.Unsupported { at: i } }
+        store_word(mut m.g.code, p, 0, after)
+        if !p.functions[callee.to_u64()].suspends {
+            w_local(mut m.g.code, W_GET, L_PS)
+            w_call(mut m.g.code, F_PROGRAM + callee)
+            w_local(mut m.g.code, W_SET, L_VALUE)
+            return false
+        }
+        m.save_live(p)
+        w_local(mut m.g.code, W_GET, L_PS)
+        w_const(mut m.g.code, 0)
+        w_const(mut m.g.code, 0)
+        w_call(mut m.g.code, F_PROGRAM + callee)
+        m.after_call(label)
+        return false
+    }
+    // Through a pointer: a negative one is a system call.
+    put_int(mut m.g.code, m.text, target)
+    w_local(mut m.g.code, W_SET, L_C)
+    store_word(mut m.g.code, p, 0, after)
+    m.save_live(p)
+    w_local(mut m.g.code, W_GET, L_C)
+    w_const(mut m.g.code, 0)
+    m.g.code.push(W_LT_S)
+    m.g.code.push_bytes([W_IF, T_VOID])
+    w_local(mut m.g.code, W_GET, L_PS)
+    w_local(mut m.g.code, W_GET, L_C)
+    w_const(mut m.g.code, 0xFFFF_FFFF)
+    m.g.code.push(W_XOR)
+    w_memory(mut m.g.code, W_I32_STORE, p.base + 4)
+    m.suspend(label)
+    m.g.code.push(W_END)
+    w_local(mut m.g.code, W_GET, L_C)
+    w_call(mut m.g.code, F_FIND)
+    w_local(mut m.g.code, W_TEE, L_C)
+    w_const(mut m.g.code, 0)
+    m.g.code.push(W_LT_S)
+    put_fault_if(mut m.g.code, .BadJump, p.words[i])
+    w_local(mut m.g.code, W_GET, L_PS)
+    w_const(mut m.g.code, 0)
+    w_const(mut m.g.code, 0)
+    w_local(mut m.g.code, W_GET, L_C)
+    m.g.code.push_bytes([W_CALL_INDIRECT, TYPE_SUSPENDING, 0])
+    m.after_call(label)
+    false
+}
+
+/// Takes the results of a function that can suspend; if it has, so does this one.
+pub fn Maker.after_call(mut m: Maker, label: u32) {
+    w_local(mut m.g.code, W_SET, L_STATUS)
+    w_local(mut m.g.code, W_SET, L_VALUE)
+    w_local(mut m.g.code, W_GET, L_STATUS)
+    m.g.code.push_bytes([W_IF, T_VOID])
+    m.suspend(label)
+    m.g.code.push(W_END)
+}
+
+/// Entries that live across a call that can suspend wait in memory: locals don't survive.
+pub fn Maker.save_live(mut m: Maker, p: Decoded) {
+    let n = m.stack.len().to_u32()
+    if n == 0 { return }
+    m.settle_all()
+    let count = p.base + p.layout.link + LINK_SAVED
+    w_const(mut m.g.code, 0)
+    w_const(mut m.g.code, 0)
+    w_memory(mut m.g.code, W_I32_LOAD, count)
+    w_local(mut m.g.code, W_TEE, L_A)
+    w_const(mut m.g.code, n * 4)
+    m.g.code.push(W_ADD)
+    w_local(mut m.g.code, W_TEE, L_B)
+    w_memory(mut m.g.code, W_I32_STORE, count)
+    w_local(mut m.g.code, W_GET, L_B)
+    w_const(mut m.g.code, MAX_SAVES.to_u32() * 4)
+    m.g.code.push(W_GT_U)
+    put_fault_if(mut m.g.code, .StackOverflow, 0)
+    for k in 0..n {
+        w_local(mut m.g.code, W_GET, L_A)
+        w_local(mut m.g.code, W_GET, L_STACK + k)
+        w_memory(mut m.g.code, W_I32_STORE, p.base + p.layout.link + LINK_SAVES + k * 4)
+    }
+}
+
+/// The other half of save_live, for the `n` entries under a call's result.
+pub fn Maker.restore_live(mut m: Maker, p: Decoded, n: u32) {
+    if n == 0 { return }
+    let count = p.base + p.layout.link + LINK_SAVED
+    w_const(mut m.g.code, 0)
+    w_const(mut m.g.code, 0)
+    w_memory(mut m.g.code, W_I32_LOAD, count)
+    w_const(mut m.g.code, n * 4)
+    m.g.code.push(W_SUB)
+    w_local(mut m.g.code, W_TEE, L_A)
+    w_memory(mut m.g.code, W_I32_STORE, count)
+    for k in 0..n {
+        w_local(mut m.g.code, W_GET, L_A)
+        w_memory(mut m.g.code, W_I32_LOAD, p.base + p.layout.link + LINK_SAVES + k * 4)
+        w_local(mut m.g.code, W_SET, L_STACK + k)
+    }
+}
+
+/// Leaves the condition of a branch as an int.
+pub fn Maker.condition(mut m: Maker, op: u8, i: u64) fails { CompileError } {
+    let b = m.pop(i)?
+    let a = m.pop(i)?
+    m.settle_all()
+    if op >= OP_EQF {
+        put_float(mut m.g.code, m.text, a)
+        put_float(mut m.g.code, m.text, b)
+        m.g.code.push(W_F32_EQ + op - OP_EQF)
+        // OP_EQF, NEF, LTF, LEF, GTF, GEF against f32.eq, ne, lt, gt, le, ge
+        let last = m.g.code.len() - 1
+        if op == OP_LEF { m.g.code[last] = W_F32_EQ + 4 }
+        if op == OP_GTF { m.g.code[last] = W_F32_EQ + 3 }
+        return
+    }
+    put_int(mut m.g.code, m.text, a)
+    if b.form == Form.Const && b.imm == 0 && op == OP_NE { return }
+    if b.form == Form.Const && b.imm == 0 && op == OP_EQ {
+        m.g.code.push(W_EQZ)
+        return
+    }
+    put_int(mut m.g.code, m.text, b)
+    m.g.code.push(match op {
+        OP_EQ => W_EQ
+        OP_NE => W_NE
+        OP_LTI => W_LT_S
+        OP_LEI => W_LT_S + 4
+        OP_GTI => W_LT_S + 2
+        OP_GEI => W_GE_S
+        OP_LTU => W_LT_U
+        OP_LEU => W_LT_U + 4
+        OP_GTU => W_GT_U
+        _ => W_GE_U
+    })
+}

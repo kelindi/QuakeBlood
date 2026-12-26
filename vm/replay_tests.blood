@@ -7,8 +7,10 @@ priv struct Replay {
     /// Byte position in the trace.
     at: u64 = 20u64
     hash: u64 = HASH_START
-    /// Compare argument hashes and memory sums, not only the system call numbers.
+    /// Compare memory after each call, not only the system call numbers.
     check: bool = true
+    /// Compare argument hashes, which cover the shared system calls too.
+    hashes: bool = true
     calls: u64 = 0u64
     deepest: u64 = 0u64
 }
@@ -61,12 +63,12 @@ priv fn replay_call(mut m: Vm, module: Option<Module>, trace: [u8], mut r: Repla
         match m.run() {
             .Syscall(number) => {
                 r.calls += 1
-                if r.check {
+                if r.hashes {
                     for i in 0..16u64 { r.hash = mix(r.hash, m.arg(i).to_u32()) }
                 }
                 let shared = if module is .Some(which) { m.shared_syscall(which, number) } else { false }
                 if shared {
-                    if r.check { r.hash = mix(r.hash, m.result().to_u32()) }
+                    if r.hashes { r.hash = mix(r.hash, m.result().to_u32()) }
                 } else {
                     replay_syscall(mut m, module, number, trace, mut r)?
                 }
@@ -88,7 +90,7 @@ priv fn replay_syscall(mut m: Vm, module: Option<Module>, number: i32, trace: [u
     if word(trace, mut r) != EV_SYS || word(trace, mut r) != number.to_u32() { fail Mismatch { what: "system call $number", at: r.at } }
     let sum = word(trace, mut r).to_u64()
     sum |= word(trace, mut r).to_u64() << 32
-    if r.check && r.hash != sum { fail Mismatch { what: "arguments of system call $number", at: r.at } }
+    if r.hashes && r.hash != sum { fail Mismatch { what: "arguments of system call $number", at: r.at } }
     loop {
         match word(trace, mut r) {
             EV_WRITE => {

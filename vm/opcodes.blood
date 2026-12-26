@@ -71,3 +71,20 @@ pub fn operand_bytes(op: u8) -> u64 {
 
 @inline
 pub fn is_branch(op: u8) -> bool { op >= OP_EQ && op <= OP_GEF }
+
+/// Operand stack entries an instruction takes.
+pub fn pops(op: u8) -> u32 {
+    if is_branch(op) || op == OP_BLOCK_COPY || (op >= OP_STORE1 && op <= OP_STORE4) || is_binary(op) { return 2 }
+    if op <= OP_ENTER || op == OP_PUSH || op == OP_CONST || op == OP_LOCAL { 0 } else { 1 }
+}
+
+/// And the entries it leaves. A call counts its result.
+pub fn pushes(op: u8) -> u32 {
+    if op == OP_CALL || op == OP_PUSH || op == OP_CONST || op == OP_LOCAL || (op >= OP_LOAD1 && op <= OP_LOAD4) { return 1 }
+    if op >= OP_SEX8 { 1 } else { 0 }
+}
+
+/// Whether it makes one value of two.
+pub fn is_binary(op: u8) -> bool {
+    (op >= OP_ADD && op <= OP_BXOR) || (op >= OP_LSH && op <= OP_RSHU) || (op >= OP_ADDF && op <= OP_MULF)
+}

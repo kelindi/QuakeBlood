@@ -1,0 +1,160 @@
+/// Loaded programs driven from JavaScript. vm/wasm/check.mjs adds this to a copy of vm, with the replay
+/// functions of replay_tests.blood.
+namespace vm
+
+extern service Js {
+    fn address(mem: [u8]) -> u32 = "js_vm_address";
+    fn enter(handle: u32, mut mem: [u8]) -> u32 = "js_vm_enter";
+    fn take(bytes: [u8]) = "js_take";
+}
+
+/// What the web package has to define too.
+layer JsNative: Native needs { Js } {
+    fn enter(handle: u32, mut mem: [u8]) -> u32 { Js.enter(handle, mut mem) }
+}
+
+priv struct Loaded { m: Vm, module: Option<Module> }
+
+@export("qb_sin") pub fn qb_sin(x: f64) -> f64 { std.f64.sin(x) }
+@export("qb_cos") pub fn qb_cos(x: f64) -> f64 { std.f64.cos(x) }
+@export("qb_atan2") pub fn qb_atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
+@export("qb_acos") pub fn qb_acos(x: f64) -> f64 { std.f64.acos(x) }
+
+priv fn module_of(n: u32) -> Option<Module> {
+    if n == 0 { return .Some(.Game) }
+    if n == 1 { return .Some(.Cgame) }
+    if n == 2 { return .Some(.Ui) }
+    .None
+}
+
+@export("qb_load")
+pub fn qb_load(module: u32, round_floats: u32, file: [u8]) -> u64 {
+    let m = try { Vm.load_with(file, Options { round_floats: round_floats != 0 })? } catch { _ => return 0 }
+    std.hot.box_new<Loaded>(Loaded { m: move m, module: module_of(module) })
+}
+
+@export("qb_free")
+pub fn qb_free(h: u64) { let _ = std.hot.box_take<Loaded>(h) }
+
+/// Hands JavaScript the module. Returns the address it is for, or 0.
+@export("qb_compile")
+pub fn qb_compile(h: u64, file: [u8], module: u32) -> u32 {
+    let b = std.hot.box_take<Loaded>(h)
+    let base = provide { Js } { Js.address(b.m.whole_memory()) }
+    let why = ""
+    let bytes = try { b.m.compile(file, module_of(module), base)? } catch { e => { why = "${e}"
+        [] } }
+    std.hot.box_put<Loaded>(h, move b)
+    if bytes.is_empty() {
+        provide { Js } { Js.take(std.bytes.of_str(why)) }
+        return 0
+    }
+    provide { Js } { Js.take(bytes) }
+    base
+}
+
+/// The hash that compile_tests.blood compares: of the module for address SUM_BASE.
+@export("qb_compile_sum")
+pub fn qb_compile_sum(h: u64, file: [u8], module: u32) -> u64 {
+    let b = std.hot.box_take<Loaded>(h)
+    let bytes = try { b.m.compile(file, module_of(module), 0x10_0000)? } catch { _ => [] }
+    std.hot.box_put<Loaded>(h, move b)
+    let sum: u64 = HASH_START
+    for x in bytes { sum = mix(sum, x.to_u32()) }
+    sum
+}
+
+/// 0 for the interpreter.
+@export("qb_use")
+pub fn qb_use(h: u64, handle: u32) {
+    let b = std.hot.box_take<Loaded>(h)
+    b.m.use_compiled(if handle == 0 { .None } else { .Some(handle) })
+    std.hot.box_put<Loaded>(h, move b)
+}
+
+/// The number of system calls that reached the host, or minus the place in the trace that differs.
+@export("qb_replay")
+pub fn qb_replay(h: u64, trace: [u8], check: u32, hashes: u32) -> i32 {
+    let b = std.hot.box_take<Loaded>(h)
+    let r = Replay { check: check != 0, hashes: hashes != 0 }
+    let answer = provide { JsNative, Js } {
+        try { replay_all(mut b.m, b.module, trace, mut r)?; r.calls.to_i32() } catch { Mismatch { at, .. } => -(at.to_i32()) }
+    }
+    std.hot.box_put<Loaded>(h, move b)
+    answer
+}
+
+@export("qb_restart")
+pub fn qb_restart(h: u64, file: [u8]) -> u32 {
+    let b = std.hot.box_take<Loaded>(h)
+    let ok = try { b.m.restart(file)?; 1u32 } catch { _ => 0u32 }
+    std.hot.box_put<Loaded>(h, move b)
+    ok
+}
+
+@export("qb_call")
+pub fn qb_call(h: u64, x: i32, y: i32, z: i32) {
+    let b = std.hot.box_take<Loaded>(h)
+    b.m.call([x, y, z])
+    std.hot.box_put<Loaded>(h, move b)
+}
+
+/// What the program stopped for: 0 system call, 1 done, 2 and up the fault; and the number or value.
+@export("qb_run")
+pub fn qb_run(h: u64) -> u64 {
+    let b = std.hot.box_take<Loaded>(h)
+    let exit = provide { JsNative, Js } {
+        if b.module is .Some(module) { b.m.run_module_native(module) } else { b.m.run_native() }
+    }
+    std.hot.box_put<Loaded>(h, move b)
+    let (kind, value) = match exit {
+        .Syscall(n) => (0u32, n.to_u32())
+        .Done(v) => (1u32, v.to_u32())
+        .Fault(k) => (1 + fault_code(k), 0u32)
+    }
+    (kind.to_u64() << 32) | value.to_u64()
+}
+
+/// Vm.run, which can't go on with a compiled call.
+@export("qb_run_interpreted")
+pub fn qb_run_interpreted(h: u64) -> u32 {
+    let b = std.hot.box_take<Loaded>(h)
+    let exit = b.m.run()
+    std.hot.box_put<Loaded>(h, move b)
+    if exit is .Fault(k) { fault_code(k) } else { 0 }
+}
+
+@export("qb_answer")
+pub fn qb_answer(h: u64, value: i32) {
+    let b = std.hot.box_take<Loaded>(h)
+    b.m.set_result(value)
+    std.hot.box_put<Loaded>(h, move b)
+}
+
+@export("qb_arg")
+pub fn qb_arg(h: u64, i: u32) -> i32 {
+    let b = std.hot.box_take<Loaded>(h)
+    let v = b.m.arg(i.to_u64())
+    std.hot.box_put<Loaded>(h, move b)
+    v
+}
+
+@export("qb_sum")
+pub fn qb_sum(h: u64) -> u64 {
+    let b = std.hot.box_take<Loaded>(h)
+    let v = memory_sum(b.m)
+    std.hot.box_put<Loaded>(h, move b)
+    v
+}
+
+/// Vm.stack_trace, or with map the text of Vm.info after loading its symbols.
+@export("qb_text")
+pub fn qb_text(h: u64, map: [u8]) {
+    let b = std.hot.box_take<Loaded>(h)
+    if !map.is_empty() { let _ = b.m.load_symbols(map) }
+    let text = std.text.join(b.m.stack_trace(), " < ")
+    text.push("\n")
+    text.push(b.m.info("m"))
+    std.hot.box_put<Loaded>(h, move b)
+    provide { Js } { Js.take(std.bytes.of_str(text)) }
+}

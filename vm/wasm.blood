@@ -1,0 +1,146 @@
+/// Writing the WebAssembly binary format.
+namespace vm
+
+priv const W_UNREACHABLE: u8 = 0x00
+priv const W_BLOCK: u8 = 0x02
+priv const W_LOOP: u8 = 0x03
+priv const W_IF: u8 = 0x04
+priv const W_ELSE: u8 = 0x05
+priv const W_END: u8 = 0x0B
+priv const W_BR: u8 = 0x0C
+priv const W_BR_IF: u8 = 0x0D
+priv const W_BR_TABLE: u8 = 0x0E
+priv const W_RETURN: u8 = 0x0F
+priv const W_CALL: u8 = 0x10
+priv const W_CALL_INDIRECT: u8 = 0x11
+priv const W_DROP: u8 = 0x1A
+priv const W_SELECT: u8 = 0x1B
+priv const W_GET: u8 = 0x20
+priv const W_SET: u8 = 0x21
+priv const W_TEE: u8 = 0x22
+priv const W_I32_LOAD: u8 = 0x28
+priv const W_I64_LOAD: u8 = 0x29
+priv const W_F32_LOAD: u8 = 0x2A
+priv const W_LOAD8_S: u8 = 0x2C
+priv const W_LOAD8_U: u8 = 0x2D
+priv const W_LOAD16_S: u8 = 0x2E
+priv const W_LOAD16_U: u8 = 0x2F
+priv const W_I32_STORE: u8 = 0x36
+priv const W_I64_STORE: u8 = 0x37
+priv const W_F32_STORE: u8 = 0x38
+priv const W_STORE8: u8 = 0x3A
+priv const W_STORE16: u8 = 0x3B
+priv const W_I32_CONST: u8 = 0x41
+priv const W_F32_CONST: u8 = 0x43
+priv const W_EQZ: u8 = 0x45
+priv const W_EQ: u8 = 0x46
+priv const W_NE: u8 = 0x47
+priv const W_LT_S: u8 = 0x48
+priv const W_LT_U: u8 = 0x49
+priv const W_GT_U: u8 = 0x4B
+priv const W_GE_S: u8 = 0x4E
+priv const W_GE_U: u8 = 0x4F
+priv const W_F32_EQ: u8 = 0x5B
+priv const W_F32_LT: u8 = 0x5D
+priv const W_ADD: u8 = 0x6A
+priv const W_SUB: u8 = 0x6B
+priv const W_MUL: u8 = 0x6C
+priv const W_DIV_S: u8 = 0x6D
+priv const W_DIV_U: u8 = 0x6E
+priv const W_REM_S: u8 = 0x6F
+priv const W_REM_U: u8 = 0x70
+priv const W_AND: u8 = 0x71
+priv const W_OR: u8 = 0x72
+priv const W_XOR: u8 = 0x73
+priv const W_SHL: u8 = 0x74
+priv const W_SHR_S: u8 = 0x75
+priv const W_SHR_U: u8 = 0x76
+priv const W_F32_NEG: u8 = 0x8C
+priv const W_F32_CEIL: u8 = 0x8D
+priv const W_F32_FLOOR: u8 = 0x8E
+priv const W_F32_NEAREST: u8 = 0x90
+priv const W_F32_SQRT: u8 = 0x91
+priv const W_F32_ADD: u8 = 0x92
+priv const W_F32_SUB: u8 = 0x93
+priv const W_F32_MUL: u8 = 0x94
+priv const W_F32_DIV: u8 = 0x95
+priv const W_F32_FROM_I32: u8 = 0xB2
+priv const W_F32_DEMOTE: u8 = 0xB6
+priv const W_F64_PROMOTE: u8 = 0xBB
+priv const W_I32_BITS: u8 = 0xBC
+priv const W_F32_BITS: u8 = 0xBE
+priv const W_EXTEND8: u8 = 0xC0
+priv const W_EXTEND16: u8 = 0xC1
+
+priv const T_VOID: u8 = 0x40
+priv const T_I32: u8 = 0x7F
+priv const T_I64: u8 = 0x7E
+priv const T_F32: u8 = 0x7D
+priv const T_F64: u8 = 0x7C
+priv const T_V128: u8 = 0x7B
+
+/// Unsigned LEB128.
+priv fn leb(mut out: Vec<u8>, value: u32) {
+    let v = value
+    while v >= 0x80 {
+        out.push((v & 0x7F).to_u8() | 0x80)
+        v >>= 7
+    }
+    out.push(v.to_u8())
+}
+
+/// Signed LEB128.
+priv fn sleb(mut out: Vec<u8>, value: i32) {
+    let v = value
+    while v < -64 || v > 63 {
+        out.push((v & 0x7F).to_u8() | 0x80)
+        v >>= 7
+    }
+    out.push((v & 0x7F).to_u8())
+}
+
+priv fn w_const(mut out: Vec<u8>, value: u32) {
+    out.push(W_I32_CONST)
+    sleb(mut out, value.to_i32())
+}
+
+/// local.get, local.set or local.tee.
+priv fn w_local(mut out: Vec<u8>, op: u8, index: u32) {
+    out.push(op)
+    leb(mut out, index)
+}
+
+/// A load or store at a constant offset from the address on the stack. Alignment is only a hint, and
+/// programs may be wrong about theirs.
+priv fn w_memory(mut out: Vec<u8>, op: u8, offset: u32) {
+    out.push(op)
+    out.push(0)
+    leb(mut out, offset)
+}
+
+/// v128.load (0) or v128.store (11).
+priv fn w_v128(mut out: Vec<u8>, op: u8, offset: u32) {
+    out.push(0xFD)
+    w_memory(mut out, op, offset)
+}
+
+priv fn w_call(mut out: Vec<u8>, function: u32) {
+    out.push(W_CALL)
+    leb(mut out, function)
+}
+
+priv fn w_memory_copy(mut out: Vec<u8>) { out.push_bytes([0xFC, 10, 0, 0]) }
+priv fn w_memory_fill(mut out: Vec<u8>) { out.push_bytes([0xFC, 11, 0]) }
+/// i32.trunc_sat_f32_s
+priv fn w_truncate(mut out: Vec<u8>) { out.push_bytes([0xFC, 0]) }
+
+priv fn w_name(mut out: Vec<u8>, name: str) {
+    leb(mut out, name.len().to_u32())
+    out.push_str(name)
+}
+
+/// A section, or a function body: its size and then its bytes.
+priv fn w_sized(mut out: Vec<u8>, body: [u8]) {
+    leb(mut out, body.len().to_u32())
+    out.push_bytes(body)
+}

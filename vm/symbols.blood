@@ -94,6 +94,10 @@ pub fn Vm.symbol_value(m: Vm, name: str) -> i32 {
 pub fn Vm.stack_trace(m: Vm) -> Vec<str> {
     let out: Vec<str> = []
     if m.activations.is_empty() { return out }
+    if m.activations[m.activations.len() - 1].runner == Runner.Compiled {
+        native_trace(m, mut out)
+        return out
+    }
     out.push(m.symbol_at(m.place()))
     let n = m.regs.frames.to_u64()
     while n > 0 && out.len() < MAX_TRACE {
@@ -145,7 +149,8 @@ pub fn Vm.profile(mut m: Vm) -> str {
 
 /// One program's part of VM_VmInfo_f, which prints "Registered virtual machines:" and then this for each.
 pub fn Vm.info(m: Vm, name: str) -> str {
-    let lines = "$name : interpreted\n    code length : ${pad(m.code_length, 7)}\n"
+    let how = if m.compiled is .Some(_) { "compiled on load" } else { "interpreted" }
+    let lines = "$name : $how\n    code length : ${pad(m.code_length, 7)}\n"
     lines.push("    table length: ${pad(m.words.len() * 4, 7)}\n")
     lines.push("    data length : ${pad(m.memory_size(), 7)}\n")
     lines

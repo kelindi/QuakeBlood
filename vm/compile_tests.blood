@@ -1,0 +1,122 @@
+/// The translator as far as it can be tested without running WebAssembly; vm/wasm/check.mjs runs its modules.
+namespace vm
+
+priv fn sum_of(bytes: [u8]) -> u64 {
+    let h: u64 = HASH_START
+    for b in bytes { h = mix(h, b.to_u32()) }
+    h
+}
+
+priv fn hex(n: u64) -> str {
+    let out = ""
+    let shift: u64 = 64
+    while shift > 0 {
+        shift -= 4
+        let digit = (n >> shift) & 15
+        if digit != 0 || !out.is_empty() { out.push("0123456789abcdef"[digit..digit + 1]) }
+    }
+    out
+}
+
+priv fn check_sum(sums: str, name: str, file: [u8], module: Module) needs { std.test.Asserts } fails { LoadError, CompileError } {
+    let m = Vm.load(file)?
+    let want = "$name ${hex(sum_of(m.compile(file, .Some(module), 0x10_0000)?))}"
+    let found = false
+    for line in sums.lines() { if line == want { found = true } }
+    assert found
+}
+
+test "real programs compile to the modules that check.mjs has run" {
+    provide { std.sys.SystemFs } {
+        let sums = std.text.from_utf8(std.sys.Fs.read("vm/wasm/sums.txt")?)?
+        for (name, module) in [("qagame", Module.Game), ("cgame", Module.Cgame), ("ui", Module.Ui)] {
+            check_sum(sums, "q3_$name", std.sys.Fs.read("${q.QVM_DIR}/$name.qvm")?, module)?
+            check_sum(sums, "ta_$name", std.sys.Fs.read("${q.TEAM_ARENA_QVM_DIR}/$name.qvm")?, module)?
+            check_sum(sums, "oa081_$name", from_pk3("baseoa/pak0", "vm/$name.qvm")?, module)?
+            check_sum(sums, "oa085_$name", from_pk3("baseoa/pak6-patch085", "vm/$name.qvm")?, module)?
+            check_sum(sums, "oa088_$name", from_pk3("baseoa/pak6-patch088", "vm/$name.qvm")?, module)?
+            check_sum(sums, "oata_$name", from_pk3("missionpack/mp-pak0", "vm/$name.qvm")?, module)?
+        }
+    }
+}
+
+priv fn compile_error(file: [u8], options: Options, other: [u8]) -> Option<CompileError> fails { LoadError } {
+    let m = Vm.load_with(file, options)?
+    let r = try m.compile(other, .None, 0)
+    match r {
+        .Ok(_) => .None
+        .Err(e) => .Some(e)
+    }
+}
+
+test "compiling damaged files never traps" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let compiled: u32 = 0
+    for good in [calling_program(), forwarding_program()] {
+        for _ in 0..400u32 {
+            let bad = good.clone()
+            for _ in 0..1 + r.below(3) { bad[r.below(bad.len())] = r.below(256).to_u8() }
+            if (try compile_error(bad, Options {}, bad)) is .Ok(.None) { compiled += 1 }
+            // Loaded from the good file, compiled from the bad one.
+            let _ = compile_error(good, Options {}, bad)?
+        }
+    }
+    assert compiled > 20
+}
+
+/// A host whose modules do one thing: return `code`, having written `fault` where a module would.
+layer FakeNative(code: u32, fault: u32): Native {
+    fn enter(handle: u32, mut mem: [u8]) -> u32 {
+        let l = Layout.of(0xFFFF)
+        std.bytes.store_u32_le_slice(mut mem, (l.link + LINK_FAULT).to_u64(), fault)
+        std.bytes.store_u32_le_slice(mut mem, l.ret.to_u64(), handle)
+        if code == NATIVE_DONE { std.bytes.store_u32_le_slice(mut mem, (l.link + LINK_COUNT).to_u64(), 0) }
+        code
+    }
+}
+
+test "run_native uses the interpreter until there is a module" {
+    let m = Vm.load(calling_program())?
+    provide { FakeNative(NATIVE_DONE, 0) } {
+        m.call([-3])
+        assert m.run_native() == Exit.Done { value: -1 }
+        assert m.info("m").starts_with("m : interpreted\n")
+        // One that began interpreted goes on so.
+        m.call([3])
+        assert m.run_native() == Exit.Syscall { number: 4 }
+        m.use_compiled(.Some(77))
+        assert m.info("m").starts_with("m : compiled on load\n")
+        m.call([1])
+        assert m.run_native() == Exit.Done { value: 77 }
+        m.set_result(5)
+        assert m.run_native() == Exit.Done { value: 8 }
+        // Vm.run still interprets.
+        m.call([-3])
+        assert m.run() == Exit.Done { value: -1 }
+    }
+}
+
+test "what a module stops for becomes a fault" {
+    for (code, fault, kind) in [(NATIVE_TRAP, 4u32, FaultKind.DivideByZero), (NATIVE_TRAP, 0, .BadJump), (NATIVE_NO_STACK, 0, .StackOverflow), (NATIVE_TRAP, 99, .BadJump)] {
+        let m = Vm.load(calling_program())?
+        m.use_compiled(.Some(1))
+        provide { FakeNative(code, fault) } {
+            m.call([1])
+            assert m.run_native() == Exit.Fault { kind }
+            assert m.run_native() == Exit.Fault { kind: .NotRunning }
+            m.restart(calling_program())?
+            assert std.bytes.load_u32_le(m.whole_memory(), (m.layout.link + LINK_COUNT).to_u64()) == 0
+        }
+    }
+}
+
+test "the vm cvars choose compiled code unless they are 1" {
+    let vars = q.Cvars.new()
+    let commands = q.Commands.new()
+    register(mut vars, mut commands, 1, 2)?
+    assert wants_compiled(vars, .Game)
+    vars.set(std.bytes.of_str("vm_game"), std.bytes.of_str("1"))?
+    assert !wants_compiled(vars, .Game) && wants_compiled(vars, .Cgame) && wants_compiled(vars, .Ui)
+    vars.set(std.bytes.of_str("vm_game"), std.bytes.of_str("0"))?
+    assert wants_compiled(vars, .Game)
+}

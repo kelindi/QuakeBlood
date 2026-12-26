@@ -31,6 +31,19 @@ priv struct Activation {
     outer: Registers
     /// The interrupted code's temporaries; empty for an outermost call.
     temps: Vec<u8>
+    /// The stack pointer it started with.
+    start: u32
+    runner: Runner = .Undecided
+    /// For a compiled call: how many functions of others were waiting when it began.
+    base: u32 = 0u32
+}
+
+/// Settled by the first run of a call.
+@derive(Copy, Eq)
+priv enum Runner {
+    Undecided
+    Interpreter
+    Compiled
 }
 
 pub struct Vm {
@@ -56,6 +69,11 @@ pub struct Vm {
     priv symbols: Vec<Symbol> = []
     /// Set when the program can't go on; the next run reports it, and those after it NotRunning.
     priv fault: Option<FaultKind> = .None
+    /// The host's number for the compiled module; see compiled.blood.
+    priv compiled: Option<u32> = .None
+    priv round_floats: bool
+    /// Where compiled code faulted.
+    priv native_place: u32 = 0u32
 }
 
 @derive(Copy)
@@ -91,6 +109,7 @@ pub fn Vm.load_with(file: [u8], options: Options) -> Vm fails { LoadError } {
         activations: []
         regs: Registers { ps: h.memory.to_u32() }
         code_length: h.code_len
+        round_floats: options.round_floats
         jump_table: if h.version2 { .Some(h.jump_table_len / 4) } else { .None }
         counts: Vec.filled(blocks.len(), 0u64)
         words: move words
@@ -114,6 +133,7 @@ pub fn Vm.restart(mut m: Vm, file: [u8]) fails { LoadError } {
     for k in 0..h.memory + 4 { m.mem[k] = 0 }
     m.load_data(file, h)
     m.activations.clear()
+    clear_link(mut m)
     m.regs = Registers { ps: h.memory.to_u32() }
     m.in_syscall = false
     m.fault = .None
@@ -142,11 +162,11 @@ pub fn Vm.call(mut m: Vm, args: [i32]) {
         let from = l.temps.to_u64()
         temps.push_bytes(m.mem.view_of()[from..l.ret.to_u64()])
     }
-    m.activations.push(Activation { outer: m.regs, temps: move temps })
-    m.in_syscall = false
     // The C engine keeps the stack pointer of an interrupted program 4 bytes below its real one.
     let caller: u32 = if nested { m.regs.ps - 4 } else { m.regs.ps }
     let ps = caller - (8 + 4 * MAX_VMMAIN_ARGS.to_u32())
+    m.activations.push(Activation { outer: m.regs, temps: move temps, start: ps })
+    m.in_syscall = false
     if ps > l.mask || ps < l.bottom() {
         fault_later(mut m, .StackOverflow)
         return
@@ -162,13 +182,16 @@ pub fn Vm.call(mut m: Vm, args: [i32]) {
     m.regs = Registers { pc: 0, ps, frames: m.regs.frames + 1, saves: m.regs.saves }
 }
 
-/// Runs the innermost call until it makes a system call, returns, or faults.
+/// Runs the innermost call in the interpreter until it makes a system call, returns, or faults. A call that
+/// [[Vm.run_native]] began has to go on there; here it reports NotRunning.
 pub fn Vm.run(mut m: Vm) -> Exit {
     if m.fault is .Some(kind) {
         m.fault = .Some(.NotRunning)
         return .Fault(kind)
     }
-    if m.activations.len() == 0 { return .Fault(.NotRunning) }
+    let level = m.activations.len()
+    if level == 0 || m.activations[level - 1].runner == Runner.Compiled { return .Fault(.NotRunning) }
+    m.activations[level - 1].runner = .Interpreter
     m.in_syscall = false
     let regs = m.regs
     let exit = execute(m.code, mut m.mem, m.starts, mut m.frames, mut m.saves, mut m.counts, m.layout, mut regs)
@@ -176,7 +199,7 @@ pub fn Vm.run(mut m: Vm) -> Exit {
     match exit {
         .Syscall(_) => { m.in_syscall = true }
         .Fault(_) => fault_later(mut m, .NotRunning)
-        .Done(_) => m.finish()
+        .Done(_) => finish(mut m)
     }
     exit
 }
@@ -186,8 +209,8 @@ priv fn fault_later(mut m: Vm, kind: FaultKind) {
 }
 
 /// Goes back to what the innermost call interrupted.
-priv fn Vm.finish(mut m: Vm) {
-    let Activation { outer, temps } = m.activations.pop() catch { NotFound => return }
+priv fn finish(mut m: Vm) {
+    let Activation { outer, temps, .. } = m.activations.pop() catch { NotFound => return }
     m.regs = outer
     if temps.len() > 0 {
         m.mem.copy_from_slice(m.layout.temps.to_u64(), temps, 0, temps.len())

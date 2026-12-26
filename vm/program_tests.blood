@@ -476,3 +476,28 @@ test "shared system calls refuse memory that isn't the program's" {
         assert shared_call(mut m, .Game, number, [a, b, c]) == Exit.Fault { kind: .BadAddress }
     }
 }
+
+test "programs that can't be compiled are refused, not miscompiled" {
+    let good = calling_program()
+    assert compile_error(good, Options {}, good)? == .None
+    assert compile_error(good, Options { profile: true }, good)? == .Some(.Profiling)
+    assert compile_error(good, Options {}, forwarding_program())? == .Some(.OtherFile)
+    assert compile_error(good, Options {}, [])? == .Some(.OtherFile)
+    // Code before any function.
+    let p = Program {}
+    p.op(OP_IGNORE)
+    p.op4(OP_ENTER, 16)
+    p.op4(OP_CONST, 0)
+    p.op4(OP_LEAVE, 16)
+    assert compile_error(p.file(), Options {}, p.file())? == .Some(.Unsupported { at: 0 })
+    // A jump into the middle of another function.
+    p = Program {}
+    p.op4(OP_ENTER, 16)
+    p.op4(OP_CONST, 5)
+    p.op(OP_JUMP)
+    p.op4(OP_ENTER, 16)
+    p.op(OP_IGNORE)
+    p.op4(OP_CONST, 0)
+    p.op4(OP_LEAVE, 16)
+    assert compile_error(p.file(), Options {}, p.file())? == .Some(.Unsupported { at: 2 })
+}

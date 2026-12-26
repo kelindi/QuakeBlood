@@ -1,0 +1,457 @@
+/// Turns a loaded program into a WebAssembly module (VM_Compile).
+///
+/// The module imports the engine's own memory and works on program memory where it lies, in Vm's buffer;
+/// its address is fixed in the code. It exports `run`, which goes on with the innermost call until that
+/// returns (0) or needs a system call answered (1). A fault stops it with a trap; LINK_FAULT says why.
+/// It keeps nothing of its own between runs.
+namespace vm
+
+priv const TYPE_SUSPENDING: u8 = 0
+priv const TYPE_PLAIN: u8 = 1
+priv const TYPE_F64: u8 = 2
+priv const TYPE_F64_F64: u8 = 3
+priv const TYPE_THREE: u8 = 4
+priv const TYPE_RUN: u8 = 5
+
+/// Browsers take functions of up to 7,654,321 bytes.
+priv const MAX_FUNCTION: u64 = 7_600_000
+
+/// VM_Compile: the module for a program loaded from `file`, whose memory starts at `base` in the
+/// engine's memory. With `module` it answers the shared system calls itself, so they don't reach the host.
+pub fn Vm.compile(m: Vm, file: [u8], module: Option<Module>, base: u32) -> Vec<u8> fails { CompileError } {
+    if m.blocks.len() > 0 { fail CompileError.Profiling }
+    let p = m.decode(file, module, base)?
+    p.find_suspending()
+    let bodies: Vec<u8> = []
+    let helpers = put_helpers(p)
+    let count = p.functions.len()
+    let plain: Vec<u32> = []
+    for f in 0..count { if !p.functions[f].suspends { plain.push(f.to_u32()) } }
+    leb(mut bodies, helpers.len().to_u32() + count.to_u32() + plain.len().to_u32())
+    for h in helpers { w_sized(mut bodies, h) }
+    let body: Vec<u8> = []
+    let places = Places { node_at: Vec.filled(p.ops.len(), NONE), depths: Vec.filled(p.ops.len(), ANY_DEPTH) }
+    for f in 0..count {
+        body.clear()
+        make_function(p, f, mut places, mut body)?
+        w_sized(mut bodies, body)
+    }
+    for f in plain {
+        // Called through a pointer, every function takes and gives what a suspending one does.
+        body.clear()
+        body.push(0)
+        w_local(mut body, W_GET, L_PS)
+        w_call(mut body, F_PROGRAM + f)
+        w_const(mut body, 0)
+        body.push(W_END)
+        w_sized(mut bodies, body)
+    }
+    assemble(p, plain, bodies)
+}
+
+priv fn Vm.decode(m: Vm, file: [u8], module: Option<Module>, base: u32) -> Decoded fails { CompileError } {
+    let h = Header.parse(file) catch { _ => fail CompileError.OtherFile }
+    if h.memory != m.memory_size() || h.code_len != m.code_length || h.instructions != m.words.len() { fail CompileError.OtherFile }
+    if base.to_u64() + m.mem.len() > 0xFFFF_FFFF { fail CompileError.Unsupported { at: 0 } }
+    let count = h.instructions
+    let d = Decoded { ops: [], args: [], words: m.words.clone(), functions: [], owner: [], listed: Vec.filled(count, false), module, round_floats: m.round_floats, layout: m.layout, base }
+    let at = h.code_at
+    // How deep the operand stack is at each instruction. Vm.load has checked that all ways there agree.
+    let depths: Vec<u32> = Vec.filled(count, 0u32)
+    let known: Vec<u32> = Vec.filled(count, 0u32)
+    let (depth, live) = (0u32, true)
+    for i in 0..count {
+        if at >= h.code_at + h.code_len || file[at] > OP_CVFI { fail CompileError.OtherFile }
+        let op = file[at]
+        let size = operand_bytes(op)
+        if at + 1 + size > file.len() { fail CompileError.OtherFile }
+        d.ops.push(op)
+        d.args.push(if size == 4 { q.read_u32(file, at + 1) } else if size == 1 { file[at + 1].to_u32() } else { 0 })
+        at += 1 + size
+        if op == OP_ENTER {
+            if d.functions.len() > 0 { d.functions[d.functions.len() - 1].end = i }
+            d.functions.push(Function { start: i, end: count, tail: (0, 0), frame: d.args[i], suspends: false })
+        }
+        if d.functions.is_empty() { fail CompileError.Unsupported { at: i } }
+        d.owner.push((d.functions.len() - 1).to_u32())
+        let target = if is_branch(op) { d.args[i] } else if (op == OP_JUMP || op == OP_CALL) && d.is_const_jump(i) { d.args[i - 1] } else { 0 }
+        if (op != OP_CALL || target.to_i32() >= 0) && target.to_u64() >= count { fail CompileError.OtherFile }
+        if !live { depth = known[i] }
+        depths[i] = depth
+        live = op != OP_JUMP && op != OP_LEAVE
+        depth = (depth + 1).saturating_sub(1 + pops(op)) + pushes(op)
+        if is_branch(op) || op == OP_JUMP { known[target.to_u64()] = depth }
+    }
+    d.find_tails()
+    // Where a switch may go: the file's list, or in a version 1 file without one, every statement whose
+    // number is somewhere in its data.
+    let (from, len) = if h.version2 { (h.data_at + h.data_len + h.lit_len, h.jump_table_len) } else { (h.data_at, h.data_len) }
+    for k in 0..len / 4 {
+        let t = q.read_u32(file, from + k * 4).to_u64()
+        if t < count && depths[t] == 0 { d.listed[t] = true }
+    }
+    d
+}
+
+/// Where a function goes on in code that lies behind another one's last return, gives it that code.
+pub fn Decoded.find_tails(mut p: Decoded) {
+    for i in 0..p.ops.len() {
+        let op = p.ops[i]
+        if !is_branch(op) && (op != OP_JUMP || !p.is_const_jump(i)) { continue }
+        let t = (if op == OP_JUMP { p.args[i - 1] } else { p.args[i] }).to_u64()
+        let (a, b) = (p.owner[i].to_u64(), p.owner[t].to_u64())
+        if a == b || t == p.functions[b].start || p.functions[a].tail.1 != 0 || t >= p.functions[b].end { continue }
+        if p.ops[t - 1] != OP_LEAVE && p.ops[t - 1] != OP_JUMP { continue }
+        let end = p.functions[b].end
+        p.functions[a].tail = (t, end)
+        p.functions[b].end = t
+        for k in t..end { p.owner[k] = a.to_u32() }
+    }
+}
+
+/// Finds the functions from which a system call for the host, or a call through a pointer, can be reached.
+pub fn Decoded.find_suspending(mut p: Decoded) {
+    // Callers by callee: a list in one array.
+    let n = p.functions.len()
+    let first: Vec<u32> = Vec.filled(n, NONE)
+    let calls: Vec<(u32, u32)> = []
+    let work: Vec<u32> = []
+    for i in 0..p.ops.len() {
+        if p.ops[i] != OP_CALL { continue }
+        let caller = p.owner[i]
+        let direct = if p.syscall_at(i) is .Some(number) { p.answers(number) } else { p.is_const_jump(i) }
+        if !direct {
+            if !p.functions[caller.to_u64()].suspends {
+                p.functions[caller.to_u64()].suspends = true
+                work.push(caller)
+            }
+        } else if p.args[i - 1].to_i32() >= 0 {
+            let callee = p.owner[p.args[i - 1].to_u64()].to_u64()
+            calls.push((caller, first[callee]))
+            first[callee] = (calls.len() - 1).to_u32()
+        }
+    }
+    while work.len() > 0 {
+        let f = work[work.len() - 1].to_u64()
+        work.truncate(work.len() - 1)
+        let c = first[f]
+        while c != NONE {
+            let (caller, next) = calls[c.to_u64()]
+            if !p.functions[caller.to_u64()].suspends {
+                p.functions[caller.to_u64()].suspends = true
+                work.push(caller)
+            }
+            c = next
+        }
+    }
+}
+
+/// Appends the locals and code of function `f`.
+priv fn make_function(p: Decoded, f: u64, mut at: Places, mut out: Vec<u8>) fails { CompileError } {
+    let (start, suspends) = (p.functions[f].start, p.functions[f].suspends)
+    let m = Maker { number: f.to_u32(), start, ranges: [(start, p.functions[f].end), p.functions[f].tail] }
+    if suspends { let _ = m.g.add(Node { exit: .Dispatch, to: 1, table: [1], synthetic: true }) }
+    at.node_at[start] = m.g.add(Node {})
+    m.mark_leaders(p, mut at)?
+    m.translate_body(p, mut at)?
+
+    let order = m.g.order()
+    m.g.group = Vec.filled(m.g.nodes.len(), 0u32)
+    m.g.make_reducible(order, .None)
+    let .Some(shape) = m.g.shape() else { fail CompileError.Unsupported { at: start } }
+
+    // Locals after the parameters, by type.
+    let ints = L_F32 - if suspends { 3 } else { 1 }
+    out.push(5)
+    for (n, t) in [(ints, T_I32), (1u32, T_F32), (1u32, T_I64), (4u32, T_V128), (m.depth.to_u32(), T_I32)] {
+        leb(mut out, n)
+        out.push(t)
+    }
+    m.g.write(shape, mut out)
+    out.push(W_UNREACHABLE)
+    out.push(W_END)
+    if out.len() > MAX_FUNCTION { fail CompileError.Unsupported { at: start } }
+}
+
+/// Makes a node for each instruction of the function that control can jump to or go on at after a branch.
+pub fn Maker.mark_leaders(mut m: Maker, p: Decoded, mut at: Places) fails { CompileError } {
+    let switches = false
+    for r in m.ranges {
+        for i in r.0..r.1 {
+            let op = p.ops[i]
+            if is_branch(op) {
+                m.lead(p, mut at, p.args[i].to_u64(), i)?
+                m.lead(p, mut at, i + 1, i)?
+            } else if op == OP_JUMP {
+                if p.is_const_jump(i) { m.lead(p, mut at, p.args[i - 1].to_u64(), i)? } else { switches = true }
+            }
+        }
+    }
+    if !switches { return }
+    for r in m.ranges { for i in r.0..r.1 { if p.listed[i] && i != m.start { m.lead(p, mut at, i, i)? } } }
+}
+
+pub fn Maker.lead(mut m: Maker, p: Decoded, mut at: Places, target: u64, i: u64) fails { CompileError } {
+    // Into another function, or back to make this one's frame again.
+    if target == m.start || target >= p.owner.len() || p.owner[target] != m.number { fail CompileError.Unsupported { at: i } }
+    if at.node_at[target] == NONE { at.node_at[target] = m.g.add(Node {}) }
+}
+
+/// Closes the node being written, whose code started at `from`.
+pub fn Maker.close(mut m: Maker, node: u32, from: u64, exit: Way, to: u32, other: u32) {
+    let len = m.g.code.len() - from
+    let i = node.to_u64()
+    m.g.nodes[i].at = from
+    m.g.nodes[i].len = len
+    m.g.nodes[i].exit = exit
+    m.g.nodes[i].to = to
+    m.g.nodes[i].other = other
+}
+
+/// Notes that instruction `target` is reached with the stack as it is now, all of it settled.
+pub fn Maker.reach(m: Maker, mut at: Places, k: u64, i: u64) -> u32 fails { CompileError } {
+    let depth = m.stack.len().to_u16()
+    if at.depths[k] == ANY_DEPTH { at.depths[k] = depth } else if at.depths[k] != depth { fail CompileError.Unsupported { at: i } }
+    at.node_at[k]
+}
+
+pub fn Maker.translate_body(mut m: Maker, p: Decoded, mut at: Places) fails { CompileError } {
+    for r in m.ranges { if r.0 < r.1 { m.translate_range(p, mut at, r.0, r.1)? } }
+}
+
+pub fn Maker.translate_range(mut m: Maker, p: Decoded, mut at: Places, start: u64, end: u64) fails { CompileError } {
+    let suspends = p.functions[m.number.to_u64()].suspends
+    let node = NONE
+    let from: u64 = 0
+    for i in start..end {
+        let lead = at.node_at[i]
+        if lead != NONE {
+            if node != NONE {
+                m.settle_all()
+                let to = m.reach(mut at, i, i)?
+                m.close(node, from, .Goto, to, NONE)
+            } else {
+                m.stack.clear()
+                m.text.clear()
+                let depth: u64 = if at.depths[i] == ANY_DEPTH { 0 } else { at.depths[i].to_u64() }
+                for k in 0..depth {
+                    let e = m.held(k)
+                    m.stack.push(e)
+                }
+                let _ = m.reach(mut at, i, i)?
+            }
+            node = lead
+            from = m.g.code.len()
+        }
+        // Nothing gets to code after a jump unless something jumps there.
+        if node == NONE { continue }
+        if m.stack.is_empty() { m.text.clear() }
+        let op = p.ops[i]
+        let arg = p.args[i]
+        // A jump into the middle of "CONST CALL": its target isn't constant after all.
+        if lead != NONE && (op == OP_JUMP || op == OP_CALL) && p.is_const_jump(i) { fail CompileError.Unsupported { at: i } }
+        if is_branch(op) {
+            m.condition(op, i)?
+            let to = m.reach(mut at, arg.to_u64(), i)?
+            m.close(node, from, .Branch, to, at.node_at[i + 1])
+            let _ = m.reach(mut at, i + 1, i)?
+            node = NONE
+            continue
+        }
+        match op {
+            OP_UNDEF | OP_IGNORE | OP_BREAK => {}
+            OP_ENTER => m.enter(p, arg, i)
+            OP_LEAVE => {
+                if arg != p.functions[m.number.to_u64()].frame { fail CompileError.Unsupported { at: i } }
+                let value = m.pop(i)?
+                put_int(mut m.g.code, m.text, value)
+                if suspends { w_const(mut m.g.code, 0) }
+                m.g.code.push(W_RETURN)
+                m.close(node, from, .End, NONE, NONE)
+                node = NONE
+            }
+            OP_CALL => {
+                if m.stack.is_empty() { fail CompileError.Unsupported { at: i } }
+                let live = (m.stack.len() - 1).to_u32()
+                if !p.call_suspends(i) {
+                    let _ = m.call(p, i, 0)?
+                    if p.args[i - 1].to_i32() >= 0 { m.check_return(p, i) }
+                    m.push_value()
+                    continue
+                }
+                let next = m.g.add(Node {})
+                let label = m.g.label_of(next)
+                m.g.nodes[0].table.push(next)
+                let gone = m.call(p, i, label)?
+                m.close(node, from, if gone { .End } else { .Goto }, if gone { NONE } else { next }, NONE)
+                node = next
+                from = m.g.code.len()
+                if p.syscall_at(i) is .None { m.check_return(p, i) }
+                m.restore_live(p, live)
+                m.push_value()
+            }
+            OP_PUSH => m.stack.push(Entry { form: .Const })
+            OP_POP => {
+                let e = m.pop(i)?
+                if e.faults {
+                    put_int(mut m.g.code, m.text, e)
+                    m.g.code.push(W_DROP)
+                }
+            }
+            OP_CONST => m.stack.push(Entry { form: .Const, imm: arg })
+            OP_LOCAL => m.stack.push(Entry { form: .Address, imm: arg })
+            OP_JUMP => {
+                let target = m.pop(i)?
+                m.settle_all()
+                if p.is_const_jump(i) {
+                    let to = m.reach(mut at, p.args[i - 1].to_u64(), i)?
+                    m.close(node, from, .Goto, to, NONE)
+                } else { m.switch(p, mut at, target, node, from, i)? }
+                node = NONE
+            }
+            OP_LOAD1 | OP_LOAD2 | OP_LOAD4 => m.load(p, op, i)?
+            OP_STORE1 | OP_STORE2 | OP_STORE4 => m.store(p, op, i)?
+            OP_ARG => {
+                let value = m.pop(i)?
+                m.settle()
+                w_local(mut m.g.code, W_GET, L_PS)
+                m.store_value(OP_STORE4, value, p.base + arg)
+            }
+            OP_BLOCK_COPY => m.block_copy(p, arg, p.words[i], i)?
+            OP_SEX8 | OP_SEX16 | OP_NEGI | OP_BCOM | OP_NEGF | OP_CVIF | OP_CVFI => m.unary(op, p.round_floats, i)?
+            _ => m.binary(op, p.words[i], i)?
+        }
+    }
+    // Running on into the next function.
+    if node != NONE { fail CompileError.Unsupported { at: end } }
+}
+
+pub fn Maker.push_value(mut m: Maker) {
+    let at = m.text.len()
+    w_local(mut m.text, W_GET, L_VALUE)
+    m.stack.push(Entry { form: .Int, at, len: m.text.len() - at })
+}
+
+@overflow(wrap)
+pub fn Maker.enter(mut m: Maker, p: Decoded, frame: u32, i: u64) {
+    let bottom = p.layout.bottom()
+    w_local(mut m.g.code, W_GET, L_PS)
+    w_const(mut m.g.code, frame)
+    m.g.code.push(W_SUB)
+    w_local(mut m.g.code, W_TEE, L_PS)
+    if bottom != 0 {
+        w_const(mut m.g.code, bottom)
+        m.g.code.push(W_SUB)
+    }
+    w_const(mut m.g.code, p.layout.mask - bottom)
+    m.g.code.push(W_GT_U)
+    put_fault_if(mut m.g.code, .StackOverflow, p.words[i])
+}
+
+/// After a program function returned: whether the return address in program memory is still the one the
+/// call put there. The program may have written over it.
+pub fn Maker.check_return(mut m: Maker, p: Decoded, i: u64) {
+    w_local(mut m.g.code, W_GET, L_PS)
+    w_memory(mut m.g.code, W_I32_LOAD, p.base)
+    w_const(mut m.g.code, p.words[i] + 1)
+    m.g.code.push(W_NE)
+    put_fault_if(mut m.g.code, .StackCorrupt, p.words[i])
+}
+
+/// A computed jump: to any listed place in this function.
+pub fn Maker.switch(mut m: Maker, p: Decoded, mut at: Places, target: Entry, node: u32, from: u64, i: u64) fails { CompileError } {
+    if m.stack.len() > 0 { fail CompileError.Unsupported { at: i } }
+    let (low, high) = (NONE, 0u32)
+    for r in m.ranges {
+        for k in r.0..r.1 {
+            if !p.listed[k] || k == m.start { continue }
+            low = std.num.min(low, k.to_u32())
+            high = std.num.max(high, k.to_u32())
+        }
+    }
+    put_int(mut m.g.code, m.text, target)
+    if low == NONE {
+        m.g.code.push(W_DROP)
+        put_fault(mut m.g.code, .BadJump, p.words[i])
+        m.g.code.push(W_UNREACHABLE)
+        m.close(node, from, .End, NONE, NONE)
+        return
+    }
+    if high - low >= MAX_TABLE { fail CompileError.Unsupported { at: i } }
+    w_const(mut m.g.code, low)
+    m.g.code.push(W_SUB)
+    let bad = m.g.add(Node { exit: .End })
+    let table: Vec<u32> = []
+    for t in low..high + 1 {
+        if p.listed[t.to_u64()] && p.owner[t.to_u64()] == m.number && t.to_u64() != m.start {
+            let to = m.reach(mut at, t.to_u64(), i)?
+            table.push(to)
+        } else { table.push(bad) }
+    }
+    m.close(node, from, .Switch, bad, NONE)
+    m.g.nodes[node.to_u64()].table = move table
+    let bad_code = m.g.code.len()
+    put_fault(mut m.g.code, .BadJump, p.words[i])
+    m.g.code.push(W_UNREACHABLE)
+    m.close(bad, bad_code, .End, NONE, NONE)
+}
+
+priv fn assemble(p: Decoded, plain: [u32], bodies: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    let s: Vec<u8> = []
+    // Types
+    s.push(6)
+    s.push_bytes([0x60, 3, T_I32, T_I32, T_I32, 2, T_I32, T_I32])
+    s.push_bytes([0x60, 1, T_I32, 1, T_I32])
+    s.push_bytes([0x60, 1, T_F64, 1, T_F64])
+    s.push_bytes([0x60, 2, T_F64, T_F64, 1, T_F64])
+    s.push_bytes([0x60, 3, T_I32, T_I32, T_I32, 0])
+    s.push_bytes([0x60, 0, 1, T_I32])
+    section(mut out, 1, mut s)
+    // Imports
+    s.push(5)
+    for (name, t) in [("sin", TYPE_F64), ("cos", TYPE_F64), ("atan2", TYPE_F64_F64), ("acos", TYPE_F64)] {
+        w_name(mut s, "engine")
+        w_name(mut s, name)
+        s.push_bytes([0, t])
+    }
+    w_name(mut s, "engine")
+    w_name(mut s, "memory")
+    s.push_bytes([2, 0, 1])
+    section(mut out, 2, mut s)
+    // Functions
+    let count = p.functions.len().to_u32()
+    leb(mut s, 7 + count + plain.len().to_u32())
+    s.push_bytes([TYPE_THREE, TYPE_THREE, TYPE_PLAIN, TYPE_PLAIN, TYPE_PLAIN, TYPE_PLAIN, TYPE_RUN])
+    for f in p.functions { s.push(if f.suspends { TYPE_SUSPENDING } else { TYPE_PLAIN }) }
+    for _ in plain { s.push(TYPE_SUSPENDING) }
+    section(mut out, 3, mut s)
+    // One table, of every program function
+    s.push_bytes([1, 0x70, 0])
+    leb(mut s, count)
+    section(mut out, 4, mut s)
+    s.push(1)
+    w_name(mut s, "run")
+    s.push(0)
+    leb(mut s, F_RUN)
+    section(mut out, 7, mut s)
+    s.push_bytes([1, 0, W_I32_CONST, 0, W_END])
+    leb(mut s, count)
+    let wrapper = F_PROGRAM + count
+    for f in 0..count {
+        if p.functions[f.to_u64()].suspends { leb(mut s, F_PROGRAM + f) } else {
+            leb(mut s, wrapper)
+            wrapper += 1
+        }
+    }
+    section(mut out, 9, mut s)
+    out.push(10)
+    w_sized(mut out, bodies)
+    out
+}
+
+priv fn section(mut out: Vec<u8>, id: u8, mut body: Vec<u8>) {
+    out.push(id)
+    w_sized(mut out, body)
+    body.clear()
+}
