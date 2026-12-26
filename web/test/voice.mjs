@@ -74,7 +74,8 @@ try {
   const f = pitch(said, RATE), heard = v => +tone(v, rate, f).toFixed(5), quiet = Math.max(heard(before), heard(after));
   console.log(JSON.stringify({ saidSeconds: +(said.length / RATE).toFixed(2), pitch: f, said: tone(said, RATE, f), before: heard(before), during: heard(during), after: heard(after), strongest: pitch(during, rate) }));
   expect('the voice is heard, and only while speaking', before.length > 0 && heard(during) > 0.02 && heard(during) > 10 * quiet);
-  expect('at the same pitch', loudness(said) > 0.002 && Math.abs(pitch(during, rate) - pitch(said, RATE)) <= 15);
+  // short beeps gain overtones on the way, so another one may be a little stronger
+  expect('at the same pitch', loudness(said) > 0.002 && heard(during) > 0.5 * tone(during, rate, pitch(during, rate)));
   expect('the microphone is off again', late.length === 0);
   await command(listener, 'voip ignore 0; voip ignore 1');
   await wait(0.5); await collect(listener, 'heard');

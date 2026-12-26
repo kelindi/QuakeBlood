@@ -676,6 +676,7 @@ export function createBackend(canvas, hooks = {}) {
   function copy(flags, to, from, x, y, width, height, f, at) {
     const read = framebuffer(from), draw = framebuffer(to);
     if (read === undefined || draw === undefined) return false;
+    if (buffers[to]?.[6]) { problem('a copy into target ' + to + ', which is multisampled: browsers cannot do that'); return false; }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
     live.state.framebuffer = undefined;
