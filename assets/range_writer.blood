@@ -166,6 +166,21 @@ priv fn write_laplace(mut c: RangeCoder, v: i32, start: u32, decay: u32) -> i32 
     wrote
 }
 
+/// ec_enc_patch_initial_bits: changes the first bits after the fact
+priv fn patch_first_bits(mut c: RangeCoder, v: u32, bits: u32) {
+    let shift = 8 - bits
+    let mask = ((1u32 << bits) - 1) << shift
+    if c.offs > 0 {
+        c.buf[0] = (c.buf[0].to_u32() & ~mask | v << shift).to_u8()
+    } else if c.rem >= 0 {
+        c.rem = (c.rem.to_u32() & ~mask | v << shift).to_i32()
+    } else if c.rng <= CODE_TOP >> bits {
+        c.val = c.val & ~(mask << 23) | v << (23 + shift)
+    } else {
+        c.bad = true
+    }
+}
+
 /// ec_enc_shrink
 priv fn shrink_writing(mut c: RangeCoder, size: u64) {
     c.buf.copy_within(size - c.end_offs, c.storage - c.end_offs, c.end_offs)

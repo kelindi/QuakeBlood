@@ -1,0 +1,230 @@
+/// The first steps of the writing half of SILK in libopus: resampler_private_down_FIR.c and
+/// resampler_private_AR2.c from 48000 to 16000 samples a second, resampler_down2.c, ana_filt_bank_1.c,
+/// VAD.c, sigm_Q15.c and lin2log.c.
+namespace assets
+
+/// silk_SMULBB
+@inline
+@overflow(wrap)
+priv fn mul_shorts(a: i32, b: i32) -> i32 { low_short(a) * low_short(b) }
+
+/// silk_ADD_POS_SAT32
+@inline
+@overflow(wrap)
+priv fn add_positive(a: i32, b: i32) -> i32 {
+    let v = a + b
+    if v < 0 { std.i32.MAX } else { v }
+}
+
+/// silk_lin2log: 128 times the logarithm to the base of 2
+@overflow(wrap)
+priv fn log_of(x: i32) -> i32 {
+    let zeros = zeros_above(x)
+    let part = bits_after_top(x, zeros)
+    add_mul_short(part, part * (128 - part), 179) + ((31 - zeros) << 7)
+}
+
+const SIGMOID_SLOPE: [i32; 6] = [237, 153, 73, 30, 12, 7]
+const SIGMOID_UP: [i32; 6] = [16384, 23955, 28861, 31213, 32178, 32548]
+const SIGMOID_DOWN: [i32; 6] = [16384, 8812, 3906, 1554, 589, 219]
+
+/// silk_sigm_Q15
+priv fn whole_sigmoid(x: i32) -> i32 {
+    let size = std.num.max(x, -x)
+    if size >= 192 { return if x < 0 { 0 } else { 32767 } }
+    let i = (size >> 5).to_u64()
+    let step = SIGMOID_SLOPE[i] * (size & 31)
+    if x < 0 { SIGMOID_DOWN[i] - step } else { SIGMOID_UP[i] + step }
+}
+
+/// The state of silk_resampler from 48000 to 16000 samples a second.
+priv struct ThirdRate {
+    /// delayBuf and sIIR
+    waiting: [i32; 12]
+    s0: i32
+    s1: i32
+    /// sFIR, with room for 20 ms
+    buf: Vec<i32>
+}
+
+priv fn new_third_rate() -> ThirdRate { ThirdRate { waiting: [0; 12], s0: 0, s1: 0, buf: Vec.filled(996, 0i32) } }
+
+/// silk_resampler: a third as many samples as in sound, into out[at..]
+@overflow(wrap)
+priv fn take_third(mut r: ThirdRate, sound: [i32], mut out: Vec<i32>, at: u64) {
+    let n = sound.len()
+    for i in 0..n {
+        let x = if i < 12 { r.waiting[i] } else { sound[i - 12] }
+        let v = r.s0 + (x << 8)
+        r.buf[36 + i] = v
+        v <<= 2
+        r.s0 = add_mul_short(r.s1, v, 16102)
+        r.s1 = mul_short(v, -15162)
+    }
+    for i in 0..12u64 { r.waiting[i] = sound[n - 12 + i] }
+    for i in 0..n / 3 {
+        let sum: i32 = 0
+        for j in 0..18u64 { sum = add_mul_short(sum, r.buf[3 * i + j] + r.buf[3 * i + 35 - j], SILK_THIRD[j].to_i32()) }
+        out[at + i] = to_short(shift_round(sum, 6))
+    }
+    for i in 0..36u64 { r.buf[i] = r.buf[n + i] }
+}
+
+/// silk_resampler_down2 from a fresh start
+@overflow(wrap)
+priv fn take_half(from: Vec<i32>, n: u64, mut out: Vec<i32>) {
+    let s0: i32 = 0
+    let s1: i32 = 0
+    for k in 0..n / 2 {
+        let v = from[2 * k] << 10
+        let y = v - s0
+        let x = add_mul_short(y, y, 39809 - 65536)
+        let sum = s0 + x
+        s0 = v + x
+        v = from[2 * k + 1] << 10
+        y = v - s1
+        x = mul_short(y, 9872)
+        sum += s1 + x
+        s1 = v + x
+        out[k] = to_short(shift_round(sum, 11))
+    }
+}
+
+/// silk_VAD_state, and what silk_VAD_GetSA_Q8 found out
+priv struct SilkEar {
+    /// AnaState, AnaState1 and AnaState2
+    first: [i32; 2]
+    second: [i32; 2]
+    third: [i32; 2]
+    /// HPstate
+    carry: i32
+    /// XnrgSubfr, NL, inv_NL and NrgRatioSmth_Q8
+    energy: [i32; 4]
+    noise: [i32; 4]
+    inverse: [i32; 4]
+    ratio: [i32; 4]
+    counter: i32
+    /// The sound in four bands, and from 400 on the sound itself
+    bands: Vec<i32>
+    /// speech_activity_Q8, input_tilt_Q15 and input_quality_bands_Q15
+    speech: i32
+    tilt: i32
+    clear: [i32; 4]
+}
+
+/// VAD_NOISE_LEVELS_BIAS for each band
+const LEAST_NOISE: [i32; 4] = [50, 25, 16, 12]
+
+/// silk_VAD_Init
+priv fn new_silk_ear() -> SilkEar {
+    let e = SilkEar { first: [0; 2], second: [0; 2], third: [0; 2], carry: 0, energy: [0; 4], noise: [0; 4], inverse: [0; 4], ratio: [25600; 4], counter: 15, bands: Vec.filled(720, 0i32), speech: 0, tilt: 0, clear: [0; 4] }
+    for b in 0..4u64 {
+        e.noise[b] = 100 * LEAST_NOISE[b]
+        e.inverse[b] = std.i32.MAX / e.noise[b]
+    }
+    e
+}
+
+/// silk_ana_filt_bank_1: x[from..][..n] becomes its lower half in x[0..] and its upper half in x[high..]
+@overflow(wrap)
+priv fn split_sound(mut x: Vec<i32>, from: u64, n: u64, high: u64, mut s: [i32; 2]) {
+    for k in 0..n / 2 {
+        let v = x[from + 2 * k] << 10
+        let y = v - s[0]
+        let d = add_mul_short(y, y, -24290)
+        let one = s[0] + d
+        s[0] = v + d
+        v = x[from + 2 * k + 1] << 10
+        y = v - s[1]
+        d = mul_short(y, 10788)
+        let two = s[1] + d
+        s[1] = v + d
+        x[k] = to_short(shift_round(two + one, 11))
+        x[high + k] = to_short(shift_round(two - one, 11))
+    }
+}
+
+const TILT_WEIGHTS: [i32; 4] = [30000, 6000, -12000, -12000]
+
+/// silk_VAD_GetSA_Q8: how likely it is that sound[at..][..n] holds speech
+@overflow(wrap)
+priv fn hear_speech(mut e: SilkEar, sound: Vec<i32>, at: u64, n: u64) {
+    let eighth = n / 8
+    let starts: [u64; 4] = [0, eighth * 3, eighth * 4, eighth * 6]
+    for i in 0..n { e.bands[400 + i] = sound[at + i] }
+    split_sound(mut e.bands, 400, n, starts[3], mut e.first)
+    split_sound(mut e.bands, 0, n / 2, starts[2], mut e.second)
+    split_sound(mut e.bands, 0, n / 4, starts[1], mut e.third)
+    // a high-pass filter on the lowest band
+    let i = eighth - 1
+    e.bands[i] >>= 1
+    let last = e.bands[i]
+    while i > 0 {
+        e.bands[i - 1] >>= 1
+        e.bands[i] = low_short(e.bands[i] - e.bands[i - 1])
+        i -= 1
+    }
+    e.bands[0] = low_short(e.bands[0] - e.carry)
+    e.carry = last
+    let energy: [i32; 4] = [0; 4]
+    for b in 0..4u64 {
+        let part = (n >> std.num.min(4 - b, 3)) / 4
+        energy[b] = e.energy[b]
+        let sum: i32 = 0
+        for s in 0..4u64 {
+            sum = 0
+            for i in 0..part {
+                let x = e.bands[starts[b] + s * part + i] >> 3
+                sum += x * x
+            }
+            energy[b] = add_positive(energy[b], if s < 3 { sum } else { sum >> 1 })
+        }
+        e.energy[b] = sum
+    }
+    learn_noise(mut e, energy)
+    let ratio: [i32; 4] = [256; 4]
+    let sum: i32 = 0
+    let tilt: i32 = 0
+    for b in 0..4u64 {
+        let over = energy[b] - e.noise[b]
+        if over <= 0 { continue }
+        ratio[b] = if energy[b] < 0x800000 { (energy[b] << 8) / (e.noise[b] + 1) } else { energy[b] / ((e.noise[b] >> 8) + 1) }
+        let level = log_of(ratio[b]) - 1024
+        sum += mul_shorts(level, level)
+        if over < 1048576 { level = mul_short(rough_root(over) << 6, level) }
+        tilt = add_mul_short(tilt, TILT_WEIGHTS[b], level)
+    }
+    let level = low_short(3 * rough_root(sum / 4))
+    let speech = whole_sigmoid(mul_short(45000, level) - 128)
+    e.tilt = (whole_sigmoid(tilt) - 16384) << 1
+    let power: i32 = 0
+    for b in 0..4u64 { power += (b.to_i32() + 1) * ((energy[b] - e.noise[b]) >> 4) }
+    if n == 320 { power >>= 1 }
+    if power <= 0 { speech >>= 1 } else if power < 16384 { speech = mul_short(32768 + rough_root(power << 16), speech) }
+    e.speech = std.num.min(speech >> 7, 255)
+    let speed = mul_short(4096, mul_short(speech, speech))
+    if n == 160 { speed >>= 1 }
+    for b in 0..4u64 {
+        e.ratio[b] = add_mul_short(e.ratio[b], ratio[b] - e.ratio[b], speed)
+        e.clear[b] = whole_sigmoid((3 * (log_of(e.ratio[b]) - 1024) - 2048) >> 4)
+    }
+}
+
+/// silk_VAD_GetNoiseLevels
+@overflow(wrap)
+priv fn learn_noise(mut e: SilkEar, energy: [i32; 4]) {
+    let least: i32 = 0
+    if e.counter < 1000 {
+        least = 32767 / ((e.counter >> 4) + 1)
+        e.counter += 1
+    }
+    for k in 0..4u64 {
+        let old = e.noise[k]
+        let now = add_positive(energy[k], LEAST_NOISE[k])
+        let inverse = std.i32.MAX / now
+        let speed = if now > old << 3 { 128 } else if now < old { 1024 } else { mul_short(mul_long(inverse, old), 2048) }
+        speed = std.num.max(speed, least)
+        e.inverse[k] = add_mul_short(e.inverse[k], inverse - e.inverse[k], speed)
+        e.noise[k] = std.num.min(std.i32.MAX / e.inverse[k], 0xffffff)
+    }
+}

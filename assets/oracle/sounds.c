@@ -304,6 +304,10 @@ static void makeChain(int k, int a, int b, int c) {
 /* Sounds to say, in whole numbers so that the tests can make the same. */
 static int wave(int t, int period, int size) { return abs(t % period * 4 * size / period - 2 * size) - size; }
 static int spoken(int kind, int t) {
+	if (kind >= 100) {
+		int seg = t / (1000 + kind % 7 * 977), g = (seg * 3 + kind) % 8;
+		return (short)(spoken(1 + (seg * 7 + kind) % 9, t) * (g * g * 5 + 1) / 64);
+	}
 	if (kind == 1) { int a = rnd(); return (short)(a << 8 | rnd()); }
 	if (kind == 2) return wave(t, 400 + t / 2000, 9000) * (wave(t, 19200, 256) + 256) / 512;
 	if (kind == 3) return wave(t, 400 + t / 2000, 9000) * (wave(t, 19200, 256) + 256) / 512 + ((int)rnd() - 128) * 4;
@@ -313,20 +317,28 @@ static int spoken(int kind, int t) {
 	if (kind == 7) return t / 37 & 1 ? 32767 : -32768;
 	if (kind == 8) return t / 9600 & 1 ? wave(t, 350, 6000) + wave(t, 90, 3000) + ((int)rnd() - 128) * 8 : 0;
 	if (kind == 9) return wave(t, 110, 6000) + wave(t, 277, 5000) + wave(t, 1201, 4000);
+	if (kind == 10) {
+		static int a1, a2, b1, b2; int a, b, v = 0;
+		if (!t) a1 = a2 = b1 = b2 = 0;
+		if (t % 24000 < 16000) v = t % (300 + t / 4000 % 9 * 23) ? 0 : 3000; else if (t % 24000 < 20000) v = ((int)rnd() - 128) * 4;
+		a = (32304 * a1 - 16058 * a2 >> 14) + v; a2 = a1; a1 = a; b = (31386 * b1 - 15896 * b2 >> 14) + v; b2 = b1; b1 = b;
+		return (short)(a + b / 2);
+	}
 	return 0;
 }
-static void speak(int kind, int samples) {
-	int err, i, k, n, t = 0; long bytes = 0; unsigned sum = 0; static opus_int16 pcm[2880]; byte b[1024], l[4] = {0};
+static void speak(int kind, int samples, int forced) {
+	int err, i, k, n, many, t = 0; long bytes = 0; unsigned sum = 0; static opus_int16 pcm[2880]; byte b[1024], l[4] = {0};
 	OpusEncoder *e = opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, &err);
-	opus_encoder_ctl(e, OPUS_SET_COMPLEXITY(6)); opus_encoder_ctl(e, FORCE_MODE, 1002);
+	opus_encoder_ctl(e, OPUS_SET_COMPLEXITY(6)); if (forced) opus_encoder_ctl(e, FORCE_MODE, 1002);
 	seed = kind * 1000 + samples;
 	for (k = 0; k < 60; k++) {
 		if (k == 45) opus_encoder_ctl(e, OPUS_RESET_STATE);
-		for (i = 0; i < samples; i++) pcm[i] = spoken(kind, t++);
-		n = opus_encode(e, pcm, samples, b, sizeof b);
+		many = samples ? samples : 480 << (k * k / 3 & 1) << (k * k / 7 & 1); if (!samples && k % 5 == 4) many = 2880;
+		for (i = 0; i < many; i++) pcm[i] = spoken(kind, t++);
+		n = opus_encode(e, pcm, many, b, sizeof b);
 		l[0] = n; l[1] = n >> 8; sum = crc32(sum, l, 4); sum = crc32(sum, b, n); bytes += n;
 	}
-	fprintf(txt, "voice|%d|%d|%ld|%08x\n", kind, samples, bytes, sum); opus_encoder_destroy(e);
+	fprintf(txt, "%s|%d|%d|%ld|%08x\n", forced ? "voice" : "speech", kind, samples, bytes, sum); opus_encoder_destroy(e);
 }
 
 int main(int argc, char **argv) {
@@ -338,7 +350,8 @@ int main(int argc, char **argv) {
 	for (i = 0; i < 6; i++) makeSwitching(i);
 	makeChain(0, 0, 11, -1); makeChain(1, 4, 3, -1); makeChain(2, 2, 16, 19); makeChain(3, 0, 0, -1); makeChain(4, 30, 5, 32); makeChain(5, 28, 9, 20);
 	for (i = 60; i < 95; i++) if (i < 84 || i > 88) { int ch, way; for (ch = 1; ch < 3; ch++) for (way = 0; way < 3; way++) overBadLine(i, ch, way); }
-	for (i = 0; i < 10; i++) { static const int sizes[] = { 120, 240, 480, 960, 1920, 2880 }; int k; for (k = 0; k < 6; k++) speak(i, sizes[k]); }
+	for (i = 0; i < 11; i++) { static const int sizes[] = { 120, 240, 480, 960, 1920, 2880 }; int k; for (k = 0; k < 6; k++) speak(i, sizes[k], 1); for (k = 0; k < 6; k++) speak(i, sizes[k], 0); speak(i, 0, 0); }
+	speak(102, 1920, 0); speak(187, 1920, 0); speak(158, 2880, 0); speak(348, 2880, 0);
 	fclose(bin); fclose(txt);
 	return 0;
 }

@@ -1,0 +1,297 @@
+/// A2NLSF.c, interpolate.c, process_NLSFs.c, NLSF_encode.c, NLSF_VQ.c, NLSF_VQ_weights_laroia.c and
+/// NLSF_del_dec_quant.c of SILK in libopus: the filter of the voice as a shape that is cheap to write.
+namespace assets
+
+/// silk_interpolate: k quarters of the way from a to b
+@overflow(wrap)
+priv fn shape_between(a: [i32; 16], b: [i32; 16], k: i32) -> [i32; 16] {
+    let out: [i32; 16] = [0; 16]
+    for i in 0..16u64 { out[i] = low_short(a[i] + ((b[i] - a[i]) * k >> 2)) }
+    out
+}
+
+/// silk_A2NLSF_init with silk_A2NLSF_trans_poly. sign is 1 for P and -1 for Q.
+@overflow(wrap)
+priv fn half_poly(a: [i32; 16], sign: i32) -> [i32; 9] {
+    let p: [i32; 9] = [0; 9]
+    p[8] = 65536
+    for k in 0..8u64 { p[k] = -a[7 - k] - sign * a[8 + k] }
+    for j in 0..8u64 { p[7 - j] -= sign * p[8 - j] }
+    for k in 2..9u64 {
+        for j in 0..8 - k { p[6 - j] -= p[8 - j] }
+        p[k - 2] -= p[k] << 1
+    }
+    p
+}
+
+/// silk_A2NLSF_eval_poly
+@overflow(wrap)
+priv fn value_at(p: [i32; 9], x: i32) -> i32 {
+    let v = p[8]
+    for j in 0..8u64 { v = add_mul_long(p[7 - j], v, x << 4) }
+    v
+}
+
+/// silk_A2NLSF_FLP
+priv fn filter_to_shape(filter: [f32; 16]) -> [i32; 16] {
+    let a: [i32; 16] = [0; 16]
+    for i in 0..16u64 { a[i] = nearest_even(filter[i] * 65536.0) }
+    roots_of(a)
+}
+
+/// silk_A2NLSF: where the two halves of the filter are zero, found by walking along the cosines
+@overflow(wrap)
+priv fn roots_of(whole: [i32; 16]) -> [i32; 16] {
+    let a = whole
+    let out: [i32; 16] = [0; 16]
+    for turn in 0..17i32 {
+        if turn > 0 { soften_long(mut a, 16, 65536 - (1i32 << turn)) }
+        if walk_roots(half_poly(a, 1), half_poly(a, -1), mut out) { return out }
+    }
+    for i in 0..16u64 { out[i] = 1927 * (i.to_i32() + 1) }
+    out
+}
+
+@overflow(wrap)
+priv fn walk_roots(even: [i32; 9], odd: [i32; 9], mut out: [i32; 16]) -> bool {
+    let found: u64 = 0
+    let x_low = SILK_COSINES[0].to_i32()
+    let y_low = value_at(even, x_low)
+    if y_low < 0 {
+        out[0] = 0
+        y_low = value_at(odd, x_low)
+        found = 1
+    }
+    let k: u64 = 1
+    let edge: i32 = 0
+    while k <= 128 {
+        let p = if found % 2 == 1 { odd } else { even }
+        let x_high = SILK_COSINES[k].to_i32()
+        let y_high = value_at(p, x_high)
+        if !(y_low <= 0 && y_high >= edge || y_low >= 0 && y_high <= -edge) {
+            k += 1
+            x_low = x_high
+            y_low = y_high
+            edge = 0
+            continue
+        }
+        edge = if y_high == 0 { 1 } else { 0 }
+        let part: i32 = -256
+        for m in 0..3i32 {
+            let x = shift_round(x_low + x_high, 1)
+            let y = value_at(p, x)
+            if y_low <= 0 && y >= 0 || y_low >= 0 && y <= 0 {
+                x_high = x
+                y_high = y
+            } else {
+                x_low = x
+                y_low = y
+                part += 128i32 >> m
+            }
+        }
+        if size_of_number(y_low) < 65536 {
+            let den = y_low - y_high
+            if den != 0 { part += ((y_low << 5) + (den >> 1)) / den }
+        } else {
+            part += y_low / ((y_low - y_high) >> 5)
+        }
+        out[found] = std.num.min((k.to_i32() << 8) + part, 32767)
+        found += 1
+        if found >= 16 { return true }
+        x_low = SILK_COSINES[k - 1].to_i32()
+        y_low = (1 - (found & 2).to_i32()) << 12
+    }
+    false
+}
+
+/// silk_NLSF_VQ_weights_laroia: numbers close to each other matter more
+@overflow(wrap)
+priv fn shape_weights(shape: [i32; 16]) -> [i32; 16] {
+    let out: [i32; 16] = [0; 16]
+    let before = 131072 / std.num.max(shape[0], 1)
+    for k in 0..16u64 {
+        let next = if k < 15 { shape[k + 1] } else { 32768 }
+        let after = 131072 / std.num.max(next - shape[k], 1)
+        out[k] = std.num.min(before + after, 32767)
+        before = after
+    }
+    out
+}
+
+/// silk_process_NLSFs_FLP: rounds the shape and makes the filters of it
+@overflow(wrap)
+priv fn settle_shape(mut s: SilkWriter, mut aim: SilkAim, wanted: [i32; 16]) {
+    let price = add_mul_short(3146, -268434, s.ear.speech)
+    if s.parts == 2 { price += price >> 1 }
+    let weights = shape_weights(wanted)
+    if s.said.blend < 4 {
+        let first = shape_weights(shape_between(s.old_shape, wanted, s.said.blend))
+        let share = low_short((s.said.blend * s.said.blend) << 11)
+        for i in 0..16u64 { weights[i] = low_short((weights[i] >> 1) + ((first[i] * share) >> 16)) }
+    }
+    let shape = round_shape(mut s, wanted, weights, price)
+    aim.filter_2 = shape_to_floats(mut s, shape)
+    aim.filter_1 = if s.said.blend < 4 { shape_to_floats(mut s, shape_between(s.old_shape, shape, s.said.blend)) } else { aim.filter_2 }
+    s.old_shape = shape
+}
+
+/// NLSF_MSVQ_Survivors
+const SHAPE_TRIES: u64 = 8
+
+/// silk_NLSF_encode: the best way to write a shape. Returns what the decoder will read.
+@overflow(wrap)
+priv fn round_shape(mut s: SilkWriter, wanted: [i32; 16], weights: [i32; 16], price: i32) -> [i32; 16] {
+    let shape = wanted
+    space_shape(mut shape, 16)
+    let picks = nearest_shapes(shape)
+    let least = std.i32.MAX
+    let odds: u64 = if s.said.kind == 2 { 32 } else { 0 }
+    for pick in picks {
+        let rest: [i32; 16] = [0; 16]
+        let weight: [i32; 16] = [0; 16]
+        for i in 0..16u64 {
+            let w = WIDE_WEIGHTS[pick * 16 + i].to_i32()
+            rest[i] = low_short(mul_shorts(shape[i] - (WIDE_SHAPES[pick * 16 + i].to_i32() << 7), w) >> 14)
+            weight[i] = low_short(rough_share(weights[i], w * w, 21))
+        }
+        let r = round_rest(pick, rest, weight, price)
+        let before: i32 = if pick == 0 { 256 } else { WIDE_SHAPE_ODDS[odds + pick - 1].to_i32() }
+        let bits = 1024 - log_of(before - WIDE_SHAPE_ODDS[odds + pick].to_i32())
+        let cost = r.1 + mul_shorts(bits, price >> 2)
+        if cost < least {
+            least = cost
+            s.said.shape[0] = pick.to_i32()
+            for i in 0..16u64 { s.said.shape[i + 1] = r.0[i] }
+        }
+    }
+    find_shape(s.said.shape, 16)
+}
+
+/// silk_NLSF_VQ with silk_insertion_sort_increasing: the shapes in the book that come closest
+@overflow(wrap)
+priv fn nearest_shapes(shape: [i32; 16]) -> [u64; 8] {
+    let picks: [u64; 8] = [0; 8]
+    let costs: [i32; 8] = [std.i32.MAX; 8]
+    for k in 0..32u64 {
+        let sum: i32 = 0
+        let before: i32 = 0
+        for j in 0..16u64 {
+            let m = 15 - j
+            let v = mul_shorts(shape[m] - (WIDE_SHAPES[k * 16 + m].to_i32() << 7), WIDE_WEIGHTS[k * 16 + m].to_i32())
+            sum += size_of_number(v - (before >> 1))
+            before = v
+        }
+        if k >= SHAPE_TRIES && sum >= costs[SHAPE_TRIES - 1] { continue }
+        let j = std.num.min(k, SHAPE_TRIES - 1)
+        while j > 0 && sum < costs[j - 1] {
+            costs[j] = costs[j - 1]
+            picks[j] = picks[j - 1]
+            j -= 1
+        }
+        costs[j] = sum
+        picks[j] = k
+    }
+    picks
+}
+
+/// What a step of i comes to, on the lower side and one further up, as in the tables of
+/// silk_NLSF_del_dec_quant
+@overflow(wrap)
+priv fn rest_step(i: i32) -> i32 {
+    let v = i << 10
+    if i > 0 { v -= 102 } else if i < 0 { v += 102 }
+    mul_shorts(v, 9830) >> 16
+}
+
+/// silk_NLSF_del_dec_quant: rounds the rest, keeping the four best ways so far in mind
+@overflow(wrap)
+priv fn round_rest(pick: u64, rest: [i32; 16], weight: [i32; 16], price: i32) -> ([i32; 16], i32) {
+    let ways: [i32; 64] = [0; 64]
+    let out: [i32; 8] = [0; 8]
+    let cost: [i32; 8] = [0; 8]
+    let n: u64 = 1
+    for turn in 0..16u64 {
+        let i = 15 - turn
+        let (row, lean) = shape_pick(16, pick, i)
+        let x = rest[i]
+        for j in 0..n {
+            let base = (lean * out[j]) >> 8
+            let v = std.num.clamp(mul_shorts(427, x - base) >> 16, -10, 9)
+            ways[j * 16 + i] = v
+            let low = low_short(rest_step(v) + base)
+            let high = low_short(rest_step(v + 1) + base)
+            out[j] = low
+            out[j + n] = high
+            let so_far = cost[j]
+            let d = low_short(x - low)
+            cost[j] = so_far + d * d * weight[i] + mul_shorts(price, rest_cost(row, v))
+            d = low_short(x - high)
+            cost[j + n] = so_far + d * d * weight[i] + mul_shorts(price, rest_cost(row, v + 1))
+        }
+        if n <= 2 {
+            for j in 0..n { ways[(j + n) * 16 + i] = ways[j * 16 + i] + 1 }
+            n *= 2
+            for j in n..4 { ways[j * 16 + i] = ways[(j - n) * 16 + i] }
+            continue
+        }
+        // the better four of eight
+        let low: [i32; 4] = [0; 4]
+        let high: [i32; 4] = [0; 4]
+        let from: [u64; 4] = [0, 1, 2, 3]
+        for j in 0..4u64 {
+            if cost[j] > cost[j + 4] {
+                let c = cost[j]
+                cost[j] = cost[j + 4]
+                cost[j + 4] = c
+                let o = out[j]
+                out[j] = out[j + 4]
+                out[j + 4] = o
+                from[j] = j + 4
+            }
+            low[j] = cost[j]
+            high[j] = cost[j + 4]
+        }
+        loop {
+            let least = std.i32.MAX
+            let most: i32 = 0
+            let good: u64 = 0
+            let bad: u64 = 0
+            for j in 0..4u64 {
+                if least > high[j] {
+                    least = high[j]
+                    good = j
+                }
+                if most < low[j] {
+                    most = low[j]
+                    bad = j
+                }
+            }
+            if least >= most { break }
+            from[bad] = from[good] ^ 4
+            cost[bad] = cost[good + 4]
+            out[bad] = out[good + 4]
+            low[bad] = 0
+            high[good] = std.i32.MAX
+            for k in 0..16u64 { ways[bad * 16 + k] = ways[good * 16 + k] }
+        }
+        for j in 0..4u64 { ways[j * 16 + i] += (from[j] >> 2).to_i32() }
+    }
+    let least = std.i32.MAX
+    let best: u64 = 0
+    for j in 0..8u64 {
+        if least > cost[j] {
+            least = cost[j]
+            best = j
+        }
+    }
+    let r: [i32; 16] = [0; 16]
+    for k in 0..16u64 { r[k] = ways[best % 4 * 16 + k] }
+    r[0] += (best >> 2).to_i32()
+    (r, least)
+}
+
+/// What it costs to write a step
+priv fn rest_cost(row: u64, v: i32) -> i32 {
+    let size = std.num.max(v, -v)
+    if size < 4 { WIDE_REST_COSTS[row + (v + 4).to_u64()].to_i32() } else { 108 + 43 * size }
+}

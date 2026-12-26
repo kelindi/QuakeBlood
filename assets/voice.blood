@@ -1,12 +1,11 @@
 /// Speech as Opus packets, as cl_main.c, cl_cgame.c and cl_parse.c use libopus for voice chat: one
 /// channel at 48000 samples a second.
 ///
-/// The decoder plays every packet libopus can make. The encoder has a limit: it writes CELT packets only.
-/// libopus would choose SILK with CELT on top (hybrid) for most speech with these settings, which this
-/// can't. Any Opus decoder plays both, so players of the stock game hear this
-/// encoder. Its packets are those of libopus 1.5.2 with the mode forced to CELT and complexity 6. It has no
-/// forward error correction, no variable rate setting, and leaves out the tonality analysis of higher
-/// complexities.
+/// The decoder plays every packet libopus can make. The encoder writes the packets of libopus 1.5.2 at
+/// complexity 6: SILK for the voice up to 8000 Hz with CELT above it (hybrid) in frames of 10 ms and more, and
+/// CELT alone in shorter ones. It has no forward error correction, no pause in silence, no rate setting, and
+/// leaves out the tonality analysis of higher complexities. When frames under 10 ms and longer ones
+/// follow each other, it starts anew where libopus would blend with an extra frame.
 namespace assets
 
 /// OpusDecoder: what it takes to hear one speaker. Keep one for each player who talks.
@@ -65,26 +64,39 @@ const VOICE_BYTES: u64 = 1024
 
 /// OpusEncoder: what it takes to send the speech of one player.
 pub struct VoiceEncoder {
+    /// Writes CELT alone, as libopus does when its mode is forced to that (0xe0 packets rather than 0x78).
+    /// This takes half the time and suits music better than speech. Off at first.
+    pub celt_only: bool
     priv celt: CeltWriter
+    priv silk: SilkWriter
     priv coder: RangeCoder
-    /// The high-pass filter's memory, and the 192 filtered samples that wait for the next packet
+    /// The high-pass filter's memory and variable_HP_smth2_Q15, and the 192 filtered samples that wait for
+    /// the next packet
     priv filter: [f32; 2]
+    priv rumble: i32
     priv waiting: Vec<f32>
     priv pcm: Vec<f32>
+    priv shorts: Vec<i32>
+    /// prev_HB_gain, and prev_mode: .None before the first frame
+    priv high_gain: f32
+    priv was_hybrid: Option<bool>
 }
 
-/// opus_encoder_create for one channel at 48000 Hz and OPUS_APPLICATION_VOIP. The packets are Opus that
-/// any decoder plays, at the rate libopus picks by itself (49000 to 51000 bits a second for 60 to 20 ms),
-/// but always in its CELT mode, never SILK or hybrid (see the top of this file).
+/// opus_encoder_create for one channel at 48000 Hz and OPUS_APPLICATION_VOIP, with complexity 6 and the
+/// rate libopus picks by itself (54000 to 49000 bits a second for 10 to 60 ms).
 pub fn new_voice_encoder() -> VoiceEncoder {
-    VoiceEncoder { celt: new_celt_writer(), coder: new_range_coder(), filter: [0.0; 2], waiting: Vec.filled(192, 0.0f32), pcm: Vec.filled(192 + 960, 0.0f32) }
+    VoiceEncoder { celt_only: false, celt: new_celt_writer(), silk: new_silk_writer(), coder: new_range_coder(), filter: [0.0; 2], rumble: log_of(60) << 8, waiting: Vec.filled(192, 0.0f32), pcm: Vec.filled(192 + 960, 0.0f32), shorts: Vec.filled(960, 0i32), high_gain: 1.0, was_hybrid: .None }
 }
 
 /// OPUS_RESET_STATE, for when the player starts to speak anew.
 pub fn VoiceEncoder.reset(mut e: VoiceEncoder) {
     reset_celt_writer(mut e.celt)
+    e.silk = new_silk_writer()
     e.filter = [0.0; 2]
+    e.rumble = log_of(60) << 8
     for v in mut e.waiting { v = 0.0 }
+    e.high_gain = 1.0
+    e.was_hybrid = .None
 }
 
 /// opus_encode: adds one packet of at most 1024 bytes to out and returns its length. sound holds 120,
@@ -95,19 +107,26 @@ pub fn VoiceEncoder.encode(mut e: VoiceEncoder, sound: [i16], mut out: Vec<u8>) 
     let n = std.num.min(all, 960)
     let length = 3 - std.u64.trailing_zeros(960 / n).to_u32()
     let frames = all / n
-    e.celt.rate = (60 * 48000 / all + 48000).to_i32()
+    let rate = (60 * 48000 / all + 48000).to_i32()
     // each frame of several gets its share of the rate at most
-    let most = if frames == 1 { VOICE_BYTES } else { (e.celt.rate / 400).to_u64() }
-    let toc: u8 = (0xe0 | length << 3).to_u8()
+    let most = if frames == 1 { VOICE_BYTES } else { (rate / 400).to_u64() }
+    let hybrid = n >= 480 && !e.celt_only
+    if e.was_hybrid == .Some(!hybrid) {
+        // the decoder starts anew here as well
+        reset_celt_writer(mut e.celt)
+        e.silk = new_silk_writer()
+    }
+    e.was_hybrid = .Some(hybrid)
+    let toc: u8 = (if hybrid { 0x60 | length << 3 } else { 0xe0 | length << 3 }).to_u8()
     let start = out.len()
     let sizes: [u64; 3] = [0; 3]
     let body: Vec<u8> = []
     for k in 0..frames {
         for i in 0..192u64 { e.pcm[i] = e.waiting[i] }
-        quiet_rumble(mut e, sound[k * n..(k + 1) * n])
+        quiet_rumble(mut e, sound[k * n..(k + 1) * n], hybrid)
         for i in 0..192u64 { e.waiting[i] = e.pcm[n + i] }
         start_writing(mut e.coder, most - 1)
-        sizes[k] = write_celt(mut e.celt, mut e.coder, e.pcm[0..n], length)
+        sizes[k] = write_opus_frame(mut e, n, length, rate, most.to_i32(), hybrid)
         body.push_bytes(e.coder.buf[0..sizes[k]])
     }
     // opus_repacketizer_out
@@ -131,6 +150,55 @@ pub fn VoiceEncoder.encode(mut e: VoiceEncoder, sound: [i16], mut out: Vec<u8>) 
     out.len() - start
 }
 
+/// The rest of opus_encode_frame_native: SILK if wanted, and CELT. Returns the length of the frame.
+priv fn write_opus_frame(mut e: VoiceEncoder, n: u64, length: u32, rate: i32, most: i32, hybrid: bool) -> u64 {
+    let celt_rate = rate
+    let gain: f32 = 1.0
+    let below: Option<SilkBelow> = .None
+    if hybrid {
+        let a_second = 48000 / n.to_i32()
+        let total = 8 * (std.num.min(most, rate / a_second / 8) - 1) * a_second
+        let silk_rate = silk_share(total)
+        gain = 1.0 - quick_exp2((silk_rate - total).to_f32() * (1.0 / 1024.0))
+        celt_rate = rate - silk_rate
+        for i in 0..n { e.shorts[i] = nearest_even(std.f32.min(std.f32.max(e.pcm[192 + i] * 32768.0, -32768.0), 32767.0)) }
+        write_silk(mut e.silk, mut e.coder, e.shorts[0..n], silk_rate, silk_share((most - 1) * 8 * a_second) / a_second)
+        let room = 8 * (most - 1)
+        // no redundant CELT frame
+        if bits_used(e.coder) + 37 <= room { write_flag(mut e.coder, false, 12) }
+        below = .Some(SilkBelow { kind: e.silk.said.kind, rough: roughness(e.silk.said) })
+        if bits_used(e.coder) > room {
+            // too much: the decoder shall guess
+            e.coder.buf[0] = 0
+            return 1
+        }
+    }
+    // gain_fade: fewer bits for the high bands make them quieter
+    if e.high_gain < 1.0 || gain < 1.0 {
+        for i in 0..120u64 {
+            let w = WINDOW[i] * WINDOW[i]
+            e.pcm[i] = (w * gain + (1.0 - w) * e.high_gain) * e.pcm[i]
+        }
+        for i in 120..n { e.pcm[i] = gain * e.pcm[i] }
+    }
+    e.high_gain = gain
+    e.celt.rate = celt_rate
+    write_celt(mut e.celt, mut e.coder, e.pcm[0..n], length, below)
+}
+
+const SILK_SHARES: [i32; 14] = [0, 0, 12000, 10000, 16000, 13500, 20000, 16000, 24000, 18000, 32000, 22000, 64000, 38000]
+
+/// compute_silk_rate_for_hybrid: which part of the rate goes to SILK
+priv fn silk_share(rate: i32) -> i32 {
+    for i in 1..7u64 {
+        let high = SILK_SHARES[2 * i]
+        if high <= rate { continue }
+        let low = SILK_SHARES[2 * i - 2]
+        return (SILK_SHARES[2 * i - 1] * (high - rate) + SILK_SHARES[2 * i + 1] * (rate - low)) / (high - low)
+    }
+    38000 + (rate - 64000) / 2
+}
+
 /// encode_size
 priv fn push_frame_size(mut out: Vec<u8>, size: u64) {
     if size < 252 {
@@ -142,13 +210,19 @@ priv fn push_frame_size(mut out: Vec<u8>, size: u64) {
     }
 }
 
-/// hp_cutoff at 60 Hz, into pcm after the samples that waited.
-priv fn quiet_rumble(mut e: VoiceEncoder, sound: [i16]) {
+/// hp_cutoff, into pcm after the samples that waited. It cuts below 60 Hz, or up to 100 Hz if SILK has heard
+/// that the voice is high.
+@overflow(wrap)
+priv fn quiet_rumble(mut e: VoiceEncoder, sound: [i16], hybrid: bool) {
+    let wanted = if hybrid { e.silk.rumble } else { log_of(60) << 8 }
+    e.rumble = add_mul_short(e.rumble, wanted - e.rumble, 983)
+    let cut = 2471 * power_of_two(e.rumble >> 8) / 48
+    let r = (1i32 << 28) - 471 * cut
     let unit: f32 = 1.0 / 268435456.0
-    let a0 = -533952755.0f32 * unit
-    let a1 = 265534408.0f32 * unit
-    let b0 = 266981008.0f32 * unit
-    let b1 = -533962016.0f32 * unit
+    let a0 = mul_long(r >> 6, mul_long(cut, cut) - (2i32 << 22)).to_f32() * unit
+    let a1 = mul_long(r >> 6, r >> 6).to_f32() * unit
+    let b0 = r.to_f32() * unit
+    let b1 = (-r << 1).to_f32() * unit
     for i in 0..sound.len() {
         let x = 0.000030517578125 * sound[i].to_f32()
         let y = e.filter[0] + b0 * x

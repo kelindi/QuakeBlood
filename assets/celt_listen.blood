@@ -21,7 +21,8 @@ priv fn quick_log2(x: f32) -> f32 {
 }
 
 /// transient_analysis: whether a sudden sound starts in this frame, and tf_estimate, how sudden it is.
-priv fn hear_transient(x: Vec<f32>, len: u64, mut tmp: Vec<f32>) -> (bool, f32) {
+priv fn hear_transient(x: Vec<f32>, len: u64, mut tmp: Vec<f32>, weak: bool) -> (bool, f32, bool) {
+    let decay: f32 = if weak { 0.03125 } else { 0.0625 }
     let a: f32 = 0.0
     let b: f32 = 0.0
     for i in 0..len {
@@ -38,8 +39,8 @@ priv fn hear_transient(x: Vec<f32>, len: u64, mut tmp: Vec<f32>) -> (bool, f32) 
     for i in 0..half {
         let e = tmp[2 * i] * tmp[2 * i] + tmp[2 * i + 1] * tmp[2 * i + 1]
         mean += e
-        a = e + (1.0f32 - 0.0625) * a
-        tmp[i] = 0.0625 * a
+        a = e + (1.0f32 - decay) * a
+        tmp[i] = decay * a
     }
     a = 0.0
     let most: f32 = 0.0
@@ -61,7 +62,8 @@ priv fn hear_transient(x: Vec<f32>, len: u64, mut tmp: Vec<f32>) -> (bool, f32) 
     let sudden = 64 * hidden * 4 / (6 * (half.to_i32() - 17))
     let strength = std.f32.max(0.0, std.f32.sqrt((27 * sudden).to_f32()) - 42.0)
     let e = (0.0069f32 * std.f32.min(163.0, strength)).to_f64() - 0.139
-    (sudden > 200, std.f64.sqrt(std.f64.max(0.0, e)).to_f32())
+    let weakly = weak && sudden > 200 && sudden < 600
+    (sudden > 200 && !weakly, std.f64.sqrt(std.f64.max(0.0, e)).to_f32(), weakly)
 }
 
 /// patch_transient_decision: a sudden sound shows in how much louder the bands got.
@@ -159,8 +161,9 @@ priv fn middle_of_3(x: [f32], at: u64) -> f32 {
     if high < v { high } else if low < v { v } else { low }
 }
 
-/// dynalloc_analysis for sound of 16 bits, with a rate that varies within bounds. sharp is bandLogE2.
-priv fn weigh_bands(loud: [f32], sharp: [f32], before: Vec<f32>, lm: i32, transient: bool, bytes: i32) -> BandNeeds {
+/// dynalloc_analysis for sound of 16 bits, with a rate that varies within bounds, or freely if the bands
+/// don't start at 0. sharp is bandLogE2.
+priv fn weigh_bands(loud: [f32], sharp: [f32], before: Vec<f32>, lm: i32, transient: bool, bytes: i32, start: u64) -> BandNeeds {
     let needs = BandNeeds { boosts: [0; 21], importance: [13; 21], weights: [0; 21], total: 0, depth: -31.9 }
     let noise: [f32; 21] = [0.0; 21]
     for i in 0..21u64 {
@@ -202,14 +205,15 @@ priv fn weigh_bands(loud: [f32], sharp: [f32], before: Vec<f32>, lm: i32, transi
     edge = middle_of_3(e, 18) - 1.0
     f[19] = std.f32.max(f[19], edge)
     f[20] = std.f32.max(f[20], edge)
-    for i in 0..21u64 {
+    let bound = start == 0 && !transient
+    for i in start..21 {
         f[i] = std.f32.max(0.0, loud[i] - std.f32.max(f[i], noise[i]))
         needs.importance[i] = std.f32.floor(0.5 + 13.0 * quick_exp2(std.f32.min(f[i], 4.0))).to_i32()
-        if !transient { f[i] = 0.5 * f[i] }
+        if bound { f[i] = 0.5 * f[i] }
         if i < 8 { f[i] *= 2.0 }
         if i >= 12 { f[i] = 0.5 * f[i] }
     }
-    for i in 0..21u64 {
+    for i in start..21 {
         let v = std.f32.min(f[i], 4.0)
         let width = band_width(i) << lm
         let boost: i32 = 0
@@ -224,7 +228,7 @@ priv fn weigh_bands(loud: [f32], sharp: [f32], before: Vec<f32>, lm: i32, transi
             boost = (v * width.to_f32() / 6.0).to_i32()
             bits = boost * 6 << 3
         }
-        if !transient && (needs.total + bits) >> 6 > 2 * bytes / 3 {
+        if bound && (needs.total + bits) >> 6 > 2 * bytes / 3 {
             let cap = (2 * bytes / 3) << 6
             needs.boosts[i] = cap - needs.total
             needs.total = cap

@@ -12,7 +12,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | net_chan, sv_net_chan, cl_net_chan | q | done | |
 | net_ip | q | part | logic done; sockets, DNS, multicast join and local address listing belong to the host, not written yet; SOCKS untested against C |
 | json.h | q | done | |
-| files, unzip, ioapi, md4 | assets | part | deferred pure-server reordering; listing root with "" and "/" |
+| files, unzip, ioapi, md4 | assets | done | archives also read on demand; FS_FCreateOpenPipeFile is in the host |
 | tr_image_tga, _png, _jpg, _bmp, _pcx, puff | assets | done | |
 | tr_image_dds, tr_image_pvr | assets | done | |
 | r_imageUpsample paths (tr_image) | assets | done | |
@@ -20,7 +20,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | snd_codec, _wav, _ogg, _opus | assets | done | |
 | snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | done | not yet run in a real browser; host must act on s_initsound and device choice; 8-bit, mono and multichannel device formats and s_alDriver dropped (Web Audio decides) |
 | snd_adpcm, snd_wavelet (and mu-law) | sound | done | |
-| VoIP (client, server, Opus encode, mixing, targeting) | sound | part | logic and codec done; the encoder writes CELT frames only, where stock libopus would choose hybrid SILK (valid Opus either way, not byte-equal); client and page still to connect it |
+| VoIP (client, server, Opus encode, mixing, targeting) | sound + client + server | part | voice packets byte-identical with libopus 1.5.2 (hybrid SILK and CELT), no error correction; two clients on one server heard each other in a test; page not tested yet |
 | cm_* | cm | done | |
 | vm, vm_interpreted | vm | done | |
 | vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | done | replaced by a WebAssembly translator, used by the page in Chromium and WebKit; native builds interpret |

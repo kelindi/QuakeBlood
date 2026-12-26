@@ -1,0 +1,364 @@
+/// The writing half of SILK in libopus as its hybrid mode uses it: enc_API.c, init_encoder.c, control_codec.c,
+/// control_SNR.c, HP_variable_cutoff.c, encode_frame_FLP.c, encode_indices.c, encode_pulses.c, shell_coder.c
+/// and code_signs.c for one channel at 16000 samples a second, one frame of 10 or 20 ms to a packet and
+/// complexity 6. There is no second copy of frames for packets that get lost (LBRR) and no pause in
+/// silence (DTX), which are off in libopus unless asked for.
+namespace assets
+
+/// silk_encoder_state_FLP
+priv struct SilkWriter {
+    /// nb_subfr, frame_length
+    parts: u64
+    length: u64
+    third: ThirdRate
+    /// inputBuf: two samples from before, then the frame
+    input: Vec<i32>
+    /// sMid
+    early: [i32; 2]
+    /// x_buf: 20 ms from before, then the frame and 5 ms more
+    past: Vec<f32>
+    ear: SilkEar
+    trail: SilkTrail
+    said: SilkFrame
+    /// first_frame_after_reset, prevSignalType and prevLag
+    fresh: bool
+    kind: i32
+    last_lag: i32
+    /// LTPCorr, SNR_dB_Q7, sum_log_gain_Q7, LastGainIndex, HarmShapeGain_smth and Tilt_smth
+    strength: f32
+    snr: i32
+    gain_sum: i32
+    gain_step: i32
+    harmony: f32
+    tilt: f32
+    /// prev_NLSFq_Q15
+    old_shape: [i32; 16]
+    frames: i32
+    /// variable_HP_smth1_Q15 and nBitsExceeded
+    rumble: i32
+    over: i32
+    pulses: Vec<i32>
+    rounding: SilkRounding
+    start: SilkTry
+    good: SilkTry
+    room: SilkWriterRoom
+}
+
+/// What encode_frame_FLP keeps to go back to.
+priv struct SilkTry { coder: RangeCoder, trail: SilkTrail, gain_step: i32 }
+
+priv struct SilkWriterRoom {
+    shaped: Vec<f32>
+    /// res_pitch
+    rest: Vec<f32>
+    whole: Vec<i32>
+    half: Vec<i32>
+    half_sound: Vec<f32>
+    quarter_sound: Vec<f32>
+    likeness: Vec<f32>
+    same: Vec<f32>
+    energy: Vec<f32>
+    /// LPC_in_pre
+    before: Vec<f32>
+    left: Vec<f32>
+    filter: Vec<i32>
+}
+
+/// silk_InitEncoder
+priv fn new_silk_writer() -> SilkWriter {
+    let room = SilkWriterRoom { shaped: Vec.filled(384, 0.0f32), rest: Vec.filled(720, 0.0f32), whole: Vec.filled(640, 0i32), half: Vec.filled(320, 0i32), half_sound: Vec.filled(320, 0.0f32), quarter_sound: Vec.filled(160, 0.0f32), likeness: Vec.filled(4 * LAG_ROOM, 0.0f32), same: Vec.filled(480, 0.0f32), energy: Vec.filled(480, 0.0f32), before: Vec.filled(384, 0.0f32), left: Vec.filled(192, 0.0f32), filter: Vec.filled(16, 0i32) }
+    let said = SilkFrame { kind: 0, rough: 0, gains: [0; 4], shape: [0; 17], blend: 0, lag: 0, contour: 0, period: 0, repeats: [0; 4], repeat_scale: 0, seed: 0 }
+    SilkWriter { parts: 4, length: 320, third: new_third_rate(), input: Vec.filled(322, 0i32), early: [0; 2], past: Vec.filled(720, 0.0f32), ear: new_silk_ear(), trail: new_silk_trail(), said, fresh: true, kind: 0, last_lag: 100, strength: 0.0, snr: 0, gain_sum: 0, gain_step: 10, harmony: 0.0, tilt: 0.0, old_shape: [0; 16], frames: 0, rumble: (log_of(60 << 16) - 2048) << 8, over: 0, pulses: Vec.filled(320, 0i32), rounding: new_silk_rounding(), start: new_silk_try(), good: new_silk_try(), room }
+}
+
+priv fn new_silk_try() -> SilkTry { SilkTry { coder: new_range_coder(), trail: new_silk_trail(), gain_step: 0 } }
+
+/// silk_HP_variable_cutoff: the lower the voice, the less a filter may cut away
+@overflow(wrap)
+priv fn follow_rumble(mut s: SilkWriter) {
+    if s.kind != 2 { return }
+    let pitch = log_of((16000 << 16) / s.last_lag) - 2048
+    let clear = s.ear.clear[0]
+    pitch = add_mul_short(pitch, mul_short(-clear << 2, clear), pitch - (log_of(60 << 16) - 2048))
+    let d = pitch - (s.rumble >> 8)
+    if d < 0 { d *= 3 }
+    d = std.num.clamp(d, -51, 51)
+    s.rumble = std.num.clamp(add_mul_short(s.rumble, mul_shorts(s.ear.speech, d), 6554), log_of(60) << 8, log_of(100) << 8)
+}
+
+/// silk_Encode for 480 or 960 samples at 48000 Hz: writes one frame at rate bits a second, with most bits
+/// at most.
+@overflow(wrap)
+priv fn write_silk(mut s: SilkWriter, mut c: RangeCoder, sound: [i32], rate: i32, most: i32) {
+    s.length = sound.len() / 3
+    s.parts = s.length / 80
+    take_third(mut s.third, sound, mut s.input, 2)
+    // room for the flags, which are known last
+    write_symbol(mut c, 0, [192, 0], 8)
+    follow_rumble(mut s)
+    let short = s.parts == 2
+    let bits = rate * (if short { 10 } else { 20 }) / 1000
+    let aim = mul_shorts(bits, if short { 100 } else { 50 }) - s.over * 1000 / 500
+    aim = if rate > 5000 { std.num.clamp(aim, 5000, rate) } else { std.num.clamp(aim, rate, 5000) }
+    s.input[0] = s.early[0]
+    s.input[1] = s.early[1]
+    s.early = [s.input[s.length], s.input[s.length + 1]]
+    // silk_encode_do_VAD_FLP
+    hear_speech(mut s.ear, s.input, 1, s.length)
+    let speech = s.ear.speech >= 13
+    s.said.kind = if speech { 1 } else { 0 }
+    // silk_control_SNR
+    if short { aim -= 2001 }
+    let id = std.num.min((aim + 200) / 400 - 10, 190)
+    s.snr = if id <= 0 { 0 } else { SILK_RATE_QUALITY[id.to_u64()].to_i32() * 21 }
+    write_silk_frame(mut s, mut c, most)
+    patch_first_bits(mut c, if speech { 2 } else { 0 }, 2)
+    s.over = std.num.clamp(s.over + ((bits_used(c) + 7) >> 3) * 8 - bits, 0, 10000)
+}
+
+/// silk_encode_frame_FLP: writes the frame in up to seven ways until it fits
+@overflow(wrap)
+priv fn write_silk_frame(mut s: SilkWriter, mut c: RangeCoder, most: i32) {
+    let slack = most / 4
+    s.said.seed = s.frames & 3
+    s.frames += 1
+    for i in 0..s.length { s.past[400 + i] = s.input[1 + i].to_f32() }
+    for i in 0..8u64 { s.past[400 + i * (s.length >> 3)] += (1 - (i & 2).to_i32()).to_f32() * 0.000001 }
+    let aim = new_silk_aim()
+    find_lags(mut s, mut aim)
+    shape_noise(mut s, mut aim)
+    find_filters(mut s, mut aim)
+    settle_gains(mut s, mut aim)
+    let by: i32 = 256
+    let found_low = false
+    let found_high = false
+    let now = gains_name(s)
+    let low_name: i32 = -1
+    let high_name: i32 = -1
+    let low_bits: i32 = 0
+    let high_bits: i32 = 0
+    let low_by: i32 = 0
+    let high_by: i32 = 0
+    let locked = [false; 4]
+    let best_by: [i32; 4] = [0; 4]
+    let best_sum: [i32; 4] = [0; 4]
+    let bits: i32 = 0
+    copy_writer(mut s.start.coder, c)
+    copy_trail(mut s.start.trail, s.trail)
+    let seed = s.said.seed
+    for turn in 0..7i32 {
+        if now == low_name {
+            bits = low_bits
+        } else if now == high_name {
+            bits = high_bits
+        } else {
+            if turn > 0 {
+                copy_writer(mut c, s.start.coder)
+                copy_trail(mut s.trail, s.start.trail)
+                s.said.seed = seed
+            }
+            plan_rounding(mut s.rounding, aim, s.past[320..720], s.parts)
+            round_sound(mut s.rounding, mut s.trail, mut s.said, aim.lags, s.parts, mut s.pulses)
+            write_silk_choices(s, mut c)
+            write_silk_pulses(s, mut c)
+            bits = bits_used(c)
+            if turn == 6 && !found_low && bits > most {
+                // nothing fits: silence
+                copy_writer(mut c, s.start.coder)
+                s.gain_step = aim.step_before
+                s.said.gains = [aim.step_before, 4, 4, 4]
+                for v in mut s.pulses { v = 0 }
+                write_silk_choices(s, mut c)
+                write_silk_pulses(s, mut c)
+                bits = bits_used(c)
+            }
+            if turn == 0 && bits <= most { break }
+        }
+        if turn == 6 {
+            if found_low && (now == low_name || bits > most) {
+                copy_writer(mut c, s.good.coder)
+                copy_trail(mut s.trail, s.good.trail)
+                s.gain_step = s.good.gain_step
+            }
+            break
+        }
+        if bits > most {
+            if !found_low && turn >= 2 {
+                aim.lambda = std.f32.max(aim.lambda * 1.5, 1.5)
+                s.said.rough = 0
+                found_high = false
+                high_name = -1
+            } else {
+                found_high = true
+                high_bits = bits
+                high_by = by
+                high_name = now
+            }
+        } else if bits < most - slack {
+            found_low = true
+            low_bits = bits
+            low_by = by
+            if now != low_name {
+                low_name = now
+                copy_writer(mut s.good.coder, c)
+                copy_trail(mut s.good.trail, s.trail)
+                s.good.gain_step = s.gain_step
+            }
+        } else { break }
+        if !found_low && bits > most {
+            for i in 0..s.parts {
+                let sum: i32 = 0
+                for j in 80 * i..80 * i + 80 { sum += size_of_number(s.pulses[j]) }
+                if turn == 0 || sum < best_sum[i] && !locked[i] {
+                    best_sum[i] = sum
+                    best_by[i] = by
+                } else {
+                    locked[i] = true
+                }
+            }
+        }
+        if found_low && found_high {
+            by = low_by + (high_by - low_by) * (most - low_bits) / (high_bits - low_bits)
+            let quarter = (high_by - low_by) >> 2
+            if by > low_by + quarter { by = low_by + quarter } else if by < high_by - quarter { by = high_by - quarter }
+        } else if bits > most {
+            by = std.num.min(1024, by * 3 / 2)
+        } else {
+            by = std.num.max(64, by * 4 / 5)
+        }
+        let gains: [i32; 4] = [0; 4]
+        for i in 0..s.parts { gains[i] = shift_full(mul_short(aim.wanted[i], if locked[i] { best_by[i] } else { by }), 8) }
+        s.gain_step = aim.step_before
+        round_gains(mut s, mut gains)
+        now = gains_name(s)
+        for i in 0..s.parts { aim.gains[i] = gains[i].to_f32() / 65536.0 }
+    }
+    s.past.copy_within(0, s.length, 400)
+    s.last_lag = aim.lags[s.parts - 1]
+    s.kind = s.said.kind
+    s.fresh = false
+}
+
+/// silk_gains_ID
+@overflow(wrap)
+priv fn gains_name(s: SilkWriter) -> i32 {
+    let v: i32 = 0
+    for k in 0..s.parts { v = s.said.gains[k] + (v << 8) }
+    v
+}
+
+/// silk_encode_indices for a frame that stands alone
+priv fn write_silk_choices(s: SilkWriter, mut c: RangeCoder) {
+    let f = s.said
+    let v = (2 * f.kind + f.rough).to_u64()
+    if v >= 2 { write_symbol(mut c, v - 2, SILK_VOICE_ODDS, 8) } else { write_symbol(mut c, v, [230, 0], 8) }
+    let k = 8 * f.kind.to_u64()
+    write_symbol(mut c, (f.gains[0] >> 3).to_u64(), SILK_GAIN_ODDS[k..k + 8], 8)
+    write_symbol(mut c, (f.gains[0] & 7).to_u64(), SILK_EIGHTHS, 8)
+    for i in 1..s.parts { write_symbol(mut c, f.gains[i].to_u64(), SILK_GAIN_STEP_ODDS, 8) }
+    k = 32 * (f.kind >> 1).to_u64()
+    write_symbol(mut c, f.shape[0].to_u64(), WIDE_SHAPE_ODDS[k..k + 32], 8)
+    for i in 0..16u64 {
+        let (at, _) = shape_pick(16, f.shape[0].to_u64(), i)
+        let step = f.shape[i + 1]
+        write_symbol(mut c, (std.num.clamp(step, -4, 4) + 4).to_u64(), WIDE_REST_ODDS[at..at + 9], 8)
+        if step >= 4 { write_symbol(mut c, (step - 4).to_u64(), SILK_FAR_ODDS, 8) } else if step <= -4 { write_symbol(mut c, (-step - 4).to_u64(), SILK_FAR_ODDS, 8) }
+    }
+    if s.parts == 4 { write_symbol(mut c, f.blend.to_u64(), SILK_BLEND_ODDS, 8) }
+    if f.kind == 2 {
+        write_symbol(mut c, (f.lag / 8).to_u64(), SILK_LAG_ODDS, 8)
+        write_symbol(mut c, (f.lag % 8).to_u64(), SILK_EIGHTHS, 8)
+        let at: u64 = if s.parts == 4 { 0 } else { 45 }
+        let n: u64 = if s.parts == 4 { 34 } else { 12 }
+        write_symbol(mut c, f.contour.to_u64(), SILK_CONTOUR_ODDS[at..at + n], 8)
+        write_symbol(mut c, f.period.to_u64(), SILK_PERIOD_ODDS, 8)
+        let size = 8u64 << f.period.to_u64()
+        for i in 0..s.parts { write_symbol(mut c, f.repeats[i].to_u64(), SILK_REPEAT_ODDS[size - 8..size * 2 - 8], 8) }
+        // silk_LTP_scale_ctrl_FLP: how much gets lost on the way isn't known, so always 0
+        write_symbol(mut c, 0, [128, 64, 0], 8)
+    }
+    write_symbol(mut c, f.seed.to_u64(), [192, 128, 64, 0], 8)
+}
+
+/// silk_encode_pulses with silk_encode_signs
+@overflow(wrap)
+priv fn write_silk_pulses(s: SilkWriter, mut c: RangeCoder) {
+    let blocks = s.length / 16
+    let sizes: [i32; 320] = [0; 320]
+    let sums: [u64; 20] = [0; 20]
+    let shifts: [i32; 20] = [0; 20]
+    for i in 0..s.length { sizes[i] = size_of_number(s.pulses[i]) }
+    for i in 0..blocks {
+        while !pulses_fit(sizes, 16 * i) {
+            shifts[i] += 1
+            for k in 16 * i..16 * i + 16 { sizes[k] >>= 1 }
+        }
+        for k in 16 * i..16 * i + 16 { sums[i] += sizes[k].to_u64() }
+    }
+    let voiced = 9 * (s.said.kind >> 1).to_u64()
+    let least = std.i32.MAX
+    let level: u64 = 0
+    for k in 0..9u64 {
+        let cost = SILK_LEVEL_COSTS[voiced + k].to_i32()
+        for i in 0..blocks { cost += SILK_PULSE_COSTS[18 * k + if shifts[i] > 0 { 17 } else { sums[i] }].to_i32() }
+        if cost < least {
+            least = cost
+            level = k
+        }
+    }
+    write_symbol(mut c, level, SILK_LEVEL_ODDS[voiced..voiced + 9], 8)
+    for i in 0..blocks {
+        let row = 18 * level
+        for _ in 0..shifts[i] {
+            write_symbol(mut c, 17, SILK_PULSE_ODDS[row..row + 18], 8)
+            row = 162
+        }
+        write_symbol(mut c, sums[i], SILK_PULSE_ODDS[row..row + 18], 8)
+    }
+    for i in 0..blocks { if sums[i] > 0 { write_halves(mut c, sizes, 16 * i, 16) } }
+    for i in 0..blocks {
+        if shifts[i] == 0 { continue }
+        for k in 16 * i..16 * i + 16 {
+            let size = size_of_number(s.pulses[k])
+            for j in 0..shifts[i] { write_symbol(mut c, (size >> (shifts[i] - 1 - j) & 1).to_u64(), [120, 0], 8) }
+        }
+    }
+    let row = 7 * (s.said.rough + s.said.kind * 2).to_u64()
+    for i in 0..blocks {
+        if sums[i] == 0 { continue }
+        let odds = [SILK_SIGN_ODDS[row + std.num.min(sums[i], 6)], 0]
+        for k in 16 * i..16 * i + 16 { if s.pulses[k] != 0 { write_symbol(mut c, if s.pulses[k] < 0 { 0 } else { 1 }, odds, 8) } }
+    }
+}
+
+/// combine_and_check with silk_max_pulses_table: whether no part of the 16 has too many for the tables
+priv fn pulses_fit(sizes: [i32; 320], at: u64) -> bool {
+    let n: u64 = 2
+    for most in [8i32, 10, 12, 16] {
+        for i in 0..16 / n {
+            let sum: i32 = 0
+            for k in 0..n { sum += sizes[at + i * n + k] }
+            if sum > most { return false }
+        }
+        n *= 2
+    }
+    true
+}
+
+/// silk_shell_encoder: says how many of n pulses are in the first half, and so on
+priv fn write_halves(mut c: RangeCoder, sizes: [i32; 320], at: u64, n: u64) {
+    if n == 1 { return }
+    let half = n / 2
+    let first: u64 = 0
+    let sum: u64 = 0
+    for i in 0..n {
+        let v = sizes[at + i].to_u64()
+        if i < half { first += v }
+        sum += v
+    }
+    if sum == 0 { return }
+    let table: u64 = if n == 16 { 456 } else if n == 8 { 304 } else if n == 4 { 152 } else { 0 }
+    write_symbol(mut c, first, SILK_SHELL_ODDS[table + SILK_SHELL_STARTS[sum].to_u64()..table + 152], 8)
+    write_halves(mut c, sizes, at, half)
+    write_halves(mut c, sizes, at + half, half)
+}

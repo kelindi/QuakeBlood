@@ -1,0 +1,372 @@
+/// NSQ_del_dec.c and NSQ_wrapper_FLP of SILK in libopus: rounds the voice to pulses so that the noise this
+/// makes hides under the voice, trying three ways at once and settling for the best some samples later.
+namespace assets
+
+/// silk_nsq_state
+priv struct SilkTrail {
+    /// xq and sLTP_shp_Q14: the last 20 ms, and room for this frame
+    sound: Vec<i32>
+    shape: Vec<i32>
+    /// sLPC_Q14 and sAR2_Q14
+    synth: [i32; 16]
+    curve: [i32; 24]
+    low: i32
+    diff: i32
+    lag: i32
+    gain: i32
+}
+
+priv fn new_silk_trail() -> SilkTrail { SilkTrail { sound: Vec.filled(640, 0i32), shape: Vec.filled(640, 0i32), synth: [0; 16], curve: [0; 24], low: 0, diff: 0, lag: 100, gain: 65536 } }
+
+/// Makes to the same as from, but for what is only room.
+priv fn copy_trail(mut to: SilkTrail, from: SilkTrail) {
+    std.slice.copy_from(mut to.sound[0..320], from.sound[0..320])
+    std.slice.copy_from(mut to.shape[0..320], from.shape[0..320])
+    to.synth = from.synth
+    to.curve = from.curve
+    to.low = from.low
+    to.diff = from.diff
+    to.lag = from.lag
+    to.gain = from.gain
+}
+
+/// DECISION_DELAY
+const WAY_DELAY: u64 = 40
+
+/// NSQ_del_dec_struct as numbers in a row, in the order of the C code: sLPC_Q14 with 16 numbers from
+/// before, then what was chosen in the last 40 samples, sAR2_Q14 and single numbers.
+const WAY_NOISE: u64 = 96
+const WAY_PULSE: u64 = 136
+const WAY_SOUND: u64 = 176
+const WAY_GUESS: u64 = 216
+const WAY_SHAPE: u64 = 256
+const WAY_CURVE: u64 = 296
+const WAY_LOW: u64 = 320
+const WAY_DIFF: u64 = 321
+const WAY_SEED: u64 = 322
+const WAY_FIRST_SEED: u64 = 323
+const WAY_COST: u64 = 324
+const WAY_SIZE: u64 = 325
+
+/// NSQ_sample_struct
+@derive(Copy)
+priv struct WayStep { pulse: i32, cost: i32, sound: i32, low: i32, diff: i32, shape: i32, drive: i32 }
+
+/// What round_sound works with: silk_encoder_control in whole numbers, and memory.
+priv struct SilkRounding {
+    gains: [i32; 4]
+    /// PredCoef_Q12 one after the other, LTPCoef_Q14 and AR_Q13
+    filters: Vec<i32>
+    repeats: [i32; 20]
+    noise: Vec<i32>
+    low_in: [i32; 4]
+    low_out: [i32; 4]
+    harmony: [i32; 4]
+    tilt: [i32; 4]
+    lambda: i32
+    /// x16
+    wanted: Vec<i32>
+    /// x_sc_Q10, sLTP, sLTP_Q15 and delayedGain_Q10
+    scaled: Vec<i32>
+    rest: Vec<i32>
+    guesses: Vec<i32>
+    late_gains: [i32; 40]
+    ways: Vec<i32>
+}
+
+priv fn new_silk_rounding() -> SilkRounding { SilkRounding { gains: [0; 4], filters: Vec.filled(32, 0i32), repeats: [0; 20], noise: Vec.filled(96, 0i32), low_in: [0; 4], low_out: [0; 4], harmony: [0; 4], tilt: [0; 4], lambda: 0, wanted: Vec.filled(320, 0i32), scaled: Vec.filled(80, 0i32), rest: Vec.filled(640, 0i32), guesses: Vec.filled(640, 0i32), late_gains: [0; 40], ways: Vec.filled(3 * WAY_SIZE, 0i32) } }
+
+/// The first half of silk_NSQ_wrapper_FLP
+priv fn plan_rounding(mut r: SilkRounding, aim: SilkAim, sound: [f32], parts: u64) {
+    for k in 0..parts {
+        for j in 0..20u64 { r.noise[24 * k + j] = low_short(nearest_even(aim.noise[24 * k + j] * 8192.0)) }
+        r.low_out[k] = low_short(nearest_even(aim.low_out[k] * 16384.0))
+        r.low_in[k] = low_short(nearest_even(aim.low_in[k] * 16384.0))
+        r.tilt[k] = nearest_even(aim.tilt[k] * 16384.0)
+        r.harmony[k] = nearest_even(aim.harmony[k] * 16384.0)
+        for i in 0..5u64 { r.repeats[5 * k + i] = low_short(nearest_even(aim.repeats[5 * k + i] * 16384.0)) }
+        r.gains[k] = nearest_even(aim.gains[k] * 65536.0)
+    }
+    r.lambda = nearest_even(aim.lambda * 1024.0)
+    for i in 0..16u64 {
+        r.filters[i] = low_short(nearest_even(aim.filter_1[i] * 4096.0))
+        r.filters[16 + i] = low_short(nearest_even(aim.filter_2[i] * 4096.0))
+    }
+    for i in 0..80 * parts { r.wanted[i] = low_short(nearest_even(sound[i])) }
+}
+
+/// The way that cost least so far
+priv fn best_way(ways: Vec<i32>) -> u64 {
+    let best: u64 = 0
+    for k in 1..3u64 { if ways[k * WAY_SIZE + WAY_COST] < ways[best * WAY_SIZE + WAY_COST] { best = k } }
+    best
+}
+
+/// Settles the last delay samples before number to.
+@overflow(wrap)
+priv fn settle_way(r: SilkRounding, mut t: SilkTrail, mut pulses: Vec<i32>, way: u64, ring: u64, delay: u64, to: u64, gain: i32, shift: i32) {
+    let base = way * WAY_SIZE
+    for i in 0..delay {
+        let from = base + (ring + delay - 1 - i) % WAY_DELAY
+        let at = to - delay + i
+        pulses[at] = low_short(shift_round(r.ways[from + WAY_PULSE], 10))
+        t.sound[320 + at] = to_short(shift_round(mul_long(r.ways[from + WAY_SOUND], gain), shift))
+        t.shape[320 + at] = r.ways[from + WAY_SHAPE]
+    }
+}
+
+/// silk_NSQ_del_dec_c: fills pulses and moves the trail on. The seed that worked best is left in said.
+@overflow(wrap)
+priv fn round_sound(mut r: SilkRounding, mut t: SilkTrail, mut said: SilkFrame, lags: [i32; 4], parts: u64, mut pulses: Vec<i32>) {
+    let voiced = said.kind == 2
+    let lag = t.lag
+    for k in 0..3u64 {
+        let base = k * WAY_SIZE
+        for i in 0..WAY_SIZE { r.ways[base + i] = 0 }
+        r.ways[base + WAY_SEED] = (k.to_i32() + said.seed) & 3
+        r.ways[base + WAY_FIRST_SEED] = r.ways[base + WAY_SEED]
+        r.ways[base + WAY_LOW] = t.low
+        r.ways[base + WAY_DIFF] = t.diff
+        r.ways[base + WAY_SHAPE] = t.shape[319]
+        for i in 0..16u64 { r.ways[base + i] = t.synth[i] }
+        for i in 0..24u64 { r.ways[base + WAY_CURVE + i] = t.curve[i] }
+    }
+    let delay: i32 = 40
+    if voiced { for k in 0..parts { delay = std.num.min(delay, lags[k] - 3) } } else if lag > 0 { delay = std.num.min(delay, lag - 3) }
+    let late = delay.to_u64()
+    let blended = said.blend < 4
+    let ring: u64 = 0
+    let settled = false
+    let clean: u64 = 320
+    for k in 0..parts {
+        let fresh = false
+        let filter = if blended && k < 2 { r.filters[0..16] } else { r.filters[16..32] }
+        if voiced {
+            lag = lags[k]
+            if k == 0 || blended && k == 2 {
+                if k == 2 {
+                    let best = best_way(r.ways)
+                    for i in 0..3u64 { if i != best { r.ways[i * WAY_SIZE + WAY_COST] += std.i32.MAX >> 4 } }
+                    settle_way(r, mut t, mut pulses, best, ring, late, 160, r.gains[1], 14)
+                    settled = false
+                }
+                let from = 320 - lag.to_u64() - 18
+                take_expected(t.sound, from + k * 80, 320 - from, filter, 16, mut r.rest, from)
+                clean = 320
+                fresh = true
+            }
+        }
+        scale_ways(mut r, mut t, k, lags[k], if fresh { if k == 0 { 2 } else { 1 } } else { 0 }, clean, voiced, late)
+        round_part(mut r, mut t, mut pulses, WayPlan { k, lag, clean, late, settled, voiced, offset: roughness(said), blended }, mut ring)
+        clean += 80
+        settled = true
+    }
+    let best = best_way(r.ways)
+    let base = best * WAY_SIZE
+    said.seed = r.ways[base + WAY_FIRST_SEED]
+    let all = parts * 80
+    settle_way(r, mut t, mut pulses, best, ring, late, all, r.gains[parts - 1] >> 6, 8)
+    for i in 0..16u64 { t.synth[i] = r.ways[base + i] }
+    for i in 0..24u64 { t.curve[i] = r.ways[base + WAY_CURVE + i] }
+    t.low = r.ways[base + WAY_LOW]
+    t.diff = r.ways[base + WAY_DIFF]
+    t.lag = lags[parts - 1]
+    t.sound.copy_within(0, all, 320)
+    t.shape.copy_within(0, all, 320)
+}
+
+/// silk_nsq_del_dec_scale_states. fresh is 0 unless the sound before was just filtered anew, and 2 for the
+/// first part.
+@overflow(wrap)
+priv fn scale_ways(mut r: SilkRounding, mut t: SilkTrail, k: u64, lag: i32, fresh: i32, clean: u64, voiced: bool, late: u64) {
+    let gain = r.gains[k]
+    let inverse = rough_inverse(std.num.max(gain, 1), 47)
+    let fine = shift_round(inverse, 5)
+    for i in 0..80u64 { r.scaled[i] = mul_long(r.wanted[80 * k + i], fine) }
+    let from = clean - lag.to_u64() - 2
+    if fresh > 0 {
+        // silk_LTPScales_table_Q14[0]
+        if fresh == 2 { inverse = mul_short(inverse, 15565) << 2 }
+        for i in from..clean { r.guesses[i] = mul_short(inverse, r.rest[i]) }
+    }
+    if gain == t.gain { return }
+    let by = rough_share(t.gain, gain, 16)
+    for i in 80 * k..80 * k + 320 { t.shape[i] = mul_long(by, t.shape[i]) }
+    if voiced && fresh == 0 { for i in from..clean - late { r.guesses[i] = mul_long(by, r.guesses[i]) } }
+    for w in 0..3u64 {
+        let base = w * WAY_SIZE
+        for i in 0..16u64 { r.ways[base + i] = mul_long(by, r.ways[base + i]) }
+        for i in WAY_GUESS..WAY_SEED { r.ways[base + i] = mul_long(by, r.ways[base + i]) }
+    }
+    t.gain = gain
+}
+
+/// What round_part needs to know of its part. clean is sLTP_buf_idx, settled tells that the part before
+/// has samples to settle.
+@derive(Copy)
+priv struct WayPlan { k: u64, lag: i32, clean: u64, late: u64, settled: bool, voiced: bool, offset: i32, blended: bool }
+
+/// silk_noise_shape_quantizer_del_dec for one part of 80 samples
+@overflow(wrap)
+priv fn round_part(mut r: SilkRounding, mut t: SilkTrail, mut pulses: Vec<i32>, p: WayPlan, mut ring: u64) {
+    let k = p.k
+    let b = 5 * k
+    let filter_at: u64 = if p.blended && k < 2 { 0 } else { 16 }
+    let noise_at = 24 * k
+    let gain = r.gains[k] >> 6
+    let now = 320 + 80 * k
+    let back = p.lag.to_u64()
+    let side = r.harmony[k] >> 2
+    let middle = r.harmony[k] >> 1
+    let steps: [WayStep; 6] = [WayStep { pulse: 0, cost: 0, sound: 0, low: 0, diff: 0, shape: 0, drive: 0 }; 6]
+    for i in 0..80u64 {
+        let repeat: i32 = 0
+        if p.voiced {
+            let at = p.clean + i + 2 - back
+            repeat = 2
+            for j in 0..5u64 { repeat = add_mul_short(repeat, r.guesses[at - j], r.repeats[b + j]) }
+            repeat <<= 1
+        }
+        let far: i32 = 0
+        if back > 0 {
+            let at = now + i + 1 - back
+            far = mul_short(add_full(t.shape[at], t.shape[at - 2]), side)
+            far = add_mul_short(far, t.shape[at - 1], middle)
+            far = repeat - (far << 2)
+        }
+        let x = r.scaled[i]
+        for w in 0..3u64 {
+            let base = w * WAY_SIZE
+            let seed = next_noise(r.ways[base + WAY_SEED])
+            r.ways[base + WAY_SEED] = seed
+            let foreseen = expect_next(r.ways, base + 16 + i, r.filters[filter_at..filter_at + 16], 16) << 4
+            let low = r.ways[base + WAY_LOW]
+            let curve = curve_noise(mut r, base + WAY_CURVE, r.ways[base + WAY_DIFF], noise_at) << 1
+            curve = add_mul_short(curve, low, r.tilt[k]) << 2
+            let slow = mul_short(r.ways[base + WAY_SHAPE + ring], r.low_in[k])
+            slow = add_mul_short(slow, low, r.low_out[k]) << 2
+            let v = shift_round(std.i32.saturating_sub(far + foreseen, add_full(curve, slow)), 4)
+            let d = x - v
+            if seed < 0 { d = -d }
+            d = std.num.clamp(d, -31744, 30720)
+            let (one, two) = nearest_pulses(d, p.offset, r.lambda)
+            let cost = r.ways[base + WAY_COST]
+            steps[2 * w] = take_step(one, cost, seed, repeat, foreseen, x, curve, slow)
+            steps[2 * w + 1] = take_step(two, cost, seed, repeat, foreseen, x, curve, slow)
+        }
+        ring = (ring + WAY_DELAY - 1) % WAY_DELAY
+        let last = (ring + p.late) % WAY_DELAY
+        let best: u64 = 0
+        for w in 1..3u64 { if steps[2 * w].cost < steps[2 * best].cost { best = w } }
+        // ways that began differently can't win any more
+        let noise = r.ways[best * WAY_SIZE + WAY_NOISE + last]
+        for w in 0..3u64 {
+            if r.ways[w * WAY_SIZE + WAY_NOISE + last] != noise {
+                steps[2 * w].cost += std.i32.MAX >> 4
+                steps[2 * w + 1].cost += std.i32.MAX >> 4
+            }
+        }
+        let worst: u64 = 0
+        let second: u64 = 0
+        for w in 1..3u64 {
+            if steps[2 * w].cost > steps[2 * worst].cost { worst = w }
+            if steps[2 * w + 1].cost < steps[2 * second + 1].cost { second = w }
+        }
+        if steps[2 * second + 1].cost < steps[2 * worst].cost {
+            if worst != second { r.ways.copy_within(worst * WAY_SIZE + i, second * WAY_SIZE + i, WAY_SIZE - i) }
+            steps[2 * worst] = steps[2 * second + 1]
+        }
+        if p.settled || i >= p.late {
+            let from = best * WAY_SIZE + last
+            let at = 80 * k + i - p.late
+            pulses[at] = low_short(shift_round(r.ways[from + WAY_PULSE], 10))
+            t.sound[320 + at] = to_short(shift_round(mul_long(r.ways[from + WAY_SOUND], r.late_gains[last]), 8))
+            t.shape[320 + at] = r.ways[from + WAY_SHAPE]
+            r.guesses[p.clean + i - p.late] = r.ways[from + WAY_GUESS]
+        }
+        for w in 0..3u64 {
+            let base = w * WAY_SIZE
+            let s = steps[2 * w]
+            let at = base + ring
+            r.ways[base + WAY_LOW] = s.low
+            r.ways[base + WAY_DIFF] = s.diff
+            r.ways[base + 16 + i] = s.sound
+            r.ways[at + WAY_SOUND] = s.sound
+            r.ways[at + WAY_PULSE] = s.pulse
+            r.ways[at + WAY_GUESS] = s.drive << 1
+            r.ways[at + WAY_SHAPE] = s.shape
+            let seed = r.ways[base + WAY_SEED] + shift_round(s.pulse, 10)
+            r.ways[base + WAY_SEED] = seed
+            r.ways[at + WAY_NOISE] = seed
+            r.ways[base + WAY_COST] = s.cost
+        }
+        r.late_gains[ring] = gain
+    }
+    for w in 0..3u64 { r.ways.copy_within(w * WAY_SIZE, w * WAY_SIZE + 80, 16) }
+}
+
+/// The warped filter of the noise, with 20 numbers
+@overflow(wrap)
+priv fn curve_noise(mut r: SilkRounding, at: u64, diff: i32, noise_at: u64) -> i32 {
+    // warping_Q16
+    let warp: i32 = 15728
+    let b = add_mul_short(diff, r.ways[at], warp)
+    let a = add_mul_short(r.ways[at], r.ways[at + 1] - b, warp)
+    r.ways[at] = b
+    let sum = add_mul_short(10, b, r.noise[noise_at])
+    let j: u64 = 2
+    while j < 20 {
+        b = add_mul_short(r.ways[at + j - 1], r.ways[at + j] - a, warp)
+        r.ways[at + j - 1] = a
+        sum = add_mul_short(sum, a, r.noise[noise_at + j - 1])
+        a = add_mul_short(r.ways[at + j], r.ways[at + j + 1] - b, warp)
+        r.ways[at + j] = b
+        sum = add_mul_short(sum, b, r.noise[noise_at + j])
+        j += 2
+    }
+    r.ways[at + 19] = a
+    add_mul_short(sum, a, r.noise[noise_at + 19])
+}
+
+/// The two pulses closest to d, the better one first, each with what it costs
+@overflow(wrap)
+priv fn nearest_pulses(d: i32, offset: i32, lambda: i32) -> ((i32, i32), (i32, i32)) {
+    let v = d - offset
+    let whole = v >> 10
+    if lambda > 2048 {
+        let slack = lambda / 2 - 512
+        whole = if v > slack { (v - slack) >> 10 } else if v < -slack { (v + slack) >> 10 } else if v < 0 { -1 } else { 0 }
+    }
+    let a: i32 = 0
+    let b: i32 = 0
+    if whole > 0 {
+        a = (whole << 10) - 80 + offset
+        b = a + 1024
+    } else if whole == 0 {
+        a = offset
+        b = a + 944
+    } else if whole == -1 {
+        b = offset
+        a = b - 944
+    } else {
+        a = (whole << 10) + 80 + offset
+        b = a + 1024
+    }
+    let cost_a = mul_shorts(if whole < 0 { -a } else { a }, lambda)
+    let cost_b = mul_shorts(if whole < -1 { -b } else { b }, lambda)
+    cost_a = (cost_a + mul_shorts(d - a, d - a)) >> 10
+    cost_b = (cost_b + mul_shorts(d - b, d - b)) >> 10
+    if cost_a < cost_b { ((a, cost_a), (b, cost_b)) } else { ((b, cost_b), (a, cost_a)) }
+}
+
+@inline
+@overflow(wrap)
+priv fn take_step(pulse: (i32, i32), cost: i32, seed: i32, repeat: i32, foreseen: i32, x: i32, curve: i32, slow: i32) -> WayStep {
+    let v = pulse.0 << 4
+    if seed < 0 { v = -v }
+    let drive = v + repeat
+    let sound = drive + foreseen
+    let diff = sound - (x << 4)
+    let low = diff - curve
+    WayStep { pulse: pulse.0, cost: cost + pulse.1, sound, low, diff, shape: std.i32.saturating_sub(low, slow), drive }
+}

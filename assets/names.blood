@@ -1,4 +1,4 @@
-/// File name rules shared by the file system and the loaders. Quake paths are ASCII, compared
+/// File name rules shared by the file system and the loaders. Game paths are ASCII, compared
 /// without case, with '\\' the same as '/'.
 namespace assets
 

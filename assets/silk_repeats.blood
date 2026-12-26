@@ -1,0 +1,436 @@
+/// find_pitch_lags_FLP.c, pitch_analysis_core_FLP.c, find_LTP_FLP.c, corrMatrix_FLP.c, quant_LTP_gains.c and
+/// VQ_WMat_EC.c of SILK in libopus: how the voice repeats, at 16000 samples a second.
+namespace assets
+
+/// silk_energy_FLP
+priv fn squares(x: [f32], at: u64, n: u64) -> f64 { products(x, at, x, at, n) }
+
+/// silk_inner_product_FLP
+priv fn products(x: [f32], at: u64, y: [f32], from: u64, n: u64) -> f64 {
+    let sum: f64 = 0.0
+    let i: u64 = 0
+    while i + 3 < n {
+        sum += x[at + i].to_f64() * y[from + i].to_f64() + x[at + i + 1].to_f64() * y[from + i + 1].to_f64() + x[at + i + 2].to_f64() * y[from + i + 2].to_f64() + x[at + i + 3].to_f64() * y[from + i + 3].to_f64()
+        i += 4
+    }
+    while i < n {
+        sum += x[at + i].to_f64() * y[from + i].to_f64()
+        i += 1
+    }
+    sum
+}
+
+/// celt_inner_prod: with less precision
+priv fn rough_products(x: [f32], at: u64, y: [f32], from: u64, n: u64) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..n { sum += x[at + i] * y[from + i] }
+    sum
+}
+
+/// silk_log2
+priv fn full_log2(x: f64) -> f32 { (3.32192809488736 * std.f64.log10(x)).to_f32() }
+
+/// silk_apply_sine_window_FLP: the rising or falling quarter of a sine over x[at..][..n]
+priv fn sine_edge(mut out: Vec<f32>, to: u64, x: [f32], at: u64, n: u64, rising: bool) {
+    let step = 3.1415926536f32 / (n + 1).to_f32()
+    let c = 2.0 - step * step
+    let a: f32 = if rising { 0.0 } else { 1.0 }
+    let b: f32 = if rising { step } else { 0.5 * c }
+    let k: u64 = 0
+    while k < n {
+        out[to + k] = x[at + k] * 0.5 * (a + b)
+        out[to + k + 1] = x[at + k + 1] * b
+        a = c * b - a
+        out[to + k + 2] = x[at + k + 2] * 0.5 * (b + a)
+        out[to + k + 3] = x[at + k + 3] * a
+        b = c * a - b
+        k += 4
+    }
+}
+
+/// silk_schur_FLP: fills mirror and returns what energy is left
+priv fn mirrors_of(sums: [f32; 25], order: u64, mut mirror: [f32; 24]) -> f32 {
+    let a: [f64; 25] = [0.0; 25]
+    let b: [f64; 25] = [0.0; 25]
+    for k in 0..order + 1 {
+        a[k] = sums[k].to_f64()
+        b[k] = a[k]
+    }
+    for k in 0..order {
+        let r = -a[k + 1] / std.f64.max(b[0], (1e-9f32).to_f64())
+        mirror[k] = r.to_f32()
+        for n in 0..order - k {
+            let x = a[n + k + 1]
+            let y = b[n]
+            a[n + k + 1] = x + y * r
+            b[n] = y + x * r
+        }
+    }
+    b[0].to_f32()
+}
+
+/// silk_k2a_FLP
+priv fn filter_of(mirror: [f32; 24], order: u64) -> [f32; 24] {
+    let a: [f32; 24] = [0.0; 24]
+    for k in 0..order {
+        let r = mirror[k]
+        for n in 0..(k + 1) / 2 {
+            let x = a[n]
+            let y = a[k - n - 1]
+            a[n] = x + y * r
+            a[k - n - 1] = y + x * r
+        }
+        a[k] = -r
+    }
+    a
+}
+
+/// silk_bwexpander_FLP
+priv fn soften(mut a: [f32; 24], order: u64, chirp: f32) {
+    let by = chirp
+    for i in 0..order - 1 {
+        a[i] *= by
+        by *= chirp
+    }
+    a[order - 1] *= by
+}
+
+/// silk_LPC_analysis_filter_FLP: what of x[at..][..n] the filter doesn't foresee
+priv fn unforeseen(mut out: Vec<f32>, x: [f32], at: u64, n: u64, filter: [f32], order: u64) {
+    for i in 0..order { out[i] = 0.0 }
+    for i in order..n {
+        let sum = x[at + i - 1] * filter[0]
+        for j in 1..order { sum += x[at + i - 1 - j] * filter[j] }
+        out[i] = x[at + i] - sum
+    }
+}
+
+/// silk_find_pitch_lags_FLP
+priv fn find_lags(mut s: SilkWriter, mut aim: SilkAim) {
+    let all = s.length + 352
+    let window: u64 = if s.parts == 4 { 384 } else { 224 }
+    let from = all - window
+    sine_edge(mut s.room.shaped, 0, s.past, from, 32, true)
+    for i in 32..window - 32 { s.room.shaped[i] = s.past[from + i] }
+    sine_edge(mut s.room.shaped, window - 32, s.past, all - 32, 32, false)
+    let sums: [f32; 25] = [0.0; 25]
+    for i in 0..13u64 { sums[i] = products(s.room.shaped, 0, s.room.shaped, i, window - i).to_f32() }
+    sums[0] += sums[0] * 0.001 + 1.0
+    let mirror: [f32; 24] = [0.0; 24]
+    let left = mirrors_of(sums, 12, mut mirror)
+    aim.foreseen = sums[0] / std.f32.max(left, 1.0)
+    let filter = filter_of(mirror, 12)
+    soften(mut filter, 12, 0.99)
+    unforeseen(mut s.room.rest, s.past, 0, all, filter, 12)
+    aim.lags = [0; 4]
+    s.said.lag = 0
+    s.said.contour = 0
+    if s.said.kind == 0 || s.fresh {
+        s.strength = 0.0
+        return
+    }
+    let enough: f32 = 0.6
+    enough -= 0.004f32 * 12.0
+    enough -= 0.1f32 * s.ear.speech.to_f32() * 0.00390625
+    enough -= 0.15f32 * (s.kind >> 1).to_f32()
+    enough -= 0.1f32 * s.ear.tilt.to_f32() * 0.000030517578125
+    s.said.kind = if find_voice(mut s, mut aim, enough) { 2 } else { 1 }
+}
+
+/// PE_MAX_LAG / 2 + 5
+const LAG_ROOM: u64 = 149
+
+/// silk_pitch_analysis_core_FLP at SILK_PE_MID_COMPLEX, over the sound in room.rest: first at 4000 samples a
+/// second, then at 8000, then in full
+priv fn find_voice(mut s: SilkWriter, mut aim: SilkAim, enough: f32) -> bool {
+    let parts = s.parts
+    let n = (20 + parts * 5) * 16
+    let first: f32 = 47186.0 / 65536.0
+    for i in 0..n { s.room.whole[i] = to_short(nearest_even(s.room.rest[i])) }
+    take_half(s.room.whole, n, mut s.room.half)
+    take_half(s.room.half, n / 2, mut s.room.whole)
+    for i in 0..n / 2 { s.room.half_sound[i] = s.room.half[i].to_f32() }
+    for i in 0..n / 4 { s.room.quarter_sound[i] = s.room.whole[i].to_f32() }
+    let i = n / 4 - 1
+    while i > 0 {
+        s.room.quarter_sound[i] = std.f32.min(std.f32.max(s.room.quarter_sound[i] + s.room.quarter_sound[i - 1], -32768.0), 32767.0)
+        i -= 1
+    }
+    // the first look
+    for v in mut s.room.likeness { v = 0.0 }
+    for k in 0..parts / 2 {
+        let at = 80 + 40 * k
+        let size = squares(s.room.quarter_sound, at, 40) + squares(s.room.quarter_sound, at - 8, 40) + 160000.0
+        for d in 8..73u64 {
+            let same = rough_products(s.room.quarter_sound, at, s.room.quarter_sound, at - d, 40).to_f64()
+            if d > 8 {
+                let new = s.room.quarter_sound[at - d].to_f64()
+                let old = s.room.quarter_sound[at - d + 40].to_f64()
+                size += new * new - old * old
+            }
+            s.room.likeness[d] += (2.0 * same / size).to_f32()
+        }
+    }
+    for d in 8..73u64 { s.room.likeness[d] -= s.room.likeness[d] * d.to_f32() / 4096.0 }
+    let picks: [u64; 24] = [0; 24]
+    let count = best_lags(mut s.room.likeness, mut picks)
+    let best = s.room.likeness[8]
+    if best < 0.2 {
+        s.strength = 0.0
+        return false
+    }
+    let least = first * best
+    for i in 0..count {
+        if s.room.likeness[8 + i] > least { picks[i] = (picks[i] + 8) * 2 } else {
+            count = i
+            break
+        }
+    }
+    // the second look: marks around the picks
+    let marks: [i32; 149] = [0; 149]
+    for i in 0..count { marks[picks[i]] = 1 }
+    let d: u64 = 146
+    while d >= 16 {
+        marks[d] += marks[d - 1] + marks[d - 2]
+        d -= 1
+    }
+    let tries: [u64; 149] = [0; 149]
+    count = 0
+    for d in 16..144u64 {
+        if marks[d + 1] > 0 {
+            tries[count] = d
+            count += 1
+        }
+    }
+    d = 146
+    while d >= 16 {
+        marks[d] += marks[d - 1] + marks[d - 2] + marks[d - 3]
+        d -= 1
+    }
+    for v in mut s.room.likeness { v = 0.0 }
+    for k in 0..parts {
+        let at = 160 + 40 * k
+        let size = squares(s.room.half_sound, at, 40) + 1.0
+        for i in 16..147u64 {
+            if marks[i] <= 0 { continue }
+            let d = i - 2
+            let same = products(s.room.half_sound, at - d, s.room.half_sound, at, 40)
+            if same > 0.0 { s.room.likeness[k * LAG_ROOM + d] = (2.0 * same / (squares(s.room.half_sound, at - d, 40) + size)).to_f32() }
+        }
+    }
+    let how_many = parts.to_f32()
+    let top: f32 = 0.0
+    let top_biased: f32 = -1000.0
+    let lag: i32 = -1
+    let before = s.last_lag >> 1
+    let before_log: f32 = if s.last_lag > 0 { full_log2(before.to_f64()) } else { 0.0 }
+    for i in 0..count {
+        let d = tries[i]
+        let most: f32 = -1000.0
+        for j in 0..3u64 {
+            let sum: f32 = 0.0
+            for k in 0..parts {
+                let by = if parts == 4 { SILK_LAGS_8K[k * 11 + j] } else { SILK_SHORT_LAGS_8K[k * 3 + j] }
+                sum += s.room.likeness[((k * LAG_ROOM + d).to_i64() + by.to_i64()).to_u64()]
+            }
+            most = if sum > most { sum } else { most }
+        }
+        let size = full_log2(d.to_f64())
+        let biased = most - 0.2f32 * how_many * size
+        if s.last_lag > 0 {
+            let far = size - before_log
+            far *= far
+            biased -= 0.2f32 * how_many * s.strength * far / (far + 0.5)
+        }
+        if biased > top_biased && most > how_many * enough {
+            top_biased = biased
+            top = most
+            lag = d.to_i32()
+        }
+    }
+    if lag == -1 {
+        s.strength = 0.0
+        return false
+    }
+    s.strength = top / how_many
+    // the last look
+    lag = std.num.clamp(lag * 2, 32i32, 287)
+    let start = std.num.max(lag - 2, 32)
+    let end = std.num.min(lag + 2, 287)
+    let bend = 0.05f32 / lag.to_f32()
+    match_contours(mut s, start.to_u64())
+    let books: u64 = if parts == 4 { 24 } else { 12 }
+    let size = squares(s.room.rest, 320, parts * 80) + 1.0
+    let new_lag = lag
+    let contour: u64 = 0
+    top = -1000.0
+    for d in start..end + 1 {
+        let l = (d - start).to_u64()
+        for j in 0..books {
+            let same: f64 = 0.0
+            let energy = size
+            for k in 0..parts {
+                same += s.room.same[(k * 24 + j) * 5 + l].to_f64()
+                energy += s.room.energy[(k * 24 + j) * 5 + l].to_f64()
+            }
+            let v: f32 = 0.0
+            if same > 0.0 {
+                v = (2.0 * same / energy).to_f32()
+                v *= 1.0 - bend * j.to_f32()
+            }
+            if v > top && d + SILK_LAGS[j].to_i32() <= 287 {
+                top = v
+                new_lag = d
+                contour = j
+            }
+        }
+    }
+    for k in 0..parts { aim.lags[k] = std.num.clamp(new_lag + contour_step(parts, k, contour), 32i32, 288) }
+    s.said.lag = new_lag - 32
+    s.said.contour = contour.to_i32()
+    true
+}
+
+priv fn contour_step(parts: u64, k: u64, j: u64) -> i32 { if parts == 4 { SILK_LAGS[k * 34 + j].to_i32() } else { SILK_SHORT_LAGS[k * 12 + j].to_i32() } }
+
+/// silk_insertion_sort_decreasing_FLP: the six best of likeness[8..73], best first, also in likeness
+priv fn best_lags(mut x: Vec<f32>, mut picks: [u64; 24]) -> u64 {
+    for i in 0..65u64 {
+        let v = x[8 + i]
+        let j = i
+        if i >= 6 {
+            if !(v > x[8 + 5]) { continue }
+            j = 5
+        }
+        while j > 0 && v > x[8 + j - 1] {
+            x[8 + j] = x[8 + j - 1]
+            picks[j] = picks[j - 1]
+            j -= 1
+        }
+        x[8 + j] = v
+        picks[j] = i
+    }
+    6
+}
+
+/// silk_Lag_range_stage3 for SILK_PE_MID_COMPLEX, and silk_Lag_range_stage3_10_ms
+const LAG_RANGES: [i32; 8] = [-6, 10, -2, 6, -1, 6, -5, 10]
+const SHORT_LAG_RANGES: [i32; 4] = [-3, 7, -2, 7]
+
+/// silk_P_Ana_calc_corr_st3 and silk_P_Ana_calc_energy_st3
+priv fn match_contours(mut s: SilkWriter, start: u64) {
+    let same: [f32; 22] = [0.0; 22]
+    let energy: [f32; 22] = [0.0; 22]
+    let books: u64 = if s.parts == 4 { 24 } else { 12 }
+    for k in 0..s.parts {
+        let at = 320 + 80 * k
+        let low = if s.parts == 4 { LAG_RANGES[2 * k] } else { SHORT_LAG_RANGES[2 * k] }
+        let high = if s.parts == 4 { LAG_RANGES[2 * k + 1] } else { SHORT_LAG_RANGES[2 * k + 1] }
+        let base = (at.to_i32() - start.to_i32() - low).to_u64()
+        let sum = squares(s.room.rest, base, 80) + 0.001
+        for i in 0..(high - low + 1).to_u64() {
+            same[i] = rough_products(s.room.rest, at, s.room.rest, base - i, 80)
+            if i > 0 {
+                let old = s.room.rest[base + 80 - i].to_f64()
+                let new = s.room.rest[base - i].to_f64()
+                sum -= old * old
+                sum += new * new
+            }
+            energy[i] = sum.to_f32()
+        }
+        for i in 0..books {
+            let from = (contour_step(s.parts, k, i) - low).to_u64()
+            for j in 0..5u64 {
+                s.room.same[(k * 24 + i) * 5 + j] = same[from + j]
+                s.room.energy[(k * 24 + i) * 5 + j] = energy[from + j]
+            }
+        }
+    }
+}
+
+/// silk_find_LTP_FLP and silk_quant_LTP_gains_FLP: the filters that turn the sound one lag ago into this
+priv fn find_repeats(mut s: SilkWriter, mut aim: SilkAim) {
+    let xx: [i32; 100] = [0; 100]
+    let xy: [i32; 20] = [0; 20]
+    for k in 0..s.parts {
+        let at = 320 + 80 * k
+        let from = at - aim.lags[k].to_u64() - 2
+        let a: [f32; 25] = [0.0; 25]
+        let b: [f32; 5] = [0.0; 5]
+        for i in 0..5u64 { b[i] = products(s.room.rest, from + 4 - i, s.room.rest, at, 80).to_f32() }
+        // silk_corrMatrix_FLP
+        let p = from + 4
+        for d in 0..5u64 {
+            let sum = products(s.room.rest, p, s.room.rest, p - d, 80)
+            for j in 0..5 - d {
+                if j > 0 { sum += (s.room.rest[p - j] * s.room.rest[p - d - j] - s.room.rest[p + 80 - j] * s.room.rest[p + 80 - d - j]).to_f64() }
+                a[(d + j) * 5 + j] = sum.to_f32()
+                a[j * 5 + d + j] = sum.to_f32()
+            }
+        }
+        let whole = squares(s.room.rest, at, 85).to_f32()
+        let scale = 1.0 / std.f32.max(whole, 0.03f32 * 0.5 * (a[0] + a[24]) + 1.0)
+        for i in 0..25u64 { xx[k * 25 + i] = nearest_even(a[i] * scale * 131072.0) }
+        for i in 0..5u64 { xy[k * 5 + i] = nearest_even(b[i] * scale * 131072.0) }
+    }
+    pick_repeats(mut s, mut aim, xx, xy)
+    let book = (40u64 << s.said.period.to_u64()) - 40
+    for k in 0..s.parts { for i in 0..5u64 { aim.repeats[k * 5 + i] = (SILK_REPEATS[book + 5 * s.said.repeats[k].to_u64() + i].to_i32() << 7).to_f32() * 0.00006103515625 } }
+}
+
+/// silk_quant_LTP_gains
+@overflow(wrap)
+priv fn pick_repeats(mut s: SilkWriter, mut aim: SilkAim, xx: [i32; 100], xy: [i32; 20]) {
+    let least = std.i32.MAX
+    let best_sum: i32 = 0
+    let left: i32 = 0
+    for p in 0..3u64 {
+        let picks: [i32; 4] = [0; 4]
+        left = 0
+        let cost: i32 = 0
+        let sum = s.gain_sum
+        for k in 0..s.parts {
+            let most = power_of_two(5333 - sum + 896) - 51
+            let r = pick_repeat(p, xx[k * 25..k * 25 + 25], xy[k * 5..k * 5 + 5], most)
+            picks[k] = r.pick
+            left = add_positive(left, r.left)
+            cost = add_positive(cost, r.cost)
+            sum = std.num.max(0, sum + log_of(51 + r.gain) - 896)
+        }
+        if cost <= least {
+            least = cost
+            s.said.period = p.to_i32()
+            s.said.repeats = picks
+            best_sum = sum
+        }
+    }
+    left >>= if s.parts == 2 { 1 } else { 2 }
+    s.gain_sum = best_sum
+    aim.repeat_gain = mul_shorts(-3, log_of(left) - 1920).to_f32() * 0.0078125
+}
+
+@derive(Copy)
+priv struct RepeatPick { pick: i32, left: i32, cost: i32, gain: i32 }
+
+/// silk_VQ_WMat_EC: the best filter in book p
+@overflow(wrap)
+priv fn pick_repeat(p: u64, xx: [i32], xy: [i32], most: i32) -> RepeatPick {
+    let size = 8u64 << p
+    let r = RepeatPick { pick: 0, left: std.i32.MAX, cost: std.i32.MAX, gain: 0 }
+    for k in 0..size {
+        let gain = SILK_REPEAT_GAINS[size - 8 + k].to_i32()
+        let row = 5 * (size - 8 + k)
+        let sum: i32 = 32801
+        for i in 0..5u64 {
+            let v = -(xy[i] << 7)
+            for j in i + 1..5 { v += xx[i * 5 + j] * SILK_REPEATS[row + j].to_i32() }
+            v = (v << 1) + xx[i * 6] * SILK_REPEATS[row + i].to_i32()
+            sum = add_mul_short(sum, v, SILK_REPEATS[row + i].to_i32())
+        }
+        if sum < 0 { continue }
+        let left = sum + (std.num.max(gain - most, 0) << 11)
+        let cost = mul_shorts(80, log_of(left) - 1920) + (SILK_REPEAT_COSTS[size - 8 + k].to_i32() << 2)
+        if cost <= r.cost { r = RepeatPick { pick: k.to_i32(), left, cost, gain } }
+    }
+    r
+}

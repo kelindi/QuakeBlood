@@ -1,0 +1,371 @@
+/// noise_shape_analysis_FLP.c, warped_autocorrelation_FLP.c, find_pred_coefs_FLP.c, LTP_analysis_filter_FLP.c,
+/// find_LPC_FLP.c, burg_modified_FLP.c, residual_energy_FLP.c, process_gains_FLP.c and gain_quant.c of SILK in
+/// libopus: which filters fit the voice, and where noise is heard least.
+namespace assets
+
+/// silk_encoder_control_FLP
+priv struct SilkAim {
+    gains: [f32; 4]
+    /// GainsUnq_Q16 and lastGainIndexPrev
+    wanted: [i32; 4]
+    step_before: i32
+    /// PredCoef for the first and the second half, and LTPCoef
+    filter_1: [f32; 16]
+    filter_2: [f32; 16]
+    repeats: [f32; 20]
+    /// LTPredCodGain
+    repeat_gain: f32
+    lags: [i32; 4]
+    /// AR, 24 numbers for each part
+    noise: [f32; 96]
+    /// LF_MA_shp, LF_AR_shp, HarmShapeGain and Tilt
+    low_in: [f32; 4]
+    low_out: [f32; 4]
+    harmony: [f32; 4]
+    tilt: [f32; 4]
+    lambda: f32
+    /// input_quality, coding_quality, predGain and ResNrg
+    clear: f32
+    quality: f32
+    foreseen: f32
+    rest: [f32; 4]
+}
+
+priv fn new_silk_aim() -> SilkAim { SilkAim { gains: [0.0; 4], wanted: [0; 4], step_before: 0, filter_1: [0.0; 16], filter_2: [0.0; 16], repeats: [0.0; 20], repeat_gain: 0.0, lags: [0; 4], noise: [0.0; 96], low_in: [0.0; 4], low_out: [0.0; 4], harmony: [0.0; 4], tilt: [0.0; 4], lambda: 0.0, clear: 0.0, quality: 0.0, foreseen: 0.0, rest: [0.0; 4] } }
+
+/// silk_sigmoid
+priv fn sigmoid(x: f32) -> f32 { (1.0 / (1.0 + std.f64.exp((-x).to_f64()))).to_f32() }
+
+priv fn power(x: f32, y: f32) -> f64 { std.f64.pow(x.to_f64(), y.to_f64()) }
+
+/// silk_noise_shape_analysis_FLP
+priv fn shape_noise(mut s: SilkWriter, mut aim: SilkAim) {
+    let snr = s.snr.to_f32() * 0.0078125
+    aim.clear = 0.5f32 * (s.ear.clear[0] + s.ear.clear[1]).to_f32() * 0.000030517578125
+    aim.quality = sigmoid(0.25 * (snr - 20.0))
+    let quiet = 1.0 - s.ear.speech.to_f32() * 0.00390625
+    let voiced = s.said.kind == 2
+    snr -= 2.0f32 * aim.quality * (0.5 + 0.5 * aim.clear) * quiet * quiet
+    if voiced { snr += 2.0 * s.strength } else { snr += (-0.4f32 * s.snr.to_f32() * 0.0078125 + 6.0) * (1.0 - aim.clear) }
+    s.said.rough = 0
+    if !voiced {
+        // how much the loudness varies
+        let change: f32 = 0.0
+        let before: f32 = 0.0
+        let n = s.parts * 5 / 2
+        for k in 0..n {
+            let now = full_log2((32.0f32 + squares(s.room.rest, 320 + 32 * k, 32).to_f32()).to_f64())
+            if k > 0 { change += std.f32.abs(now - before) }
+            before = now
+        }
+        s.said.rough = if change > 0.6f32 * (n - 1).to_f32() { 0 } else { 1 }
+    }
+    let strength = 0.001 * aim.foreseen
+    let wider = 0.94 / (1.0 + strength * strength)
+    let warp = 15728.0f32 / 65536.0 + 0.01 * aim.quality
+    for k in 0..s.parts {
+        let from = 240 + 80 * k
+        sine_edge(mut s.room.shaped, 0, s.past, from, 96, true)
+        for i in 96..144u64 { s.room.shaped[i] = s.past[from + i] }
+        sine_edge(mut s.room.shaped, 144, s.past, from + 144, 96, false)
+        let sums = warped_sums(s.room.shaped, warp)
+        sums[0] += sums[0] * 0.00003 + 1.0
+        let mirror: [f32; 24] = [0.0; 24]
+        let left = mirrors_of(sums, 20, mut mirror)
+        let a = filter_of(mirror, 20)
+        // warped_gain
+        let gain = a[19]
+        for j in 1..20u64 { gain = -warp * gain + a[19 - j] }
+        aim.gains[k] = std.f32.sqrt(left) * (1.0 / (1.0 - -warp * gain))
+        soften(mut a, 20, wider)
+        calm(mut a, warp)
+        for j in 0..20u64 { aim.noise[24 * k + j] = a[j] }
+    }
+    let by = power(2.0, -0.16f32 * snr).to_f32()
+    let more = power(2.0, 0.16f32 * 2.0).to_f32()
+    for k in 0..s.parts { aim.gains[k] = aim.gains[k] * by + more }
+    strength = 4.0f32 * (1.0 + 0.5 * (s.ear.clear[0].to_f32() * 0.000030517578125 - 1.0))
+    strength *= s.ear.speech.to_f32() * 0.00390625
+    let tilt: f32 = -0.25
+    let harmony: f32 = 0.0
+    if voiced {
+        for k in 0..s.parts {
+            let b = 0.2f32 / 16.0 + 3.0 / aim.lags[k].to_f32()
+            aim.low_in[k] = -1.0 + b
+            aim.low_out[k] = 1.0 - b - b * strength
+        }
+        tilt = -0.25f32 - (1.0f32 - 0.25) * 0.35 * s.ear.speech.to_f32() * 0.00390625
+        harmony = 0.3f32 + 0.2f32 * (1.0 - (1.0 - aim.quality) * aim.clear)
+        harmony *= std.f32.sqrt(s.strength)
+    } else {
+        let b = 1.3f32 / 16.0
+        for k in 0..s.parts {
+            aim.low_in[k] = -1.0 + b
+            aim.low_out[k] = 1.0 - b - b * strength * 0.6
+        }
+    }
+    for k in 0..s.parts {
+        s.harmony += 0.4 * (harmony - s.harmony)
+        aim.harmony[k] = s.harmony
+        s.tilt += 0.4 * (tilt - s.tilt)
+        aim.tilt[k] = s.tilt
+    }
+}
+
+/// silk_warped_autocorrelation_FLP over 240 samples
+priv fn warped_sums(x: [f32], warp: f32) -> [f32; 25] {
+    let w = warp.to_f64()
+    let state: [f64; 21] = [0.0; 21]
+    let sums: [f64; 21] = [0.0; 21]
+    for n in 0..240u64 {
+        let a = x[n].to_f64()
+        let i: u64 = 0
+        while i < 20 {
+            let b = state[i] + w * state[i + 1] - w * a
+            state[i] = a
+            sums[i] += state[0] * a
+            a = state[i + 1] + w * state[i + 2] - w * b
+            state[i + 1] = b
+            sums[i + 1] += state[0] * b
+            i += 2
+        }
+        state[20] = a
+        sums[20] += state[0] * a
+    }
+    let out: [f32; 25] = [0.0; 25]
+    for i in 0..21u64 { out[i] = sums[i].to_f32() }
+    out
+}
+
+/// warped_true2monic_coefs: no number of the filter may reach 4
+priv fn calm(mut a: [f32; 24], warp: f32) {
+    let gain = unwarp(mut a, warp)
+    for turn in 0..10i32 {
+        let most: f32 = -1.0
+        let at: u64 = 0
+        for i in 0..20u64 {
+            if std.f32.abs(a[i]) > most {
+                most = std.f32.abs(a[i])
+                at = i
+            }
+        }
+        if most <= 3.999 { return }
+        for i in 1..20u64 { a[i - 1] += warp * a[i] }
+        gain = 1.0 / gain
+        for i in 0..20u64 { a[i] *= gain }
+        soften(mut a, 20, 0.99 - (0.8 + 0.1 * turn.to_f32()) * (most - 3.999) / (most * (at + 1).to_f32()))
+        gain = unwarp(mut a, warp)
+    }
+}
+
+priv fn unwarp(mut a: [f32; 24], warp: f32) -> f32 {
+    for k in 0..19u64 { a[18 - k] -= warp * a[19 - k] }
+    let gain = (1.0 - warp * warp) / (1.0 + warp * a[0])
+    for i in 0..20u64 { a[i] *= gain }
+    gain
+}
+
+/// silk_find_pred_coefs_FLP, silk_LTP_analysis_filter_FLP and silk_residual_energy_FLP
+priv fn find_filters(mut s: SilkWriter, mut aim: SilkAim) {
+    let voiced = s.said.kind == 2
+    if voiced {
+        find_repeats(mut s, mut aim)
+    } else {
+        aim.repeats = [0.0; 20]
+        aim.repeat_gain = 0.0
+        s.gain_sum = 0
+    }
+    for k in 0..s.parts {
+        let inverse = 1.0 / aim.gains[k]
+        for i in 0..96u64 {
+            let at = 304 + 80 * k + i
+            let v = s.past[at]
+            if voiced {
+                let from = at - aim.lags[k].to_u64() + 2
+                for j in 0..5u64 { v -= aim.repeats[k * 5 + j] * s.past[from - j] }
+            }
+            s.room.before[96 * k + i] = v * inverse
+        }
+    }
+    let least: f32 = 1.0 / 100.0
+    if !s.fresh {
+        least = power(2.0, aim.repeat_gain / 3.0).to_f32() / 10000.0
+        least /= 0.25 + 0.75 * aim.quality
+    }
+    let shape = find_voice_shape(mut s, least)
+    settle_shape(mut s, mut aim, shape)
+    // what is left of the sound
+    for half in 0..s.parts / 2 {
+        unforeseen(mut s.room.left, s.room.before, 192 * half, 192, if half == 0 { aim.filter_1 } else { aim.filter_2 }, 16)
+        for k in 0..2u64 {
+            let g = aim.gains[2 * half + k]
+            aim.rest[2 * half + k] = ((g * g).to_f64() * squares(s.room.left, 16 + 96 * k, 80)).to_f32()
+        }
+    }
+}
+
+/// silk_find_LPC_FLP: the shape of the voice, and how the first half of the frame leans on the frame before
+priv fn find_voice_shape(mut s: SilkWriter, least: f32) -> [i32; 16] {
+    let whole: [f32; 16] = [0.0; 16]
+    let best = foresee(s.room.before, 0, s.parts, least, mut whole)
+    s.said.blend = 4
+    if s.fresh || s.parts != 4 { return filter_to_shape(whole) }
+    let half: [f32; 16] = [0.0; 16]
+    best -= foresee(s.room.before, 192, 2, least, mut half)
+    let shape = filter_to_shape(half)
+    let before = std.f32.MAX
+    for turn in 0..4i32 {
+        let k = 3 - turn
+        let a = shape_to_floats(mut s, shape_between(s.old_shape, shape, k))
+        unforeseen(mut s.room.left, s.room.before, 0, 192, a, 16)
+        let now = (squares(s.room.left, 16, 80) + squares(s.room.left, 112, 80)).to_f32()
+        if now < best {
+            best = now
+            s.said.blend = k
+        } else if now > before { break }
+        before = now
+    }
+    if s.said.blend == 4 { filter_to_shape(whole) } else { shape }
+}
+
+/// silk_NLSF2A_FLP
+priv fn shape_to_floats(mut s: SilkWriter, shape: [i32; 16]) -> [f32; 16] {
+    shape_to_filter(mut s.room.filter, shape, 16)
+    let out: [f32; 16] = [0.0; 16]
+    for i in 0..16u64 { out[i] = s.room.filter[i].to_f32() * 0.000244140625 }
+    out
+}
+
+/// silk_burg_modified_FLP over parts of 96 numbers each. Returns the energy left.
+priv fn foresee(x: [f32], at: u64, parts: u64, least: f32, mut out: [f32; 16]) -> f32 {
+    let limit = least.to_f64()
+    let tiny = (0.00001f32).to_f64()
+    let all = squares(x, at, parts * 96)
+    let first: [f64; 16] = [0.0; 16]
+    for s in 0..parts { for n in 1..17u64 { first[n - 1] += products(x, at + 96 * s, x, at + 96 * s + n, 96 - n) } }
+    let last = first
+    let front: [f64; 17] = [0.0; 17]
+    let back: [f64; 17] = [0.0; 17]
+    front[0] = all + tiny * all + (0.000000001f32).to_f64()
+    back[0] = front[0]
+    let a: [f64; 16] = [0.0; 16]
+    let gain: f64 = 1.0
+    let stopped = false
+    for n in 0..16u64 {
+        for s in 0..parts {
+            let p = at + 96 * s
+            let q = p + 95 - n
+            let u = x[p + n].to_f64()
+            let v = x[q].to_f64()
+            for k in 0..n {
+                first[k] -= (x[p + n] * x[p + n - k - 1]).to_f64()
+                last[k] -= (x[q] * x[q + 1 + k]).to_f64()
+                u += x[p + n - k - 1].to_f64() * a[k]
+                v += x[q + 1 + k].to_f64() * a[k]
+            }
+            for k in 0..n + 1 {
+                front[k] -= u * x[p + n - k].to_f64()
+                back[k] -= v * x[q + k].to_f64()
+            }
+        }
+        let u = first[n]
+        let v = last[n]
+        for k in 0..n {
+            u += last[n - k - 1] * a[k]
+            v += first[n - k - 1] * a[k]
+        }
+        front[n + 1] = u
+        back[n + 1] = v
+        let num = v
+        let energy_back = back[0]
+        let energy_front = front[0]
+        for k in 0..n {
+            num += back[n - k] * a[k]
+            energy_back += back[k + 1] * a[k]
+            energy_front += front[k + 1] * a[k]
+        }
+        let r = -2.0 * num / (energy_front + energy_back)
+        let next = gain * (1.0 - r * r)
+        if next <= limit {
+            r = std.f64.sqrt(1.0 - limit / gain)
+            if num > 0.0 { r = -r }
+            gain = limit
+            stopped = true
+        } else {
+            gain = next
+        }
+        for k in 0..(n + 1) / 2 {
+            let b = a[k]
+            let c = a[n - k - 1]
+            a[k] = b + r * c
+            a[n - k - 1] = c + r * b
+        }
+        a[n] = r
+        if stopped { break }
+        for k in 0..n + 2 {
+            let b = front[k]
+            front[k] += r * back[n + 1 - k]
+            back[n + 1 - k] += r * b
+        }
+    }
+    for k in 0..16u64 { out[k] = (-a[k]).to_f32() }
+    if stopped {
+        for s in 0..parts { all -= squares(x, at + 96 * s, 16) }
+        return (all * gain).to_f32()
+    }
+    let left = front[0]
+    let sum: f64 = 1.0
+    for k in 0..16u64 {
+        left += front[k + 1] * a[k]
+        sum += a[k] * a[k]
+    }
+    (left - tiny * all * sum).to_f32()
+}
+
+/// silk_process_gains_FLP
+priv fn settle_gains(mut s: SilkWriter, mut aim: SilkAim) {
+    if s.said.kind == 2 {
+        let by = 1.0 - 0.5 * sigmoid(0.25 * (aim.repeat_gain - 12.0))
+        for k in 0..s.parts { aim.gains[k] *= by }
+    }
+    let share = (power(2.0, 0.33f32 * (21.0 - s.snr.to_f32() * 0.0078125)) / 80.0).to_f32()
+    for k in 0..s.parts {
+        let g = aim.gains[k]
+        aim.gains[k] = std.f32.min(std.f32.sqrt(g * g + aim.rest[k] * share), 32767.0)
+        aim.wanted[k] = (aim.gains[k] * 65536.0).to_i32()
+    }
+    aim.step_before = s.gain_step
+    let gains = aim.wanted
+    round_gains(mut s, mut gains)
+    for k in 0..s.parts { aim.gains[k] = gains[k].to_f32() / 65536.0 }
+    if s.said.kind == 2 { s.said.rough = if aim.repeat_gain + s.ear.tilt.to_f32() * 0.000030517578125 > 1.0 { 0 } else { 1 } }
+    aim.lambda = 1.2f32 + -0.05f32 * 3.0 + -0.2f32 * s.ear.speech.to_f32() * 0.00390625 + -0.1f32 * aim.clear + -0.2f32 * aim.quality + 0.8f32 * (roughness(s.said).to_f32() / 1024.0)
+}
+
+/// silk_Quantization_Offsets_Q10
+priv fn roughness(f: SilkFrame) -> i32 { if f.kind == 2 { if f.rough == 0 { 32 } else { 100 } } else if f.rough == 0 { 100 } else { 240 } }
+
+/// silk_gains_quant for a frame that stands alone: gains become what the decoder will find
+@overflow(wrap)
+priv fn round_gains(mut s: SilkWriter, mut gains: [i32; 4]) {
+    let g = s.gain_step
+    for k in 0..s.parts {
+        let v = mul_short(2251, log_of(gains[k]) - 2090)
+        if v < g { v += 1 }
+        v = std.num.clamp(v, 0, 63)
+        if k == 0 {
+            v = std.num.clamp(v, std.num.min(g - 4, 63), 63)
+            g = v
+        } else {
+            v -= g
+            let double = 8 + g
+            if v > double { v = double + ((v - double + 1) >> 1) }
+            v = std.num.clamp(v, -4, 36)
+            g = if v > double { std.num.min(g + (v << 1) - double, 63) } else { g + v }
+            v += 4
+        }
+        s.said.gains[k] = v
+        gains[k] = power_of_two(std.num.min(mul_long(1907825, g) + 2090, 3967))
+    }
+    s.gain_step = g
+}
