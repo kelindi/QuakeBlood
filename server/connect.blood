@@ -1,0 +1,354 @@
+/// Clients coming and going: challenges, the authorize server, connecting and dropping (sv_client.c).
+namespace server
+
+pub const MAX_CHALLENGES: u64 = 2048
+priv const MAX_CHALLENGES_MULTI: u64 = 1024
+/// How long a client waits for the authorize server before it is let in anyway.
+priv const AUTHORIZE_TIMEOUT: i32 = 5000
+/// GT_SINGLE_PLAYER
+priv const SINGLE_PLAYER: f32 = 2.0
+
+priv const GAME_INIT: i32 = 0
+priv const GAME_SHUTDOWN: i32 = 1
+priv const GAME_CLIENT_CONNECT: i32 = 2
+priv const GAME_CLIENT_BEGIN: i32 = 3
+priv const GAME_CLIENT_USERINFO_CHANGED: i32 = 4
+priv const GAME_CLIENT_DISCONNECT: i32 = 5
+priv const GAME_CLIENT_COMMAND: i32 = 6
+priv const GAME_CLIENT_THINK: i32 = 7
+priv const GAME_RUN_FRAME: i32 = 8
+priv const GAME_CONSOLE_COMMAND: i32 = 9
+priv const BOTAI_START_FRAME: i32 = 10
+
+/// Joins text and bytes, for messages with names in them.
+priv fn join3(a: str, b: [u8], c: str) -> Vec<u8> {
+    let out = std.bytes.of_str(a)
+    out.push_bytes(b)
+    out.push_str(c)
+    out
+}
+
+/// At most `size - 1` bytes, as Q_strncpyz keeps.
+priv fn clipped(s: [u8], size: u64) -> [u8] from { s } { s[0..std.num.min(s.len(), size - 1)] }
+
+/// SV_GetChallenge: answers "getchallenge" with a number the client must repeat when it connects, so that nobody
+/// can connect with a false address.
+priv fn get_challenge(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+    if s.vars.value("g_gametype") == SINGLE_PLAYER || s.vars.value("ui_singlePlayerActive") != 0.0 { return }
+    if rate_limit_address(mut s, from, 10, 1000) {
+        debug_print(mut s, "SV_GetChallenge: rate limit from ${from.to_text()} exceeded, dropping request\n")
+        return
+    }
+    if rate_limit_outbound(mut s, 10, 100) {
+        debug_print(mut s, "SV_GetChallenge: rate limit exceeded, dropping request\n")
+        return
+    }
+    let game = s.commands.args.argv(2)
+    let own = str_of(s, s.cv.game_name).to_vec()
+    // the name is optional for the legacy protocol
+    let mismatch = if int_of(s, s.cv.legacy_protocol) != 0 && game.len() == 0 { false } else { game.len() == 0 || !game.eq(own) }
+    if mismatch {
+        s.net.out_of_band_print(.Server, from, join3("print\nGame mismatch: This is a ", own, " server\n"))
+        return
+    }
+    let oldest: u64 = 0
+    let oldest_time = std.i32.MAX
+    let oldest_client_time = std.i32.MAX
+    let client_challenge = q.atoi(s.commands.args.argv(1))
+    let found = false
+    for i in 0..MAX_CHALLENGES {
+        if !s.challenges[i].connected && from.same(s.challenges[i].adr) {
+            found = true
+            oldest_client_time = std.num.min(oldest_client_time, s.challenges[i].time)
+        }
+        if found && i >= MAX_CHALLENGES_MULTI { break }
+        if s.challenges[i].time < oldest_time {
+            oldest_time = s.challenges[i].time
+            oldest = i
+        }
+    }
+    // always a new number, so that a client can't get around sv_maxPing
+    let number = random_key(mut s) ^ s.time
+    s.challenges[oldest] = Challenge { adr: from, challenge: number, client_challenge, time: s.time, first_time: s.time }
+    if from is .Ip { .. } && int_of(s, s.cv.standalone) == 0 && !from.is_lan(s.net.local) {
+        if s.authorize == .Bad {
+            // the host looks the name up, and until it answers clients are let in
+            s.print("Resolving ${s.settings.authorize_server}\n")
+            s.notes.push(.Resolve { name: s.settings.authorize_server.clone(), family: .Ip })
+            s.print("Couldn't resolve auth server address\n")
+        } else if s.time - oldest_client_time > AUTHORIZE_TIMEOUT {
+            debug_print(mut s, "authorize server timed out\n")
+        } else {
+            debug_print(mut s, "sending getIpAuthorize for ${from.to_text()}\n")
+            let mod_name = s.vars.string("fs_game").to_vec()
+            if mod_name.len() == 0 { mod_name = std.bytes.of_str(s.settings.base_game) }
+            let line = join3("getIpAuthorize $number ${from.to_text()} ", mod_name, " 0 ")
+            line.push_bytes(str_of(s, s.cv.strict_auth))
+            s.net.out_of_band_print(.Server, s.authorize, line)
+            return
+        }
+    }
+    s.challenges[oldest].ping_time = s.time
+    send_challenge(mut s, oldest)
+}
+
+priv fn send_challenge(mut s: Server, at: u64) {
+    let c = s.challenges[at]
+    s.net.out_of_band_print(.Server, c.adr, "challengeResponse ${c.challenge} ${c.client_challenge} ${int_of(s, s.cv.protocol)}")
+}
+
+/// SV_AuthorizeIpPacket: the authorize server's answer about a client.
+priv fn authorize_packet(mut s: Server, from: q.NetAdr) {
+    if !from.same_host(s.authorize) {
+        s.print("SV_AuthorizeIpPacket: not from authorize server\n")
+        return
+    }
+    let number = q.atoi(s.commands.args.argv(1))
+    let .Some(at) = s.challenges.find_index { c => c.challenge == number } else {
+        s.print("SV_AuthorizeIpPacket: challenge not found\n")
+        return
+    }
+    s.challenges[at].ping_time = s.time
+    let verdict = s.commands.args.argv(2).to_vec()
+    let reason = s.commands.args.argv(3).to_vec()
+    let adr = s.challenges[at].adr
+    if q.same_name(verdict, "accept") {
+        send_challenge(mut s, at)
+        return
+    }
+    if q.same_name(verdict, "demo") {
+        s.net.out_of_band_print(.Server, adr, "print\nServer is not a demo server\n")
+    } else {
+        s.net.out_of_band_print(.Server, adr, join3("print\n", reason, "\n"))
+    }
+    // so that it can't time out and let them through
+    s.challenges[at] = Challenge {}
+}
+
+/// The slot already used by a client at this address.
+priv fn same_client(s: Server, from: q.NetAdr, qport: i32) -> Option<u64> {
+    for i in 0..max_clients(s) {
+        let c = s.clients.get_view(i) ?? return .None
+        if c.state != .Free && from.same_host(c.link.chan.remote) && (c.link.chan.qport == qport || from.port() == c.link.chan.remote.port()) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// SV_DirectConnect: a "connect" request.
+priv fn direct_connect(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+    debug_print(mut s, "SVC_DirectConnect ()\n")
+    if is_banned(s, from) {
+        s.net.out_of_band_print(.Server, from, "print\nYou are banned from this server.\n")
+        return
+    }
+    let info = clipped(s.commands.args.argv(1), q.MAX_INFO_STRING).to_vec()
+    let version = q.atoi(q.info_value(info, "protocol")?)
+    let compat = version > 0 && int_of(s, s.cv.legacy_protocol) == version
+    let own = int_of(s, s.cv.protocol)
+    if !compat && version != own {
+        s.net.out_of_band_print(.Server, from, "print\nServer uses protocol version $own (yours is $version).\n")
+        debug_print(mut s, "    rejected connect from version $version\n")
+        return
+    }
+    let challenge = q.atoi(q.info_value(info, "challenge")?)
+    let qport = q.atoi(q.info_value(info, "qport")?)
+    let reused = same_client(s, from, qport)
+    if reused is .Some(i) {
+        if s.time - s.clients[i].last_connect_time < int_of(s, s.cv.reconnect_limit) * 1000 {
+            debug_print(mut s, "${from.to_text()}:reconnect rejected : too soon\n")
+            return
+        }
+    }
+    let local = from == .Loopback
+    let ip = if local { "localhost" } else { from.to_text() }
+    if ip.len() + info.len() + 4 >= q.MAX_INFO_STRING {
+        s.net.out_of_band_print(.Server, from, "print\nUserinfo string length exceeded.  Try removing setu cvars from your config.\n")
+        return
+    }
+    set_info(mut s, mut info, "ip", ip)?
+    if !local {
+        let found: Option<u64> = .None
+        for i in 0..MAX_CHALLENGES {
+            if challenge == s.challenges[i].challenge && from.same(s.challenges[i].adr) {
+                found = .Some(i)
+                break
+            }
+        }
+        let .Some(at) = found else {
+            s.net.out_of_band_print(.Server, from, "print\nNo or bad challenge for your address.\n")
+            return
+        }
+        if s.challenges[at].was_refused { return }
+        let ping = s.time - s.challenges[at].ping_time
+        if !from.is_lan(s.net.local) {
+            let least = num_of(s, s.cv.min_ping)
+            let most = num_of(s, s.cv.max_ping)
+            if least != 0.0 && ping.to_f32() < least {
+                s.net.out_of_band_print(.Server, from, "print\nServer is for high pings only\n")
+                debug_print(mut s, "Client $at rejected on a too low ping\n")
+                s.challenges[at].was_refused = true
+                return
+            }
+            if most != 0.0 && ping.to_f32() > most {
+                s.net.out_of_band_print(.Server, from, "print\nServer is for low pings only\n")
+                debug_print(mut s, "Client $at rejected on a too high ping\n")
+                s.challenges[at].was_refused = true
+                return
+            }
+        }
+        s.print("Client $at connecting with $ping challenge ping\n")
+        s.challenges[at].connected = true
+    }
+    let slot: u64 = 0
+    if reused is .Some(i) {
+        s.print("${from.to_text()}:reconnect\n")
+        slot = i
+    } else {
+        let .Some(i) = free_slot(mut s, from, info)? else { return }
+        slot = i
+    }
+    close_download(mut s, slot)
+    s.clients[slot] = Client.new()
+    s.clients[slot].in_game = true
+    s.clients[slot].challenge = challenge
+    s.clients[slot].compat = compat
+    s.clients[slot].link = q.ServerChan.new(q.NetChan.new(.Server, from, qport, challenge, compat))
+    s.clients[slot].userinfo = move info
+    // the game may refuse the client or change its userinfo
+    let denied = s.call_game([GAME_CLIENT_CONNECT, slot.to_i32(), 1, 0])?
+    if denied != 0 {
+        let why = s.stage.field.vm.cstr(denied).to_vec()
+        s.net.out_of_band_print(.Server, from, join3("print\n", why, "\n"))
+        debug_print(mut s, join3("Game rejected a connection: ", why, ".\n"))
+        return
+    }
+    userinfo_changed(mut s, slot)?
+    s.net.out_of_band_print(.Server, from, "connectResponse $challenge")
+    debug_print(mut s, join3("Going from CS_FREE to CS_CONNECTED for ", s.clients[slot].name, "\n"))
+    s.clients[slot].state = .Connected
+    s.clients[slot].last_snapshot_time = 0
+    s.clients[slot].last_packet_time = s.time
+    s.clients[slot].last_connect_time = s.time
+    // the client's first packet will be from another gamestate, so it is sent the current one
+    s.clients[slot].gamestate_message = -1
+    let count = connected_clients(s)
+    if count == 1 || count == max_clients(s) { s.next_heartbeat = -9999999 }
+}
+
+priv fn connected_clients(s: Server) -> u64 {
+    let count: u64 = 0
+    for i in 0..max_clients(s) { if s.clients[i].state.connected() { count += 1 } }
+    count
+}
+
+/// Finds a slot for a new client. Slots below sv_privateClients need the password.
+priv fn free_slot(mut s: Server, from: q.NetAdr, info: [u8]) -> Option<u64> fails { q.ComError } {
+    let password = q.info_value(info, "password")?
+    let private = password.len() > 0 && password.eq(str_of(s, s.cv.private_password))
+    let start: u64 = if private { 0 } else { std.num.max(int_of(s, s.cv.private_clients), 0).to_u64() }
+    let count = max_clients(s)
+    let bots: u64 = 0
+    for i in start..std.num.max(count, start) {
+        if s.clients[i].state == .Free { return .Some(i) }
+        if s.clients[i].is_bot() { bots += 1 }
+    }
+    if from == .Loopback {
+        if start + bots < count { fail q.ComError { fatal: true, message: "server is full on local connect" } }
+        drop_client(mut s, count - 1, "only bots on server")?
+        return .Some(count - 1)
+    }
+    s.net.out_of_band_print(.Server, from, "print\nServer is full\n")
+    debug_print(mut s, "Rejected a connection.\n")
+    .None
+}
+
+/// Info_SetValueForKey, printing what it complains about.
+priv fn set_info(mut s: Server, mut info: Vec<u8>, key: str, value: [u8]) fails { q.ComError } {
+    let log: Vec<u8> = []
+    q.info_set(mut info, key, value, mut log)?
+    if log.len() > 0 { s.print(log) }
+}
+
+/// SV_DropClient: removes a client from the game and tells everyone why. The slot stays taken for a while, so that
+/// the client's last packets don't look like a new connection.
+priv fn drop_client(mut s: Server, i: u64, reason: str) fails { q.ComError } {
+    if s.clients[i].state == .Zombie { return }
+    let bot = s.clients[i].is_bot()
+    if !bot {
+        let remote = s.clients[i].link.chan.remote
+        for k in 0..MAX_CHALLENGES {
+            if remote.same(s.challenges[k].adr) {
+                s.challenges[k] = Challenge {}
+                break
+            }
+        }
+    }
+    s.clients[i].voices.clear()
+    s.clients[i].link.free_queue()
+    close_download(mut s, i)
+    // these two keep add_server_command from dropping the client a second time
+    s.clients[i].reliable_sequence = s.clients[i].reliable_acknowledge
+    s.clients[i].gamestate_message = -1
+    s.send_command(.None, join3("print \"", s.clients[i].name, "^7 $reason\n\""))?
+    let _ = s.call_game([GAME_CLIENT_DISCONNECT, i.to_i32()])?
+    s.send_command(.Some(i), "disconnect \"$reason\"")?
+    if bot {
+        bot_free_client(mut s, i.to_i32())?
+        s.clients[i].state = .Free
+    } else {
+        debug_print(mut s, join3("Going to CS_ZOMBIE for ", s.clients[i].name, "\n"))
+        s.clients[i].state = .Zombie
+    }
+    set_userinfo(mut s, i.to_i32(), "")?
+    if connected_clients(s) == 0 { s.next_heartbeat = -9999999 }
+}
+
+/// SV_UserinfoChanged: reads what the server itself needs from a client's settings.
+priv fn userinfo_changed(mut s: Server, i: u64) fails { q.ComError } {
+    let info = s.clients[i].userinfo.clone()
+    s.clients[i].name = clipped(q.info_value(info, "name")?, q.MAX_NAME_LENGTH).to_vec()
+    let remote = s.clients[i].link.chan.remote
+    let rate: i32 = 3000
+    if remote.is_lan(s.net.local) && int_of(s, s.cv.dedicated) != 2 && int_of(s, s.cv.lan_force_rate) == 1 {
+        rate = 99999
+    } else {
+        let v = q.info_value(info, "rate")?
+        if v.len() > 0 { rate = std.num.clamp(q.atoi(v), 1000, 90000) }
+    }
+    s.clients[i].rate = rate
+    let handicap = q.info_value(info, "handicap")?
+    if handicap.len() > 0 {
+        let n = q.atoi(handicap)
+        if n <= 0 || n > 100 || handicap.len() > 4 {
+            let changed = info.clone()
+            set_info(mut s, mut changed, "handicap", "100")?
+            s.clients[i].userinfo = move changed
+        }
+    }
+    let msec: i32 = 50
+    let snaps = q.info_value(info, "snaps")?
+    if snaps.len() > 0 {
+        let n = q.atoi(snaps)
+        if n < 1 { n = 1 } else if n > int_of(s, s.cv.fps) { n = int_of(s, s.cv.fps) }
+        msec = 1000 / std.num.max(n, 1)
+    }
+    if msec != s.clients[i].snapshot_msec {
+        s.clients[i].last_snapshot_time = 0
+        s.clients[i].snapshot_msec = msec
+    }
+    s.clients[i].has_voice = !s.clients[i].compat && q.same_name(q.info_value(info, "cl_voipProtocol")?, "opus")
+    // the address is kept in the userinfo for the game's own ban list
+    let ip = if remote == .Loopback { "localhost" } else { remote.to_text() }
+    let old = q.info_value(s.clients[i].userinfo, "ip")?.len()
+    let len = ip.len() + s.clients[i].userinfo.len() + 4
+    if old > 0 { len = len - 4 - old }
+    if len >= q.MAX_INFO_STRING {
+        drop_client(mut s, i, "userinfo string length exceeded")?
+        return
+    }
+    let changed = s.clients[i].userinfo.clone()
+    set_info(mut s, mut changed, "ip", ip)?
+    s.clients[i].userinfo = move changed
+}

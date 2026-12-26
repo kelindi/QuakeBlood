@@ -1,0 +1,425 @@
+/// Bots: the bot library's link to the world, and bots as clients (sv_bot.c).
+namespace server
+
+/// The world as bots see it: the level and its navigation data. The bot library asks this its questions.
+pub struct Stage {
+    pub field: Field
+    pub nav: aas.World = aas.World {}
+    /// The files for the next load_map, read beforehand.
+    priv map_file: Option<Vec<u8>> = .None
+    priv route_file: Option<Vec<u8>> = .None
+    priv checksum: i32 = 0i32
+    /// The library asked for the routing caches to be saved.
+    priv save_routes: bool = false
+}
+
+/// bot_debugpoly_t
+pub struct Polygon {
+    pub shown: bool = false
+    pub color: i32 = 0i32
+    pub points: Vec<q.Vec3> = []
+}
+
+priv const MAX_POLYGON_POINTS: i32 = 128
+
+pub struct Bots {
+    /// bot_enable
+    pub enabled: bool = false
+    pub lib: bot.Library = bot.Library.new()
+    /// What the game asked to be drawn; the local client draws those with "shown".
+    pub polygons: Vec<Polygon> = []
+    /// Stands in for the file system while the library has that.
+    priv spare: Option<assets.Vfs> = .None
+    priv inventory: Vec<i32> = []
+}
+
+/// SV_BotInitCvars and SV_BotInitBotLib
+priv fn init_bots(mut s: Server) fails { q.ComError } {
+    let cheat = q.CVAR_CHEAT
+    for (name, value, flags) in [
+        ("bot_enable", "1", 0u32), ("bot_developer", "0", cheat), ("bot_debug", "0", cheat), ("bot_maxdebugpolys", "2", 0),
+        ("bot_groundonly", "1", 0), ("bot_reachability", "0", 0), ("bot_visualizejumppads", "0", cheat),
+        ("bot_forceclustering", "0", 0), ("bot_forcereachability", "0", 0), ("bot_forcewrite", "0", 0),
+        ("bot_aasoptimize", "0", 0), ("bot_saveroutingcache", "0", 0), ("bot_thinktime", "100", cheat),
+        ("bot_reloadcharacters", "0", 0), ("bot_testichat", "0", 0), ("bot_testrchat", "0", 0), ("bot_testsolid", "0", cheat),
+        ("bot_testclusters", "0", cheat), ("bot_fastchat", "0", 0), ("bot_nochat", "0", 0), ("bot_pause", "0", cheat),
+        ("bot_report", "0", cheat), ("bot_grapple", "0", 0), ("bot_rocketjump", "1", 0), ("bot_challenge", "0", 0),
+        ("bot_minplayers", "0", 0), ("bot_interbreedchar", "", cheat), ("bot_interbreedbots", "10", cheat),
+        ("bot_interbreedcycle", "20", cheat), ("bot_interbreedwrite", "", cheat),
+    ] { let _ = s.vars.get(name, value, flags)? }
+    s.bots.polygons.clear()
+    for _ in 0..std.num.clamp(s.vars.integer("bot_maxdebugpolys"), 0, 8192) { s.bots.polygons.push(Polygon {}) }
+}
+
+/// SV_BotFrame
+priv fn bot_frame(mut s: Server, time: i32) fails { q.ComError } {
+    if !s.bots.enabled || !s.stage.field.loaded { return }
+    let _ = s.call_game([BOTAI_START_FRAME, time])?
+}
+
+/// SV_BotAllocateClient: takes a free slot for a bot, or returns -1.
+priv fn bot_allocate_client(mut s: Server) -> i32 {
+    for i in 0..max_clients(s) {
+        if s.clients[i].state != .Free { continue }
+        s.stage.field.vm.store_i32(s.stage.field.entity(i.to_i32()), i.to_i32())
+        s.clients[i].in_game = true
+        s.clients[i].state = .Active
+        s.clients[i].last_packet_time = s.time
+        s.clients[i].link.chan.remote = .Bot
+        s.clients[i].rate = 16384
+        return i.to_i32()
+    }
+    -1
+}
+
+/// SV_BotFreeClient
+priv fn bot_free_client(mut s: Server, number: i32) fails { q.ComError } {
+    let .Some(i) = client_index(s, number) else { fail drop_error("SV_BotFreeClient: bad clientNum: $number") }
+    s.clients[i].state = .Free
+    s.clients[i].name.clear()
+    if s.clients[i].in_game {
+        let at = s.stage.field.entity(number) + ENT_SVFLAGS
+        s.stage.field.vm.store_i32(at, s.stage.field.vm.load_i32(at) & ~SVF_BOT)
+    }
+}
+
+/// SV_BotGetConsoleMessage: the next command the server sent to a bot. Bots acknowledge by reading.
+priv fn bot_console_message(mut s: Server, number: i32) -> Option<Vec<u8>> {
+    let .Some(i) = client_index(s, number) else { return .None }
+    s.clients[i].last_packet_time = s.time
+    if s.clients[i].reliable_acknowledge == s.clients[i].reliable_sequence { return .None }
+    s.clients[i].reliable_acknowledge += 1
+    let text = s.clients[i].reliable[(s.clients[i].reliable_acknowledge & 63).to_u64()].clone()
+    if text.len() == 0 { .None } else { .Some(text) }
+}
+
+/// SV_BotGetSnapshotEntity: the number of an entity in a bot's latest snapshot, or -1.
+priv fn bot_snapshot_entity(s: Server, number: i32, sequence: i32) -> i32 {
+    let .Some(i) = client_index(s, number) else { return -1 }
+    let at = (s.clients[i].link.chan.outgoing_sequence & 31).to_u64()
+    if sequence < 0 || sequence >= s.clients[i].frames[at].num_entities { return -1 }
+    let k = (s.clients[i].frames[at].first_entity + sequence) % s.snapshot_capacity
+    if k.to_u64() >= s.sent_entities.len() { return -1 }
+    s.sent_entities[k.to_u64()].number
+}
+
+/// BotImport_DebugPolygonCreate: 0 when there is no room.
+priv fn create_polygon(mut s: Server, color: i32, count: i32, points: i32) -> i32 {
+    for i in 1..s.bots.polygons.len() {
+        if s.bots.polygons[i].shown { continue }
+        let list: Vec<q.Vec3> = []
+        for k in 0..std.num.clamp(count, 0, MAX_POLYGON_POINTS) { list.push(s.stage.field.vm.load_vec3(points + k * 12)) }
+        s.bots.polygons[i] = Polygon { shown: true, color, points: move list }
+        return i.to_i32()
+    }
+    0
+}
+
+/// BotImport_DebugPolygonDelete
+priv fn delete_polygon(mut s: Server, id: i32) {
+    if id >= 0 && id.to_u64() < s.bots.polygons.len() { s.bots.polygons[id.to_u64()].shown = false }
+}
+
+/// Deals with what the library wanted done during a call: print, run commands as bots, and write files.
+priv fn finish_bot_call(mut s: Server) fails { q.ComError } {
+    if s.stage.nav.messages.len() > 0 { tell(mut s.stage.nav, mut s.bots.lib.core) }
+    if s.bots.lib.core.messages.len() > 0 {
+        for m in std.mem.take(mut s.bots.lib.core.messages) {
+            let mark = match m.kind {
+                bot.PRT_MESSAGE => ""
+                bot.PRT_WARNING => "^3Warning: "
+                bot.PRT_ERROR => "^1Error: "
+                bot.PRT_FATAL => "^1Fatal: "
+                _ => "unknown print type\n"
+            }
+            s.print_long("$mark${m.text}")
+        }
+    }
+    if s.bots.lib.core.log.created || s.bots.lib.core.log.text.len() > 0 {
+        let how: assets.FileMode = if s.bots.lib.core.log.created { .Write } else { .Append }
+        let handle = open_or_zero(mut s, q.text(s.bots.lib.core.log.name), how)
+        if handle != 0 {
+            let _ = try s.fs.write(handle, s.bots.lib.core.log.text)
+            s.fs.close(handle)
+        }
+        s.bots.lib.core.log.created = false
+        s.bots.lib.core.log.text.clear()
+    }
+    if s.stage.field.failed.is_some() {
+        if std.mem.take(mut s.stage.field.failed) is .Some(e) { fail e }
+    }
+    if s.bots.lib.core.commands.len() > 0 {
+        for c in std.mem.take(mut s.bots.lib.core.commands) {
+            if client_index(s, c.client) is .Some(i) { client_command(mut s, i, c.text, true)? }
+        }
+    }
+}
+
+/// Stores a file the navigation code made, and says so.
+priv fn save_nav_file(mut s: Server, name: str, data: [u8], done: str) {
+    let ok = (try s.fs.write_file(name, data)).ok() ?? false
+    s.print(if ok { done } else { "^1Error: couldn't write $name\n" })
+}
+
+/// After a frame of the library: saves navigation data that was worked out again, and routes if asked for.
+priv fn save_navigation(mut s: Server) {
+    if s.stage.nav.output_file.len() > 0 {
+        let data = std.mem.take(mut s.stage.nav.output_file)
+        let name = "maps/${s.stage.nav.map_name}.aas"
+        save_nav_file(mut s, name, data, "$name written successfully\n")
+    }
+    if s.stage.save_routes {
+        s.stage.save_routes = false
+        let data = s.stage.nav.route_cache_bytes()
+        let name = "maps/${s.stage.nav.map_name}.rcd"
+        save_nav_file(mut s, name, data, "\nroute cache written to $name\n")
+    }
+}
+
+/// Reads the files BotLibLoadMap will need.
+priv fn prepare_map(mut s: Server, name: str) fails { q.ComError } {
+    s.stage.map_file = read_file(mut s, "maps/$name.aas")?
+    s.stage.route_file = read_file(mut s, "maps/$name.rcd")?
+    s.stage.checksum = q.atoi(s.bots.lib.core.vars.get_text(b"sv_mapChecksum"))
+}
+
+// ---- files for the library ----
+
+priv fn read_shelf(mut fs: assets.Vfs, path: str) -> Option<Vec<u8>> {
+    let got: Option<Option<Vec<u8>>> = try fs.read_file(path)
+    got ?? .None
+}
+
+/// Lends the engine's file system to the library for one call.
+priv layer bot.Files.Shelf(move shelf: std.sync.Shared<std.sync.Mutex<assets.Vfs>>): bot.Files {
+    fn read(path: str) -> Option<Vec<u8>> { shelf.with_mutex { fs => read_shelf(mut fs, path) } }
+}
+
+/// Runs a system call that may read files.
+priv fn bot_file_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+    let spare = std.mem.take(mut s.bots.spare)
+    let stand_in = if move spare is .Some(v) { v } else {
+        let made = try assets.Vfs.new("none")
+        match move made {
+            .Ok(v) => v
+            .Err(_) => fail drop_error("no file system")
+        }
+    }
+    let shelf = std.sync.Shared.new_mutex(std.mem.replace(mut s.fs, move stand_in))
+    let answer = provide { bot.Files.Shelf(shelf.share()) } { try reading_syscall(mut s, number) }
+    match std.sync.Shared.try_unwrap_mutex(move shelf) {
+        .Ok(fs) => { s.bots.spare = .Some(std.mem.replace(mut s.fs, fs)) }
+        .Err(rest) => {
+            rest.release_mutex()
+            fail q.ComError { fatal: true, message: "the bot library kept the file system" }
+        }
+    }
+    answer?
+}
+
+// ---- navigation ----
+
+/// Hands the navigation code's messages to the library, which keeps them in order with its own.
+priv fn tell(mut w: aas.World, mut core: bot.Core) {
+    for m in std.mem.take(mut w.messages) { core.print(m.kind, m.text.clone()) }
+}
+
+/// AAS_InitSettings
+priv fn read_settings(mut v: bot.LibVars) -> aas.Settings {
+    aas.Settings {
+        friction: v.value(b"phys_friction", b"6"), stop_speed: v.value(b"phys_stopspeed", b"100"),
+        gravity: v.value(b"phys_gravity", b"800"), water_friction: v.value(b"phys_waterfriction", b"1"),
+        water_gravity: v.value(b"phys_watergravity", b"400"), max_velocity: v.value(b"phys_maxvelocity", b"320"),
+        max_walk_velocity: v.value(b"phys_maxwalkvelocity", b"320"),
+        max_crouch_velocity: v.value(b"phys_maxcrouchvelocity", b"100"),
+        max_swim_velocity: v.value(b"phys_maxswimvelocity", b"150"), walk_accelerate: v.value(b"phys_walkaccelerate", b"10"),
+        air_accelerate: v.value(b"phys_airaccelerate", b"1"), swim_accelerate: v.value(b"phys_swimaccelerate", b"4"),
+        max_step: v.value(b"phys_maxstep", b"19"), max_steepness: v.value(b"phys_maxsteepness", b"0.7"),
+        max_water_jump: v.value(b"phys_maxwaterjump", b"18"), max_barrier: v.value(b"phys_maxbarrier", b"33"),
+        jump_vel: v.value(b"phys_jumpvel", b"270"), fall_delta5: v.value(b"phys_falldelta5", b"40"),
+        fall_delta10: v.value(b"phys_falldelta10", b"60"), rs_water_jump: v.value(b"rs_waterjump", b"400"),
+        rs_teleport: v.value(b"rs_teleport", b"50"), rs_barrier_jump: v.value(b"rs_barrierjump", b"100"),
+        rs_start_crouch: v.value(b"rs_startcrouch", b"300"), rs_start_grapple: v.value(b"rs_startgrapple", b"500"),
+        rs_start_walk_off_ledge: v.value(b"rs_startwalkoffledge", b"70"), rs_start_jump: v.value(b"rs_startjump", b"300"),
+        rs_rocket_jump: v.value(b"rs_rocketjump", b"500"), rs_bfg_jump: v.value(b"rs_bfgjump", b"500"),
+        rs_jump_pad: v.value(b"rs_jumppad", b"250"),
+        rs_air_controlled_jump_pad: v.value(b"rs_aircontrolledjumppad", b"300"),
+        rs_func_bob: v.value(b"rs_funcbob", b"300"), rs_start_elevator: v.value(b"rs_startelevator", b"50"),
+        rs_fall_damage5: v.value(b"rs_falldamage5", b"300"), rs_fall_damage10: v.value(b"rs_falldamage10", b"500"),
+        rs_max_fall_height: v.value(b"rs_maxfallheight", b"0"),
+        rs_max_jump_fall_height: v.value(b"rs_maxjumpfallheight", b"450"),
+    }
+}
+
+priv fn is_set(vars: bot.LibVars, name: [u8]) -> bool { vars.get_value(name).to_i32() != 0 }
+
+/// A bot_entitystate_t
+priv fn read_entity_state(d: [u8]) -> aas.EntityState {
+    aas.EntityState {
+        kind: q.read_i32(d, 0), flags: q.read_i32(d, 4), origin: q.read_vec3(d, 8), angles: q.read_vec3(d, 20),
+        old_origin: q.read_vec3(d, 32), mins: q.read_vec3(d, 44), maxs: q.read_vec3(d, 56), ground_ent: q.read_i32(d, 68),
+        solid: q.read_i32(d, 72), model_index: q.read_i32(d, 76), model_index2: q.read_i32(d, 80), frame: q.read_i32(d, 84),
+        event: q.read_i32(d, 88), event_parm: q.read_i32(d, 92), powerups: q.read_i32(d, 96), weapon: q.read_i32(d, 100),
+        legs_anim: q.read_i32(d, 104), torso_anim: q.read_i32(d, 108),
+    }
+}
+
+/// sizeof(bot_entitystate_t)
+priv const ENTITY_STATE_SIZE: u64 = 112
+
+impl bot.Nav for Stage {
+    fn setup(mut n: Self, mut core: bot.Core) -> i32 {
+        let clients = core.vars.value(b"maxclients", b"128").to_i32()
+        let entities = std.num.clamp(core.vars.value(b"maxentities", b"1024").to_i32(), 0, 65536)
+        let _ = core.vars.value(b"saveroutingcache", b"0")
+        n.nav.options.max_clients = clients
+        n.nav.options.max_entities = entities
+        n.nav.entities.clear()
+        for i in 0..entities { n.nav.entities.push(aas.Entity { info: aas.EntityInfo { number: i } }) }
+        n.nav.num_frames = 0
+        bot.BLERR_NOERROR
+    }
+    fn load_map(mut n: Self, mut core: bot.Core, name: [u8]) -> i32 {
+        if name.len() == 0 { return bot.BLERR_NOERROR }
+        n.nav.settings = read_settings(mut core.vars)
+        n.nav.options.max_links = core.vars.value(b"max_aaslinks", b"6144").to_i32()
+        n.nav.options.force_clustering = is_set(core.vars, b"forceclustering")
+        n.nav.options.force_reachability = is_set(core.vars, b"forcereachability")
+        n.nav.options.force_write = is_set(core.vars, b"forcewrite")
+        n.nav.options.optimize = is_set(core.vars, b"aasoptimize")
+        n.nav.options.grapple_reach = is_set(core.vars, b"grapplereach")
+        n.nav.options.visualize_jump_pads = is_set(core.vars, b"bot_visualizejumppads")
+        let map = q.text(name)
+        let file = std.mem.take(mut n.map_file)
+        let entities = n.field.map.entity_string.clone()
+        let bytes = if file is .Some(f) { f.view_of() } else { b"" }
+        let loaded = try n.nav.load_map(mut n.field, map, bytes, entities, n.checksum)
+        tell(mut n.nav, mut core)
+        if loaded is .Err(e) {
+            if file.is_none() {
+                core.print(bot.PRT_ERROR, "can't open maps/$map.aas\n")
+                return bot.BLERR_NOAASFILE
+            }
+            core.print(bot.PRT_ERROR, "maps/$map.aas can't be used\n")
+            return e.code()
+        }
+        core.print(bot.PRT_MESSAGE, "loaded maps/$map.aas\n")
+        if std.mem.take(mut n.route_file) is .Some(routes) { n.nav.route_cache_file = routes }
+        bot.BLERR_NOERROR
+    }
+    fn start_frame(mut n: Self, mut core: bot.Core, time: f32) -> i32 {
+        n.nav.start_frame(mut n.field, time)
+        if core.developer && core.vars.get_value(b"showcacheupdates") != 0.0 {
+            n.nav.routing_info()
+            core.vars.set(b"showcacheupdates", b"0")
+        }
+        tell(mut n.nav, mut core)
+        if core.vars.get_value(b"saveroutingcache") != 0.0 {
+            n.save_routes = true
+            core.vars.set(b"saveroutingcache", b"0")
+        }
+        bot.BLERR_NOERROR
+    }
+    fn update_entity(mut n: Self, mut core: bot.Core, ent: i32, state: [u8]) -> i32 {
+        if !n.nav.loaded {
+            core.print(bot.PRT_MESSAGE, "AAS_UpdateEntity: not loaded\n")
+            return bot.BLERR_NOAASFILE
+        }
+        let given: Option<aas.EntityState> = if state.len() < ENTITY_STATE_SIZE { .None } else { .Some(read_entity_state(state)) }
+        let _ = n.nav.update_entity(mut n.field, ent, given)
+        bot.BLERR_NOERROR
+    }
+    fn shutdown(mut n: Self, mut core: bot.Core) {
+        n.nav = aas.World {}
+        core.print(bot.PRT_MESSAGE, "AAS shutdown.\n")
+    }
+    fn time(n: Self) -> f32 { n.nav.time }
+    fn loaded(n: Self) -> bool { n.nav.loaded }
+    fn point_area_num(mut n: Self, point: q.Vec3) -> i32 { n.nav.point_area_num(point) }
+    fn area_reachability(mut n: Self, area: i32) -> i32 { n.nav.area_reachability(area) }
+    fn area_presence_type(mut n: Self, area: i32) -> i32 { n.nav.area_presence_type(area) }
+    fn area_lava(mut n: Self, area: i32) -> bool { n.nav.valid_area(area) && n.nav.area_lava(area) }
+    fn area_slime(mut n: Self, area: i32) -> bool { n.nav.valid_area(area) && n.nav.area_slime(area) }
+    fn area_jump_pad(mut n: Self, area: i32) -> bool { n.nav.valid_area(area) && n.nav.area_jump_pad(area) }
+    fn area_do_not_enter(mut n: Self, area: i32) -> bool { n.nav.valid_area(area) && n.nav.area_do_not_enter(area) }
+    fn area_contents_travel_flags(mut n: Self, area: i32) -> i32 {
+        if n.nav.valid_area(area) { n.nav.area_contents_travel_flags(area) } else { 0 }
+    }
+    fn travel_flag_for_type(n: Self, travel_type: i32) -> i32 { aas.travel_flag_for_type(travel_type) }
+    fn trace_areas(mut n: Self, start: q.Vec3, end: q.Vec3, max: u64, mut hits: Vec<bot.AreaPoint>) {
+        let found: Vec<aas.AreaHit> = []
+        n.nav.trace_areas(start, end, max, mut found)
+        hits.clear()
+        for h in found { hits.push(bot.AreaPoint { area: h.area, origin: h.point }) }
+    }
+    fn best_reachable_area(mut n: Self, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> bot.AreaPoint {
+        let p = n.nav.best_reachable_area(origin, mins, maxs)
+        bot.AreaPoint { area: p.area, origin: p.origin }
+    }
+    fn best_reachable_from_jump_pad_area(mut n: Self, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> i32 {
+        n.nav.best_reachable_from_jump_pad_area(mut n.field, origin, mins, maxs)
+    }
+    fn next_area_reachability(mut n: Self, area: i32, number: i32) -> i32 { n.nav.next_area_reachability(area, number) }
+    fn next_model_reachability(mut n: Self, number: i32, model: i32) -> i32 { n.nav.next_model_reachability(number, model) }
+    fn reachability_from_num(mut n: Self, number: i32) -> bot.Reach {
+        let r = n.nav.reachability_from_num(number)
+        bot.Reach {
+            area: r.area, face: r.face, edge: r.edge, start: r.start, end: r.end, travel_type: r.travel_type,
+            travel_time: r.travel_time.to_i32()
+        }
+    }
+    fn area_travel_time_to_goal_area(mut n: Self, area: i32, origin: q.Vec3, goal_area: i32, travel_flags: i32) -> i32 {
+        n.nav.area_travel_time_to_goal_area(area, .Some(origin), goal_area, travel_flags)
+    }
+    fn on_ground(mut n: Self, origin: q.Vec3, presence_type: i32, pass_ent: i32) -> bool {
+        n.nav.on_ground(mut n.field, origin, presence_type, pass_ent)
+    }
+    fn swimming(mut n: Self, origin: q.Vec3) -> bool { n.nav.swimming(mut n.field, origin) }
+    fn against_ladder(mut n: Self, origin: q.Vec3) -> bool { n.nav.against_ladder(origin) }
+    fn trace_client_bbox(mut n: Self, start: q.Vec3, end: q.Vec3, presence_type: i32, pass_ent: i32) -> bot.AreaTrace {
+        let t = n.nav.trace_client_bbox(mut n.field, start, end, presence_type, pass_ent)
+        bot.AreaTrace { start_solid: t.start_solid, fraction: t.fraction, end: t.end }
+    }
+    fn predict_client_movement(mut n: Self, m: bot.MovePlan) -> bot.MoveOutcome {
+        let r = n.nav.predict_client_movement(mut n.field, aas.MoveQuery {
+            ent: m.ent, origin: m.origin, presence_type: m.presence_type, on_ground: m.on_ground, velocity: m.velocity,
+            cmd_move: m.cmd_move, cmd_frames: m.cmd_frames, max_frames: m.max_frames, frame_time: m.frame_time,
+            stop_event: m.stop_event
+        })
+        bot.MoveOutcome { end: r.end, velocity: r.velocity, stop_event: r.stop_event, frames: r.frames }
+    }
+    fn jump_reach_run_start(mut n: Self, reach: bot.Reach) -> q.Vec3 {
+        n.nav.jump_reach_run_start(mut n.field, aas.Reachability {
+            area: reach.area, face: reach.face, edge: reach.edge, start: reach.start, end: reach.end,
+            travel_type: reach.travel_type, travel_time: aas.short(reach.travel_time)
+        })
+    }
+    fn horizontal_velocity_for_jump(mut n: Self, z_velocity: f32, start: q.Vec3, end: q.Vec3) -> (bool, f32) {
+        n.nav.horizontal_velocity_for_jump(z_velocity, start, end)
+    }
+    fn drop_to_floor(mut n: Self, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> Option<q.Vec3> {
+        n.nav.drop_to_floor(mut n.field, origin, mins, maxs)
+    }
+    fn trace_box(mut n: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, pass_ent: i32, mask: i32) -> q.Trace {
+        aas.Host.trace(mut n.field, start, mins, maxs, end, pass_ent, mask)
+    }
+    fn contents_at(mut n: Self, point: q.Vec3) -> i32 { aas.Host.point_contents(mut n.field, point) }
+    fn model_box(mut n: Self, model: i32) -> (q.Vec3, q.Vec3) {
+        let b = aas.Host.model_bounds(mut n.field, model, q.Vec3.ZERO)
+        (b.mins, b.maxs)
+    }
+    fn next_entity(mut n: Self, ent: i32) -> i32 { n.nav.next_entity(ent) }
+    fn entity_info(mut n: Self, ent: i32) -> bot.EntityView {
+        let i = n.nav.entity_info(ent)
+        bot.EntityView { origin: i.origin, last_vis_origin: i.last_vis_origin, local_time: i.local_time, weapon: i.weapon }
+    }
+    fn entity_type(mut n: Self, ent: i32) -> i32 { n.nav.entity_type(ent) }
+    fn entity_modelindex(mut n: Self, ent: i32) -> i32 { n.nav.entity_modelindex(ent) }
+    fn entity_model_num(mut n: Self, ent: i32) -> i32 { n.nav.entity_model_num(ent) }
+    fn origin_of_mover_with_model_num(mut n: Self, model: i32) -> Option<q.Vec3> { n.nav.origin_of_mover_with_model_num(model) }
+    fn next_bsp_entity(n: Self, ent: i32) -> i32 { n.nav.next_bsp_entity(ent) }
+    fn value_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<str> { n.nav.value_for_bsp_epair_key(ent, key) }
+    fn vector_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<q.Vec3> { n.nav.vector_for_bsp_epair_key(ent, key) }
+    fn float_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<f32> { n.nav.float_for_bsp_epair_key(ent, key) }
+    fn int_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<i32> { n.nav.int_for_bsp_epair_key(ent, key) }
+}

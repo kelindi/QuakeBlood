@@ -1,0 +1,474 @@
+/// Loading maps, and starting and stopping the server (sv_init.c, and the program loading of sv_game.c).
+namespace server
+
+/// The server's settings that are read often, by their place in the variable table.
+pub struct CvarHandles {
+    // common.c
+    pub developer: u32 = 0u32
+    pub dedicated: u32 = 0u32
+    pub standalone: u32 = 0u32
+    pub base_game: u32 = 0u32
+    pub game_name: u32 = 0u32
+    pub protocol: u32 = 0u32
+    pub legacy_protocol: u32 = 0u32
+    pub timescale: u32 = 0u32
+    pub fixedtime: u32 = 0u32
+    pub showtrace: u32 = 0u32
+    pub timedemo: u32 = 0u32
+    pub camera_mode: u32 = 0u32
+    pub max_fps: u32 = 0u32
+    pub unfocused: u32 = 0u32
+    pub max_fps_unfocused: u32 = 0u32
+    pub minimized: u32 = 0u32
+    pub max_fps_minimized: u32 = 0u32
+    pub logfile: u32 = 0u32
+    pub journal: u32 = 0u32
+    pub build_script: u32 = 0u32
+    pub client_paused: u32 = 0u32
+    pub server_paused: u32 = 0u32
+    pub client_running: u32 = 0u32
+    pub server_running: u32 = 0u32
+    // cm_load.c
+    pub no_areas: u32 = 0u32
+    pub no_curves: u32 = 0u32
+    pub player_curve_clip: u32 = 0u32
+    // sv_init.c
+    pub gametype: u32 = 0u32
+    pub map_name: u32 = 0u32
+    pub private_clients: u32 = 0u32
+    pub host_name: u32 = 0u32
+    pub maxclients: u32 = 0u32
+    pub min_rate: u32 = 0u32
+    pub max_rate: u32 = 0u32
+    pub download_rate: u32 = 0u32
+    pub min_ping: u32 = 0u32
+    pub max_ping: u32 = 0u32
+    pub flood_protect: u32 = 0u32
+    pub pure: u32 = 0u32
+    pub voice: u32 = 0u32
+    pub voice_protocol: u32 = 0u32
+    pub rcon_password: u32 = 0u32
+    pub private_password: u32 = 0u32
+    pub fps: u32 = 0u32
+    pub timeout: u32 = 0u32
+    pub zombie_time: u32 = 0u32
+    pub allow_download: u32 = 0u32
+    pub masters: [u32; 5] = [0u32; 5]
+    pub reconnect_limit: u32 = 0u32
+    pub pad_packets: u32 = 0u32
+    pub kill_server: u32 = 0u32
+    pub lan_force_rate: u32 = 0u32
+    pub strict_auth: u32 = 0u32
+    pub ban_file: u32 = 0u32
+}
+
+/// MAX_STRING_CHARS - 24: longer configstrings are sent in pieces.
+priv const MAX_CHUNK: u64 = 1000
+/// Milliseconds of each frame run while a map settles.
+priv const SETTLE_MSEC: i32 = 100
+
+// ---- configstrings and userinfo ----
+
+/// SV_SendConfigstring
+priv fn send_config_string(mut s: Server, i: u64, index: u64) fails { q.ComError } {
+    let text = s.level.config_strings[index].clone()
+    if text.len() < MAX_CHUNK {
+        s.send_command(.Some(i), join3("cs $index \"", text, "\"\n"))?
+        return
+    }
+    let sent: u64 = 0
+    while sent < text.len() {
+        let name = if sent == 0 { "bcs0" } else if text.len() - sent < MAX_CHUNK { "bcs2" } else { "bcs1" }
+        let end = std.num.min(sent + MAX_CHUNK - 1, text.len())
+        s.send_command(.Some(i), join3("$name $index \"", text.view_of()[sent..end], "\"\n"))?
+        sent = end
+    }
+}
+
+/// Whether the game keeps the server's settings from this client.
+priv fn hides_server_info(s: Server, i: u64, index: u64) -> bool {
+    index == q.CS_SERVERINFO && s.clients[i].in_game
+        && (s.stage.field.vm.load_i32(s.stage.field.entity(i.to_i32()) + ENT_SVFLAGS) & SVF_NOSERVERINFO) != 0
+}
+
+/// SV_UpdateConfigstrings: sends what changed while the client was loading.
+priv fn update_config_strings(mut s: Server, i: u64) fails { q.ComError } {
+    for index in 0..s.clients[i].changed_strings.len() {
+        if !s.clients[i].changed_strings[index] || hides_server_info(s, i, index) { continue }
+        send_config_string(mut s, i, index)?
+        s.clients[i].changed_strings[index] = false
+    }
+}
+
+/// SV_SetConfigstring
+priv fn set_config_string(mut s: Server, index: i32, text: [u8]) fails { q.ComError } {
+    if index < 0 || index.to_u64() >= q.MAX_CONFIGSTRINGS { fail drop_error("SV_SetConfigstring: bad index $index") }
+    let n = index.to_u64()
+    let value = q.cstr(text)
+    if n >= s.level.config_strings.len() || s.level.config_strings[n].view_of().eq(value) { return }
+    s.level.config_strings[n] = value.to_vec()
+    if s.level.state != .Game && !s.level.restarting { return }
+    for i in 0..max_clients(s) {
+        if s.clients[i].state != .Active {
+            if s.clients[i].state == .Primed { s.clients[i].changed_strings[n] = true }
+            continue
+        }
+        if !hides_server_info(s, i, n) { send_config_string(mut s, i, n)? }
+    }
+}
+
+/// SV_SetUserinfo
+priv fn set_userinfo(mut s: Server, index: i32, text: [u8]) fails { q.ComError } {
+    let .Some(i) = client_index(s, index) else { fail drop_error("SV_SetUserinfo: bad index $index") }
+    let value = q.cstr(text)
+    s.clients[i].userinfo = clipped(value, q.MAX_INFO_STRING).to_vec()
+    s.clients[i].name = clipped(q.info_value(value, "name")?, q.MAX_NAME_LENGTH).to_vec()
+}
+
+/// SV_CreateBaseline: entities are first sent as changes from how they are now.
+priv fn create_baselines(mut s: Server) {
+    for n in 1..s.stage.field.num_entities {
+        let ent = s.stage.field.entity(n)
+        if s.stage.field.vm.load_i32(ent + ENT_LINKED) == 0 || n.to_u64() >= s.level.baselines.len() { continue }
+        s.stage.field.vm.store_i32(ent, n)
+        s.level.baselines[n.to_u64()] = q.EntityState.read(s.stage.field.vm.memory(), s.stage.field.vm.index(ent))
+    }
+}
+
+// ---- client slots ----
+
+/// SV_BoundMaxClients: takes a waiting sv_maxclients, within limits.
+priv fn bound_max_clients(mut s: Server, least: i32) fails { q.ComError } {
+    let _ = s.vars.get("sv_maxclients", "8", 0)?
+    let _ = s.vars.take_modified(s.cv.maxclients)
+    let now = int_of(s, s.cv.maxclients)
+    if now < least {
+        s.vars.set("sv_maxclients", "$least")?
+    } else if now > q.MAX_CLIENTS.to_i32() {
+        s.vars.set("sv_maxclients", "${q.MAX_CLIENTS}")?
+    }
+}
+
+/// How many entities the ring of sent ones holds: enough for every client's older snapshots.
+priv fn size_snapshots(mut s: Server) {
+    let backups = if int_of(s, s.cv.dedicated) != 0 { q.PACKET_BACKUP.to_i32() } else { 4 }
+    s.snapshot_capacity = int_of(s, s.cv.maxclients) * backups * q.MAX_SNAPSHOT_ENTITIES.to_i32()
+}
+
+/// SV_Startup
+priv fn startup(mut s: Server) fails { q.ComError } {
+    if s.initialized { fail q.ComError { fatal: true, message: "SV_Startup: svs.initialized" } }
+    bound_max_clients(mut s, 1)?
+    s.clients.clear()
+    for _ in 0..int_of(s, s.cv.maxclients).to_u64() { s.clients.push(Client.new()) }
+    size_snapshots(mut s)
+    s.initialized = true
+    if int_of(s, s.cv.kill_server) != 0 { s.vars.set("sv_killserver", "0")? }
+    s.vars.set("sv_running", "1")?
+}
+
+/// SV_ChangeMaxClients: keeps everyone who is connected.
+priv fn change_max_clients(mut s: Server) fails { q.ComError } {
+    let count: u64 = 1
+    for i in 0..max_clients(s) { if s.clients[i].state.connected() { count = i + 1 } }
+    let old = int_of(s, s.cv.maxclients)
+    bound_max_clients(mut s, count.to_i32())?
+    let new = int_of(s, s.cv.maxclients).to_u64()
+    if new.to_i32() == old { return }
+    for i in 0..s.clients.len() { if !s.clients[i].state.connected() { s.clients[i] = Client.new() } }
+    while s.clients.len() < new { s.clients.push(Client.new()) }
+    while s.clients.len() > new { let _ = try s.clients.pop() }
+    size_snapshots(mut s)
+}
+
+// ---- the game's program ----
+
+/// Reads a file, or .None if there is none.
+priv fn read_file(mut s: Server, name: str) -> Option<Vec<u8>> fails { q.ComError } {
+    let got: Option<Option<Vec<u8>>> = try s.fs.read_file(name)
+    match move got {
+        .Some(data) => data
+        .None => fail drop_error("can't read $name")
+    }
+}
+
+/// SV_ShutdownGameProgs
+priv fn shutdown_game(mut s: Server) fails { q.ComError } {
+    if !s.stage.field.loaded { return }
+    let result = try s.call_game([GAME_SHUTDOWN, 0])
+    s.stage.field.loaded = false
+    s.stage.field.num_entities = 0
+    let _ = result?
+}
+
+/// SV_InitGameVM
+priv fn init_game(mut s: Server, restart: bool) fails { q.ComError } {
+    s.level.entity_text = .Some(q.Tokens {})
+    for i in 0..s.clients.len() { s.clients[i].in_game = false }
+    let now = milliseconds(mut s)?
+    let _ = s.call_game([GAME_INIT, s.level.time, now, if restart { 1 } else { 0 }])?
+}
+
+priv const GAME_PROGRAM: str = "vm/qagame.qvm"
+
+/// SV_InitGameProgs
+priv fn load_game(mut s: Server) fails { q.ComError } {
+    let handle = s.vars.get("bot_enable", "1", q.CVAR_LATCH)?
+    s.bots.enabled = int_of(s, handle) != 0
+    let failed = q.ComError { fatal: true, message: "VM_Create on game failed" }
+    let .Some(file) = read_file(mut s, GAME_PROGRAM)? else { fail failed }
+    match (try vm.Vm.load(file)) {
+        .Ok(program) => { s.stage.field.vm = program }
+        .Err(_) => fail failed
+    }
+    s.stage.field.loaded = true
+    init_game(mut s, false)?
+}
+
+/// SV_RestartGameProgs
+priv fn restart_game(mut s: Server) fails { q.ComError } {
+    if !s.stage.field.loaded { return }
+    let _ = s.call_game([GAME_SHUTDOWN, 1])?
+    let failed = q.ComError { fatal: true, message: "VM_Restart on game failed" }
+    let .Some(file) = read_file(mut s, GAME_PROGRAM)? else { fail failed }
+    if (try s.stage.field.vm.restart(file)) is .Err(_) { fail failed }
+    init_game(mut s, true)?
+}
+
+/// Runs a game frame and moves the clocks on.
+priv fn settle(mut s: Server, bots: bool) fails { q.ComError } {
+    let _ = s.call_game([GAME_RUN_FRAME, s.level.time])?
+    if bots { bot_frame(mut s, s.level.time)? }
+    s.level.time += SETTLE_MSEC
+    s.time += SETTLE_MSEC
+}
+
+/// SV_ClearServer
+priv fn clear_level(mut s: Server) {
+    s.level = Level {}
+    for _ in 0..q.MAX_CONFIGSTRINGS { s.level.config_strings.push([]) }
+    for _ in 0..q.MAX_GENTITIES { s.level.baselines.push(q.EntityState {}) }
+    for i in 0..s.stage.field.placed.len() { s.stage.field.placed[i] = Placed {} }
+    s.stage.field.entities = 0
+    s.stage.field.num_entities = 0
+    s.stage.field.players = 0
+}
+
+/// Loads maps/NAME.bsp for collision (CM_LoadMap).
+priv fn load_collision(mut s: Server, name: str) fails { q.ComError } {
+    let path = "maps/$name.bsp"
+    let .Some(file) = read_file(mut s, path)? else { fail drop_error("Couldn't load $path") }
+    match (try cm.Map.load(path, file, false)) {
+        .Ok(map) => { s.stage.field.map = map }
+        .Err(e) => fail drop_error(e.why)
+    }
+    let lines = std.mem.take(mut s.stage.field.map.messages)
+    for line in lines { if line.developer { debug_print(mut s, line.text) } else { s.print(line.text) } }
+    sync_collision(mut s)
+}
+
+/// Takes over the collision variables, which may change at any time.
+priv fn sync_collision(mut s: Server) {
+    s.stage.field.map.no_areas = int_of(s, s.cv.no_areas) != 0
+    s.stage.field.map.no_curves = int_of(s, s.cv.no_curves) != 0
+    s.stage.field.map.player_curve_clip = int_of(s, s.cv.player_curve_clip) != 0
+}
+
+/// Lets a client that was already here into the new level (the loop in SV_SpawnServer).
+priv fn reconnect(mut s: Server, i: u64, kill_bots: bool) fails { q.ComError } {
+    let bot = s.clients[i].is_bot()
+    if bot && kill_bots {
+        drop_client(mut s, i, "")?
+        return
+    }
+    let denied = s.call_game([GAME_CLIENT_CONNECT, i.to_i32(), 0, if bot { 1 } else { 0 }])?
+    if denied != 0 {
+        drop_client(mut s, i, s.stage.field.vm.text(denied))?
+        return
+    }
+    if !bot {
+        // the new gamestate goes out when the client's next packet arrives
+        s.clients[i].state = .Connected
+        return
+    }
+    s.clients[i].state = .Active
+    s.stage.field.vm.store_i32(s.stage.field.entity(i.to_i32()), i.to_i32())
+    s.clients[i].in_game = true
+    s.clients[i].delta_message = -1
+    s.clients[i].last_snapshot_time = 0
+    let _ = s.call_game([GAME_CLIENT_BEGIN, i.to_i32()])?
+}
+
+/// SV_SpawnServer: starts a map, keeping the clients that are connected.
+priv fn spawn_server(mut s: Server, name: str, kill_bots: bool) fails { q.ComError } {
+    shutdown_game(mut s)?
+    s.print("------ Server Initialization ------\n")
+    s.print("Server: $name\n")
+    s.notes.push(.MapLoading)
+    s.stage.field.map = cm.Map.empty()
+    if int_of(s, s.cv.server_running) == 0 {
+        startup(mut s)?
+    } else if s.vars.vars[s.cv.maxclients.to_u64()].modified {
+        change_max_clients(mut s)?
+    }
+    s.fs.clear_pak_references(0)
+    s.sent_entities.clear()
+    s.next_snapshot_entity = 0
+    s.snap_flag ^= q.SNAPFLAG_SERVERCOUNT
+    s.vars.set("nextmap", "map_restart 0")?
+    let before = s.level.time
+    for i in 0..max_clients(s) { if s.clients[i].state.connected() { s.clients[i].old_server_time = before } }
+    clear_level(mut s)
+    s.vars.set("cl_paused", "0")?
+    let now = milliseconds(mut s)?
+    s.level.checksum_feed = random_key(mut s) ^ now
+    s.fs.set_checksum_feed(s.level.checksum_feed)
+    load_collision(mut s, name)?
+    s.vars.set("mapname", name)?
+    s.vars.set("sv_mapChecksum", "${s.stage.field.map.checksum.to_i32()}")?
+    s.level.server_id = s.com.frame_time
+    s.level.restarted_server_id = s.com.frame_time
+    s.level.checksum_feed_server_id = s.com.frame_time
+    s.vars.set("sv_serverid", "${s.level.server_id}")?
+    s.stage.field.clear_world()?
+    s.level.state = .Loading
+    load_game(mut s)?
+    let _ = s.vars.take_modified(s.cv.gametype)
+    for _ in 0..3 { settle(mut s, true)? }
+    create_baselines(mut s)
+    for i in 0..max_clients(s) { if s.clients[i].state.connected() { reconnect(mut s, i, kill_bots)? } }
+    settle(mut s, true)?
+    publish_paks(mut s)?
+    let system = s.vars.info_string_big(q.CVAR_SYSTEMINFO)?
+    s.vars.modified_flags &= ~q.CVAR_SYSTEMINFO
+    set_config_string(mut s, q.CS_SYSTEMINFO.to_i32(), system)?
+    let info = s.vars.info_string(q.CVAR_SERVERINFO)?
+    set_config_string(mut s, q.CS_SERVERINFO.to_i32(), info)?
+    s.vars.modified_flags &= ~q.CVAR_SERVERINFO
+    s.level.state = .Game
+    s.next_heartbeat = -9999999
+    s.print("-----------------------------------\n")
+}
+
+/// Tells clients which paks they may use and which they need.
+priv fn publish_paks(mut s: Server) fails { q.ComError } {
+    if int_of(s, s.cv.pure) != 0 {
+        let sums = s.fs.loaded_pak_checksums()
+        s.vars.set("sv_paks", sums)?
+        if sums.is_empty() { s.print("WARNING: sv_pure set but no PK3 files loaded\n") }
+        s.vars.set("sv_pakNames", s.fs.loaded_pak_names())?
+        // clients need the paks these are in to pass the pure check
+        for path in ["vm/cgame.qvm", "vm/ui.qvm"] {
+            if (try s.fs.open_read(path)) is .Ok(o) && o.handle != 0 { s.fs.close(o.handle) }
+        }
+    } else {
+        s.vars.set("sv_paks", "")?
+        s.vars.set("sv_pakNames", "")?
+    }
+    s.vars.set("sv_referencedPaks", s.fs.referenced_pak_checksums())?
+    s.vars.set("sv_referencedPakNames", s.fs.referenced_pak_names())?
+}
+
+// ---- starting and stopping ----
+
+/// SV_Init: declares the server's variables and commands.
+priv fn init_server(mut s: Server) fails { q.ComError } {
+    add_operator_commands(mut s)
+    let info = q.CVAR_SERVERINFO
+    let saved = q.CVAR_SERVERINFO | q.CVAR_ARCHIVE
+    let system = q.CVAR_SYSTEMINFO | q.CVAR_ROM
+    let _ = s.vars.get("dmflags", "0", info)?
+    let _ = s.vars.get("fraglimit", "20", info)?
+    let _ = s.vars.get("timelimit", "0", info)?
+    s.cv.gametype = s.vars.get("g_gametype", "0", info | q.CVAR_LATCH)?
+    let _ = s.vars.get("sv_keywords", "", info)?
+    s.cv.map_name = s.vars.get("mapname", "nomap", info | q.CVAR_ROM)?
+    s.cv.private_clients = s.vars.get("sv_privateClients", "0", info)?
+    s.cv.host_name = s.vars.get("sv_hostname", "noname", saved)?
+    s.cv.maxclients = s.vars.get("sv_maxclients", "8", info | q.CVAR_LATCH)?
+    s.cv.min_rate = s.vars.get("sv_minRate", "0", saved)?
+    s.cv.max_rate = s.vars.get("sv_maxRate", "0", saved)?
+    s.cv.download_rate = s.vars.get("sv_dlRate", "100", saved)?
+    s.cv.min_ping = s.vars.get("sv_minPing", "0", saved)?
+    s.cv.max_ping = s.vars.get("sv_maxPing", "0", saved)?
+    s.cv.flood_protect = s.vars.get("sv_floodProtect", "1", saved)?
+    let _ = s.vars.get("sv_cheats", "1", system)?
+    let _ = s.vars.get("sv_serverid", "0", system)?
+    s.cv.pure = s.vars.get("sv_pure", "1", q.CVAR_SYSTEMINFO)?
+    s.cv.voice = s.vars.get("sv_voip", "1", q.CVAR_LATCH)?
+    s.vars.check_range(s.cv.voice, 0.0, 1.0, true)?
+    s.cv.voice_protocol = s.vars.get("sv_voipProtocol", if int_of(s, s.cv.voice) != 0 { "opus" } else { "" }, system)?
+    let _ = s.vars.get("sv_paks", "", system)?
+    let _ = s.vars.get("sv_pakNames", "", system)?
+    let _ = s.vars.get("sv_referencedPaks", "", system)?
+    let _ = s.vars.get("sv_referencedPakNames", "", system)?
+    s.cv.rcon_password = s.vars.get("rconPassword", "", q.CVAR_TEMP)?
+    s.cv.private_password = s.vars.get("sv_privatePassword", "", q.CVAR_TEMP)?
+    s.cv.fps = s.vars.get("sv_fps", "20", q.CVAR_TEMP)?
+    s.cv.timeout = s.vars.get("sv_timeout", "200", q.CVAR_TEMP)?
+    s.cv.zombie_time = s.vars.get("sv_zombietime", "2", q.CVAR_TEMP)?
+    let _ = s.vars.get("nextmap", "", q.CVAR_TEMP)?
+    s.cv.allow_download = s.vars.get("sv_allowDownload", "0", info)?
+    let _ = s.vars.get("sv_dlURL", "", saved)?
+    for i in 0u64..5 {
+        let master = s.settings.masters[i].clone()
+        s.cv.masters[i] = s.vars.get("sv_master${i + 1}", master, if i < 2 { 0 } else { q.CVAR_ARCHIVE })?
+    }
+    s.cv.reconnect_limit = s.vars.get("sv_reconnectlimit", "3", 0)?
+    let _ = s.vars.get("sv_showloss", "0", 0)?
+    s.cv.pad_packets = s.vars.get("sv_padPackets", "0", 0)?
+    s.cv.kill_server = s.vars.get("sv_killserver", "0", 0)?
+    let _ = s.vars.get("sv_mapChecksum", "", q.CVAR_ROM)?
+    s.cv.lan_force_rate = s.vars.get("sv_lanForceRate", "1", q.CVAR_ARCHIVE)?
+    s.cv.strict_auth = s.vars.get("sv_strictAuth", "1", q.CVAR_ARCHIVE)?
+    s.cv.ban_file = s.vars.get("sv_banFile", "serverbans.dat", q.CVAR_ARCHIVE)?
+    init_bots(mut s)?
+    s.commands.add_text("rehashbans\n")
+}
+
+/// SV_FinalMessage: tells everyone why the server is stopping, twice in case a packet is lost.
+priv fn final_message(mut s: Server, reason: str) fails { q.ComError } {
+    for _ in 0..2 {
+        for i in 0..max_clients(s) {
+            if !s.clients[i].state.connected() { continue }
+            if s.clients[i].link.chan.remote != .Loopback {
+                s.send_command(.Some(i), "print \"$reason\n\"\n")?
+                s.send_command(.Some(i), "disconnect \"$reason\"")?
+            }
+            s.clients[i].last_snapshot_time = 0
+            send_snapshot(mut s, i)?
+        }
+    }
+}
+
+/// SV_Shutdown: stops the server if it runs. What goes wrong meanwhile is only printed.
+pub fn Server.shutdown_server(mut s: Server, reason: str) {
+    if !s.com.started || int_of(s, s.cv.server_running) == 0 { return }
+    s.print("----- Server Shutdown ($reason) -----\n")
+    if !s.com.in_error { complain(mut s, try final_message(mut s, reason)) }
+    master_shutdown(mut s)
+    complain(mut s, try shutdown_game(mut s))
+    clear_level(mut s)
+    s.stage.field.map = cm.Map.empty()
+    for i in 0..s.clients.len() { close_download(mut s, i) }
+    s.clients.clear()
+    s.sent_entities.clear()
+    s.initialized = false
+    s.time = 0
+    s.snap_flag = 0
+    s.snapshot_capacity = 0
+    s.next_snapshot_entity = 0
+    s.next_heartbeat = 0
+    s.authorize = .Bad
+    for i in 0..s.challenges.len() { s.challenges[i] = Challenge {} }
+    for i in 0u64..5 { s.masters[i] = Master {} }
+    complain(mut s, try s.vars.set("sv_running", "0"))
+    complain(mut s, try s.vars.set("ui_singlePlayerActive", "0"))
+    s.print("---------------------------\n")
+    if int_of(s, s.cv.kill_server) != 2 { s.notes.push(.Disconnect { flush: false }) }
+}
+
+/// Prints an error that must not stop what is going on.
+priv fn complain(mut s: Server, result: Result<(), q.ComError>) {
+    if result is .Err(e) { s.print("${e.message}\n") }
+}

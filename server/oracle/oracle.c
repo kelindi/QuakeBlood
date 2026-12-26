@@ -1,0 +1,266 @@
+/* Runs the unmodified C server against a script, on a made-up clock and without sockets, and
+ * prints a line of hashes for every second of the match.
+ *   oracle SCRIPT BASEPATH HOMEPATH [full]
+ * match_tests.blood does the same with the Blood server and must get the same lines.
+ * Console text goes to stderr. */
+#include "../server/server.h"
+#include "../qcommon/vm_local.h"
+#include "../sys/sys_local.h"
+
+typedef unsigned long long u64;
+static int clock_ms = 1000, full;
+static char *base_path, *home_path;
+
+/* ---- what sys_main.c and the host provide ---- */
+int Sys_Milliseconds(void) { return clock_ms; }
+static u64 seed = 1;
+static unsigned bits(void) {
+	seed ^= seed >> 12; seed ^= seed << 25; seed ^= seed >> 27;
+	return (unsigned)((seed * 0x2545F4914F6CDD1Dull) >> 32);
+}
+int oracle_rand(void) { return bits() & 0x7fffffff; }
+void oracle_srand(unsigned s) {}
+static u64 bot_seed;
+int oracle_bot_rand(void) { bot_seed = 6364136223846793005ull * bot_seed + 1; return bot_seed >> 33; }
+time_t oracle_time(time_t *t) { if (t) *t = 0; return 0; }
+qboolean Sys_RandomBytes(byte *s, int len) {
+	static int first = 1; unsigned v;
+	if (first) { first = 0; memset(s, 1, len); return qtrue; }
+	v = bits(); memcpy(s, &v, len); return qtrue;
+}
+void Sys_Print(const char *m) { fputs(m, stderr); }
+Q_NO_RETURN void Sys_Error(const char *f, ...) { va_list a; va_start(a, f); printf("fatal "); vprintf(f, a); printf("\n"); exit(3); }
+Q_NO_RETURN void Sys_Quit(void) { printf("quit\n"); exit(0); }
+void Sys_Init(void) { Cvar_Set("arch", "oracle"); Cvar_Get("username", "", CVAR_ROM); }
+char *Sys_ConsoleInput(void) { return NULL; }
+void Sys_InitPIDFile(const char *d) {}
+void Sys_RemovePIDFile(const char *d) {}
+cpuFeatures_t Sys_GetProcessorFeatures(void) { return 0; }
+char *Sys_DefaultInstallPath(void) { return base_path; }
+char *Sys_DefaultAppPath(void) { return base_path; }
+char *Sys_HomeConfigPath(void) { return home_path; }
+char *Sys_HomeDataPath(void) { return home_path; }
+char *Sys_HomeStatePath(void) { return home_path; }
+char *Sys_DefaultHomeConfigPath(void) { return home_path; }
+char *Sys_DefaultHomeDataPath(void) { return home_path; }
+char *Sys_DefaultHomeStatePath(void) { return home_path; }
+qboolean Sys_MigrateToXDG(void) { return qfalse; }
+void Sys_SetBinaryPath(const char *p) {}
+char *Sys_BinaryPath(void) { return base_path; }
+char *Sys_ParseProtocolUri(const char *u) { return NULL; }
+qboolean Sys_OpenFolderInFileManager(const char *p, qboolean c) { return qfalse; }
+void Sys_UnloadDll(void *h) {}
+void *Sys_LoadGameDll(const char *n, vmMainProc *e, intptr_t (*c)(intptr_t, ...)) { return NULL; }
+char *Sys_SteamPath(void) { return ""; }
+char *Sys_GogPath(void) { return ""; }
+char *Sys_MicrosoftStorePath(void) { return ""; }
+void Sys_AnsiColorPrint(const char *m) { Sys_Print(m); }
+void Sys_Sleep(int m) {}
+unsigned int CON_LogRead(char *out, unsigned int size) { return 0; }
+void Sys_SigHandler(int s) { exit(4); }
+
+/* ---- hashes ---- */
+static u64 hash(u64 h, const void *data, int len) {
+	const byte *p = data; unsigned w; int i;
+	for (i = 0; i + 4 <= len; i += 4) { memcpy(&w, p + i, 4); h = (h ^ w) * 1099511628211ull; }
+	for (; i < len; i++) h = (h ^ p[i]) * 1099511628211ull;
+	return h;
+}
+#define START 14695981039346656037ull
+
+/* Packets for other machines. */
+void oracle_send(int length, const void *data, netadr_t to) {
+	int i; const byte *p = data;
+	printf("out %s ", NET_AdrToStringwPort(to));
+	for (i = 0; i < length; i++) if (p[i] >= 32 && p[i] < 127 && p[i] != '%') putchar(p[i]); else printf("%%%02x", p[i]);
+	printf("\n");
+}
+
+/* Com_Frame waits by calling this. */
+void oracle_sleep(int wait, int needed) { clock_ms += wait > 0 ? wait : needed > 0 ? 1 : 0; }
+
+/* ---- a client over loopback ---- */
+static struct {
+	int state;	/* 0 none, 1 waits for connectResponse, 2 connected, 3 has a gamestate */
+	netchan_t chan;
+	char info[1024];
+	int challenge, server_id, feed, sequence, commands, snapshot, reliable, acked, frame, count;
+	char server_commands[64][MAX_STRING_CHARS], mine[64][MAX_STRING_CHARS];
+	usercmd_t last;
+	u64 wire;
+} cl;
+
+static void client_connect(const char *info) {
+	netadr_t to; char line[MAX_INFO_STRING + 20];
+	memset(&to, 0, sizeof to); to.type = NA_LOOPBACK;
+	u64 wire = cl.wire;
+	memset(&cl, 0, sizeof cl);
+	cl.wire = wire;
+	cl.state = 1;
+	Q_strncpyz(cl.info, info, sizeof cl.info);
+	Com_sprintf(line, sizeof line, "connect \"%s\\protocol\\71\\qport\\77\\challenge\\0\"", info);
+	NET_OutOfBandData(NS_CLIENT, to, (byte *)line, strlen(line));
+}
+
+void oracle_client_packet(netadr_t from, msg_t *m) {
+	cl.wire = hash(cl.wire, m->data, m->cursize);
+	if (full) printf("  packet %d %llx\n", m->cursize, cl.wire);
+	if (*(int *)m->data == -1) {
+		if (cl.state == 1 && !strncmp((char *)m->data + 4, "connectResponse", 15)) {
+			netadr_t to; memset(&to, 0, sizeof to); to.type = NA_LOOPBACK;
+			Netchan_Setup(NS_CLIENT, &cl.chan, to, 77, 0, qfalse);
+			cl.state = 2;
+		} else if (full) { int k; printf("  oob "); for (k = 4; k < m->cursize; k++) putchar(m->data[k] == 10 ? 32 : m->data[k]); printf("\n"); };
+		return;
+	}
+	if (cl.state < 2) return;
+	if (cl.frame % 37 == 5) return;	/* lost on the way */
+	if (!Netchan_Process(&cl.chan, m)) return;
+	cl.sequence = LittleLong(*(int *)m->data);
+	cl.snapshot = 0;
+	MSG_Bitstream(m);
+	cl.acked = MSG_ReadLong(m);
+	for (;;) {
+		int c = MSG_ReadByte(m);
+		if (c == svc_serverCommand) {
+			int n = MSG_ReadLong(m); char *s = MSG_ReadString(m);
+			if (cl.commands >= n) continue;
+			cl.commands = n;
+			Q_strncpyz(cl.server_commands[n & 63], s, MAX_STRING_CHARS);
+			if (!strncmp(s, "disconnect", 10)) cl.state = 0;
+			continue;
+		}
+		if (c == svc_gamestate) {
+			cl.commands = MSG_ReadLong(m);
+			cl.server_id = sv.serverId; cl.feed = sv.checksumFeed;
+			cl.state = 3;
+		} else if (c == svc_snapshot) cl.snapshot = 1;
+		break;
+	}
+}
+
+static void client_command(const char *s) { cl.reliable++; Q_strncpyz(cl.mine[cl.reliable & 63], s, MAX_STRING_CHARS); }
+
+static void client_move(usercmd_t *c, int time) {
+	int n = cl.count++;
+	memset(c, 0, sizeof *c);
+	c->serverTime = time;
+	c->angles[0] = ((n / 64 % 5 - 2) * 1500) & 65535;
+	c->angles[1] = (n * 137) & 65535;
+	c->buttons = (n / 30) % 2;
+	c->weapon = 1 + n / 200 % 8;
+	c->forwardmove = n / 40 % 3 != 2 ? 127 : -127;
+	c->rightmove = (n / 25 % 3 - 1) * 127;
+	c->upmove = n % 50 < 3 ? 127 : 0;
+}
+
+static void client_frame(void) {
+	msg_t m; byte data[MAX_MSGLEN]; int i, key; usercmd_t c; netadr_t from;
+	MSG_Init(&m, data, sizeof data);
+	cl.frame++;
+	while (NET_GetLoopPacket(NS_CLIENT, &from, &m)) oracle_client_packet(from, &m);
+	if (cl.state < 2) return;
+	MSG_Init(&m, data, sizeof data);
+	MSG_Bitstream(&m);
+	MSG_WriteLong(&m, cl.server_id);
+	MSG_WriteLong(&m, cl.sequence);
+	MSG_WriteLong(&m, cl.commands);
+	for (i = cl.acked + 1; i <= cl.reliable; i++) {
+		MSG_WriteByte(&m, clc_clientCommand); MSG_WriteLong(&m, i); MSG_WriteString(&m, cl.mine[i & 63]);
+	}
+	if (cl.state == 3) {
+		MSG_WriteByte(&m, cl.snapshot && cl.frame % 40 ? clc_move : clc_moveNoDelta);
+		MSG_WriteByte(&m, 2);
+		key = cl.feed ^ cl.sequence ^ MSG_HashKey(cl.server_commands[cl.commands & 63], 32);
+		for (i = 0; i < 2; i++) {
+			usercmd_t old = cl.last;
+			if (i == 0) memset(&old, 0, sizeof old);
+			client_move(&c, sv.time - 25 + i * 25);
+			MSG_WriteDeltaUsercmdKey(&m, key, &old, &c);
+			cl.last = c;
+		}
+	}
+	MSG_WriteByte(&m, clc_EOF);
+	Netchan_Transmit(&cl.chan, m.cursize, m.data);
+	while (cl.chan.unsentFragments) Netchan_TransmitNextFragment(&cl.chan);
+}
+
+/* ---- the script ---- */
+static char *script;
+
+static void run_script(void) {
+	while (script && *script) {
+		char *end = strchr(script, '\n'), line[MAX_STRING_CHARS], *what, *rest;
+		int len = end ? end - script : strlen(script);
+		if (len == 0 || script[0] == '#') { script += len + (end != NULL); continue; }
+		Q_strncpyz(line, script, len + 1);
+		if (atoi(line) + 1000 > clock_ms) return;
+		script += len + (end != NULL);
+		what = strchr(line, ' ') + 1; rest = strchr(what, ' ');
+		if (rest) *rest++ = 0; else rest = "";
+		if (!strcmp(what, "console")) { char *b = Z_Malloc(strlen(rest) + 1); strcpy(b, rest); Com_QueueEvent(0, SE_CONSOLE, 0, 0, strlen(rest) + 1, b); }
+		else if (!strcmp(what, "connect")) client_connect(rest);
+		else if (!strcmp(what, "client")) client_command(rest);
+		else if (!strcmp(what, "udp")) {
+			netadr_t from; msg_t m; byte data[MAX_MSGLEN];
+			char *text = strchr(rest, ' '); *text++ = 0;
+			NET_StringToAdr(rest, &from, NA_IP);
+			MSG_Init(&m, data, sizeof data);
+			*(int *)data = -1; strcpy((char *)data + 4, text); m.cursize = 4 + strlen(text);
+			if (com_sv_running->integer) Com_RunAndTimeServerPacket(&from, &m);
+		} else if (!strcmp(what, "end")) { printf("end\n"); fflush(stdout); exit(0); }
+		else Com_Error(ERR_FATAL, "bad script line %s", what);
+	}
+}
+
+/* ---- reports ---- */
+static u64 string_hash(void) {
+	u64 h = START; int i;
+	for (i = 0; i < MAX_CONFIGSTRINGS; i++) if (sv.configstrings[i]) h = hash(h ^ i, sv.configstrings[i], strlen(sv.configstrings[i]));
+	return h;
+}
+
+static void report(void) {
+	static int last_id, last_second = -1, last_ten;
+	int i;
+	if (!com_sv_running->integer || !gvm) return;
+	if (sv.serverId != last_id) {
+		u64 b = START; char text[4096]; const char *p = CM_EntityString();
+		last_id = sv.serverId;
+		for (i = 0; i < MAX_GENTITIES; i++) b = hash(b, &sv.svEntities[i].baseline, sizeof(entityState_t));
+		printf("map %s id=%d strings=%llx baselines=%llx text=%llx\n", sv_mapname->string, sv.serverId, string_hash(), b, hash(START, p, strlen(p)));
+		if (full) for (i = 0; i < MAX_CONFIGSTRINGS; i++) if (sv.configstrings[i] && *sv.configstrings[i]) printf("  string %d %s\n", i, sv.configstrings[i]);
+	}
+	if (full) {
+		int size = gvm->dataMask + 1 - 0x10000;
+		printf("  frame clock=%d mem=%llx bots=%llx rand=%llx\n", clock_ms, svs.time % 1000 == 0 ? hash(START, gvm->dataBase, size) : 0, bot_seed, seed);
+		for (i = 0; i < sv.num_entities; i++) printf("  e %d %llx\n", i, hash(START, SV_GentityNum(i), sv.gentitySize));
+		for (i = 0; i < sv_maxclients->integer; i++) if (svs.clients[i].state) {
+			playerState_t *p = SV_GameClientNum(i);
+			printf("  c %d %d time=%d at=%08x,%08x,%08x %llx\n", i, svs.clients[i].state, p->commandTime, *(int *)&p->origin[0], *(int *)&p->origin[1], *(int *)&p->origin[2], hash(START, p, sv.gameClientSize));
+		}
+	}
+	if (svs.time / 1000 != last_second) {
+		u64 e, c;
+		last_second = svs.time / 1000;
+		e = hash(START, sv.gentities, sv.num_entities * sv.gentitySize);
+		c = hash(START, sv.gameClients, sv_maxclients->integer * sv.gameClientSize);
+		printf("t %d n=%d entities=%llx clients=%llx strings=%llx wire=%llx\n", svs.time, sv.num_entities, e, c, string_hash(), cl.wire);
+		if (last_second / 10 != last_ten) {
+			last_ten = last_second / 10;
+			printf("memory %llx\n", hash(START, gvm->dataBase, gvm->dataMask + 1 - 0x10000));
+		}
+	}
+}
+
+int main(int argc, char **argv) {
+	static char line[MAX_STRING_CHARS], text[65536]; char *end;
+	FILE *f = fopen(argv[1], "r");
+	base_path = argv[2]; home_path = argv[3]; full = argc > 4;
+	text[fread(text, 1, sizeof text - 1, f)] = 0;
+	/* the first line is the command line */
+	end = strchr(text, '\n'); *end = 0; script = end + 1;
+	Q_strncpyz(line, text, sizeof line);
+	Com_Init(line);
+	for (;;) { run_script(); Com_Frame(); client_frame(); report(); }
+}

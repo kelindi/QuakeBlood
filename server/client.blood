@@ -1,0 +1,120 @@
+/// What the server keeps for each client (client_t in server.h).
+namespace server
+
+/// clientState_t
+@derive(Copy, Eq, Ord)
+pub enum ClientState {
+    /// The slot can be used for a new connection.
+    Free
+    /// Disconnected, but not reused for a couple of seconds.
+    Zombie
+    /// Has a slot, but no gamestate yet.
+    Connected
+    /// Was sent a gamestate, but hasn't sent a move.
+    Primed
+    Active
+}
+
+/// CS_CONNECTED or later
+@inline
+pub fn ClientState.connected(s: ClientState) -> bool { !(s == .Free || s == .Zombie) }
+
+/// clientSnapshot_t: what a client was sent, to send changes from.
+pub struct Snapshot {
+    pub area_bytes: u64 = 0
+    /// Areas that can't be seen, one bit each.
+    pub area_bits: [u8; 32] = [0u8; 32]
+    /// playerState_t
+    pub player: q.PlayerState = q.PlayerState {}
+    pub num_entities: i32 = 0i32
+    /// Index of the first entity in the ring of sent entities.
+    pub first_entity: i32 = 0i32
+    pub message_sent: i32 = 0i32
+    pub message_acked: i32 = 0i32
+    pub message_size: i32 = 0i32
+}
+
+/// voipServerPacket_t
+pub struct Voice {
+    pub generation: i32
+    pub sequence: i32
+    pub frames: i32
+    pub sender: i32
+    pub flags: i32
+    pub data: Vec<u8>
+}
+
+/// The file a client is being sent. `name` empty means none.
+pub struct Download {
+    pub name: Vec<u8> = []
+    /// Open file, or 0.
+    pub handle: i32 = 0i32
+    pub size: i32 = 0i32
+    pub count: i32 = 0i32
+    /// The last block sent, awaiting its acknowledgement.
+    pub client_block: i32 = 0i32
+    pub current_block: i32 = 0i32
+    pub xmit_block: i32 = 0i32
+    /// The window, by block number modulo 48. An empty block marks the end.
+    pub blocks: Vec<Vec<u8>> = []
+    pub eof: bool = false
+    pub send_time: i32 = 0i32
+    /// When the host was asked for the file, while it hasn't answered.
+    pub asked: Option<i32> = .None
+}
+
+pub struct Client {
+    pub state: ClientState = .Free
+    /// The client's settings as an info string: its name and so on.
+    pub userinfo: Vec<u8> = []
+    /// Commands not yet acknowledged, by sequence modulo 64.
+    pub reliable: Vec<Vec<u8>> = []
+    pub reliable_sequence: i32 = 0i32
+    pub reliable_acknowledge: i32 = 0i32
+    pub reliable_sent: i32 = 0i32
+    pub message_acknowledge: i32 = 0i32
+    pub gamestate_message: i32 = 0i32
+    pub challenge: i32 = 0i32
+    pub last_cmd: q.UserCmd = q.UserCmd {}
+    pub last_command: i32 = 0i32
+    /// Has an entity in the game (gentity != NULL).
+    pub in_game: bool = false
+    pub name: Vec<u8> = []
+    pub download: Download = Download {}
+    pub delta_message: i32 = 0i32
+    pub next_reliable_time: i32 = 0i32
+    pub last_packet_time: i32 = 0i32
+    pub last_connect_time: i32 = 0i32
+    pub last_snapshot_time: i32 = 0i32
+    pub rate_delayed: bool = false
+    pub timeout_count: i32 = 0i32
+    pub frames: Vec<Snapshot> = []
+    pub ping: i32 = 0i32
+    /// Bytes a second
+    pub rate: i32 = 0i32
+    pub snapshot_msec: i32 = 0i32
+    pub pure_authentic: bool = false
+    /// The client has sent its pak checksums, good or bad.
+    pub got_checksums: bool = false
+    /// The connection, with the last command received and the messages that wait their turn.
+    pub link: q.ServerChan = q.ServerChan.new(q.NetChan.new(.Server, .Bad, 0, 0, false))
+    pub has_voice: bool = false
+    pub mute_all: bool = false
+    pub muted: [bool; 64] = [false; 64]
+    pub voices: Vec<Voice> = []
+    pub old_server_time: i32 = 0i32
+    /// Configstrings that changed since the gamestate was sent.
+    pub changed_strings: Vec<bool> = []
+    pub compat: bool = false
+}
+
+/// A zeroed client_t with its arrays in place.
+pub fn Client.new() -> Client {
+    let c = Client {}
+    for _ in 0..q.MAX_RELIABLE_COMMANDS { c.reliable.push([]) }
+    for _ in 0..q.PACKET_BACKUP { c.frames.push(Snapshot {}) }
+    for _ in 0..q.MAX_CONFIGSTRINGS { c.changed_strings.push(false) }
+    c
+}
+
+pub fn Client.is_bot(c: Client) -> bool { c.link.chan.remote == .Bot }

@@ -1,0 +1,548 @@
+/// The commands of the server's console and of rcon (sv_ccmds.c), and those of common.c and files.c.
+namespace server
+
+priv const CMD_HEARTBEAT: u32 = 1
+priv const CMD_KICK: u32 = 2
+priv const CMD_BANUSER: u32 = 3
+priv const CMD_BANCLIENT: u32 = 4
+priv const CMD_KICKBOTS: u32 = 5
+priv const CMD_KICKALL: u32 = 6
+priv const CMD_KICKNUM: u32 = 7
+priv const CMD_STATUS: u32 = 8
+priv const CMD_SERVERINFO: u32 = 9
+priv const CMD_SYSTEMINFO: u32 = 10
+priv const CMD_DUMPUSER: u32 = 11
+priv const CMD_MAP_RESTART: u32 = 12
+priv const CMD_SECTORLIST: u32 = 13
+priv const CMD_MAP: u32 = 14
+priv const CMD_KILLSERVER: u32 = 15
+priv const CMD_SAY: u32 = 16
+priv const CMD_TELL: u32 = 17
+priv const CMD_SAYTO: u32 = 18
+priv const CMD_REHASHBANS: u32 = 19
+priv const CMD_LISTBANS: u32 = 20
+priv const CMD_BANADDR: u32 = 21
+priv const CMD_EXCEPTADDR: u32 = 22
+priv const CMD_BANDEL: u32 = 23
+priv const CMD_EXCEPTDEL: u32 = 24
+priv const CMD_FLUSHBANS: u32 = 25
+priv const CMD_SETENV: u32 = 30
+priv const CMD_ERROR: u32 = 31
+priv const CMD_CRASH: u32 = 32
+priv const CMD_FREEZE: u32 = 33
+priv const CMD_QUIT: u32 = 34
+priv const CMD_CHANGEVECTORS: u32 = 35
+priv const CMD_WRITECONFIG: u32 = 36
+priv const CMD_GAME_RESTART: u32 = 37
+priv const CMD_VMPROFILE: u32 = 38
+priv const CMD_VMINFO: u32 = 39
+priv const CMD_DIR: u32 = 40
+priv const CMD_FDIR: u32 = 41
+priv const CMD_TOUCHFILE: u32 = 42
+priv const CMD_PATH: u32 = 43
+priv const CMD_NET_RESTART: u32 = 44
+
+/// CS_WARMUP, which the game code and the server agree on.
+priv const CS_WARMUP: i32 = 5
+/// The width of a key in an info listing.
+priv const KEY_WIDTH: u64 = 20
+
+/// SV_AddOperatorCommands
+priv fn add_operator_commands(mut s: Server) {
+    for (name, id) in [
+        ("heartbeat", CMD_HEARTBEAT), ("kick", CMD_KICK), ("kickbots", CMD_KICKBOTS), ("kickall", CMD_KICKALL),
+        ("kicknum", CMD_KICKNUM), ("clientkick", CMD_KICKNUM), ("status", CMD_STATUS), ("serverinfo", CMD_SERVERINFO),
+        ("systeminfo", CMD_SYSTEMINFO), ("dumpuser", CMD_DUMPUSER), ("map_restart", CMD_MAP_RESTART),
+        ("sectorlist", CMD_SECTORLIST), ("map", CMD_MAP), ("devmap", CMD_MAP), ("spmap", CMD_MAP), ("spdevmap", CMD_MAP),
+        ("killserver", CMD_KILLSERVER), ("rehashbans", CMD_REHASHBANS), ("listbans", CMD_LISTBANS),
+        ("banaddr", CMD_BANADDR), ("exceptaddr", CMD_EXCEPTADDR), ("bandel", CMD_BANDEL), ("exceptdel", CMD_EXCEPTDEL),
+        ("flushbans", CMD_FLUSHBANS),
+    ] { s.commands.add(name, id) }
+    if int_of(s, s.cv.standalone) == 0 {
+        s.commands.add("banUser", CMD_BANUSER)
+        s.commands.add("banClient", CMD_BANCLIENT)
+    }
+    if int_of(s, s.cv.dedicated) != 0 {
+        s.commands.add("say", CMD_SAY)
+        s.commands.add("tell", CMD_TELL)
+        s.commands.add("sayto", CMD_SAYTO)
+        s.commands.set_completer("sayto", .Player)
+    }
+    for name in ["map", "devmap", "spmap", "spdevmap"] {
+        s.commands.set_completer(name, .Files(q.FileQuery { dir: "maps", ext: "bsp", strip_ext: true }))
+    }
+}
+
+/// The commands Com_Init, FS_Startup and NET_Init add.
+priv fn add_common_commands(mut s: Server) {
+    for (name, id) in [
+        ("path", CMD_PATH), ("dir", CMD_DIR), ("fdir", CMD_FDIR), ("touchFile", CMD_TOUCHFILE), ("setenv", CMD_SETENV),
+        ("quit", CMD_QUIT), ("changeVectors", CMD_CHANGEVECTORS), ("writeconfig", CMD_WRITECONFIG),
+        ("game_restart", CMD_GAME_RESTART), ("net_restart", CMD_NET_RESTART),
+    ] { s.commands.add(name, id) }
+    s.commands.set_completer("writeconfig", .Files(q.FileQuery { ext: "cfg", any_disk: true }))
+    if int_of(s, s.cv.developer) != 0 {
+        s.commands.add("error", CMD_ERROR)
+        s.commands.add("crash", CMD_CRASH)
+        s.commands.add("freeze", CMD_FREEZE)
+    }
+}
+
+/// Runs one of the commands above. Its words are in commands.args.
+priv fn server_command(mut s: Server, id: u32) fails { q.ComError } {
+    match id {
+        CMD_HEARTBEAT => { s.next_heartbeat = -9999999 }
+        CMD_KILLSERVER => s.shutdown_server("killserver")
+        CMD_MAP => map_command(mut s)?
+        CMD_REHASHBANS => read_bans(mut s)
+        CMD_SETENV | CMD_ERROR | CMD_CRASH | CMD_FREEZE | CMD_QUIT | CMD_CHANGEVECTORS | CMD_WRITECONFIG
+            | CMD_GAME_RESTART | CMD_VMPROFILE | CMD_VMINFO | CMD_DIR | CMD_FDIR | CMD_TOUCHFILE | CMD_PATH
+            | CMD_NET_RESTART => common_command(mut s, id)?
+        CMD_MAP_RESTART => map_restart(mut s)?
+        CMD_SECTORLIST => {
+            let text = s.stage.field.list_sectors()
+            s.print_long(text)
+        }
+        _ => {
+            if int_of(s, s.cv.server_running) == 0 {
+                s.print("Server is not running.\n")
+                return
+            }
+            running_command(mut s, id)?
+        }
+    }
+}
+
+/// The commands that need a running server.
+priv fn running_command(mut s: Server, id: u32) fails { q.ComError } {
+    match id {
+        CMD_KICK => kick(mut s)?
+        CMD_KICKNUM => kick_number(mut s)?
+        CMD_KICKBOTS => kick_each(mut s, true)?
+        CMD_KICKALL => kick_each(mut s, false)?
+        CMD_BANUSER => ban_by_authority(mut s, false)
+        CMD_BANCLIENT => ban_by_authority(mut s, true)
+        CMD_STATUS => show_status(mut s)
+        CMD_SERVERINFO => {
+            s.print("Server info settings:\n")
+            let info = s.vars.info_string(q.CVAR_SERVERINFO)?
+            print_info(mut s, info)
+        }
+        CMD_SYSTEMINFO => {
+            s.print("System info settings:\n")
+            let info = s.vars.info_string_big(q.CVAR_SYSTEMINFO)?
+            print_info(mut s, info)
+        }
+        CMD_DUMPUSER => {
+            if s.commands.args.argc() != 2 {
+                s.print("Usage: dumpuser <userid>\n")
+                return
+            }
+            let .Some(i) = player_by_handle(mut s) else { return }
+            s.print("userinfo\n--------\n")
+            let info = s.clients[i].userinfo.clone()
+            print_info(mut s, info)
+        }
+        CMD_SAY => {
+            if s.commands.args.argc() >= 2 { say(mut s, "console: ", 1, .None)? }
+        }
+        CMD_TELL => {
+            if s.commands.args.argc() < 3 {
+                s.print("Usage: tell <client number> <text>\n")
+                return
+            }
+            if player_by_number(mut s) is .Some(i) { say(mut s, "console_tell: ", 2, .Some(i))? }
+        }
+        CMD_SAYTO => say_to(mut s)?
+        CMD_LISTBANS => list_bans(mut s)
+        CMD_BANADDR => add_ban(mut s, false)
+        CMD_EXCEPTADDR => add_ban(mut s, true)
+        CMD_BANDEL => delete_ban(mut s, false)
+        CMD_EXCEPTDEL => delete_ban(mut s, true)
+        CMD_FLUSHBANS => {
+            s.bans.clear()
+            write_bans(mut s)
+            s.print("All bans and exceptions have been deleted.\n")
+        }
+        _ => {}
+    }
+}
+
+// ---- finding players ----
+
+/// SV_GetPlayerByHandle: the player whose number or name is the first argument.
+priv fn player_by_handle(mut s: Server) -> Option<u64> {
+    if s.commands.args.argc() < 2 {
+        s.print("No player specified.\n")
+        return .None
+    }
+    let wanted = s.commands.args.argv(1).to_vec()
+    if all_digits(wanted) && client_index(s, q.atoi(wanted)) is .Some(i) && s.clients[i].state != .Free { return .Some(i) }
+    for i in 0..max_clients(s) {
+        if s.clients[i].state == .Free { continue }
+        if q.same_name(s.clients[i].name, wanted) || q.same_name(q.clean_str(s.clients[i].name), wanted) { return .Some(i) }
+    }
+    s.print(join3("Player ", wanted, " is not on the server\n"))
+    .None
+}
+
+priv fn all_digits(d: [u8]) -> bool {
+    for c in d { if c < '0' || c > '9' { return false } }
+    true
+}
+
+/// SV_GetPlayerByNum
+priv fn player_by_number(mut s: Server) -> Option<u64> {
+    if s.commands.args.argc() < 2 {
+        s.print("No player specified.\n")
+        return .None
+    }
+    let wanted = s.commands.args.argv(1).to_vec()
+    if !all_digits(wanted) {
+        s.print(join3("Bad slot number: ", wanted, "\n"))
+        return .None
+    }
+    let number = q.atoi(wanted)
+    let .Some(i) = client_index(s, number) else {
+        s.print("Bad client slot: $number\n")
+        return .None
+    }
+    if s.clients[i].state == .Free {
+        s.print("Client $number is not active\n")
+        return .None
+    }
+    .Some(i)
+}
+
+/// The names Tab offers for a player (SV_CompletePlayerName), sorted.
+pub fn Server.player_names(s: Server) -> Vec<Vec<u8>> {
+    let names: Vec<Vec<u8>> = []
+    for i in 0..max_clients(s) { if s.clients[i].state != .Free { names.push(q.clean_str(s.clients[i].name)) } }
+    names.sort()
+    names
+}
+
+// ---- maps ----
+
+/// SV_Map_f: map, devmap, spmap and spdevmap.
+priv fn map_command(mut s: Server) fails { q.ComError } {
+    let name = q.text(clipped(s.commands.args.argv(1), q.MAX_QPATH))
+    let path = q.text(clipped("maps/$name.bsp", q.MAX_QPATH))
+    if s.fs.file_length(path).is_none() {
+        s.print("Can't find map $path\n")
+        return
+    }
+    let _ = s.vars.get("g_gametype", "0", q.CVAR_SERVERINFO | q.CVAR_USERINFO | q.CVAR_LATCH)?
+    let command = s.commands.args.argv(0).to_vec()
+    let single = q.stricmpn(command, "sp", 2) == 0
+    let cheats = q.same_name(command, "devmap") || q.same_name(command, "spdevmap")
+    if single {
+        s.vars.set_value("g_gametype", SINGLE_PLAYER)?
+        s.vars.set_value("g_doWarmup", 0.0)?
+        s.vars.set_latched("sv_maxclients", "8")?
+    } else if int_of(s, s.cv.gametype) == 2 {
+        s.vars.set_value("g_gametype", 0.0)?
+    }
+    spawn_server(mut s, name, single || cheats)?
+    s.vars.set("sv_cheats", if cheats { "1" } else { "0" })?
+}
+
+/// SV_MapRestart_f: starts the level over without loading it again.
+priv fn map_restart(mut s: Server) fails { q.ComError } {
+    // not twice in a frame
+    if s.com.frame_time == s.level.server_id { return }
+    if int_of(s, s.cv.server_running) == 0 {
+        s.print("Server is not running.\n")
+        return
+    }
+    if s.level.restart_time != 0 { return }
+    let delay = if s.commands.args.argc() > 1 { q.atoi(s.commands.args.argv(1)) } else { 5 }
+    if delay != 0 && s.vars.value("g_doWarmup") == 0.0 {
+        s.level.restart_time = std.i32.wrapping_add(s.level.time, delay.saturating_mul(1000))
+        set_config_string(mut s, CS_WARMUP, "${s.level.restart_time}")?
+        return
+    }
+    if s.vars.vars[s.cv.maxclients.to_u64()].modified || s.vars.vars[s.cv.gametype.to_u64()].modified {
+        s.print("variable change -- restarting.\n")
+        let name = q.text(clipped(s.vars.string("mapname"), q.MAX_QPATH))
+        spawn_server(mut s, name, false)?
+        return
+    }
+    s.snap_flag ^= q.SNAPFLAG_SERVERCOUNT
+    s.level.server_id = s.com.frame_time
+    s.vars.set("sv_serverid", "${s.level.server_id}")?
+    for i in 0..max_clients(s) { if s.clients[i].state == .Primed { s.clients[i].old_server_time = s.level.restart_time } }
+    // configstrings that change now are sent, unlike when a map loads
+    s.level.state = .Loading
+    s.level.restarting = true
+    restart_game(mut s)?
+    for _ in 0..3 { settle(mut s, false)? }
+    s.level.state = .Game
+    s.level.restarting = false
+    for i in 0..max_clients(s) {
+        if !s.clients[i].state.connected() { continue }
+        add_server_command(mut s, i, "map_restart\n")?
+        let denied = s.call_game([GAME_CLIENT_CONNECT, i.to_i32(), 0, if s.clients[i].is_bot() { 1 } else { 0 }])?
+        if denied != 0 {
+            drop_client(mut s, i, s.stage.field.vm.text(denied))?
+            s.print("SV_MapRestart_f($delay): dropped client $i - denied!\n")
+            continue
+        }
+        let last = if s.clients[i].state == .Active { s.clients[i].last_cmd } else { q.UserCmd {} }
+        enter_world(mut s, i, last)?
+    }
+    settle(mut s, false)?
+}
+
+// ---- kicking ----
+
+priv fn kick_client(mut s: Server, i: u64) fails { q.ComError } {
+    drop_client(mut s, i, "was kicked")?
+    // in case there is a funny zombie
+    s.clients[i].last_packet_time = s.time
+}
+
+/// Kicks a player, unless they play on this machine.
+priv fn kick_visitor(mut s: Server, i: u64) fails { q.ComError } {
+    if s.clients[i].link.chan.remote == .Loopback {
+        s.print("Cannot kick host player\n")
+        return
+    }
+    kick_client(mut s, i)?
+}
+
+/// SV_KickBots_f and SV_KickAll_f
+priv fn kick_each(mut s: Server, bots: bool) fails { q.ComError } {
+    for i in 0..max_clients(s) {
+        if s.clients[i].state == .Free { continue }
+        let wanted = if bots { s.clients[i].is_bot() } else { s.clients[i].link.chan.remote != .Loopback }
+        if wanted { kick_client(mut s, i)? }
+    }
+}
+
+/// SV_Kick_f
+priv fn kick(mut s: Server) fails { q.ComError } {
+    if s.commands.args.argc() != 2 {
+        s.print("Usage: kick <player name>\nkick all = kick everyone\nkick allbots = kick all bots\n")
+        return
+    }
+    let name = s.commands.args.argv(1).to_vec()
+    if player_by_handle(mut s) is .Some(i) {
+        kick_visitor(mut s, i)?
+    } else if q.same_name(name, "all") {
+        kick_each(mut s, false)?
+    } else if q.same_name(name, "allbots") {
+        kick_each(mut s, true)?
+    }
+}
+
+/// SV_KickNum_f
+priv fn kick_number(mut s: Server) fails { q.ComError } {
+    if s.commands.args.argc() != 2 {
+        s.print(join3("Usage: ", s.commands.args.argv(0), " <client number>\n"))
+        return
+    }
+    if player_by_number(mut s) is .Some(i) { kick_visitor(mut s, i)? }
+}
+
+/// SV_Ban_f and SV_BanNum_f: asks the authorize server to keep a player out, if its address is known.
+priv fn ban_by_authority(mut s: Server, by_number: bool) {
+    if s.commands.args.argc() != 2 {
+        s.print(if by_number { "Usage: banClient <client number>\n" } else { "Usage: banUser <player name>\n" })
+        return
+    }
+    let found = if by_number { player_by_number(mut s) } else { player_by_handle(mut s) }
+    let .Some(i) = found else { return }
+    let remote = s.clients[i].link.chan.remote
+    if remote == .Loopback {
+        s.print("Cannot kick host player\n")
+        return
+    }
+    if s.authorize == .Bad { return }
+    let ip: [u8; 4] = match remote {
+        .Ip { ip, .. } => ip
+        _ => [0u8; 4]
+    }
+    s.net.out_of_band_print(.Server, s.authorize, "banUser ${ip[0]}.${ip[1]}.${ip[2]}.${ip[3]}")
+    s.print(join3("", s.clients[i].name, " was banned from coming back\n"))
+}
+
+// ---- showing things ----
+
+/// SV_Status_f
+priv fn show_status(mut s: Server) {
+    s.print(join3("map: ", str_of(s, s.cv.map_name), "\n"))
+    s.print("cl score ping name            address                                 rate \n")
+    s.print("-- ----- ---- --------------- --------------------------------------- -----\n")
+    for i in 0..max_clients(s) {
+        let state = s.clients[i].state
+        if state == .Free { continue }
+        let score = s.stage.field.vm.load_i32(s.stage.field.player(i.to_i32()) + PS_SCORE)
+        let ping = match state {
+            .Connected => "CON "
+            .Zombie => "ZMB "
+            _ => "${pad_left("${std.num.min(s.clients[i].ping, 9999)}", 4)} "
+        }
+        let line = std.bytes.of_str("${pad_left("$i", 2)} ${pad_left("$score", 5)} $ping")
+        line.push_bytes(s.clients[i].name)
+        // at least one space, even after a long name; colour codes take no room
+        for _ in 0..std.num.max(16u64.saturating_sub(q.print_len(s.clients[i].name)), 1) { line.push(' ') }
+        let adr = s.clients[i].link.chan.remote.to_text()
+        line.push_str("^7$adr")
+        for _ in 0..std.num.max(39u64.saturating_sub(adr.len()), 1) { line.push(' ') }
+        line.push_str(" ${pad_left("${s.clients[i].rate}", 5)}\n")
+        s.print(line)
+    }
+    s.print("\n")
+}
+
+/// Info_Print
+priv fn print_info(mut s: Server, info: [u8]) {
+    let at: u64 = 0
+    if info.len() > 0 && info[0] == '\\' { at = 1 }
+    while at < info.len() {
+        let end = std.bytes.find_byte(info, at, info.len(), '\\')
+        let line = pad_right(info[at..end], KEY_WIDTH)
+        line.push(' ')
+        if end >= info.len() {
+            line.push_str("MISSING VALUE\n")
+            s.print(line)
+            return
+        }
+        let stop = std.bytes.find_byte(info, end + 1, info.len(), '\\')
+        line.push_bytes(info[end + 1..stop])
+        line.push('\n')
+        s.print(line)
+        at = stop + 1
+    }
+}
+
+/// Says the arguments from "first" on to one client or all of them.
+priv fn say(mut s: Server, who: str, first: u64, to: Option<u64>) fails { q.ComError } {
+    let words = s.commands.args.args_from(first)
+    if words.len() > 0 && words[0] == '"' { words = words.view_of()[1..std.num.max(words.len() - 1, 1)].to_vec() }
+    let text = join3(who, clipped(words, q.MAX_STRING_CHARS - who.len()), "")
+    s.print(join3("", text, "\n"))
+    s.send_command(to, join3("chat \"", text, "\""))?
+}
+
+/// SV_ConSayto_f
+priv fn say_to(mut s: Server) fails { q.ComError } {
+    if s.commands.args.argc() < 3 {
+        s.print("Usage: sayto <player name> <text>\n")
+        return
+    }
+    let name = q.field_to_name(s.commands.args.argv(1), q.MAX_NAME_LENGTH)
+    for i in 0..max_clients(s) {
+        if s.clients[i].state != .Free && q.same_name(q.clean_str(s.clients[i].name), name) {
+            say(mut s, "console_sayto: ", 2, .Some(i))?
+            return
+        }
+    }
+    s.print(join3("No such player name: ", name, ".\n"))
+}
+
+// ---- commands of common.c and files.c ----
+
+priv fn common_command(mut s: Server, id: u32) fails { q.ComError } {
+    match id {
+        CMD_QUIT => quit(mut s)?
+        CMD_ERROR => {
+            if s.commands.args.argc() > 1 { fail drop_error("Testing drop error") }
+            fail q.ComError { fatal: true, message: "Testing fatal error" }
+        }
+        // C writes to address 0 here
+        CMD_CRASH => fail q.ComError { fatal: true, message: "crash" }
+        CMD_FREEZE => {
+            if s.commands.args.argc() != 2 { s.print("freeze <seconds>\n") } else {
+                s.notes.push(.Freeze { seconds: q.atof(s.commands.args.argv(1)).to_f32() })
+            }
+        }
+        CMD_SETENV => {
+            let count = s.commands.args.argc()
+            if count < 2 { return }
+            let value: Option<Vec<u8>> = if count > 2 { .Some(s.commands.args.args_from(2)) } else { .None }
+            s.notes.push(.Environment { name: s.commands.args.argv(1).to_vec(), value: move value })
+        }
+        CMD_CHANGEVECTORS => {
+            let log: Vec<u8> = []
+            q.report_change_vectors([0u32; 256], mut log)
+            s.print_long(log)
+        }
+        CMD_WRITECONFIG => write_config_command(mut s)
+        CMD_GAME_RESTART => {
+            let folder = s.commands.args.argv(1).to_vec()
+            s.vars.set("fs_game", folder)?
+            s.restart_game_folder()?
+        }
+        CMD_VMPROFILE => {
+            if s.stage.field.loaded {
+                let text = s.stage.field.vm.profile()
+                s.print_long(text)
+            }
+        }
+        CMD_VMINFO => {
+            s.print("Registered virtual machines:\n")
+            if s.stage.field.loaded { s.print_long(s.stage.field.vm.info("qagame")) }
+        }
+        CMD_NET_RESTART => configure_net(mut s)?
+        _ => file_command(mut s, id)
+    }
+}
+
+/// Com_WriteConfig_f
+priv fn write_config_command(mut s: Server) {
+    if s.commands.args.argc() != 2 {
+        s.print("Usage: writeconfig <filename>\n")
+        return
+    }
+    let name = clipped(s.commands.args.argv(1), q.MAX_QPATH).to_vec()
+    q.default_extension(mut name, q.MAX_QPATH, ".cfg")
+    if !q.has_extension(name, ".cfg") {
+        s.print("Com_WriteConfig_f: Only the \".cfg\" extension is supported by this command!\n")
+        return
+    }
+    s.print(join3("Writing ", name, ".\n"))
+    write_config_to(mut s, q.text(name))
+}
+
+/// FS_Dir_f, FS_NewDir_f, FS_TouchFile_f and FS_Path_f
+priv fn file_command(mut s: Server, id: u32) {
+    let count = s.commands.args.argc()
+    let first = q.text(s.commands.args.argv(1))
+    match id {
+        CMD_DIR => {
+            if count < 2 || count > 3 {
+                s.print("usage: dir <directory> [extension]\n")
+                return
+            }
+            let ext = q.text(s.commands.args.argv(2))
+            s.print("Directory of $first $ext\n---------------\n")
+            for name in s.fs.list_files(first, ext) { s.print("$name\n") }
+        }
+        CMD_FDIR => {
+            if count < 2 {
+                s.print("usage: fdir <filter>\nexample: fdir *q3dm*.bsp\n")
+                return
+            }
+            s.print("---------------\n")
+            let names = s.fs.list_matching(first)
+            assets.sort_names(mut names)
+            for name in names { s.print("$name\n") }
+            s.print("${names.len()} files listed\n")
+        }
+        CMD_TOUCHFILE => {
+            if count != 2 {
+                s.print("Usage: touchFile <file>\n")
+                return
+            }
+            if (try s.fs.open_read(first)) is .Ok(o) && o.handle != 0 { s.fs.close(o.handle) }
+        }
+        _ => {
+            s.print("We are looking in the current search path:\n")
+            let text = ""
+            for p in s.fs.paks { text.push("${p.game}/${p.name}.pk3 (${p.entries.len()} files)\n") }
+            s.print_long(text)
+        }
+    }
+}

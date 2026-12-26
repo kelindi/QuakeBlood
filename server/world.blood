@@ -1,0 +1,556 @@
+/// Entities in the world: linking, area queries, traces and visibility (sv_world.c and part of sv_game.c).
+///
+/// [[Field]] holds everything a trace needs: the collision map, the game's memory and the area tree.
+namespace server
+
+priv const AREA_DEPTH: i32 = 4
+priv const AREA_NODES: u64 = 64
+priv const MAX_ENT_CLUSTERS: u64 = 16
+priv const MAX_TOTAL_ENT_LEAFS: u64 = 128
+priv const CONTENTS_SOLID: i32 = 1
+/// The end of a list of entities, or no sector.
+priv const NONE: i32 = -1
+
+/// worldSector_t
+@derive(Copy)
+priv struct Sector {
+    /// -1 for a leaf.
+    axis: i32 = -1
+    dist: f32 = 0.0
+    children: [i32; 2] = [-1i32; 2]
+    entities: i32 = -1
+}
+
+/// svEntity_t, without its baseline.
+@derive(Copy)
+pub struct Placed {
+    pub sector: i32 = -1
+    pub next: i32 = -1
+    pub num_clusters: u64 = 0
+    pub clusters: [i32; 16] = [0i32; 16]
+    /// Used when the clusters don't all fit.
+    pub last_cluster: i32 = 0i32
+    pub area: i32 = -1
+    pub area2: i32 = -1
+    /// The last snapshot that took this entity in.
+    pub snapshot_counter: i32 = 0i32
+}
+
+pub struct Field {
+    pub map: cm.Map
+    /// The game's program; meaningful while `loaded`.
+    pub vm: vm.Vm
+    pub loaded: bool = false
+    /// Where the game keeps its entities and players (SV_LocateGameData).
+    pub entities: i32 = 0i32
+    pub entity_size: i32 = 0i32
+    pub num_entities: i32 = 0i32
+    pub players: i32 = 0i32
+    pub player_size: i32 = 0i32
+    pub placed: Vec<Placed> = []
+    pub sectors: Vec<Sector> = []
+    /// An error inside a call that has no way to report one, such as a bot's trace.
+    pub failed: Option<q.ComError> = .None
+    pub log: Vec<u8> = []
+    pub touch: Vec<i32> = []
+    pub touch2: Vec<i32> = []
+}
+
+pub fn Field.new() -> Field fails { q.ComError } {
+    Field {
+        map: cm.Map.empty(), vm: blank_vm()?, placed: Vec.filled(q.MAX_GENTITIES, Placed {}),
+        touch: Vec.filled(q.MAX_GENTITIES, 0i32), touch2: Vec.filled(q.MAX_GENTITIES, 0i32),
+    }
+}
+
+priv fn drop_error(move message: str) -> q.ComError { q.ComError { message } }
+
+/// SV_GentityNum: an address in the game's memory.
+@inline
+@overflow(wrap)
+pub fn Field.entity(f: Field, number: i32) -> i32 { f.entities + f.entity_size * number }
+
+/// SV_GameClientNum
+@inline
+@overflow(wrap)
+pub fn Field.player(f: Field, number: i32) -> i32 { f.players + f.player_size * number }
+
+/// SV_SvEntityForGentity: the entity's own number, checked.
+priv fn slot_of(f: Field, ent: i32) -> u64 fails { q.ComError } {
+    let n = f.vm.load_i32(ent)
+    if ent == 0 || n < 0 || n.to_u64() >= q.MAX_GENTITIES { fail drop_error("SV_SvEntityForGentity: bad gEnt") }
+    n.to_u64()
+}
+
+/// CM_InlineModel
+priv fn inline_model(map: cm.Map, index: i32) -> i32 fails { q.ComError } {
+    if index < 0 || index.to_u64() >= map.num_models() { fail drop_error("CM_InlineModel: bad number") }
+    index
+}
+
+/// SV_ClipHandleForEntity
+priv fn clip_handle(mut f: Field, ent: i32) -> i32 fails { q.ComError } {
+    if f.vm.load_i32(ent + ENT_BMODEL) != 0 { return inline_model(f.map, f.vm.load_i32(ent + ENT_MODELINDEX))? }
+    let capsule = (f.vm.load_i32(ent + ENT_SVFLAGS) & SVF_CAPSULE) != 0
+    f.map.temp_box_model(f.vm.load_vec3(ent + ENT_MINS), f.vm.load_vec3(ent + ENT_MAXS), capsule)
+}
+
+/// SV_SectorList_f
+pub fn Field.list_sectors(f: Field) -> str {
+    let out: str = ""
+    for i in 0..AREA_NODES {
+        let count: u64 = 0
+        if i < f.sectors.len() {
+            let e = f.sectors[i].entities
+            while e != NONE {
+                count += 1
+                e = f.placed[e.to_u64()].next
+            }
+        }
+        out.push("sector $i: $count entities\n")
+    }
+    out
+}
+
+/// SV_CreateworldSector
+priv fn create_sector(mut f: Field, depth: i32, mins: q.Vec3, maxs: q.Vec3) -> i32 {
+    let at = f.sectors.len()
+    f.sectors.push(Sector {})
+    if depth == AREA_DEPTH { return at.to_i32() }
+    let size = maxs.sub(mins)
+    let axis: u64 = if size.x > size.y { 0 } else { 1 }
+    let dist = (0.5 * (maxs.at(axis) + mins.at(axis)).to_f64()).to_f32()
+    let upper = mins
+    let lower = maxs
+    upper.set(axis, dist)
+    lower.set(axis, dist)
+    let front = create_sector(mut f, depth + 1, upper, maxs)
+    let back = create_sector(mut f, depth + 1, mins, lower)
+    f.sectors[at] = Sector { axis: axis.to_i32(), dist, children: [front, back] }
+    at.to_i32()
+}
+
+/// SV_ClearWorld: call after the map has loaded, before linking any entities.
+pub fn Field.clear_world(mut f: Field) fails { q.ComError } {
+    f.sectors.clear()
+    let (mins, maxs) = f.map.model_bounds(0) catch { cm.BadModel { .. } => fail drop_error("CM_InlineModel: bad number") }
+    let _ = create_sector(mut f, 0, mins, maxs)
+}
+
+/// SV_UnlinkEntity
+pub fn Field.unlink(mut f: Field, ent: i32) fails { q.ComError } {
+    let n = slot_of(f, ent)?
+    f.vm.store_i32(ent + ENT_LINKED, 0)
+    let sector = f.placed[n].sector
+    if sector == NONE { return }
+    let after = f.placed[n].next
+    f.placed[n].sector = NONE
+    let number = n.to_i32()
+    let scan = f.sectors[sector.to_u64()].entities
+    if scan == number {
+        f.sectors[sector.to_u64()].entities = after
+        return
+    }
+    while scan != NONE {
+        let next = f.placed[scan.to_u64()].next
+        if next == number {
+            f.placed[scan.to_u64()].next = after
+            return
+        }
+        scan = next
+    }
+    f.log.push_str("WARNING: SV_UnlinkEntity: not found in worldSector\n")
+}
+
+/// (int) of a float as the C compiler does it, kept to 1..255.
+priv fn solid_part(v: f32) -> i32 {
+    let i = v.to_i32()
+    if i < 1 { 1 } else if i > 255 { 255 } else { i }
+}
+
+/// RadiusFromBounds
+priv fn bounds_radius(mins: q.Vec3, maxs: q.Vec3) -> f32 {
+    let corner = q.Vec3.ZERO
+    for i in 0u64..3 {
+        let a = std.f32.abs(mins.at(i))
+        let b = std.f32.abs(maxs.at(i))
+        corner.set(i, if a > b { a } else { b })
+    }
+    corner.length()
+}
+
+/// SV_LinkEntity: puts an entity in the world where its fields say it is. Needed after every change of
+/// position, size or solidity.
+pub fn Field.link(mut f: Field, ent: i32, say_areas: bool) fails { q.ComError } {
+    let n = slot_of(f, ent)?
+    if f.placed[n].sector != NONE { f.unlink(ent)? }
+    let bmodel = f.vm.load_i32(ent + ENT_BMODEL) != 0
+    let mins = f.vm.load_vec3(ent + ENT_MINS)
+    let maxs = f.vm.load_vec3(ent + ENT_MAXS)
+    // the size, encoded for client prediction
+    let solid: i32 = 0
+    if bmodel {
+        solid = q.SOLID_BMODEL
+    } else if (f.vm.load_i32(ent + ENT_CONTENTS) & (CONTENTS_SOLID | cm.CONTENTS_BODY)) != 0 {
+        solid = (solid_part(maxs.z + 32.0) << 16) | (solid_part(-mins.z) << 8) | solid_part(maxs.x)
+    }
+    f.vm.store_i32(ent + ENT_SOLID, solid)
+    let origin = f.vm.load_vec3(ent + ENT_CUR_ORIGIN)
+    let angles = f.vm.load_vec3(ent + ENT_CUR_ANGLES)
+    let lo = origin.add(mins)
+    let hi = origin.add(maxs)
+    if bmodel && (angles.x != 0.0 || angles.y != 0.0 || angles.z != 0.0) {
+        let r = bounds_radius(mins, maxs)
+        lo = origin.sub(q.Vec3.new(r, r, r))
+        hi = origin.add(q.Vec3.new(r, r, r))
+    }
+    // movement stops an epsilon away from an edge, so boxes that don't quite touch count
+    lo = lo.sub(q.Vec3.new(1.0, 1.0, 1.0))
+    hi = hi.add(q.Vec3.new(1.0, 1.0, 1.0))
+    f.vm.store_vec3(ent + ENT_ABSMIN, lo)
+    f.vm.store_vec3(ent + ENT_ABSMAX, hi)
+
+    let leafs: [i32; 128] = [0i32; 128]
+    let found = f.map.box_leafs(lo, hi, mut leafs)
+    let p = Placed { snapshot_counter: f.placed[n].snapshot_counter }
+    if found.count == 0 {
+        // outside the map: as good as unlinked
+        f.placed[n] = p
+        return
+    }
+    for i in 0..found.count {
+        let area = leaf_area(f.map, leafs[i])?
+        if area == -1 { continue }
+        if p.area != -1 && p.area != area {
+            if p.area2 != -1 && p.area2 != area && say_areas {
+                f.log.push_str("Object $n touching 3 areas at ${float6(lo.x)} ${float6(lo.y)} ${float6(lo.z)}\n")
+            }
+            p.area2 = area
+        } else {
+            p.area = area
+        }
+    }
+    let i: u64 = 0
+    while i < found.count {
+        let cluster = leaf_cluster(f.map, leafs[i])?
+        if cluster != -1 {
+            p.clusters[p.num_clusters] = cluster
+            p.num_clusters += 1
+            if p.num_clusters == MAX_ENT_CLUSTERS { break }
+        }
+        i += 1
+    }
+    if i != found.count { p.last_cluster = leaf_cluster(f.map, found.last_leaf)? }
+    let count = f.vm.load_i32(ent + ENT_LINKCOUNT)
+    f.vm.store_i32(ent + ENT_LINKCOUNT, std.i32.wrapping_add(count, 1))
+
+    // the first area the box crosses
+    if f.sectors.len() == 0 { fail drop_error("SV_LinkEntity: no map is loaded") }
+    let at: u64 = 0
+    loop {
+        let s = f.sectors[at]
+        if s.axis == -1 { break }
+        let axis = s.axis.to_u64()
+        if lo.at(axis) > s.dist {
+            at = s.children[0].to_u64()
+        } else if hi.at(axis) < s.dist {
+            at = s.children[1].to_u64()
+        } else {
+            break
+        }
+    }
+    p.sector = at.to_i32()
+    p.next = f.sectors[at].entities
+    f.placed[n] = p
+    f.sectors[at].entities = n.to_i32()
+    f.vm.store_i32(ent + ENT_LINKED, 1)
+}
+
+/// printf's %f
+priv fn float6(v: f32) -> str {
+    let wide = std.f64.abs(v.to_f64())
+    let whole = std.f64.floor(wide)
+    let part = std.f64.round_ties_even((wide - whole) * 1000000.0).to_u64()
+    let units = whole.to_u64() + part / 1000000
+    let digits = "${1000000 + part % 1000000}"
+    let sign = if v < 0.0 { "-" } else { "" }
+    "$sign$units.${digits[1..]}"
+}
+
+priv fn leaf_area(map: cm.Map, leaf: i32) -> i32 fails { q.ComError } {
+    map.leaf_area(leaf) catch { cm.BadArea { .. } => fail drop_error("CM_LeafArea: bad number") }
+}
+
+priv fn leaf_cluster(map: cm.Map, leaf: i32) -> i32 fails { q.ComError } {
+    map.leaf_cluster(leaf) catch { cm.BadArea { .. } => fail drop_error("CM_LeafCluster: bad number") }
+}
+
+/// areaParms_t
+priv struct AreaQuery {
+    mins: q.Vec3
+    maxs: q.Vec3
+    count: u64 = 0
+    max: u64
+    overflowed: bool = false
+}
+
+/// SV_AreaEntities_r
+priv fn area_entities_at(f: Field, at: i32, mut ask: AreaQuery, mut list: [i32]) {
+    let s = f.sectors[at.to_u64()]
+    let e = s.entities
+    while e != NONE {
+        let ent = f.entity(e)
+        let lo = f.vm.load_vec3(ent + ENT_ABSMIN)
+        let hi = f.vm.load_vec3(ent + ENT_ABSMAX)
+        let number = e
+        e = f.placed[e.to_u64()].next
+        if lo.x > ask.maxs.x || lo.y > ask.maxs.y || lo.z > ask.maxs.z || hi.x < ask.mins.x || hi.y < ask.mins.y || hi.z < ask.mins.z {
+            continue
+        }
+        if ask.count == ask.max {
+            ask.overflowed = true
+            return
+        }
+        list[ask.count] = number
+        ask.count += 1
+    }
+    if s.axis == -1 { return }
+    let axis = s.axis.to_u64()
+    if ask.maxs.at(axis) > s.dist { area_entities_at(f, s.children[0], mut ask, mut list) }
+    if ask.mins.at(axis) < s.dist { area_entities_at(f, s.children[1], mut ask, mut list) }
+}
+
+/// SV_AreaEntities: the numbers of the entities whose boxes touch the given one, at most `max`. Brush
+/// models count by their box even when none of their brushes touch. Never includes the world.
+pub fn Field.area_entities(mut f: Field, mins: q.Vec3, maxs: q.Vec3, mut list: [i32], max: u64) -> u64 {
+    if f.sectors.len() == 0 { return 0 }
+    let ask = AreaQuery { mins, maxs, max: std.num.min(max, list.len()) }
+    area_entities_at(f, 0, mut ask, mut list)
+    if ask.overflowed { f.log.push_str("SV_AreaEntities: MAXCOUNT\n") }
+    ask.count
+}
+
+/// One entity of a trace: CM_TransformedBoxTrace against it where it stands.
+priv fn clip_one(mut f: Field, ent: i32, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, mask: i32, capsule: bool) -> q.Trace fails { q.ComError } {
+    let handle = clip_handle(mut f, ent)?
+    let origin = f.vm.load_vec3(ent + ENT_CUR_ORIGIN)
+    // boxes don't rotate
+    let angles = if f.vm.load_i32(ent + ENT_BMODEL) != 0 { f.vm.load_vec3(ent + ENT_CUR_ANGLES) } else { q.Vec3.ZERO }
+    f.map.transformed_box_trace(start, end, mins, maxs, handle, mask, origin, angles, capsule) catch {
+        cm.BadModel { why, .. } => fail drop_error(why)
+    }
+}
+
+/// SV_ClipToEntity: a trace against one entity.
+pub fn Field.clip_to_entity(
+    mut f: Field, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, number: i32, mask: i32, capsule: bool
+) -> q.Trace fails { q.ComError } {
+    let ent = f.entity(number)
+    if (mask & f.vm.load_i32(ent + ENT_CONTENTS)) == 0 { return q.Trace { entity: 0 } }
+    let hit = clip_one(mut f, ent, start, mins, maxs, end, mask, capsule)?
+    hit.entity = if hit.fraction < 1.0 { f.vm.load_i32(ent) } else { 0 }
+    hit
+}
+
+/// SV_Trace: moves a box from `start` to `end` through the world and every linked entity but `pass`,
+/// what it owns, and what shares its owner.
+pub fn Field.trace_box(
+    mut f: Field, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, pass: i32, mask: i32, capsule: bool
+) -> q.Trace fails { q.ComError } {
+    let best = f.map.box_trace(start, end, mins, maxs, 0, mask, capsule) catch {
+        cm.BadModel { why, .. } => fail drop_error(why)
+    }
+    best.entity = if best.fraction != 1.0 { q.ENTITYNUM_WORLD } else { q.ENTITYNUM_NONE }
+    if best.fraction == 0.0 { return best }
+    // the box around the whole move
+    let lo = q.Vec3.ZERO
+    let hi = q.Vec3.ZERO
+    for i in 0u64..3 {
+        let (a, b) = if end.at(i) > start.at(i) { (start.at(i), end.at(i)) } else { (end.at(i), start.at(i)) }
+        lo.set(i, a + mins.at(i) - 1.0)
+        hi.set(i, b + maxs.at(i) + 1.0)
+    }
+    let list = std.mem.take(mut f.touch)
+    let count = f.area_entities(lo, hi, mut list, q.MAX_GENTITIES)
+    let result = try clip_to_touched(mut f, list.view_of()[0..count], mut best, start, mins, maxs, end, pass, mask, capsule)
+    f.touch = move list
+    result?
+    best
+}
+
+/// The loop of SV_ClipMoveToEntities.
+priv fn clip_to_touched(
+    mut f: Field, list: [i32], mut best: q.Trace, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, pass: i32, mask: i32,
+    capsule: bool
+) fails { q.ComError } {
+    let pass_owner: i32 = -1
+    if pass != q.ENTITYNUM_NONE {
+        let owner = f.vm.load_i32(f.entity(pass) + ENT_OWNER)
+        if owner != q.ENTITYNUM_NONE { pass_owner = owner }
+    }
+    for number in list {
+        if best.all_solid { return }
+        let ent = f.entity(number)
+        if pass != q.ENTITYNUM_NONE {
+            if number == pass { continue }
+            let owner = f.vm.load_i32(ent + ENT_OWNER)
+            if owner == pass || owner == pass_owner { continue }
+        }
+        if (mask & f.vm.load_i32(ent + ENT_CONTENTS)) == 0 { continue }
+        let hit = clip_one(mut f, ent, start, mins, maxs, end, mask, capsule)?
+        if hit.all_solid {
+            best.all_solid = true
+        } else if hit.start_solid {
+            best.start_solid = true
+        }
+        if hit.fraction < best.fraction {
+            // keep a startsolid from an earlier entity
+            let started = best.start_solid
+            hit.entity = f.vm.load_i32(ent)
+            best = hit
+            best.start_solid = best.start_solid || started
+        }
+    }
+}
+
+/// SV_PointContents: what is at a point, in the world and in every entity but `pass`.
+pub fn Field.contents_at(mut f: Field, p: q.Vec3, pass: i32) -> i32 fails { q.ComError } {
+    let contents = f.map.point_contents(p, 0) catch { cm.BadModel { .. } => 0 }
+    let list = std.mem.take(mut f.touch2)
+    let count = f.area_entities(p, p, mut list, q.MAX_GENTITIES)
+    let error: Option<q.ComError> = .None
+    for k in 0..count {
+        if list[k] == pass { continue }
+        let one = try contents_of(mut f, f.entity(list[k]), p)
+        match one {
+            .Ok(c) => { contents |= c }
+            .Err(e) => { error = .Some(e.clone()) }
+        }
+    }
+    f.touch2 = move list
+    if error is .Some(e) { fail e.clone() }
+    contents
+}
+
+priv fn contents_of(mut f: Field, ent: i32, p: q.Vec3) -> i32 fails { q.ComError } {
+    let handle = clip_handle(mut f, ent)?
+    let angles = if f.vm.load_i32(ent + ENT_BMODEL) != 0 { f.vm.load_vec3(ent + ENT_CUR_ANGLES) } else { q.Vec3.ZERO }
+    f.map.transformed_point_contents(p, handle, f.vm.load_vec3(ent + ENT_CUR_ORIGIN), angles) catch {
+        cm.BadModel { why, .. } => fail drop_error(why)
+    }
+}
+
+/// SV_EntityContact: whether a box touches an entity's exact shape.
+pub fn Field.entity_contact(mut f: Field, mins: q.Vec3, maxs: q.Vec3, ent: i32, capsule: bool) -> bool fails { q.ComError } {
+    let handle = clip_handle(mut f, ent)?
+    let origin = f.vm.load_vec3(ent + ENT_CUR_ORIGIN)
+    let angles = f.vm.load_vec3(ent + ENT_CUR_ANGLES)
+    let hit = f.map.transformed_box_trace(q.Vec3.ZERO, q.Vec3.ZERO, mins, maxs, handle, -1, origin, angles, capsule) catch {
+        cm.BadModel { why, .. } => fail drop_error(why)
+    }
+    hit.start_solid
+}
+
+/// SV_SetBrushModel
+pub fn Field.set_brush_model(mut f: Field, ent: i32, name: [u8], say_areas: bool) fails { q.ComError } {
+    if name.len() == 0 || name[0] != '*' {
+        fail drop_error("SV_SetBrushModel: ${q.text(name)} isn't a brush model")
+    }
+    let index = q.atoi(name[1..])
+    f.vm.store_i32(ent + ENT_MODELINDEX, index)
+    let handle = inline_model(f.map, index)?
+    let (mins, maxs) = f.map.model_bounds(handle) catch { cm.BadModel { .. } => (q.Vec3.ZERO, q.Vec3.ZERO) }
+    f.vm.store_vec3(ent + ENT_MINS, mins)
+    f.vm.store_vec3(ent + ENT_MAXS, maxs)
+    f.vm.store_i32(ent + ENT_BMODEL, 1)
+    f.vm.store_i32(ent + ENT_CONTENTS, -1)
+    f.link(ent, say_areas)?
+}
+
+/// SV_inPVS, and with `portals` false SV_inPVSIgnorePortals.
+pub fn Field.visible(mut f: Field, a: q.Vec3, b: q.Vec3, portals: bool) -> bool fails { q.ComError } {
+    let leaf_a = f.map.point_leaf(a)
+    let leaf_b = f.map.point_leaf(b)
+    let cluster_a = leaf_cluster(f.map, leaf_a)?
+    let cluster_b = leaf_cluster(f.map, leaf_b)?
+    if !cluster_sees(f.map, cluster_a, cluster_b) { return false }
+    if !portals { return true }
+    let area_a = leaf_area(f.map, leaf_a)?
+    let area_b = leaf_area(f.map, leaf_b)?
+    f.map.areas_connected(area_a, area_b) catch { cm.BadArea { .. } => fail drop_error("area >= cm.numAreas") }
+}
+
+/// Whether cluster `to` might be visible from `from`. For a point in solid, cluster -1, C reads the byte
+/// before the row, the end of the row before it; the first row has none, and there nothing is visible.
+@inline
+priv fn cluster_sees(map: cm.Map, from: i32, to: i32) -> bool {
+    let row: u64 = if from < 0 || from >= map.num_clusters || !map.vised { 0 } else { from.to_u64() }
+    let at = (row * map.cluster_bytes).to_i32() + (to >> 3)
+    at >= 0 && at.to_u64() < map.visibility.len() && ((map.visibility[at.to_u64()].to_u32() >> (to & 7).to_u32()) & 1) != 0
+}
+
+/// SV_AdjustAreaPortalState: a door opened or closed between two areas.
+pub fn Field.adjust_portal(mut f: Field, ent: i32, open: bool) fails { q.ComError } {
+    let p = f.placed[slot_of(f, ent)?]
+    if p.area2 == -1 { return }
+    f.map.adjust_area_portal(p.area, p.area2, open) catch { cm.BadArea { .. } => fail drop_error("CM_ChangeAreaPortalState: bad area number") }
+}
+
+/// What the navigation code asks. A failure is kept in `failed` for the system call to report.
+impl aas.Host for Field {
+    fn trace(mut h: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, pass_ent: i32, mask: i32) -> q.Trace {
+        let hit = try h.trace_box(start, mins, maxs, end, pass_ent, mask, false)
+        match hit {
+            .Ok(t) => t
+            .Err(e) => {
+                h.failed = .Some(e.clone())
+                q.Trace { end }
+            }
+        }
+    }
+    fn entity_trace(mut h: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, ent: i32, mask: i32) -> q.Trace {
+        let hit = try h.clip_to_entity(start, mins, maxs, end, ent, mask, false)
+        match hit {
+            .Ok(t) => t
+            .Err(e) => {
+                h.failed = .Some(e.clone())
+                q.Trace { end }
+            }
+        }
+    }
+    fn point_contents(mut h: Self, point: q.Vec3) -> i32 {
+        let got = try h.contents_at(point, -1)
+        match got {
+            .Ok(c) => c
+            .Err(e) => {
+                h.failed = .Some(e.clone())
+                0
+            }
+        }
+    }
+    fn in_pvs(mut h: Self, a: q.Vec3, b: q.Vec3) -> bool {
+        let got = try h.visible(a, b, true)
+        match got {
+            .Ok(seen) => seen
+            .Err(e) => {
+                h.failed = .Some(e.clone())
+                false
+            }
+        }
+    }
+    /// BotImport_BSPModelMinsMaxsOrigin
+    fn model_bounds(mut h: Self, model: i32, angles: q.Vec3) -> aas.ModelBounds {
+        let got = try h.map.model_bounds(model)
+        match got {
+            .Ok(b) => {
+                if angles.x == 0.0 && angles.y == 0.0 && angles.z == 0.0 { return aas.ModelBounds { mins: b.0, maxs: b.1 } }
+                let r = bounds_radius(b.0, b.1)
+                aas.ModelBounds { mins: q.Vec3.new(-r, -r, -r), maxs: q.Vec3.new(r, r, r) }
+            }
+            .Err(_) => {
+                h.failed = .Some(drop_error("CM_InlineModel: bad number"))
+                aas.ModelBounds {}
+            }
+        }
+    }
+}

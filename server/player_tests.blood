@@ -1,0 +1,279 @@
+/// A scripted player at the other end of the loopback: the same one as in oracle/oracle.c, but this
+/// one also reads every snapshot and rebuilds the world from it.
+namespace server
+
+/// A snapshot as a client keeps it.
+pub struct Seen {
+    valid: bool = false
+    message: i32 = 0i32
+    server_time: i32 = 0i32
+    player: q.PlayerState = q.PlayerState {}
+    area_mask: Vec<u8> = []
+    entities: Vec<q.EntityState> = []
+}
+
+@derive(Copy, Eq)
+pub enum PlayerStage { Off, Asking, Connected, Playing }
+
+pub struct Player {
+    stage: PlayerStage = .Off
+    chan: Option<q.NetChan> = .None
+    server_id: i32 = 0i32
+    feed: i32 = 0i32
+    sequence: i32 = 0i32
+    commands: i32 = 0i32
+    snapshot: bool = false
+    reliable: i32 = 0i32
+    acked: i32 = 0i32
+    frame: i32 = 0i32
+    count: i32 = 0i32
+    server_commands: Vec<Vec<u8>> = Vec.filled(64, [])
+    mine: Vec<Vec<u8>> = Vec.filled(64, [])
+    last: q.UserCmd = q.UserCmd {}
+    wire: u64 = 0
+    // what the C client doesn't keep
+    strings: Vec<Vec<u8>> = Vec.filled(1024, [])
+    baselines: Vec<q.EntityState> = Vec.filled(1024, q.EntityState {})
+    seen: Vec<Seen> = Vec.filled(32, Seen {})
+    latest: u64 = 0
+    snapshots: u64 = 0
+    deltas: u64 = 0
+    voices: u64 = 0
+    /// The first thing that made no sense.
+    fault: str = ""
+    downloaded: Vec<u8> = []
+    /// Out of band answers
+    answers: Vec<Vec<u8>> = []
+}
+
+@overflow(wrap)
+priv fn hash_bytes(start: u64, data: [u8]) -> u64 {
+    let h = start
+    let words = data.len() / 4
+    for i in 0..words { h = (h ^ std.bytes.load_u32_le(data, i * 4).to_u64()) * 1099511628211 }
+    for i in words * 4..data.len() { h = (h ^ data[i].to_u64()) * 1099511628211 }
+    h
+}
+
+priv const HASH_START: u64 = 14695981039346656037
+
+pub fn Player.connect(mut p: Player, mut s: Server, info: str) {
+    let wire = p.wire
+    p = Player { wire, stage: .Asking }
+    s.net.out_of_band_data(.Client, .Loopback, "connect \"$info\\protocol\\71\\qport\\77\\challenge\\0\"")
+}
+
+pub fn Player.command(mut p: Player, text: [u8]) {
+    p.reliable += 1
+    p.mine[(p.reliable & 63).to_u64()] = text.to_vec()
+}
+
+pub fn Player.packet(mut p: Player, mut s: Server, mut m: q.Msg) {
+    p.wire = hash_bytes(p.wire, m.bytes())
+    if q.read_i32(m.bytes(), 0) == -1 {
+        let text = m.bytes()[4..].to_vec()
+        if p.stage == .Asking && text.view_of().starts_with(b"connectResponse") {
+            p.chan = .Some(q.NetChan.new(.Client, .Loopback, 77, 0, false))
+            p.stage = .Connected
+        }
+        p.answers.push(move text)
+        return
+    }
+    if p.stage == .Off || p.stage == .Asking || p.frame % 37 == 5 { return }
+    let .Some(chan) = p.chan.take() else { return }
+    let whole = chan.process(mut s.net, mut m)
+    p.chan = .Some(move chan)
+    if !whole { return }
+    p.sequence = q.read_i32(m.bytes(), 0)
+    p.snapshot = false
+    m.bitstream()
+    p.acked = m.read_long()
+    loop {
+        let c = m.read_byte()
+        if c == q.SVC_SERVER_COMMAND {
+            let n = m.read_long()
+            let text = m.read_string()
+            if p.commands >= n { continue }
+            p.commands = n
+            p.server_command(text)
+            p.server_commands[(n & 63).to_u64()] = move text
+        } else if c == q.SVC_GAMESTATE {
+            p.commands = m.read_long()
+            p.server_id = s.level.server_id
+            p.feed = s.level.checksum_feed
+            p.stage = .Playing
+            if (try p.read_gamestate(mut m)) is .Err(e) { p.complain(e.message) }
+        } else if c == q.SVC_SNAPSHOT {
+            p.snapshot = true
+            if (try p.read_snapshot(mut m)) is .Err(e) { p.complain(e.message) }
+        } else if c == q.SVC_VOIP_OPUS {
+            p.voices += 1
+            let _ = m.read_short()
+            let _ = m.read_byte()
+            let _ = m.read_long()
+            let _ = m.read_byte()
+            let size = m.read_short()
+            let _ = m.read_bits(2)
+            let _ = m.read_data(size.to_u64())
+        } else if c == q.SVC_DOWNLOAD {
+            p.read_download(mut m)
+        } else {
+            if c != q.SVC_EOF { p.complain("server message $c") }
+            break
+        }
+    }
+    if m.read_past_end() { p.complain("message ended early") }
+}
+
+pub fn Player.complain(mut p: Player, what: str) { if p.fault.len() == 0 { p.fault = "frame ${p.frame}: $what" } }
+
+pub fn Player.server_command(mut p: Player, text: [u8]) {
+    if text.starts_with(b"disconnect") { p.stage = .Off }
+    if text.starts_with(b"cs ") {
+        let args = q.Args.new()
+        args.tokenize(text)
+        let i = q.atoi(args.argv(1))
+        if i >= 0 && i < 1024 { p.strings[i.to_u64()] = args.args_from(2) } else { p.complain("configstring $i") }
+    }
+}
+
+pub fn Player.read_gamestate(mut p: Player, mut m: q.Msg) fails { q.ComError } {
+    for i in 0u64..1024 {
+        p.strings[i].clear()
+        p.baselines[i] = q.EntityState {}
+    }
+    for i in 0u64..32 { p.seen[i].valid = false }
+    loop {
+        let c = m.read_byte()
+        if c == q.SVC_EOF { break }
+        if c == q.SVC_CONFIGSTRING {
+            let i = m.read_short()
+            p.strings[i.to_u64()] = m.read_big_string()
+        } else if c == q.SVC_BASELINE {
+            let n = m.read_bits(10)
+            p.baselines[n.to_u64()] = m.read_delta_entity(q.EntityState {}, n)?
+        } else {
+            fail drop_error("gamestate message $c")
+        }
+    }
+    let _ = m.read_long()
+    if m.read_long() != p.feed { p.complain("checksum feed") }
+}
+
+/// CL_ParseSnapshot and CL_ParsePacketEntities
+pub fn Player.read_snapshot(mut p: Player, mut m: q.Msg) fails { q.ComError } {
+    let new = Seen { message: p.sequence, server_time: m.read_long() }
+    let back = m.read_byte()
+    let _ = m.read_byte()
+    let from = q.PlayerState {}
+    let old: Vec<q.EntityState> = []
+    if back != 0 {
+        let slot = ((p.sequence - back) & 31).to_u64()
+        if !p.seen[slot].valid || p.seen[slot].message != p.sequence - back { p.complain("delta from a snapshot never seen") }
+        from = p.seen[slot].player.clone()
+        old = p.seen[slot].entities.clone()
+        p.deltas += 1
+    }
+    let size = m.read_byte()
+    if size > 32 { fail drop_error("area mask $size") }
+    new.area_mask = m.read_data(size.to_u64())
+    new.player = m.read_delta_player(from, q.Limits {})?
+    let at: u64 = 0
+    loop {
+        let n = m.read_bits(10)
+        if n == 1023 { break }
+        if m.read_past_end() { fail drop_error("entities ran out") }
+        while at < old.len() && old[at].number < n {
+            new.entities.push(old[at].clone())
+            at += 1
+        }
+        let base = p.baselines[n.to_u64()].clone()
+        if at < old.len() && old[at].number == n {
+            base = old[at].clone()
+            at += 1
+        }
+        let e = m.read_delta_entity(base, n)?
+        if e.number != 1023 { new.entities.push(e) }
+    }
+    while at < old.len() {
+        new.entities.push(old[at].clone())
+        at += 1
+    }
+    new.valid = true
+    p.latest = (p.sequence & 31).to_u64()
+    // whatever was between is gone
+    let gap = p.sequence - p.seen_message()
+    for i in 1..std.num.clamp(gap, 1, 32) { p.seen[((p.sequence - i) & 31).to_u64()].valid = false }
+    p.seen[p.latest] = move new
+    p.snapshots += 1
+}
+
+pub fn Player.seen_message(p: Player) -> i32 {
+    let best: i32 = 0
+    for s in p.seen { if s.valid && s.message > best && s.message < p.sequence { best = s.message } }
+    best
+}
+
+pub fn Player.read_download(mut p: Player, mut m: q.Msg) {
+    let block = m.read_short()
+    if block == 0 {
+        let size = m.read_long()
+        if size < 0 {
+            p.answers.push(m.read_string())
+            return
+        }
+    }
+    let size = m.read_short()
+    p.downloaded.push_bytes(m.read_data(size.to_u64()))
+    p.command("nextdl $block")
+    if size == 0 { p.command("donedl") }
+}
+
+@overflow(wrap)
+pub fn Player.move_at(mut p: Player, time: i32) -> q.UserCmd {
+    let n = p.count
+    p.count += 1
+    q.UserCmd {
+        server_time: time,
+        angles: [((n / 64 % 5 - 2) * 1500) & 65535, (n * 137) & 65535, 0],
+        buttons: n / 30 % 2,
+        weapon: (1 + n / 200 % 8).to_u8(),
+        forward: if n / 40 % 3 != 2 { 127 } else { -127 },
+        right: ((n / 25 % 3 - 1) * 127).to_i8(),
+        up: if n % 50 < 3 { 127 } else { 0 },
+    }
+}
+
+/// client_frame in oracle.c
+pub fn Player.run(mut p: Player, mut s: Server) fails { q.ComError } {
+    let m = q.Msg.new(q.MAX_MSGLEN)
+    p.frame += 1
+    while s.net.receive(.Client, mut m) { p.packet(mut s, mut m) }
+    if p.stage != .Connected && p.stage != .Playing { return }
+    m.clear()
+    m.bitstream()
+    m.write_long(p.server_id)
+    m.write_long(p.sequence)
+    m.write_long(p.commands)
+    for i in p.acked + 1..p.reliable + 1 {
+        m.write_byte(q.CLC_CLIENT_COMMAND)
+        m.write_long(i)
+        m.write_string(p.mine[(i & 63).to_u64()])
+    }
+    if p.stage == .Playing {
+        m.write_byte(if p.snapshot && p.frame % 40 != 0 { q.CLC_MOVE } else { q.CLC_MOVE_NO_DELTA })
+        m.write_byte(2)
+        let key = p.feed ^ p.sequence ^ q.msg_hash_key(p.server_commands[(p.commands & 63).to_u64()], 32)
+        for i in 0i32..2 {
+            let old = if i == 0 { q.UserCmd {} } else { p.last }
+            let c = p.move_at(s.level.time - 25 + i * 25)
+            m.write_delta_usercmd(key, old, c)
+            p.last = c
+        }
+    }
+    m.write_byte(q.CLC_EOF)
+    let .Some(chan) = p.chan.take() else { return }
+    chan.transmit(mut s.net, m.bytes())?
+    while chan.unsent_fragments { chan.send_next_fragment(mut s.net) }
+    p.chan = .Some(move chan)
+}

@@ -1,0 +1,157 @@
+/// The system calls about navigation (the BOTLIB_AAS_ calls of sv_game.c). The structs are those of be_aas.h.
+namespace server
+
+/// An aas_entityinfo_t, field by field
+priv fn entity_info_bytes(i: aas.EntityInfo) -> Vec<u8> {
+    let out: Vec<u8> = []
+    push_ints(mut out, [yes(i.valid), i.kind, i.flags, bits(i.local_time), bits(i.update_time), i.number])
+    for v in [i.origin, i.angles, i.old_origin, i.last_vis_origin, i.mins, i.maxs] { push_vec(mut out, v) }
+    push_ints(mut out, [i.ground_ent, i.solid, i.model_index, i.model_index2, i.frame, i.event, i.event_parm, i.powerups])
+    push_ints(mut out, [i.weapon, i.legs_anim, i.torso_anim])
+    out
+}
+
+/// An aas_clientmove_t
+priv fn client_move_bytes(m: aas.ClientMove) -> Vec<u8> {
+    let out: Vec<u8> = []
+    push_vec(mut out, m.end)
+    push_ints(mut out, [m.end_area])
+    push_vec(mut out, m.velocity)
+    push_ints(mut out, [yes(m.trace.start_solid), bits(m.trace.fraction)])
+    push_vec(mut out, m.trace.end)
+    push_ints(mut out, [m.trace.ent, m.trace.last_area, m.trace.area, m.trace.plane])
+    push_ints(mut out, [m.presence_type, m.stop_event, m.end_contents, bits(m.time), m.frames])
+    out
+}
+
+priv fn push_ints(mut out: Vec<u8>, list: [i32]) { for v in list { out.push_u32_le(v.to_u32()) } }
+
+priv fn push_vec(mut out: Vec<u8>, v: q.Vec3) { push_ints(mut out, [bits(v.x), bits(v.y), bits(v.z)]) }
+
+priv fn store_bytes(mut s: Server, address: i32, data: [u8]) fails { q.ComError } {
+    let _ = place(s, address, data.len())?
+    let _ = s.stage.field.vm.write(address, data)
+}
+
+/// A vector argument that may be left out.
+priv fn arg_point(s: Server, i: u64) -> Option<q.Vec3> { if arg(s, i) == 0 { .None } else { .Some(arg_vec(s, i)) } }
+
+priv fn navigation_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+    let a = arg(s, 1)
+    let b = arg(s, 2)
+    let c = arg(s, 3)
+    match number {
+        300 => return yes(s.stage.nav.enable_routing_area(a, b))
+        301 => {
+            let max = std.num.clamp(arg(s, 4), 0, 65536).to_u64()
+            let found: Vec<i32> = []
+            s.stage.nav.bbox_areas(arg_vec(s, 1), arg_vec(s, 2), max, mut found)
+            let _ = place(s, c, found.len() * 4)?
+            for i in 0..found.len() { s.stage.field.vm.store_i32(c + i.to_i32() * 4, found[i]) }
+            return found.len().to_i32()
+        }
+        302 => {
+            // BOTLIB_AAS_AREA_INFO
+            if b == 0 { return 0 }
+            let .Some(i) = s.stage.nav.area_info(a) else { return 0 }
+            let out: Vec<u8> = []
+            push_ints(mut out, [i.contents, i.flags, i.presence_type, i.cluster])
+            for v in [i.mins, i.maxs, i.center] { push_vec(mut out, v) }
+            store_bytes(mut s, b, out)?
+            return out.len().to_i32()
+        }
+        303 => {
+            let info = s.stage.nav.entity_info(a)
+            store_bytes(mut s, b, entity_info_bytes(info))?
+        }
+        304 => return yes(s.stage.nav.initialized)
+        305 => {
+            let (mins, maxs) = aas.presence_type_bounding_box(a)
+            s.stage.field.vm.store_vec3(b, mins)
+            s.stage.field.vm.store_vec3(c, maxs)
+        }
+        306 => return bits(s.stage.nav.time)
+        307 => return s.stage.nav.point_area_num(arg_vec(s, 1))
+        308 => {
+            // BOTLIB_AAS_TRACE_AREAS
+            let max = std.num.clamp(arg(s, 5), 0, 65536).to_u64()
+            let hits: Vec<aas.AreaHit> = []
+            s.stage.nav.trace_areas(arg_vec(s, 1), arg_vec(s, 2), max, mut hits)
+            let points = arg(s, 4)
+            let _ = place(s, c, hits.len() * 4)?
+            if points != 0 { let _ = place(s, points, hits.len() * 12)? }
+            for i in 0..hits.len() {
+                s.stage.field.vm.store_i32(c + i.to_i32() * 4, hits[i].area)
+                if points != 0 { s.stage.field.vm.store_vec3(points + i.to_i32() * 12, hits[i].point) }
+            }
+            return hits.len().to_i32()
+        }
+        309 => return aas.Host.point_contents(mut s.stage.field, arg_vec(s, 1))
+        310 => return s.stage.nav.next_bsp_entity(a)
+        311 => {
+            let value = s.stage.nav.value_for_bsp_epair_key(a, q.text(arg_text(s, 2)))
+            s.stage.field.vm.write_cstr(c, value ?? "", arg(s, 4))
+            return yes(value.is_some())
+        }
+        312 => {
+            let value = s.stage.nav.vector_for_bsp_epair_key(a, q.text(arg_text(s, 2)))
+            s.stage.field.vm.store_vec3(c, value ?? q.Vec3.ZERO)
+            return yes(value.is_some())
+        }
+        313 => {
+            let value = s.stage.nav.float_for_bsp_epair_key(a, q.text(arg_text(s, 2)))
+            s.stage.field.vm.store_f32(c, value ?? 0.0)
+            return yes(value.is_some())
+        }
+        314 => {
+            let value = s.stage.nav.int_for_bsp_epair_key(a, q.text(arg_text(s, 2)))
+            s.stage.field.vm.store_i32(c, value ?? 0)
+            return yes(value.is_some())
+        }
+        315 => return s.stage.nav.area_reachability(a)
+        316 => return s.stage.nav.area_travel_time_to_goal_area(a, arg_point(s, 2), c, arg(s, 4))
+        317 => return yes(s.stage.nav.swimming(mut s.stage.field, arg_vec(s, 1)))
+        318 => {
+            // BOTLIB_AAS_PREDICT_CLIENT_MOVEMENT
+            let m = aas.MoveQuery {
+                ent: b, origin: arg_vec(s, 3), presence_type: arg(s, 4), on_ground: arg(s, 5) != 0, velocity: arg_vec(s, 6),
+                cmd_move: arg_vec(s, 7), cmd_frames: arg(s, 8), max_frames: arg(s, 9), frame_time: arg_f(s, 10),
+                stop_event: arg(s, 11), stop_area: arg(s, 12), visualize: arg(s, 13) != 0
+            }
+            let r = s.stage.nav.predict_client_movement(mut s.stage.field, m)
+            store_bytes(mut s, a, client_move_bytes(r))?
+            return yes(r.ok)
+        }
+        575 => return alternative_routes(mut s)?
+        576 => {
+            // BOTLIB_AAS_PREDICT_ROUTE
+            let r = s.stage.nav.predict_route(aas.RouteQuery {
+                area: b, origin: arg_vec(s, 3), goal_area: arg(s, 4), travel_flags: arg(s, 5), max_areas: arg(s, 6),
+                max_time: arg(s, 7), stop_event: arg(s, 8), stop_contents: arg(s, 9), stop_tfl: arg(s, 10), stop_area: arg(s, 11)
+            })
+            let out: Vec<u8> = []
+            push_vec(mut out, r.end)
+            // numareas is always 0
+            push_ints(mut out, [r.end_area, r.stop_event, r.end_contents, r.end_travel_flags, 0, r.time])
+            store_bytes(mut s, a, out)?
+            return yes(r.ok)
+        }
+        _ => return if arg_point(s, 1) is .Some(p) { s.stage.nav.point_reachability_area_index(p) } else { s.stage.nav.num_reachability_areas() }
+    }
+    0
+}
+
+/// BOTLIB_AAS_ALTERNATIVE_ROUTE_GOAL
+priv fn alternative_routes(mut s: Server) -> i32 fails { q.ComError } {
+    let max = std.num.clamp(arg(s, 7), 0, 65536).to_u64()
+    let goals: Vec<aas.AltRouteGoal> = []
+    s.stage.nav.alternative_route_goals(arg_vec(s, 1), arg(s, 2), arg(s, 4), arg(s, 5), max, arg(s, 8), mut goals)
+    let out: Vec<u8> = []
+    for g in goals {
+        push_vec(mut out, g.origin)
+        push_ints(mut out, [g.area])
+        for v in [g.start_travel_time, g.goal_travel_time, g.extra_travel_time, 0] { out.push_u16_le(v) }
+    }
+    store_bytes(mut s, arg(s, 6), out)?
+    goals.len().to_i32()
+}

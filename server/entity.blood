@@ -1,0 +1,74 @@
+/// Where the engine finds things in the game's memory: sharedEntity_t (g_public.h) by byte offset.
+///
+/// The game owns its entities; the server reads and writes them in place, as in C.
+namespace server
+
+pub const SVF_NOCLIENT: i32 = 0x0001
+pub const SVF_CLIENTMASK: i32 = 0x0002
+pub const SVF_BOT: i32 = 0x0008
+pub const SVF_BROADCAST: i32 = 0x0020
+pub const SVF_PORTAL: i32 = 0x0040
+pub const SVF_USE_CURRENT_ORIGIN: i32 = 0x0080
+pub const SVF_SINGLECLIENT: i32 = 0x0100
+pub const SVF_NOSERVERINFO: i32 = 0x0200
+pub const SVF_CAPSULE: i32 = 0x0400
+pub const SVF_NOTSINGLECLIENT: i32 = 0x0800
+
+// entityState_t s
+priv const ENT_NUMBER: i32 = 0
+priv const ENT_FLAGS: i32 = 8
+priv const ENT_ORIGIN: i32 = 92
+priv const ENT_ORIGIN2: i32 = 104
+priv const ENT_ANGLES: i32 = 116
+priv const ENT_GROUND: i32 = 148
+priv const ENT_MODELINDEX: i32 = 160
+priv const ENT_MODELINDEX2: i32 = 164
+priv const ENT_FRAME: i32 = 172
+priv const ENT_SOLID: i32 = 176
+priv const ENT_EVENT: i32 = 180
+priv const ENT_EVENTPARM: i32 = 184
+priv const ENT_POWERUPS: i32 = 188
+priv const ENT_WEAPON: i32 = 192
+priv const ENT_LEGSANIM: i32 = 196
+priv const ENT_TORSOANIM: i32 = 200
+priv const ENT_GENERIC1: i32 = 204
+// entityShared_t r
+priv const ENT_LINKED: i32 = 416
+priv const ENT_LINKCOUNT: i32 = 420
+priv const ENT_SVFLAGS: i32 = 424
+priv const ENT_SINGLECLIENT: i32 = 428
+priv const ENT_BMODEL: i32 = 432
+priv const ENT_MINS: i32 = 436
+priv const ENT_MAXS: i32 = 448
+priv const ENT_CONTENTS: i32 = 460
+priv const ENT_ABSMIN: i32 = 464
+priv const ENT_ABSMAX: i32 = 476
+priv const ENT_CUR_ORIGIN: i32 = 488
+priv const ENT_CUR_ANGLES: i32 = 500
+priv const ENT_OWNER: i32 = 512
+
+/// sizeof(trace_t)
+priv const TRACE_SIZE: u64 = 56
+
+/// Stores a trace_t in the game's memory.
+priv fn store_trace(mut m: vm.Vm, address: i32, hit: q.Trace) {
+    let image: [u8; 56] = [0u8; 56]
+    hit.write(mut image, 0)
+    let _ = m.write(address, image)
+}
+
+/// A vector argument of a system call, where a null pointer stands for zero.
+priv fn vec_or_zero(m: vm.Vm, address: i32) -> q.Vec3 { if address == 0 { q.Vec3.ZERO } else { m.load_vec3(address) } }
+
+/// A valid program that does nothing: what the server holds while no game is loaded.
+priv fn blank_vm() -> vm.Vm fails { q.ComError } {
+    // ENTER 8, CONST 0, LEAVE 8 with no data
+    let file: Vec<u8> = []
+    for w in [0x12721444u32, 3, 32, 15, 48, 0, 0, 0] { file.push_u32_le(w) }
+    file.push_bytes([3u8, 8, 0, 0, 0, 8, 0, 0, 0, 0, 4, 8, 0, 0, 0, 0])
+    let m = try vm.Vm.load(file)
+    match m {
+        .Ok(v) => v
+        .Err(_) => fail q.ComError { fatal: true, message: "the built-in empty program didn't load" }
+    }
+}

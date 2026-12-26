@@ -1,0 +1,159 @@
+/// Limits on how fast anyone can make the server answer (the leaky buckets of sv_main.c), and how fast it sends.
+namespace server
+
+priv const MAX_BUCKETS: u64 = 16384
+priv const MAX_HASHES: u64 = 1024
+/// Bytes of IP and UDP header around each packet.
+priv const HEADER_IP4: i32 = 28
+priv const HEADER_IP6: i32 = 48
+
+/// leakyBucket_t. The links are indices, or -1.
+@derive(Copy)
+pub struct Bucket {
+    adr: q.NetAdr = .Bad
+    last_time: i32 = 0i32
+    burst: i32 = 0i32
+    hash: u64 = 0
+    prev: i32 = -1i32
+    next: i32 = -1i32
+}
+
+pub struct Limits {
+    buckets: Vec<Bucket> = []
+    chains: Vec<i32> = []
+    outbound: Bucket = Bucket {}
+    bad_rcon: Bucket = Bucket {}
+    /// When the next round of download blocks may go out.
+    next_download: i32 = 0i32
+}
+
+priv fn new_limits() -> Limits {
+    Limits { buckets: Vec.filled(MAX_BUCKETS, Bucket {}), chains: Vec.filled(MAX_HASHES, -1i32) }
+}
+
+/// SVC_HashForAddress
+priv fn hash_address(a: q.NetAdr) -> u64 {
+    let hash: u64 = 0
+    match a {
+        .Ip { ip, .. } => { for i in 0..ip.len() { hash += ip[i].to_u64() * (i + 119) } }
+        .Ip6 { ip, .. } => { for i in 0..ip.len() { hash += ip[i].to_u64() * (i + 119) } }
+        _ => {}
+    }
+    (hash ^ (hash >> 10) ^ (hash >> 20)) & (MAX_HASHES - 1)
+}
+
+/// SVC_BucketForAddress
+priv fn bucket_for(mut l: Limits, from: q.NetAdr, now: i32, burst: i32, period: i32) -> Option<u64> {
+    let hash = hash_address(from)
+    let at = l.chains[hash]
+    while at >= 0 {
+        let b = l.buckets[at.to_u64()]
+        if b.adr != .Loopback && b.adr.same_host(from) { return .Some(at.to_u64()) }
+        at = b.next
+    }
+    for i in 0..MAX_BUCKETS {
+        let last = l.buckets[i].last_time
+        let interval = std.i32.wrapping_sub(now, last)
+        if last > 0 && (interval > burst * period || interval < 0) {
+            let b = l.buckets[i]
+            if b.prev >= 0 { l.buckets[b.prev.to_u64()].next = b.next } else { l.chains[b.hash] = b.next }
+            if b.next >= 0 { l.buckets[b.next.to_u64()].prev = b.prev }
+            l.buckets[i] = Bucket {}
+        }
+        if l.buckets[i].adr == .Bad {
+            let next = l.chains[hash]
+            l.buckets[i] = Bucket { adr: from, last_time: now, hash, next }
+            if next >= 0 { l.buckets[next.to_u64()].prev = i.to_i32() }
+            l.chains[hash] = i.to_i32()
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// SVC_RateLimit: true when there have been too many.
+priv fn over_limit(mut b: Bucket, now: i32, burst: i32, period: i32) -> bool {
+    let interval = std.i32.wrapping_sub(now, b.last_time)
+    let expired = interval / period
+    if expired > b.burst || interval < 0 {
+        b.burst = 0
+        b.last_time = now
+    } else {
+        b.burst -= expired
+        b.last_time = now - interval % period
+    }
+    if b.burst < burst {
+        b.burst += 1
+        return false
+    }
+    true
+}
+
+/// SVC_RateLimitAddress
+priv fn rate_limit_address(mut s: Server, from: q.NetAdr, burst: i32, period: i32) -> bool {
+    let now = s.net.now
+    let .Some(i) = bucket_for(mut s.limits, from, now, burst, period) else { return true }
+    over_limit(mut s.limits.buckets[i], now, burst, period)
+}
+
+/// The limit on answers to all addresses together.
+priv fn rate_limit_outbound(mut s: Server, burst: i32, period: i32) -> bool {
+    let now = s.net.now
+    over_limit(mut s.limits.outbound, now, burst, period)
+}
+
+/// SV_RateMsec: milliseconds until the client's line has finished with the last packet.
+priv fn rate_msec(mut s: Server, i: u64) -> i32 fails { q.ComError } {
+    let rate = s.clients[i].rate
+    if int_of(s, s.cv.max_rate) != 0 {
+        if int_of(s, s.cv.max_rate) < 1000 { s.vars.set("sv_MaxRate", "1000")? }
+        rate = std.num.min(rate, int_of(s, s.cv.max_rate))
+    }
+    if int_of(s, s.cv.min_rate) != 0 {
+        if int_of(s, s.cv.min_rate) < 1000 { s.vars.set("sv_minRate", "1000")? }
+        rate = std.num.max(rate, int_of(s, s.cv.min_rate))
+    }
+    let size = s.clients[i].link.chan.last_sent_size.to_i32() + if s.clients[i].link.chan.remote is .Ip6 { .. } { HEADER_IP6 } else { HEADER_IP4 }
+    let scaled = (rate.to_f32() * num_of(s, s.cv.timescale)).to_i32()
+    // bots have no rate; C divides by whatever they have, and zero stops it
+    if scaled == 0 { return 0 }
+    let msec = size * 1000 / scaled
+    let passed = std.i32.wrapping_sub(s.net.now, s.clients[i].link.chan.last_sent_time)
+    if passed > msec { 0 } else { msec - passed }
+}
+
+/// SV_Netchan_TransmitNextFragment: sends the next piece of a large message, or the next message waiting. Returns
+/// the milliseconds until another may go, or -1 if there was nothing.
+priv fn transmit_next(mut s: Server, i: u64) -> i32 fails { q.ComError } {
+    if s.clients[i].link.send_next(mut s.net)? { rate_msec(mut s, i)? } else { -1 }
+}
+
+/// SV_SendQueuedPackets: what can be sent between frames. Returns the milliseconds until there is more to do.
+priv fn send_queued_packets(mut s: Server) -> i32 fails { q.ComError } {
+    let wait = std.i32.MAX
+    let delay = send_queued(mut s)?
+    if delay >= 0 { wait = delay }
+    let limit = int_of(s, s.cv.download_rate)
+    if limit == 0 {
+        if send_downloads(mut s)? > 0 { wait = 0 }
+        return wait
+    }
+    let start = s.net.now
+    let left = s.limits.next_download - start
+    if left > 0 {
+        if left < wait { wait = left + 1 }
+        return wait
+    }
+    let blocks = send_downloads(mut s)?
+    if blocks > 0 {
+        let pause = 1000 * blocks * BLOCK_SIZE.to_i32() / (limit * 1024)
+        if pause <= 1 {
+            wait = std.num.min(wait, 2)
+            s.limits.next_download = start + 1
+        } else {
+            s.limits.next_download = start + pause
+            wait = std.num.min(wait, pause)
+        }
+    }
+    wait
+}

@@ -1,4 +1,331 @@
+/// The server: runs the game's program and keeps every client's view of the world up to date
+/// (server/ and the frame logic of common.c).
+///
+/// The host makes one [[Server]], mounts files into `fs`, calls [[Server.init]], and then drives it:
+/// [[Server.receive]] for every packet that arrives, [[Server.step]] as time passes, and
+/// `net.take_outgoing`, [[Server.take_console]] and [[Server.take_notes]] for what comes out.
+/// Nothing here reads a clock, a socket or a disk.
 namespace server
 
-/// Package marker until the port lands.
-pub const VERSION: u32 = 1u32
+/// What a game or its publisher may want different. The defaults are the stock engine's.
+pub struct Settings {
+    /// Started as a dedicated server: no local player.
+    pub dedicated: i32 = 0i32
+    pub base_game: str = "baseq3"
+    /// The expansion whose paks, like the base game's, are never sent to clients.
+    pub expansion: str = "missionpack"
+    /// com_gamename's default, which clients must name.
+    pub game_name: str = "Quake3Arena"
+    /// The game name for which heartbeats use the original master protocol.
+    pub legacy_game_name: str = "Quake3Arena"
+    pub legacy_heartbeat: str = "QuakeArena-1"
+    pub heartbeat: str = "DarkPlaces"
+    pub masters: [str; 5] = ["master.quake3arena.com", "directory.ioquake3.org", "", "", ""]
+    pub authorize_server: str = "authorize.quake3arena.com"
+    /// com_standalone: no files of the original game are mounted, and clients need no permission from its authorize server.
+    pub standalone: bool = false
+    pub version: str = "ioq3 1.36"
+    pub product: str = "ioq3"
+    pub config_file: str = "q3config_server.cfg"
+    /// Array sizes in the game's playerState_t.
+    pub limits: q.Limits = q.Limits {}
+    /// Numbers of base game paks that are never sent to clients.
+    pub base_paks: u64 = 9
+    pub expansion_paks: u64 = 4
+    /// Any number that differs from run to run, for challenges and the pure checksum key.
+    pub seed: u64 = 1
+}
+
+/// Local time, for the game's trap_RealTime and for log files (qtime_t).
+@derive(Copy, Eq)
+pub struct RealTime {
+    /// Seconds since 1970
+    pub unix: i32 = 0i32
+    pub sec: i32 = 0i32
+    pub min: i32 = 0i32
+    pub hour: i32 = 0i32
+    pub mday: i32 = 1i32
+    /// Months since January
+    pub mon: i32 = 0i32
+    /// Years since 1900
+    pub year: i32 = 70i32
+    pub wday: i32 = 4i32
+    pub yday: i32 = 0i32
+    pub isdst: i32 = 0i32
+}
+
+/// Something the server needs from the host or the local client. C calls these functions directly.
+pub enum Note {
+    /// CL_MapLoading, then CL_ShutdownAll: a map is about to load.
+    MapLoading
+    /// CL_Disconnect, and with `flush` CL_FlushMemory
+    Disconnect { flush: bool }
+    /// A line that is no command, variable or game command: the local client may use it or send it on.
+    Unclaimed(Vec<u8>)
+    /// The local client's input: a key, a character, mouse or joystick movement.
+    Input(Event)
+    /// Open or close sockets, as [[NetSettings.read]] says, and set `open4` and `open6` in `net`.
+    Network(q.NetChange)
+    /// A command given to [[Commands.add]] by the host, with an id from HOST_COMMANDS up.
+    Command(u32)
+    /// Look up a name and answer with [[Server.resolved]].
+    Resolve { name: str, family: q.NetFamily }
+    /// Read a pak and answer with [[Server.provide_file]]: a client is downloading it.
+    NeedFile(str)
+    /// FS_Restart with another fs_game: mount that folder's files, then call [[Server.game_changed]].
+    GameChanged(str)
+    /// setenv: set or, with .None, show an environment variable.
+    Environment { name: Vec<u8>, value: Option<Vec<u8>> }
+    /// freeze: do nothing for this long.
+    Freeze { seconds: f32 }
+    /// quit
+    Quit
+    /// Sys_Error: the server has stopped and can't go on.
+    Fatal(str)
+}
+
+/// Ids below this are the server's own commands.
+pub const HOST_COMMANDS: u32 = 1000
+
+/// serverState_t
+@derive(Copy, Eq)
+pub enum LevelState { Dead, Loading, Game }
+
+/// server_t: cleared for each map.
+pub struct Level {
+    pub state: LevelState = .Dead
+    /// Send configstring changes although the map is loading.
+    pub restarting: bool = false
+    pub server_id: i32 = 0i32
+    /// server_id before the last map_restart
+    pub restarted_server_id: i32 = 0i32
+    pub checksum_feed: i32 = 0i32
+    pub checksum_feed_server_id: i32 = 0i32
+    pub snapshot_counter: i32 = 0i32
+    pub time_residual: i32 = 0i32
+    pub config_strings: Vec<Vec<u8>> = []
+    pub baselines: Vec<q.EntityState> = []
+    /// How far the game has read the map's entity text; .None at its end.
+    pub entity_text: Option<q.Tokens> = .None
+    pub restart_time: i32 = 0i32
+    pub time: i32 = 0i32
+}
+
+/// challenge_t
+@derive(Copy)
+pub struct Challenge {
+    pub adr: q.NetAdr = .Bad
+    pub challenge: i32 = 0i32
+    pub client_challenge: i32 = 0i32
+    pub time: i32 = 0i32
+    pub ping_time: i32 = 0i32
+    pub first_time: i32 = 0i32
+    pub was_refused: bool = false
+    pub connected: bool = false
+}
+
+pub struct Server {
+    pub settings: Settings
+    pub vars: q.Cvars
+    pub commands: q.Commands
+    pub fs: assets.Vfs
+    pub net: q.Net
+    pub cv: CvarHandles
+    pub com: Common = Common {}
+    /// The collision map, the game's memory and the entities in them.
+    pub stage: Stage
+    pub bots: Bots
+    pub level: Level = Level {}
+    // serverStatic_t: kept from map to map
+    pub initialized: bool = false
+    /// svs.time: only ever goes up.
+    pub time: i32 = 0i32
+    pub snap_flag: i32 = 0i32
+    pub clients: Vec<Client> = []
+    /// The ring of entities sent to clients. It grows to `snapshot_capacity`, then wraps.
+    pub sent_entities: Vec<q.EntityState> = []
+    pub snapshot_capacity: i32 = 0i32
+    pub next_snapshot_entity: i32 = 0i32
+    pub next_heartbeat: i32 = 0i32
+    pub challenges: Vec<Challenge> = []
+    pub authorize: q.NetAdr = .Bad
+    pub masters: [Master; 5] = [Master {}; 5]
+    pub bans: Vec<Ban> = []
+    pub limits: Limits
+    pub notes: Vec<Note> = []
+    pub real_time: RealTime = RealTime {}
+    pub random: u64
+    pub console: Console = Console {}
+    /// Buffers kept between frames
+    pub msg: q.Msg
+    pub packet: q.Msg
+    pub visible: [i32; 256] = [0i32; 256]
+}
+
+/// Makes a server around a file system that already has the base game's files. Call [[Server.init]] next.
+pub fn Server.new(move settings: Settings, move fs: assets.Vfs) -> Server fails { q.ComError } {
+    let vars = q.Cvars.new()
+    let seed = settings.seed
+    // replaced when [[Server.init]] has read the settings
+    let unused = q.Cvars.new()
+    let net = q.Net.new(mut unused, 0)?
+    let challenges: Vec<Challenge> = Vec.filled(MAX_CHALLENGES, Challenge {})
+    Server {
+        settings: move settings, vars: move vars, commands: q.Commands.new(), fs: move fs, net: move net,
+        cv: CvarHandles {}, stage: Stage { field: Field.new()? }, bots: Bots {}, limits: new_limits(), random: seed | 1,
+        msg: q.Msg.new(q.MAX_MSGLEN), packet: q.Msg.new(q.MAX_MSGLEN), challenges: move challenges,
+    }
+}
+
+/// rand(): xorshift64*
+@overflow(wrap)
+priv fn random_bits(mut s: Server) -> i32 {
+    let x = s.random
+    x ^= x >> 12
+    x ^= x << 25
+    x ^= x >> 27
+    s.random = x
+    ((x * 0x2545F4914F6CDD1D) >> 32).to_u32().to_i32()
+}
+
+/// ((unsigned)rand() << 16) ^ (unsigned)rand(), where rand() gives 31 bits
+@overflow(wrap)
+priv fn random_key(mut s: Server) -> i32 {
+    let high = random_bits(mut s) << 16
+    high ^ (random_bits(mut s) & 0x7FFFFFFF)
+}
+
+// ---- console text ----
+
+pub struct Console {
+    /// Everything printed since the host last took it.
+    pub text: Vec<u8> = []
+    /// Com_BeginRedirect: text goes back over the network instead.
+    pub redirect: Option<q.NetAdr> = .None
+    pub redirected: Vec<u8> = []
+}
+
+/// SV_OUTPUTBUF_LENGTH
+priv const REDIRECT_SIZE: u64 = 1008
+/// MAXPRINTMSG
+priv const MAX_PRINT: u64 = 4096
+
+/// Com_Printf
+pub fn Server.print(mut s: Server, text: [u8]) {
+    let line = q.cstr(text)
+    let part = line[0..std.num.min(line.len(), MAX_PRINT - 1)]
+    if s.console.redirect.is_some() {
+        if part.len() + s.console.redirected.len() > REDIRECT_SIZE - 1 { flush_redirect(mut s) }
+        s.console.redirected.push_bytes(part[0..std.num.min(part.len(), REDIRECT_SIZE - 1)])
+        return
+    }
+    s.console.text.push_bytes(part)
+    log_to_file(mut s, part)
+}
+
+/// Com_DPrintf
+priv fn debug_print(mut s: Server, text: [u8]) { if int_of(s, s.cv.developer) != 0 { s.print(text) } }
+
+/// SV_FlushRedirect
+priv fn flush_redirect(mut s: Server) {
+    let to = s.console.redirect ?? q.NetAdr.Bad
+    let text: Vec<u8> = b"print\n"
+    text.push_bytes(s.console.redirected)
+    s.console.redirected.clear()
+    s.net.out_of_band_print(.Server, to, text)
+}
+
+/// Com_EndRedirect
+priv fn end_redirect(mut s: Server) {
+    flush_redirect(mut s)
+    s.console.redirect = .None
+}
+
+/// Prints what the parts that have no console of their own had to say.
+priv fn print_logs(mut s: Server) {
+    if s.vars.log.len() > 0 {
+        let text = std.mem.take(mut s.vars.log)
+        s.print_long(text)
+    }
+    if s.commands.log.len() > 0 {
+        let text = std.mem.take(mut s.commands.log)
+        s.print_long(text)
+    }
+    if s.stage.field.log.len() > 0 {
+        let text = std.mem.take(mut s.stage.field.log)
+        s.print_long(text)
+    }
+    if s.net.log.len() > 0 {
+        let text = std.mem.take(mut s.net.log)
+        s.print_long(text)
+    }
+}
+
+/// Text that C printed in many small pieces.
+pub fn Server.print_long(mut s: Server, text: [u8]) {
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.num.min(at + 1000, text.len())
+        s.print(text[at..end])
+        at = end
+    }
+}
+
+// ---- variables ----
+
+@inline
+priv fn int_of(s: Server, handle: u32) -> i32 { s.vars.vars[handle.to_u64()].integer }
+
+@inline
+priv fn num_of(s: Server, handle: u32) -> f32 { s.vars.vars[handle.to_u64()].value }
+
+@inline
+priv fn str_of(s: Server, handle: u32) -> [u8] from { s } { s.vars.vars[handle.to_u64()].string }
+
+@inline
+priv fn max_clients(s: Server) -> u64 { std.num.min(int_of(s, s.cv.maxclients).to_u64(), s.clients.len()) }
+
+/// A client's number as an index, if there is such a client.
+@inline
+priv fn client_index(s: Server, number: i32) -> Option<u64> {
+    if number < 0 || number.to_u64() >= max_clients(s) { .None } else { .Some(number.to_u64()) }
+}
+
+// ---- running the game ----
+
+/// Right-aligned in `width` columns, as %4i does.
+priv fn pad_left(s: str, width: u64) -> str {
+    let out: str = ""
+    for _ in std.num.min(s.len(), width)..width { out.push(" ") }
+    out.push(s)
+    out
+}
+
+/// Left-aligned in `width` columns, as %-4s does.
+priv fn pad_right(s: [u8], width: u64) -> Vec<u8> {
+    let out = s.to_vec()
+    while out.len() < width { out.push(' ') }
+    out
+}
+
+/// VM_Call: runs one of the game's functions to its end, answering every system call on the way.
+pub fn Server.call_game(mut s: Server, args: [i32]) -> i32 fails { q.ComError } {
+    if !s.stage.field.loaded { fail q.ComError { fatal: true, message: "VM_Call with NULL vm" } }
+    s.stage.field.vm.call(args)
+    loop {
+        match s.stage.field.vm.run_module(.Game) {
+            .Syscall(number) => {
+                let answer = game_syscall(mut s, number)?
+                s.stage.field.vm.set_result(answer)
+            }
+            .Done(value) => return value
+            .Fault(kind) => fail drop_error("VM_Call: qagame stopped: ${std.text.show(kind)}")
+        }
+    }
+}
+
+/// Console text since the last call.
+pub fn Server.take_console(mut s: Server) -> Vec<u8> { std.mem.take(mut s.console.text) }
+
+/// Requests to the host since the last call.
+pub fn Server.take_notes(mut s: Server) -> Vec<Note> { std.mem.take(mut s.notes) }

@@ -1,0 +1,211 @@
+/// Whole matches with sample content, compared with the C server: oracle/oracle.c runs the same scripts
+/// and its hashes are in oracle/fixtures. A hash covers the game's entities, its players, every
+/// configstring, or every byte sent to the scripted player.
+namespace server
+
+/// The archives of the sample game that hold programs, maps and bot files, in search order.
+priv const SAMPLE_PAKS: [str; 5] = ["pak0", "pak1-maps", "pak6-misc", "pak6-patch085", "pak6-patch088"]
+priv const CLOCK_START: i32 = 1000
+
+priv fn sample_files() -> assets.Vfs needs { std.sys.Fs } fails { std.sys.IoError, assets.FsError, assets.BadPak } {
+    let fs = assets.Vfs.new("baseoa")?
+    for name in SAMPLE_PAKS { fs.mount_pak("baseoa", "$name.pk3", std.sys.Fs.read("${q.OPENARENA}/baseoa/$name.pk3")?)? }
+    fs
+}
+
+priv fn sample_server(command_line: str) -> Server
+    needs { std.sys.Fs } fails { std.sys.IoError, assets.FsError, assets.BadPak, q.ComError } {
+    let s = Server.new(Settings { dedicated: 1, base_game: "baseoa", standalone: true, version: "ioq3 1.36 oracle" }, sample_files()?)?
+    s.net.now = CLOCK_START
+    s.init(command_line)
+    s
+}
+
+/// A script being played, and what is compared.
+priv struct Match {
+    s: Server
+    p: Player = Player {}
+    lines: Vec<str> = []
+    next: u64 = 0
+    report: Vec<str> = []
+    full: bool = false
+    last_id: i32 = 0i32
+    last_second: i32 = -1
+    last_ten: i32 = 0i32
+    ended: bool = false
+}
+
+priv fn hex(v: u64) -> str {
+    let out: str = ""
+    let started = false
+    for i in 0u32..16 {
+        let d = ((v >> (60 - i * 4)) & 15).to_u8()
+        if d != 0 || started || i == 15 {
+            started = true
+            out.push(q.text([if d < 10 { '0' + d } else { 'a' + d - 10 }]))
+        }
+    }
+    out
+}
+
+priv fn Match.run_script(mut m: Match) {
+    while m.next < m.lines.len() {
+        let line = m.lines[m.next].clone()
+        if line.len() == 0 || line.starts_with("#") {
+            m.next += 1
+            continue
+        }
+        let parts = line.split(" ")
+        if q.atoi(parts[0]) + CLOCK_START > m.s.net.now { return }
+        m.next += 1
+        let what = parts[1].clone()
+        let used = std.num.min(parts[0].len() + what.len() + 2, line.len())
+        let rest = line[used..line.len()].clone()
+        if what == "console" {
+            m.s.console_input(rest)
+        } else if what == "connect" {
+            m.p.connect(mut m.s, rest)
+        } else if what == "client" {
+            m.p.command(rest)
+        } else if what == "udp" {
+            let adr = parts[2].clone()
+            let packet: Vec<u8> = b"\xff\xff\xff\xff"
+            packet.push_str(rest[adr.len() + 1..rest.len()])
+            if q.NetAdr.parse(adr, .Ip, 1) is .Found { adr: from, .. } { m.s.receive(from, packet) }
+        } else {
+            m.ended = true
+            m.report.push("end")
+            return
+        }
+    }
+}
+
+priv fn Match.packets(mut m: Match) {
+    let packet = q.Packet.new()
+    while m.s.net.take_outgoing(mut packet) {
+        let out: str = "out ${packet.to.to_text_with_port()} "
+        for c in packet.data {
+            if c >= 32 && c < 127 && c != '%' { out.push(q.text([c])) } else { out.push("%${hex((c >> 4).to_u64())}${hex((c & 15).to_u64())}") }
+        }
+        m.report.push(out)
+    }
+}
+
+priv fn string_hash(s: Server) -> u64 {
+    let h = HASH_START
+    for i in 0..s.level.config_strings.len() { h = hash_bytes(h ^ i, s.level.config_strings[i]) }
+    h
+}
+
+priv fn game_bytes(s: Server, at: i32, count: i32, size: i32) -> [u8] from { s } {
+    s.stage.field.vm.memory()[at.to_u64()..(at + count * size).to_u64()]
+}
+
+/// report in oracle.c
+priv fn Match.observe(mut m: Match) {
+    if m.s.level.state != .Game || !m.s.stage.field.loaded { return }
+    if m.s.level.server_id != m.last_id {
+        m.last_id = m.s.level.server_id
+        let h = HASH_START
+        let image: Vec<u8> = Vec.filled(q.EntityState.SIZE, 0u8)
+        for i in 0u64..1024 {
+            m.s.level.baselines[i].write(mut image, 0)
+            h = hash_bytes(h, image)
+        }
+        let text = hash_bytes(HASH_START, q.cstr(m.s.stage.field.map.entity_string))
+        m.report.push("map ${q.text(m.s.vars.string("mapname"))} id=${m.last_id} strings=${hex(string_hash(m.s))} baselines=${hex(h)} text=${hex(text)}")
+        if m.full {
+            for i in 0..m.s.level.config_strings.len() {
+                let t = q.text(m.s.level.config_strings[i])
+                if t.len() > 0 { m.report.push("  string $i $t") }
+            }
+        }
+    }
+    let f = m.s.stage.field.num_entities
+    let size = m.s.stage.field.entity_size
+    let clients = m.s.clients.len().to_i32()
+    let (entities, players, player_size) = (m.s.stage.field.entities, m.s.stage.field.players, m.s.stage.field.player_size)
+    let whole = m.s.stage.field.vm.memory_size() - 0x10000
+    if m.full {
+        let mem: u64 = 0
+        if m.s.time % 1000 == 0 { mem = hash_bytes(HASH_START, m.s.stage.field.vm.memory()[0..whole]) }
+        m.report.push("  frame clock=${m.s.net.now} mem=${hex(mem)} bots=${hex(m.s.bots.lib.core.rand.state)} rand=${hex(m.s.random)}")
+        for i in 0..f { m.report.push("  e $i ${hex(hash_bytes(HASH_START, game_bytes(m.s, entities + i * size, 1, size)))}") }
+        for i in 0..clients {
+            let state = m.s.clients[i.to_u64()].state
+            if state == .Free { continue }
+            let at = players + i * player_size
+            let v = m.s.stage.field.vm
+            let bits = "${hex8(v.load_i32(at + 20))},${hex8(v.load_i32(at + 24))},${hex8(v.load_i32(at + 28))}"
+            m.report.push("  c $i ${state_number(state)} time=${v.load_i32(at)} at=$bits ${hex(hash_bytes(HASH_START, game_bytes(m.s, at, 1, player_size)))}")
+        }
+    }
+    if m.s.time / 1000 == m.last_second { return }
+    m.last_second = m.s.time / 1000
+    let e = hash_bytes(HASH_START, game_bytes(m.s, entities, f, size))
+    let c = hash_bytes(HASH_START, game_bytes(m.s, players, clients, player_size))
+    m.report.push("t ${m.s.time} n=$f entities=${hex(e)} clients=${hex(c)} strings=${hex(string_hash(m.s))} wire=${hex(m.p.wire)}")
+    if m.last_second / 10 != m.last_ten {
+        m.last_ten = m.last_second / 10
+        m.report.push("memory ${hex(hash_bytes(HASH_START, m.s.stage.field.vm.memory()[0..whole]))}")
+    }
+}
+
+priv fn hex8(v: i32) -> str {
+    let t = hex(v.to_u32().to_u64())
+    let out: str = ""
+    for _ in t.len()..8 { out.push("0") }
+    out.push(t)
+    out
+}
+
+priv fn state_number(s: ClientState) -> u64 {
+    match s { .Free => 0, .Zombie => 1, .Connected => 2, .Primed => 3, .Active => 4 }
+}
+
+/// Plays a script to its end.
+priv fn play(name: str, full: bool) -> Match
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, assets.FsError, assets.BadPak, q.ComError } {
+    let lines = std.sys.Fs.read_text("server/oracle/scripts/$name.txt")?.split("\n")
+    let m = Match { s: sample_server(lines[0])?, lines, next: 1, full }
+    while !m.ended && !m.s.com.stopped {
+        m.run_script()
+        m.packets()
+        if m.ended { break }
+        loop {
+            let wait = m.s.step(m.s.net.now)
+            if wait == 0 || m.s.com.stopped { break }
+            m.s.net.now += wait
+        }
+        m.packets()
+        m.p.run(mut m.s)?
+        m.observe()
+    }
+    m
+}
+
+/// Plays a script and compares it with the C server, line by line. QB_FULL=folder writes everything to files there.
+priv fn check_script(name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, assets.FsError, assets.BadPak, q.ComError } {
+    let folder = std.sys.Env.var("QB_FULL")
+    let m = play(name, folder.is_some())?
+    if folder is .Some(dir) {
+        std.sys.Fs.write("$dir/$name.b.console", m.s.take_console())?
+        std.sys.write_text("$dir/$name.b.txt", std.text.join(m.report, "\n"))?
+        return
+    }
+    let expected = std.sys.Fs.read_text("server/oracle/fixtures/$name.txt")?.split("\n")
+    for i in 0..m.report.len() {
+        if m.report[i] != expected[i] {
+            std.sys.Stdio.eprintln("$name line ${i + 1}\n  C:     ${expected[i]}\n  Blood: ${m.report[i]}")
+            std.sys.Stdio.eprintln(q.text(m.s.take_console()))
+            assert false
+        }
+    }
+    assert m.ended
+    assert m.report.len() + 1 == expected.len()
+    if m.p.fault.len() > 0 { std.sys.Stdio.eprintln("$name client: ${m.p.fault}") }
+    assert m.p.fault.len() == 0
+}
+
+test "oa_dm1 with three bots and a player" { provide { std.sys.Host } { check_script("oa_dm1")? } }

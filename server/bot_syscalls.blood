@@ -1,0 +1,423 @@
+/// The system calls of bots: the bot library behind the game (the BOTLIB_ calls of sv_game.c).
+namespace server
+
+/// MAX_ITEMS of the game's bot code: how many ints an inventory has.
+priv const INVENTORY_SIZE: i32 = 256
+
+@inline
+priv fn arg(s: Server, i: u64) -> i32 { s.stage.field.vm.arg(i) }
+
+@inline
+priv fn arg_f(s: Server, i: u64) -> f32 { s.stage.field.vm.arg_f32(i) }
+
+@inline
+priv fn arg_vec(s: Server, i: u64) -> q.Vec3 { vec_or_zero(s.stage.field.vm, s.stage.field.vm.arg(i)) }
+
+/// A string argument; a null pointer is empty.
+priv fn arg_text(s: Server, i: u64) -> Vec<u8> {
+    let at = s.stage.field.vm.arg(i)
+    if at == 0 { [] } else { s.stage.field.vm.cstr(at).to_vec() }
+}
+
+priv fn store_text(mut s: Server, address: i32, text: Option<Vec<u8>>, size: i32) {
+    if text is .Some(t) { s.stage.field.vm.write_cstr(address, t, size) }
+}
+
+priv fn arg_goal(s: Server, i: u64) -> Option<bot.Goal> fails { q.ComError } {
+    let address = arg(s, i)
+    if address == 0 { return .None }
+    .Some(bot.Goal.read(s.stage.field.vm.memory(), place(s, address, bot.Goal.SIZE)?))
+}
+
+/// Stores a goal if there is one, and returns whether there was.
+priv fn store_goal(mut s: Server, i: u64, goal: Option<bot.Goal>) -> i32 fails { q.ComError } {
+    let .Some(g) = goal else { return 0 }
+    let at = place(s, arg(s, i), bot.Goal.SIZE)?
+    g.write(mut s.stage.field.vm.memory_mut(), at)
+    1
+}
+
+priv fn load_inventory(mut s: Server, i: u64) fails { q.ComError } {
+    let address = arg(s, i)
+    let _ = place(s, address, INVENTORY_SIZE.to_u64() * 4)?
+    s.bots.inventory.clear()
+    for k in 0..INVENTORY_SIZE { s.bots.inventory.push(s.stage.field.vm.load_i32(address + k * 4)) }
+}
+
+/// Eight optional strings, from argument "first" on.
+priv fn arg_texts(s: Server, first: u64) -> Vec<Option<Vec<u8>>> {
+    let out: Vec<Option<Vec<u8>>> = []
+    for i in first..first + 8 { if arg(s, i) == 0 { out.push(.None) } else { out.push(.Some(arg_text(s, i))) } }
+    out
+}
+
+priv fn bot_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+    let answer: i32 = match number {
+        200 | 204 | 500 | 522 | 543 | 560 | 578 | 580 => bot_file_syscall(mut s, number)?
+        575 | 576 | 577 => navigation_syscall(mut s, number)?
+        569 | 570 => chat_syscall(mut s, number)?
+        565 | 566 | 567 | 568 | 571 | 573 => goal_syscall(mut s, number)?
+        572 | 574 => move_syscall(mut s, number)?
+        579 | 581 => weapon_syscall(mut s, number)?
+        n if n > 200 && n <= 211 => library_syscall(mut s, number)?
+        n if n >= 300 && n <= 318 => navigation_syscall(mut s, number)?
+        n if n >= 400 && n <= 423 => action_syscall(mut s, number)?
+        n if n > 500 && n <= 524 => chat_syscall(mut s, number)?
+        n if n >= 525 && n <= 547 => goal_syscall(mut s, number)?
+        n if n >= 548 && n <= 557 => move_syscall(mut s, number)?
+        n if n >= 558 && n <= 564 => weapon_syscall(mut s, number)?
+        _ => fail drop_error("Bad game system trap: $number")
+    }
+    finish_bot_call(mut s)?
+    answer
+}
+
+/// The calls that read files.
+priv fn reading_syscall(mut s: Server, number: i32) -> i32 needs { bot.Files } fails { q.ComError } {
+    match number {
+        200 => {
+            // BOTLIB_SETUP
+            if !s.bots.enabled { return 0 }
+            let game = str_of(s, s.cv.base_game).to_vec()
+            s.bots.lib.set_variable(b"basegame", game)
+            s.bots.lib.core.clock = std.bytes.of_str(time_text(s.real_time))
+            s.bots.lib.setup(mut s.stage)
+        }
+        // BOTLIB_PC_ADD_GLOBAL_DEFINE
+        204 => yes(s.bots.lib.add_global_define(arg_text(s, 1)))
+        // BOTLIB_AI_LOAD_CHARACTER
+        500 => s.bots.lib.load_character(arg_text(s, 1), arg_f(s, 2))
+        // BOTLIB_AI_LOAD_CHAT_FILE
+        522 => s.bots.lib.load_chat_file(arg(s, 1), arg_text(s, 2), arg_text(s, 3))
+        // BOTLIB_AI_LOAD_ITEM_WEIGHTS
+        543 => s.bots.lib.load_item_weights(arg(s, 1), arg_text(s, 2))
+        // BOTLIB_AI_LOAD_WEAPON_WEIGHTS
+        560 => s.bots.lib.load_weapon_weights(arg(s, 1), arg_text(s, 2))
+        // BOTLIB_PC_LOAD_SOURCE
+        578 => s.bots.lib.load_source(arg_text(s, 1))
+        _ => {
+            // BOTLIB_PC_READ_TOKEN
+            let at = place(s, arg(s, 2), bot.PcToken.SIZE)?
+            let token = bot.PcToken.read(s.stage.field.vm.memory(), at)
+            let found = s.bots.lib.read_token(arg(s, 1), mut token)
+            token.write(mut s.stage.field.vm.memory_mut(), at)
+            yes(found)
+        }
+    }
+}
+
+/// BOTLIB_SHUTDOWN to BOTLIB_USER_COMMAND
+priv fn library_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+    match number {
+        201 => return s.bots.lib.shutdown(mut s.stage)
+        202 => s.bots.lib.set_variable(arg_text(s, 1), arg_text(s, 2))
+        203 => {
+            let text = s.bots.lib.variable(arg_text(s, 1), std.num.max(arg(s, 3), 0).to_u64())
+            s.stage.field.vm.write_cstr(arg(s, 2), text, arg(s, 3))
+        }
+        205 => {
+            let code = s.bots.lib.start_frame(mut s.stage, arg_f(s, 1))
+            finish_bot_call(mut s)?
+            save_navigation(mut s)
+            return code
+        }
+        206 => {
+            let name = arg_text(s, 1)
+            prepare_map(mut s, q.text(name))?
+            return s.bots.lib.load_map(mut s.stage, name)
+        }
+        207 => {
+            // copied, since the library may change the world meanwhile
+            let image: [u8; 112] = [0u8; 112]
+            let address = arg(s, 2)
+            if address == 0 { return s.bots.lib.update_entity(mut s.stage, arg(s, 1), b"") }
+            let at = place(s, address, ENTITY_STATE_SIZE)?
+            image.copy_from(s.stage.field.vm.memory()[at..at + ENTITY_STATE_SIZE])
+            return s.bots.lib.update_entity(mut s.stage, arg(s, 1), image)
+        }
+        208 => return bot.Library.test()
+        209 => return bot_snapshot_entity(s, arg(s, 1), arg(s, 2))
+        210 => {
+            let text = bot_console_message(mut s, arg(s, 1))
+            let found = text.is_some()
+            store_text(mut s, arg(s, 2), text, arg(s, 3))
+            return yes(found)
+        }
+        _ => {
+            // BOTLIB_USER_COMMAND
+            let cmd = q.UserCmd.read(s.stage.field.vm.memory(), place(s, arg(s, 2), 24)?)
+            if client_index(s, arg(s, 1)) is .Some(i) { client_think(mut s, i, cmd)? }
+        }
+    }
+    0
+}
+
+/// The BOTLIB_EA_ calls: what a bot does this frame.
+priv fn action_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+    let client = arg(s, 1)
+    match number {
+        400 => s.bots.lib.say(client, arg_text(s, 2))
+        401 => s.bots.lib.say_team(client, arg_text(s, 2))
+        402 => s.bots.lib.command(client, arg_text(s, 2))
+        403 => s.bots.lib.act(client, arg(s, 2))
+        404 => s.bots.lib.gesture(client)
+        405 => s.bots.lib.talk(client)
+        406 => s.bots.lib.attack(client)
+        407 => s.bots.lib.use(client)
+        408 => s.bots.lib.respawn(client)
+        409 => s.bots.lib.crouch(client)
+        410 => s.bots.lib.move_up(client)
+        411 => s.bots.lib.move_down(client)
+        412 => s.bots.lib.move_forward(client)
+        413 => s.bots.lib.move_back(client)
+        414 => s.bots.lib.move_left(client)
+        415 => s.bots.lib.move_right(client)
+        416 => s.bots.lib.select_weapon(client, arg(s, 2))
+        417 => s.bots.lib.jump(client)
+        418 => s.bots.lib.delayed_jump(client)
+        419 => s.bots.lib.move_to(client, arg_vec(s, 2), arg_f(s, 3))
+        420 => s.bots.lib.view_to(client, arg_vec(s, 2))
+        421 => bot.Library.end_regular(client, arg_f(s, 2))
+        422 => {
+            if s.bots.lib.get_input(client, arg_f(s, 2)) is .Some(input) {
+                let at = place(s, arg(s, 3), bot.Input.SIZE)?
+                input.write(mut s.stage.field.vm.memory_mut(), at)
+            }
+        }
+        _ => s.bots.lib.reset_input(client)
+    }
+    0
+}
+
+/// Characters and chat: BOTLIB_AI_FREE_CHARACTER to BOTLIB_AI_SET_CHAT_NAME, and two that came later.
+priv fn chat_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+    let a = arg(s, 1)
+    let b = arg(s, 2)
+    let c = arg(s, 3)
+    match number {
+        501 => s.bots.lib.free_character(a)
+        502 => return bits(s.bots.lib.characteristic_float(a, b))
+        503 => return bits(s.bots.lib.characteristic_bounded_float(a, b, arg_f(s, 3), arg_f(s, 4)))
+        504 => return s.bots.lib.characteristic_integer(a, b)
+        505 => return s.bots.lib.characteristic_bounded_integer(a, b, c, arg(s, 4))
+        506 => {
+            let text = s.bots.lib.characteristic_string(a, b)
+            store_text(mut s, c, text, arg(s, 4))
+        }
+        507 => return s.bots.lib.alloc_chat_state()
+        508 => s.bots.lib.free_chat_state(a)
+        509 => s.bots.lib.queue_console_message(s.stage, a, b, arg_text(s, 3))
+        510 => s.bots.lib.remove_console_message(a, b)
+        511 => {
+            let .Some(m) = s.bots.lib.next_console_message(a) else { return 0 }
+            let at = place(s, b, bot.ConsoleMessage.SIZE)?
+            m.write(mut s.stage.field.vm.memory_mut(), at)
+            return m.handle
+        }
+        512 => return s.bots.lib.num_console_messages(a)
+        513 => s.bots.lib.initial_chat(s.stage, a, arg_text(s, 2), c.to_u32(), arg_texts(s, 4))
+        514 => {
+            let texts = arg_texts(s, 5)
+            return yes(s.bots.lib.reply_chat(s.stage, a, arg_text(s, 2), c.to_u32(), arg(s, 4).to_u32(), texts))
+        }
+        515 => return s.bots.lib.chat_length(a)
+        516 => s.bots.lib.enter_chat(a, b, c)
+        517 => return bot.Library.string_contains(arg_text(s, 1), arg_text(s, 2), c != 0)
+        518 => {
+            let at = place(s, b, bot.Match.SIZE)?
+            let m = bot.Match.read(s.stage.field.vm.memory(), at)
+            let found = s.bots.lib.find_match(arg_text(s, 1), mut m, c.to_u32())
+            m.write(mut s.stage.field.vm.memory_mut(), at)
+            return yes(found)
+        }
+        519 => {
+            let m = bot.Match.read(s.stage.field.vm.memory(), place(s, a, bot.Match.SIZE)?)
+            let text = s.bots.lib.match_variable(m, b, arg(s, 4))
+            s.stage.field.vm.write_cstr(c, text, arg(s, 4))
+        }
+        520 => {
+            let text = bot.Library.unify_white_spaces(arg_text(s, 1))
+            s.stage.field.vm.write_cstr(a, text, text.len().to_i32() + 1)
+        }
+        521 => {
+            let text = s.bots.lib.replace_synonyms(arg_text(s, 1), b.to_u32())
+            s.stage.field.vm.write_cstr(a, text, text.len().to_i32() + 1)
+        }
+        523 => s.bots.lib.set_chat_gender(a, b)
+        524 => s.bots.lib.set_chat_name(a, arg_text(s, 2), c)
+        569 => return s.bots.lib.num_initial_chats(a, arg_text(s, 2))
+        _ => {
+            let text = s.bots.lib.get_chat_message(a, std.num.max(c, 0).to_u64())
+            store_text(mut s, b, text, c)
+        }
+    }
+    0
+}
+
+@inline
+priv fn bits(v: f32) -> i32 { v.to_bits().to_i32() }
+
+/// Goals: BOTLIB_AI_RESET_GOAL_STATE to BOTLIB_AI_FREE_GOAL_STATE, and those that came later.
+priv fn goal_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+    let a = arg(s, 1)
+    let b = arg(s, 2)
+    match number {
+        525 => s.bots.lib.reset_goal_state(a)
+        526 => s.bots.lib.reset_avoid_goals(a)
+        527 => if arg_goal(s, 2)? is .Some(g) { s.bots.lib.push_goal(a, g) }
+        528 => s.bots.lib.pop_goal(a)
+        529 => s.bots.lib.empty_goal_stack(a)
+        530 => s.bots.lib.dump_avoid_goals(s.stage, a)
+        531 => s.bots.lib.dump_goal_stack(a)
+        532 => {
+            let name = s.bots.lib.goal_name(a, std.num.max(arg(s, 3), 0).to_u64())
+            store_text(mut s, b, name, arg(s, 3))
+        }
+        533 => {
+            let goal = s.bots.lib.top_goal(a)
+            return store_goal(mut s, 2, goal)?
+        }
+        534 => {
+            let goal = s.bots.lib.second_goal(a)
+            return store_goal(mut s, 2, goal)?
+        }
+        535 => {
+            load_inventory(mut s, 3)?
+            let (origin, flags) = (arg_vec(s, 2), arg(s, 4))
+            return yes(s.bots.lib.choose_long_term_goal(mut s.stage, a, origin, s.bots.inventory, flags))
+        }
+        536 => {
+            load_inventory(mut s, 3)?
+            let (origin, flags, time) = (arg_vec(s, 2), arg(s, 4), arg_f(s, 6))
+            let goal = arg_goal(s, 5)?
+            return yes(s.bots.lib.choose_nearby_goal(mut s.stage, a, origin, s.bots.inventory, flags, goal, time))
+        }
+        537 => {
+            let .Some(goal) = arg_goal(s, 2)? else { return 0 }
+            return yes(bot.Library.touching_goal(arg_vec(s, 1), goal))
+        }
+        538 => {
+            // BOTLIB_AI_ITEM_GOAL_IN_VIS_BUT_NOT_VISIBLE; argument 3 isn't used
+            let .Some(goal) = arg_goal(s, 4)? else { return 0 }
+            let eye = arg_vec(s, 2)
+            return yes(bot.Library.item_goal_missing(mut s.stage, a, eye, goal))
+        }
+        539 => {
+            let goal = s.bots.lib.level_item_goal(a, arg_text(s, 2))
+            let found = if goal is .Some(g) { g.number } else { -1 }
+            let _ = store_goal(mut s, 3, goal)?
+            return found
+        }
+        540 => return bits(s.bots.lib.avoid_goal_time(s.stage, a, b))
+        541 => s.bots.lib.init_level_items(mut s.stage)
+        542 => s.bots.lib.update_entity_items(mut s.stage)
+        544 => s.bots.lib.free_item_weights(a)
+        // BOTLIB_AI_SAVE_GOAL_FUZZY_LOGIC: the C function writes nothing either
+        545 => { let _ = s.bots.lib.save_goal_weights(a) }
+        546 => return s.bots.lib.alloc_goal_state(a)
+        547 => s.bots.lib.free_goal_state(a)
+        565 => s.bots.lib.interbreed_goal_weights(a, b, arg(s, 3))
+        566 => s.bots.lib.mutate_goal_weights(a)
+        567 => {
+            let goal = s.bots.lib.next_camp_spot_goal(a)
+            return if store_goal(mut s, 2, goal)? != 0 { a + 1 } else { 0 }
+        }
+        568 => {
+            let goal = s.bots.lib.map_location_goal(arg_text(s, 1))
+            return store_goal(mut s, 2, goal)?
+        }
+        571 => s.bots.lib.remove_from_avoid_goals(s.stage, a, b)
+        _ => s.bots.lib.set_avoid_goal_time(s.stage, a, b, arg_f(s, 3))
+    }
+    0
+}
+
+/// Movement: BOTLIB_AI_RESET_MOVE_STATE to BOTLIB_AI_INIT_MOVE_STATE, and two that came later.
+priv fn move_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+    let a = arg(s, 1)
+    let b = arg(s, 2)
+    match number {
+        548 => s.bots.lib.reset_move_state(a)
+        549 => {
+            let goal = arg_goal(s, 3)?
+            let at = place(s, a, bot.MoveResult.SIZE)?
+            let result = bot.MoveResult.read(s.stage.field.vm.memory(), at)
+            let flags = arg(s, 4)
+            s.bots.lib.move_to_goal(mut s.stage, mut result, b, goal, flags)
+            result.write(mut s.stage.field.vm.memory_mut(), at)
+        }
+        550 => {
+            let (dir, speed, how) = (arg_vec(s, 2), arg_f(s, 3), arg(s, 4))
+            return yes(s.bots.lib.move_in_direction(mut s.stage, a, dir, speed, how))
+        }
+        551 => s.bots.lib.reset_avoid_reach(a)
+        552 => s.bots.lib.reset_last_avoid_reach(a)
+        553 => {
+            let origin = arg_vec(s, 1)
+            return s.bots.lib.reachability_area(mut s.stage, origin, b)
+        }
+        554 => {
+            let goal = arg_goal(s, 2)?
+            let (flags, ahead, out) = (arg(s, 3), arg_f(s, 4), arg(s, 5))
+            let target = s.stage.field.vm.load_vec3(out)
+            let found = s.bots.lib.movement_view_target(mut s.stage, a, goal, flags, ahead, mut target)
+            s.stage.field.vm.store_vec3(out, target)
+            return yes(found)
+        }
+        555 => return s.bots.lib.alloc_move_state()
+        556 => s.bots.lib.free_move_state(a)
+        557 => {
+            let init = bot.InitMove.read(s.stage.field.vm.memory(), place(s, b, bot.InitMove.SIZE)?)
+            s.bots.lib.init_move_state(a, init)
+        }
+        572 => {
+            // BOTLIB_AI_PREDICT_VISIBLE_POSITION
+            let goal = arg_goal(s, 3)?
+            let (origin, flags, out) = (arg_vec(s, 1), arg(s, 4), arg(s, 5))
+            let .Some(p) = bot.Library.predict_visible_position(mut s.stage, origin, b, goal, flags) else { return 0 }
+            s.stage.field.vm.store_vec3(out, p)
+            return 1
+        }
+        _ => s.bots.lib.add_avoid_spot(a, arg_vec(s, 2), arg_f(s, 3), arg(s, 4))
+    }
+    0
+}
+
+/// Weapons, breeding and the rest of the script calls.
+priv fn weapon_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError } {
+    let a = arg(s, 1)
+    let b = arg(s, 2)
+    match number {
+        558 => {
+            load_inventory(mut s, 2)?
+            return s.bots.lib.choose_best_fight_weapon(a, s.bots.inventory)
+        }
+        559 => if s.bots.lib.weapon_info(a, b) is .Some(info) {
+            let _ = place(s, arg(s, 3), info.len())?
+            let _ = s.stage.field.vm.write(arg(s, 3), info)
+        }
+        561 => return s.bots.lib.alloc_weapon_state()
+        562 => s.bots.lib.free_weapon_state(a)
+        563 => bot.Library.reset_weapon_state(a)
+        564 => {
+            // BOTLIB_AI_GENETIC_PARENTS_AND_CHILD_SELECTION
+            let ranks: Vec<f32> = []
+            for k in 0..std.num.clamp(a, 0, 256) { ranks.push(s.stage.field.vm.load_f32(b + k * 4)) }
+            let family = s.bots.lib.select_family(ranks)
+            let f = family ?? bot.Family {}
+            s.stage.field.vm.store_i32(arg(s, 3), f.parent1)
+            s.stage.field.vm.store_i32(arg(s, 4), f.parent2)
+            s.stage.field.vm.store_i32(arg(s, 5), f.child)
+            return yes(family.is_some())
+        }
+        579 => return yes(s.bots.lib.free_source(a))
+        _ => {
+            // BOTLIB_PC_SOURCE_FILE_AND_LINE
+            let .Some(found) = s.bots.lib.source_file_and_line(a) else { return 0 }
+            s.stage.field.vm.write_cstr(b, found.0, found.0.len().to_i32() + 1)
+            s.stage.field.vm.store_i32(arg(s, 3), found.1)
+            return 1
+        }
+    }
+    0
+}

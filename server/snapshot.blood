@@ -1,0 +1,363 @@
+/// Building and sending what each client sees (sv_snapshot.c), and the reliable command queue of sv_main.c.
+namespace server
+
+priv const VOICE_FLAG_BITS: i32 = 2
+priv const MAX_VOICE_QUEUE: u64 = 64
+
+/// SV_AddServerCommand: queues a command for one client. It arrives before any later snapshot.
+priv fn add_server_command(mut s: Server, i: u64, command: [u8]) fails { q.ComError } {
+    let state = s.clients[i].state
+    if state != .Primed && state != .Active { return }
+    s.clients[i].reliable_sequence += 1
+    let sequence = s.clients[i].reliable_sequence
+    // == and not >=, so that the broadcast in drop_client can't drop the client again
+    if sequence - s.clients[i].reliable_acknowledge == q.MAX_RELIABLE_COMMANDS.to_i32() + 1 {
+        if s.clients[i].gamestate_message == -1 { return }
+        s.print("===== pending server commands =====\n")
+        let n = s.clients[i].reliable_acknowledge + 1
+        while n <= sequence {
+            let line = std.bytes.of_str("cmd ${pad_left("$n", 5)}: ")
+            line.push_bytes(s.clients[i].reliable[(n & 63).to_u64()])
+            line.push('\n')
+            s.print(line)
+            n += 1
+        }
+        let line = std.bytes.of_str("cmd ${pad_left("$n", 5)}: ")
+        line.push_bytes(command)
+        line.push('\n')
+        s.print(line)
+        drop_client(mut s, i, "Server command overflow")?
+        return
+    }
+    let slot = (sequence & 63).to_u64()
+    s.clients[i].reliable[slot].clear()
+    s.clients[i].reliable[slot].push_bytes(command[0..std.num.min(command.len(), q.MAX_STRING_CHARS - 1)])
+}
+
+/// SV_SendServerCommand: a command for the client's game code, such as "cp", "print" or "chat". `to` of
+/// .None sends it to everyone.
+pub fn Server.send_command(mut s: Server, to: Option<u64>, command: [u8]) fails { q.ComError } {
+    let text = q.cstr(command)
+    if text.len() > 1022 { return }
+    if to is .Some(i) {
+        add_server_command(mut s, i, text)?
+        return
+    }
+    if int_of(s, s.cv.dedicated) != 0 && text.starts_with(b"print") {
+        let line: Vec<u8> = b"broadcast: "
+        for c in text {
+            if line.len() >= 11 + q.MAX_STRING_CHARS - 3 { break }
+            if c == '\n' { line.push_bytes(b"\\n") } else { line.push(c) }
+        }
+        line.push('\n')
+        s.print(line)
+    }
+    for i in 0..max_clients(s) { add_server_command(mut s, i, text)? }
+}
+
+/// SV_UpdateServerCommandsToClient: writes every command the client hasn't acknowledged.
+priv fn write_server_commands(mut s: Server, i: u64) {
+    let n = s.clients[i].reliable_acknowledge + 1
+    while n <= s.clients[i].reliable_sequence {
+        s.msg.write_byte(q.SVC_SERVER_COMMAND)
+        s.msg.write_long(n)
+        s.msg.write_string(s.clients[i].reliable[(n & 63).to_u64()])
+        n += 1
+    }
+    s.clients[i].reliable_sent = s.clients[i].reliable_sequence
+}
+
+/// What SV_AddEntitiesVisibleFromPoint carries around: the entities found so far, by number.
+priv struct View {
+    client: i32
+    count: u64 = 0
+}
+
+@inline
+priv fn ring_slot(s: Server, at: i32) -> u64 { (at % s.snapshot_capacity).to_u64() }
+
+/// Adds an entity unless the snapshot is full.
+priv fn add_to_snapshot(mut s: Server, e: u64, number: i32, mut view: View) {
+    if s.stage.field.placed[e].snapshot_counter == s.level.snapshot_counter { return }
+    s.stage.field.placed[e].snapshot_counter = s.level.snapshot_counter
+    if view.count == q.MAX_SNAPSHOT_ENTITIES { return }
+    s.visible[view.count] = number
+    view.count += 1
+}
+
+/// Whether any part of an entity is in a cluster visible from `from`.
+priv fn placed_visible(map: cm.Map, p: Placed, from: i32) -> bool {
+    if p.num_clusters == 0 { return false }
+    let l: i32 = 0
+    for i in 0..p.num_clusters {
+        l = p.clusters[i]
+        if cluster_sees(map, from, l) { return true }
+    }
+    if p.last_cluster == 0 { return false }
+    // C's loop, which counts an entity seen only in its last cluster as hidden, and one seen nowhere as visible
+    while l <= p.last_cluster {
+        if cluster_sees(map, from, l) { break }
+        l += 1
+    }
+    l != p.last_cluster
+}
+
+/// SV_AddEntitiesVisibleFromPoint
+priv fn add_visible_from(mut s: Server, origin: q.Vec3, i: u64, frame: u64, mut view: View) fails { q.ComError } {
+    // the last message of a server that is stopping has no world
+    if s.level.state == .Dead { return }
+    let leaf = s.stage.field.map.point_leaf(origin)
+    let area = leaf_area(s.stage.field.map, leaf)?
+    let cluster = leaf_cluster(s.stage.field.map, leaf)?
+    let bits = s.clients[i].frames[frame].area_bits
+    let bytes = s.stage.field.map.write_area_bits(mut bits, area) catch { cm.BadArea { .. } => fail drop_error("CM_WriteAreaBits: bad area") }
+    s.clients[i].frames[frame].area_bits = bits
+    s.clients[i].frames[frame].area_bytes = bytes
+    let e: i32 = 0
+    while e < s.stage.field.num_entities {
+        let ent = s.stage.field.entity(e)
+        let number = e
+        e += 1
+        if s.stage.field.vm.load_i32(ent + ENT_LINKED) == 0 { continue }
+        if s.stage.field.vm.load_i32(ent) != number {
+            debug_print(mut s, "FIXING ENT->S.NUMBER!!!\n")
+            s.stage.field.vm.store_i32(ent, number)
+        }
+        let flags = s.stage.field.vm.load_i32(ent + ENT_SVFLAGS)
+        if (flags & SVF_NOCLIENT) != 0 { continue }
+        if (flags & (SVF_SINGLECLIENT | SVF_NOTSINGLECLIENT | SVF_CLIENTMASK)) != 0 {
+            let single = s.stage.field.vm.load_i32(ent + ENT_SINGLECLIENT)
+            if (flags & SVF_SINGLECLIENT) != 0 && single != view.client { continue }
+            if (flags & SVF_NOTSINGLECLIENT) != 0 && single == view.client { continue }
+            if (flags & SVF_CLIENTMASK) != 0 {
+                if view.client >= 32 { fail drop_error("SVF_CLIENTMASK: clientNum >= 32") }
+                if ((~single).to_u32() & (1u32 << view.client.to_u32())) != 0 { continue }
+            }
+        }
+        if number.to_u64() >= q.MAX_GENTITIES { fail drop_error("SV_SvEntityForGentity: bad gEnt") }
+        let slot = number.to_u64()
+        if s.stage.field.placed[slot].snapshot_counter == s.level.snapshot_counter { continue }
+        if (flags & SVF_BROADCAST) != 0 {
+            add_to_snapshot(mut s, slot, number, mut view)
+            continue
+        }
+        // a door between two areas is in both
+        if !areas_connected(s.stage.field.map, area, s.stage.field.placed[slot].area)?
+            && !areas_connected(s.stage.field.map, area, s.stage.field.placed[slot].area2)? { continue }
+        if !placed_visible(s.stage.field.map, s.stage.field.placed[slot], cluster) { continue }
+        add_to_snapshot(mut s, slot, number, mut view)
+        if (flags & SVF_PORTAL) != 0 {
+            let reach = s.stage.field.vm.load_i32(ent + ENT_GENERIC1)
+            if reach != 0 {
+                let away = s.stage.field.vm.load_vec3(ent + ENT_ORIGIN).sub(origin)
+                if away.dot(away) > reach.to_f32() * reach.to_f32() { continue }
+            }
+            add_visible_from(mut s, s.stage.field.vm.load_vec3(ent + ENT_ORIGIN2), i, frame, mut view)?
+        }
+    }
+}
+
+priv fn areas_connected(map: cm.Map, a: i32, b: i32) -> bool fails { q.ComError } {
+    map.areas_connected(a, b) catch { cm.BadArea { .. } => fail drop_error("area >= cm.numAreas") }
+}
+
+/// SV_BuildClientSnapshot: works out which entities a client sees, and copies them and its player state.
+priv fn build_snapshot(mut s: Server, i: u64) fails { q.ComError } {
+    s.level.snapshot_counter += 1
+    let frame = (s.clients[i].link.chan.outgoing_sequence & 31).to_u64()
+    s.clients[i].frames[frame].area_bits = [0u8; 32]
+    s.clients[i].frames[frame].num_entities = 0
+    if !s.clients[i].in_game || s.clients[i].state == .Zombie { return }
+    let player = s.stage.field.player(i.to_i32())
+    let state = q.PlayerState.read(s.stage.field.vm.memory(), s.stage.field.vm.index(player), s.settings.limits)
+    // the client's own entity is never sent: it can be worked out from the player state
+    let own = state.client
+    if own < 0 || own.to_u64() >= q.MAX_GENTITIES { fail drop_error("SV_SvEntityForGentity: bad gEnt") }
+    s.stage.field.placed[own.to_u64()].snapshot_counter = s.level.snapshot_counter
+    let eye = state.origin
+    eye.z += state.view_height.to_f32()
+    s.clients[i].frames[frame].player = move state
+    let view = View { client: own }
+    add_visible_from(mut s, eye, i, frame, mut view)?
+    // portals can add entities out of order
+    let sorted = true
+    for k in 1..std.num.max(view.count, 1) { if s.visible[k - 1] >= s.visible[k] { sorted = false } }
+    if !sorted {
+        let list: Vec<i32> = s.visible[0..view.count].to_vec()
+        list.sort()
+        for k in 0..view.count {
+            if k > 0 && list[k] == list[k - 1] { fail drop_error("SV_QsortEntityStates: duplicated entity") }
+            s.visible[k] = list[k]
+        }
+    }
+    // the renderer wants the areas that can't be seen
+    for k in 0u64..32 { s.clients[i].frames[frame].area_bits[k] ^= 0xFF }
+    s.clients[i].frames[frame].first_entity = s.next_snapshot_entity
+    for k in 0..view.count {
+        let state = q.EntityState.read(s.stage.field.vm.memory(), s.stage.field.vm.index(s.stage.field.entity(s.visible[k])))
+        let slot = ring_slot(s, s.next_snapshot_entity)
+        if slot < s.sent_entities.len() { s.sent_entities[slot] = move state } else { s.sent_entities.push(move state) }
+        s.next_snapshot_entity += 1
+        if s.next_snapshot_entity >= 0x7FFFFFFE { fail q.ComError { fatal: true, message: "svs.nextSnapshotEntities wrapped" } }
+    }
+    s.clients[i].frames[frame].num_entities = view.count.to_i32()
+}
+
+/// SV_EmitPacketEntities: the entities of a frame as changes from an older one, if there is one.
+priv fn write_packet_entities(mut s: Server, i: u64, from: Option<u64>, to: u64) fails { q.ComError } {
+    let first_new = s.clients[i].frames[to].first_entity
+    let new_count = s.clients[i].frames[to].num_entities
+    let first_old: i32 = 0
+    let old_count: i32 = 0
+    if from is .Some(f) {
+        first_old = s.clients[i].frames[f].first_entity
+        old_count = s.clients[i].frames[f].num_entities
+    }
+    let new: i32 = 0
+    let old: i32 = 0
+    while new < new_count || old < old_count {
+        let new_slot: u64 = 0
+        let old_slot: u64 = 0
+        let new_number: i32 = 9999
+        let old_number: i32 = 9999
+        if new < new_count {
+            new_slot = ring_slot(s, first_new + new)
+            new_number = s.sent_entities[new_slot].number
+        }
+        if old < old_count {
+            old_slot = ring_slot(s, first_old + old)
+            old_number = s.sent_entities[old_slot].number
+        }
+        if new_number == old_number {
+            s.msg.write_delta_entity(s.sent_entities[old_slot], s.sent_entities[new_slot], false)?
+            old += 1
+            new += 1
+        } else if new_number < old_number {
+            s.msg.write_delta_entity(s.level.baselines[new_number.to_u64()], s.sent_entities[new_slot], true)?
+            new += 1
+        } else {
+            s.msg.write_remove_entity(old_number)
+            old += 1
+        }
+    }
+    s.msg.write_bits(q.MAX_GENTITIES.to_i32() - 1, q.GENTITYNUM_BITS)
+}
+
+/// SV_WriteSnapshotToClient
+priv fn write_snapshot(mut s: Server, i: u64) fails { q.ComError } {
+    let sequence = s.clients[i].link.chan.outgoing_sequence
+    let to = (sequence & 31).to_u64()
+    let delta = s.clients[i].delta_message
+    let from: Option<u64> = .None
+    if delta > 0 && s.clients[i].state == .Active {
+        if sequence - delta >= q.PACKET_BACKUP.to_i32() - 3 {
+            debug_print(mut s, named(s.clients[i].name, ": Delta request from out of date packet.\n"))
+        } else if s.clients[i].frames[(delta & 31).to_u64()].first_entity <= s.next_snapshot_entity - s.snapshot_capacity {
+            debug_print(mut s, named(s.clients[i].name, ": Delta request from out of date entities.\n"))
+        } else {
+            from = .Some((delta & 31).to_u64())
+        }
+    }
+    s.msg.write_byte(q.SVC_SNAPSHOT)
+    // until a client acknowledges a new gamestate, its time goes on as if the server hadn't restarted
+    s.msg.write_long(std.i32.wrapping_add(s.level.time, s.clients[i].old_server_time))
+    s.msg.write_byte(if from.is_some() { sequence - delta } else { 0 })
+    let flags = s.snap_flag
+    if s.clients[i].rate_delayed { flags |= q.SNAPFLAG_RATE_DELAYED }
+    if s.clients[i].state != .Active { flags |= q.SNAPFLAG_NOT_ACTIVE }
+    s.msg.write_byte(flags)
+    let bytes = s.clients[i].frames[to].area_bytes
+    s.msg.write_byte(bytes.to_i32())
+    s.msg.write_data(s.clients[i].frames[to].area_bits[0..bytes])
+    if from is .Some(f) {
+        s.msg.write_delta_player(s.clients[i].frames[f].player, s.clients[i].frames[to].player, s.settings.limits)
+    } else {
+        s.msg.write_delta_player(q.PlayerState {}, s.clients[i].frames[to].player, s.settings.limits)
+    }
+    write_packet_entities(mut s, i, from, to)?
+    for _ in 0..std.num.max(int_of(s, s.cv.pad_packets), 0) { s.msg.write_byte(q.SVC_NOP) }
+}
+
+/// A client's name followed by some text.
+priv fn named(name: [u8], text: str) -> Vec<u8> {
+    let out = name.to_vec()
+    out.push_str(text)
+    out
+}
+
+/// SV_WriteVoipToClient: as much queued speech as fits in half the space left.
+priv fn write_voices(mut s: Server, i: u64) {
+    let total: u64 = 0
+    let sent: u64 = 0
+    for v in s.clients[i].voices {
+        if s.clients[i].download.name.len() == 0 {
+            total += v.data.len()
+            if total > (s.msg.max_size - s.msg.cur_size) / 2 { break }
+            s.msg.write_byte(q.SVC_VOIP_OPUS)
+            s.msg.write_short(v.sender)
+            s.msg.write_byte(v.generation & 255)
+            s.msg.write_long(v.sequence)
+            s.msg.write_byte(v.frames)
+            s.msg.write_short(v.data.len().to_i32())
+            s.msg.write_bits(v.flags, VOICE_FLAG_BITS)
+            s.msg.write_data(v.data)
+        }
+        sent += 1
+    }
+    for _ in 0..sent { let _ = try s.clients[i].voices.remove(0) }
+}
+
+/// SV_SendMessageToClient: sends `s.msg`, noting its size and time for rates and pings.
+priv fn send_message(mut s: Server, i: u64) fails { q.ComError } {
+    let frame = (s.clients[i].link.chan.outgoing_sequence & 31).to_u64()
+    s.clients[i].frames[frame].message_size = s.msg.cur_size.to_i32()
+    s.clients[i].frames[frame].message_sent = s.time
+    s.clients[i].frames[frame].message_acked = -1
+    s.clients[i].link.transmit(mut s.net, mut s.msg)?
+}
+
+/// SV_SendClientSnapshot
+priv fn send_snapshot(mut s: Server, i: u64) fails { q.ComError } {
+    build_snapshot(mut s, i)?
+    // bots read their snapshots here, without a message
+    if s.clients[i].in_game && (s.stage.field.vm.load_i32(s.stage.field.entity(i.to_i32()) + ENT_SVFLAGS) & SVF_BOT) != 0 { return }
+    s.msg.clear()
+    s.msg.bitstream()
+    s.msg.write_long(s.clients[i].last_command)
+    write_server_commands(mut s, i)
+    write_snapshot(mut s, i)?
+    write_voices(mut s, i)
+    if s.msg.overflowed {
+        let text: Vec<u8> = b"WARNING: msg overflowed for "
+        text.push_bytes(s.clients[i].name)
+        text.push('\n')
+        s.print(text)
+        s.msg.clear()
+    }
+    send_message(mut s, i)?
+}
+
+/// SV_SendClientMessages: a snapshot for every client that is due one and whose line is free.
+priv fn send_client_messages(mut s: Server) fails { q.ComError } {
+    for i in 0..max_clients(s) {
+        if s.clients[i].state == .Free { continue }
+        let wait = s.clients[i].snapshot_msec.to_f32() * num_of(s, s.cv.timescale)
+        if (s.time - s.clients[i].last_snapshot_time).to_f32() < wait { continue }
+        if s.clients[i].download.name.len() > 0 { continue }
+        if s.clients[i].link.chan.unsent_fragments || s.clients[i].link.waiting() > 0 {
+            // sending more now would break delta compression
+            s.clients[i].rate_delayed = true
+            continue
+        }
+        let remote = s.clients[i].link.chan.remote
+        if !(remote == .Loopback || (int_of(s, s.cv.lan_force_rate) != 0 && remote.is_lan(s.net.local))) {
+            if rate_msec(mut s, i)? > 0 {
+                s.clients[i].rate_delayed = true
+                continue
+            }
+        }
+        send_snapshot(mut s, i)?
+        s.clients[i].last_snapshot_time = s.time
+        s.clients[i].rate_delayed = false
+    }
+}

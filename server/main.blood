@@ -1,0 +1,394 @@
+/// Answering the network and running frames (sv_main.c).
+namespace server
+
+priv const HEARTBEAT_MSEC: i32 = 300000
+priv const MASTER_DNS_MSEC: i32 = 86400000
+priv const PORT_MASTER: u16 = 27950
+priv const PORT_AUTHORIZE: u16 = 27952
+/// playerState_t: persistant[PERS_SCORE] and ping
+priv const PS_SCORE: i32 = 248
+
+/// A master server's addresses.
+@derive(Copy)
+pub struct Master {
+    adr4: q.NetAdr = .Bad
+    adr6: q.NetAdr = .Bad
+    resolve_time: i32 = 0i32
+    /// A heartbeat is waiting for the host to look the name up.
+    waiting: bool = false
+}
+
+priv fn heartbeat_text(s: Server) -> str {
+    let name = q.text(str_of(s, s.cv.game_name))
+    if q.same_name(name, s.settings.legacy_game_name) { s.settings.legacy_heartbeat.clone() } else { s.settings.heartbeat.clone() }
+}
+
+/// SV_MasterHeartbeat: tells the master servers that this one is here, so they ask for its status.
+priv fn master_heartbeat(mut s: Server) {
+    let enabled = s.net.enabled
+    if int_of(s, s.cv.dedicated) != 2 || (enabled & (q.NET_ENABLEV4 | q.NET_ENABLEV6)) == 0 || s.time < s.next_heartbeat { return }
+    s.next_heartbeat = s.time + HEARTBEAT_MSEC
+    let text = heartbeat_text(s)
+    for i in 0u64..5 {
+        let handle = s.cv.masters[i]
+        let name = str_of(s, handle).to_vec()
+        if name.len() == 0 { continue }
+        if s.vars.take_modified(handle) || s.time > s.masters[i].resolve_time {
+            s.masters[i].resolve_time = s.time + MASTER_DNS_MSEC
+            if (enabled & q.NET_ENABLEV4) != 0 { resolve_master(mut s, i, name, .Ip) }
+            if (enabled & q.NET_ENABLEV6) != 0 { resolve_master(mut s, i, name, .Ip6) }
+        }
+        let m = s.masters[i]
+        if m.adr4 == .Bad && m.adr6 == .Bad { continue }
+        s.print(join3("Sending heartbeat to ", name, "\n"))
+        if m.adr4 != .Bad { s.net.out_of_band_print(.Server, m.adr4, "heartbeat $text\n") }
+        if m.adr6 != .Bad { s.net.out_of_band_print(.Server, m.adr6, "heartbeat $text\n") }
+    }
+}
+
+priv fn resolve_master(mut s: Server, i: u64, name: [u8], family: q.NetFamily) {
+    s.print(join3("Resolving ", name, if family == .Ip { " (IPv4)\n" } else { " (IPv6)\n" }))
+    match q.NetAdr.parse(name, family, s.net.enabled) {
+        .Found { adr, has_port } => master_found(mut s, i, name, if has_port { adr } else { adr.with_port(PORT_MASTER) })
+        .Resolve { host, .. } => {
+            s.masters[i].waiting = true
+            s.notes.push(.Resolve { name: q.text(host), family })
+        }
+        .Bad => master_missing(mut s, name, family)
+    }
+}
+
+priv fn master_found(mut s: Server, i: u64, name: [u8], adr: q.NetAdr) {
+    s.print(join3("", name, " resolved to ${adr.to_text_with_port()}\n"))
+    if adr is .Ip6 { .. } { s.masters[i].adr6 = adr } else { s.masters[i].adr4 = adr }
+}
+
+priv fn master_missing(mut s: Server, name: [u8], family: q.NetFamily) {
+    s.print(join3("", name, if family == .Ip { " has no IPv4 address.\n" } else { " has no IPv6 address.\n" }))
+}
+
+/// Answers [[Note.Resolve]] with the address found, if any. Its port is ignored.
+pub fn Server.resolved(mut s: Server, name: str, family: q.NetFamily, found: Option<q.NetAdr>) {
+    if name.eq(s.settings.authorize_server) && family == .Ip {
+        if found is .Some(a) {
+            s.authorize = a.with_port(PORT_AUTHORIZE)
+            s.print("$name resolved to ${s.authorize.to_text_with_port()}\n")
+        }
+        return
+    }
+    for i in 0u64..5 {
+        let own = str_of(s, s.cv.masters[i]).to_vec()
+        if own.len() == 0 || !s.masters[i].waiting { continue }
+        let .Resolve { host, port } = q.NetAdr.parse(own, family, s.net.enabled) else { continue }
+        if !q.text(host).eq(name) { continue }
+        let .Some(a) = found else {
+            master_missing(mut s, own, family)
+            continue
+        }
+        let adr = a.with_port(port ?? PORT_MASTER)
+        master_found(mut s, i, own, adr)
+        s.print(join3("Sending heartbeat to ", own, "\n"))
+        s.net.out_of_band_print(.Server, adr, "heartbeat ${heartbeat_text(s)}\n")
+    }
+}
+
+/// SV_MasterShutdown: two heartbeats at once. The server won't answer the masters, so they forget it.
+priv fn master_shutdown(mut s: Server) {
+    for _ in 0..2 {
+        s.next_heartbeat = -9999
+        master_heartbeat(mut s)
+    }
+}
+
+/// The checks shared by "getstatus" and "getinfo".
+priv fn may_answer(mut s: Server, from: q.NetAdr, name: str) -> bool {
+    if s.vars.value("g_gametype") == SINGLE_PLAYER || s.vars.value("ui_singlePlayerActive") != 0.0 { return false }
+    if rate_limit_address(mut s, from, 10, 1000) {
+        debug_print(mut s, "$name: rate limit from ${from.to_text()} exceeded, dropping request\n")
+        return false
+    }
+    if rate_limit_outbound(mut s, 10, 100) {
+        debug_print(mut s, "$name: rate limit exceeded, dropping request\n")
+        return false
+    }
+    s.commands.args.argv(1).len() <= 128
+}
+
+/// SVC_Status: the server's settings and players, for "getstatus".
+priv fn answer_status(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+    if !may_answer(mut s, from, "SVC_Status") { return }
+    let info = s.vars.info_string(q.CVAR_SERVERINFO)?
+    let echo = s.commands.args.argv(1).to_vec()
+    set_info(mut s, mut info, "challenge", echo)?
+    let out = join3("statusResponse\n", info, "\n")
+    let length: u64 = 0
+    for i in 0..max_clients(s) {
+        if !s.clients[i].state.connected() { continue }
+        let score = s.stage.field.vm.load_i32(s.stage.field.player(i.to_i32()) + PS_SCORE)
+        let line = join3("$score ${s.clients[i].ping} \"", s.clients[i].name, "\"\n")
+        if length + line.len() >= q.MAX_MSGLEN { break }
+        length += line.len()
+        out.push_bytes(line)
+    }
+    s.net.out_of_band_print(.Server, from, out)
+}
+
+/// SVC_Info: a short description, for "getinfo".
+priv fn answer_info(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+    if !may_answer(mut s, from, "SVC_Info") { return }
+    let count: i32 = 0
+    let humans: i32 = 0
+    let private = int_of(s, s.cv.private_clients)
+    for i in std.num.max(private, 0).to_u64()..std.num.max(max_clients(s), std.num.max(private, 0).to_u64()) {
+        if s.clients[i].state.connected() {
+            count += 1
+            if !s.clients[i].is_bot() { humans += 1 }
+        }
+    }
+    let info: Vec<u8> = []
+    let echo = s.commands.args.argv(1).to_vec()
+    set_info(mut s, mut info, "challenge", echo)?
+    let game = str_of(s, s.cv.game_name).to_vec()
+    set_info(mut s, mut info, "gamename", game)?
+    let legacy = int_of(s, s.cv.legacy_protocol)
+    let protocol = if legacy > 0 { legacy } else { int_of(s, s.cv.protocol) }
+    set_info(mut s, mut info, "protocol", "$protocol")?
+    let host = str_of(s, s.cv.host_name).to_vec()
+    set_info(mut s, mut info, "hostname", host)?
+    let map = str_of(s, s.cv.map_name).to_vec()
+    set_info(mut s, mut info, "mapname", map)?
+    set_info(mut s, mut info, "clients", "$count")?
+    set_info(mut s, mut info, "g_humanplayers", "$humans")?
+    let shown = int_of(s, s.cv.maxclients) - private
+    set_info(mut s, mut info, "sv_maxclients", "$shown")?
+    let gametype = int_of(s, s.cv.gametype)
+    set_info(mut s, mut info, "gametype", "$gametype")?
+    let pure = int_of(s, s.cv.pure)
+    set_info(mut s, mut info, "pure", "$pure")?
+    let need = s.vars.integer("g_needpass")
+    set_info(mut s, mut info, "g_needpass", "$need")?
+    let voice = str_of(s, s.cv.voice_protocol).to_vec()
+    if voice.len() > 0 { set_info(mut s, mut info, "voip", voice)? }
+    let least = int_of(s, s.cv.min_ping)
+    if least != 0 { set_info(mut s, mut info, "minPing", "$least")? }
+    let most = int_of(s, s.cv.max_ping)
+    if most != 0 { set_info(mut s, mut info, "maxPing", "$most")? }
+    let folder = s.vars.string("fs_game").to_vec()
+    if folder.len() > 0 { set_info(mut s, mut info, "game", folder)? }
+    s.net.out_of_band_print(.Server, from, join3("infoResponse\n", info, ""))
+}
+
+/// SVC_RemoteCommand: runs a console command for someone with the password, and sends them what it prints.
+priv fn remote_command(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+    if rate_limit_address(mut s, from, 10, 1000) {
+        debug_print(mut s, "SVC_RemoteCommand: rate limit from ${from.to_text()} exceeded, dropping request\n")
+        return
+    }
+    let password = str_of(s, s.cv.rcon_password).to_vec()
+    let valid = password.len() > 0 && s.commands.args.argv(1).eq(password)
+    let what = s.commands.args.args_from(2)
+    if !valid {
+        let now = s.net.now
+        if over_limit(mut s.limits.bad_rcon, now, 10, 1000) {
+            debug_print(mut s, "SVC_RemoteCommand: rate limit exceeded, dropping request\n")
+            return
+        }
+        s.print(join3("Bad rcon from ${from.to_text()}: ", what, "\n"))
+    } else {
+        s.print(join3("Rcon from ${from.to_text()}: ", what, "\n"))
+    }
+    s.console.redirect = .Some(from)
+    if password.len() == 0 {
+        s.print("No rconpassword set on the server.\n")
+    } else if !valid {
+        s.print("Bad rconpassword.\n")
+    } else {
+        // the text after the password, as it was typed: joining the arguments would lose the quotes
+        let line = s.commands.args.line.clone()
+        let at: u64 = 4
+        while at < line.len() && line[at] == ' ' { at += 1 }
+        while at < line.len() && line[at] != ' ' { at += 1 }
+        while at < line.len() && line[at] == ' ' { at += 1 }
+        let rest = line[std.num.min(at, line.len())..].to_vec()
+        run_line(mut s, rest)?
+    }
+    print_logs(mut s)
+    end_redirect(mut s)
+}
+
+/// SV_ConnectionlessPacket
+priv fn connectionless_packet(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+    if s.packet.bytes()[4..].starts_with(b"connect") {
+        let data = s.packet.bytes().to_vec()
+        q.huffman_decompress(mut data, 12, q.MAX_MSGLEN)
+        s.packet.load(data)
+    }
+    s.packet.begin_reading_oob()
+    let _ = s.packet.read_long()
+    let line = s.packet.read_string_line()
+    s.commands.args.tokenize(line)
+    let name = q.text(q.lower_case(s.commands.args.argv(0)))
+    debug_print(mut s, "SV packet ${from.to_text()} : $name\n")
+    match name {
+        "getstatus" => answer_status(mut s, from)?
+        "getinfo" => answer_info(mut s, from)?
+        "getchallenge" => get_challenge(mut s, from)?
+        "connect" => direct_connect(mut s, from)?
+        "ipauthorize" => authorize_packet(mut s, from)
+        "rcon" => remote_command(mut s, from)?
+        "disconnect" => {}
+        _ => debug_print(mut s, join3("bad connectionless packet from ${from.to_text()}:\n", line, "\n"))
+    }
+}
+
+/// SV_PacketEvent: takes the packet in `s.packet`.
+priv fn packet_event(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+    if s.packet.cur_size >= 4 && q.read_i32(s.packet.bytes(), 0) == -1 {
+        connectionless_packet(mut s, from)?
+        return
+    }
+    s.packet.begin_reading_oob()
+    let _ = s.packet.read_long()
+    let qport = s.packet.read_short() & 0xffff
+    for i in 0..max_clients(s) {
+        if s.clients[i].state == .Free || !from.same_host(s.clients[i].link.chan.remote) || s.clients[i].link.chan.qport != qport { continue }
+        if s.clients[i].link.chan.remote.port() != from.port() {
+            // some routers change the port now and then
+            s.print("SV_PacketEvent: fixing up a translated port\n")
+            s.clients[i].link.chan.remote = s.clients[i].link.chan.remote.with_port(from.port())
+        }
+        if s.clients[i].link.process(mut s.net, mut s.packet, s.clients[i].reliable) && s.clients[i].state != .Zombie {
+            s.clients[i].last_packet_time = s.time
+            client_message(mut s, i)?
+        }
+        return
+    }
+}
+
+/// SV_CalcPings
+priv fn calc_pings(mut s: Server) {
+    for i in 0..max_clients(s) {
+        if s.clients[i].state != .Active || !s.clients[i].in_game {
+            s.clients[i].ping = 999
+            continue
+        }
+        if (s.stage.field.vm.load_i32(s.stage.field.entity(i.to_i32()) + ENT_SVFLAGS) & SVF_BOT) != 0 {
+            s.clients[i].ping = 0
+            continue
+        }
+        let total: i32 = 0
+        let count: i32 = 0
+        for f in s.clients[i].frames {
+            if f.message_acked <= 0 { continue }
+            count += 1
+            total += f.message_acked - f.message_sent
+        }
+        let ping = if count == 0 { 999 } else { std.num.min(total / count, 999) }
+        s.clients[i].ping = ping
+        let at = s.stage.field.player(i.to_i32()) + s.settings.limits.player_size().to_i32() - 16
+        s.stage.field.vm.store_i32(at, ping)
+    }
+}
+
+/// SV_CheckTimeouts: drops clients that have gone quiet, and frees the slots of those dropped a while ago.
+priv fn check_timeouts(mut s: Server) fails { q.ComError } {
+    let drop_point = s.time - 1000 * int_of(s, s.cv.timeout)
+    let zombie_point = s.time - 1000 * int_of(s, s.cv.zombie_time)
+    for i in 0..max_clients(s) {
+        if s.clients[i].last_packet_time > s.time { s.clients[i].last_packet_time = s.time }
+        let last = s.clients[i].last_packet_time
+        if s.clients[i].state == .Zombie && last < zombie_point {
+            debug_print(mut s, "Going from CS_ZOMBIE to CS_FREE for client $i\n")
+            s.clients[i].state = .Free
+            continue
+        }
+        if s.clients[i].state.connected() && last < drop_point {
+            // several frames in a row, so that a pause in a debugger doesn't count
+            s.clients[i].timeout_count += 1
+            if s.clients[i].timeout_count > 5 {
+                drop_client(mut s, i, "timed out")?
+                s.clients[i].state = .Free
+            }
+        } else {
+            s.clients[i].timeout_count = 0
+        }
+    }
+}
+
+/// SV_CheckPaused: the game can only be paused while a single person plays.
+priv fn check_paused(mut s: Server) -> bool fails { q.ComError } {
+    if int_of(s, s.cv.client_paused) == 0 { return false }
+    let count: i32 = 0
+    for i in 0..max_clients(s) { if s.clients[i].state.connected() && !s.clients[i].is_bot() { count += 1 } }
+    if count > 1 {
+        if int_of(s, s.cv.server_paused) != 0 { s.vars.set("sv_paused", "0")? }
+        return false
+    }
+    if int_of(s, s.cv.server_paused) == 0 { s.vars.set("sv_paused", "1")? }
+    true
+}
+
+/// SV_FrameMsec: milliseconds until the next server frame.
+priv fn frame_msec(s: Server) -> i32 {
+    let msec = (1000.0f32 / num_of(s, s.cv.fps)).to_i32()
+    if msec < s.level.time_residual { 0 } else { msec - s.level.time_residual }
+}
+
+/// SV_Frame: runs as many game frames as fit in the time passed, then sends snapshots.
+priv fn server_frame(mut s: Server, msec: i32) fails { q.ComError } {
+    if int_of(s, s.cv.kill_server) != 0 {
+        s.shutdown_server("Server was killed")
+        s.vars.set("sv_killserver", "0")?
+        return
+    }
+    if int_of(s, s.cv.server_running) == 0 || check_paused(mut s)? { return }
+    if int_of(s, s.cv.fps) < 1 { s.vars.set("sv_fps", "10")? }
+    let step = ((1000 / int_of(s, s.cv.fps)).to_f32() * num_of(s, s.cv.timescale)).to_i32()
+    if step < 1 {
+        let scale = float6(int_of(s, s.cv.fps).to_f32() / 1000.0)
+        s.vars.set("timescale", scale)?
+        step = 1
+    }
+    s.level.time_residual += msec
+    let dedicated = int_of(s, s.cv.dedicated) != 0
+    if !dedicated { bot_frame(mut s, s.level.time + s.level.time_residual)? }
+    let wrapping = if s.time > 0x70000000 {
+        "Restarting server due to time wrapping"
+    } else if s.next_snapshot_entity >= 0x7FFFFFFE - s.snapshot_capacity {
+        "Restarting server due to numSnapshotEntities wrapping"
+    } else {
+        ""
+    }
+    if wrapping.len() > 0 {
+        s.shutdown_server(wrapping)
+        let line = join3("map ", s.vars.string("mapname"), "\n")
+        s.commands.add_text(line)
+        return
+    }
+    if s.level.restart_time != 0 && s.level.time >= s.level.restart_time {
+        s.level.restart_time = 0
+        s.commands.add_text("map_restart 0\n")
+        return
+    }
+    if (s.vars.modified_flags & q.CVAR_SERVERINFO) != 0 {
+        let info = s.vars.info_string(q.CVAR_SERVERINFO)?
+        set_config_string(mut s, q.CS_SERVERINFO.to_i32(), info)?
+        s.vars.modified_flags &= ~q.CVAR_SERVERINFO
+    }
+    if (s.vars.modified_flags & q.CVAR_SYSTEMINFO) != 0 {
+        let info = s.vars.info_string_big(q.CVAR_SYSTEMINFO)?
+        set_config_string(mut s, q.CS_SYSTEMINFO.to_i32(), info)?
+        s.vars.modified_flags &= ~q.CVAR_SYSTEMINFO
+    }
+    calc_pings(mut s)
+    if dedicated { bot_frame(mut s, s.level.time)? }
+    while s.level.time_residual >= step {
+        s.level.time_residual -= step
+        s.time += step
+        s.level.time += step
+        let _ = s.call_game([GAME_RUN_FRAME, s.level.time])?
+    }
+    check_timeouts(mut s)?
+    send_client_messages(mut s)?
+    master_heartbeat(mut s)
+}

@@ -1,0 +1,170 @@
+/// The server's own list of banned addresses and exceptions (sv_ccmds.c, and SV_IsBanned of sv_client.c).
+namespace server
+
+priv const MAX_BANS: u64 = 1024
+
+/// serverBan_t
+@derive(Copy, Eq)
+pub struct Ban {
+    pub range: q.NetMask
+    /// Lets addresses in even if a ban covers them.
+    pub exception: bool
+}
+
+priv fn Ban.kind(b: Ban) -> str { if b.exception { "exception" } else { "ban" } }
+
+/// SV_IsBanned
+priv fn is_banned(s: Server, from: q.NetAdr) -> bool {
+    for b in s.bans { if b.exception && b.range.covers(from) { return false } }
+    for b in s.bans { if !b.exception && b.range.covers(from) { return true } }
+    false
+}
+
+priv fn range_text(m: q.NetMask) -> str { "${m.adr.to_text()}/${m.bits}" }
+
+/// The most bits an address of this kind has.
+priv fn most_bits(a: q.NetAdr) -> i32 { if a is .Ip6 { .. } { 128 } else { 32 } }
+
+priv fn bound_bits(a: q.NetAdr, bits: i32) -> i32 { if bits < 1 || bits > most_bits(a) { most_bits(a) } else { bits } }
+
+/// Where the list is kept, or "" if it isn't.
+priv fn ban_path(s: Server) -> str {
+    let name = str_of(s, s.cv.ban_file)
+    if name.len() == 0 { "" } else { "${s.fs.game}/${q.text(name)}" }
+}
+
+/// SV_RehashBans_f
+priv fn read_bans(mut s: Server) {
+    s.bans.clear()
+    let path = ban_path(s)
+    if path.is_empty() { return }
+    let o = open_loose(mut s, path)
+    if o.handle == 0 { return }
+    let text: Vec<u8> = Vec.filled(std.num.max(o.length, 0).to_u64(), 0u8)
+    let size = read_into(mut s, o.handle, mut text)
+    s.fs.close(o.handle)
+    let at: u64 = 0
+    while s.bans.len() < MAX_BANS && at + 2 < size {
+        // "0 ADDRESS BITS": 0 for a ban, 1 for an exception
+        let space = std.bytes.find_byte(text, at + 2, size, ' ')
+        if space + 1 >= size { return }
+        let end = std.bytes.find_byte(text, space + 1, size, '\n')
+        if end >= size { return }
+        if q.NetAdr.parse(text.view_of()[at + 2..space], .Any, s.net.enabled) is .Found { adr, .. } {
+            let bits = bound_bits(adr, q.atoi(text.view_of()[space + 1..end]))
+            s.bans.push(Ban { range: q.NetMask { adr, bits }, exception: text[at] != '0' })
+        }
+        at = end + 1
+    }
+}
+
+/// SV_WriteBans
+priv fn write_bans(mut s: Server) {
+    let path = ban_path(s)
+    if path.is_empty() { return }
+    let text = ""
+    for b in s.bans { text.push("${yes(b.exception)} ${b.range.adr.to_text()} ${b.range.bits}\n") }
+    if (try s.fs.open_write_path(path)) is .Ok(o) && o.handle != 0 {
+        let _ = try s.fs.write(o.handle, text)
+        s.fs.close(o.handle)
+    }
+}
+
+/// Whether an argument is an address and not a client number.
+priv fn looks_like_address(d: [u8]) -> bool { q.has_byte(d, '.') || q.has_byte(d, ':') }
+
+/// The address range a ban command names, after complaining if there is none.
+priv fn wanted_range(mut s: Server) -> Option<q.NetMask> {
+    let word = s.commands.args.argv(1).to_vec()
+    if looks_like_address(word) {
+        let range = q.NetMask.parse(word, s.net.enabled)
+        if range.is_none() { s.print(join3("Error: Invalid address ", word, "\n")) }
+        return range
+    }
+    let .Some(i) = player_by_number(mut s) else {
+        s.print(join3("Error: Playernum ", word, " does not exist.\n"))
+        return .None
+    }
+    let adr = s.clients[i].link.chan.remote
+    let bits = if s.commands.args.argc() == 3 { q.atoi(s.commands.args.argv(2)) } else { 0 }
+    .Some(q.NetMask { adr, bits: bound_bits(adr, bits) })
+}
+
+/// SV_AddBanToList
+priv fn add_ban(mut s: Server, exception: bool) {
+    let count = s.commands.args.argc()
+    if count < 2 || count > 3 {
+        s.print(join3("Usage: ", s.commands.args.argv(0), " (ip[/subnet] | clientnum [subnet])\n"))
+        return
+    }
+    if s.bans.len() >= MAX_BANS {
+        s.print("Error: Maximum number of bans/exceptions exceeded.\n")
+        return
+    }
+    let .Some(range) = wanted_range(mut s) else { return }
+    if !(range.adr is .Ip { .. } || range.adr is .Ip6 { .. }) {
+        s.print("Error: Can ban players connected via the internet only.\n")
+        return
+    }
+    let new = Ban { range, exception }
+    for i in 0..s.bans.len() {
+        let old = s.bans[i]
+        if old.range.bits <= range.bits && (old.exception || !exception) && old.range.covers(range.adr) {
+            s.print("Error: ${if old.exception { "Exception" } else { "Ban" }} ${range_text(old.range)} supersedes ${new.kind()} ${range_text(range)}\n")
+            return
+        }
+        if old.range.bits >= range.bits && !old.exception && exception && range.covers(old.range.adr) {
+            s.print("Error: Exception ${range_text(range)} supersedes already existing ${old.kind()} ${range_text(old.range)}\n")
+            return
+        }
+    }
+    // those the new one makes needless
+    s.bans.retain { b => !(b.range.bits > range.bits && (!b.exception || exception) && range.covers(b.range.adr)) }
+    s.bans.push(new)
+    write_bans(mut s)
+    s.print("Added ${if exception { "ban exception" } else { "ban" }}: ${range_text(range)}\n")
+}
+
+/// SV_DelBanFromList: by address range, or by number as listbans shows it.
+priv fn delete_ban(mut s: Server, exception: bool) {
+    if s.commands.args.argc() != 2 {
+        s.print(join3("Usage: ", s.commands.args.argv(0), " (ip[/subnet] | num)\n"))
+        return
+    }
+    let word = s.commands.args.argv(1).to_vec()
+    let doomed: Vec<Ban> = []
+    if looks_like_address(word) {
+        let .Some(range) = wanted_range(mut s) else { return }
+        for b in s.bans { if b.exception == exception && b.range.bits >= range.bits && range.covers(b.range.adr) { doomed.push(b) } }
+    } else {
+        let number = q.atoi(word)
+        if number < 1 || number.to_u64() > s.bans.len() {
+            s.print("Error: Invalid ban number given\n")
+            return
+        }
+        let count: i32 = 0
+        for b in s.bans {
+            if b.exception != exception { continue }
+            count += 1
+            if count == number { doomed.push(b) }
+        }
+    }
+    for b in doomed {
+        s.print("Deleting ${b.kind()} ${range_text(b.range)}\n")
+        if (s.bans.find_index { x => x == b }) is .Some(i) { let _ = try s.bans.remove(i) }
+    }
+    write_bans(mut s)
+}
+
+/// SV_ListBans_f
+priv fn list_bans(mut s: Server) {
+    for exception in [false, true] {
+        let count: i32 = 0
+        for i in 0..s.bans.len() {
+            let b = s.bans[i]
+            if b.exception != exception { continue }
+            count += 1
+            s.print("${if exception { "Except" } else { "Ban" }} #$count: ${range_text(b.range)}\n")
+        }
+    }
+}

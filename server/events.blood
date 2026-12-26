@@ -1,0 +1,235 @@
+/// Input events, the journal that can replay them, and files the shared code writes (common.c).
+namespace server
+
+priv const MAX_EVENTS: u64 = 256
+priv const MAX_PUSHED: u64 = 1024
+/// sizeof(sysEvent_t) on a 64-bit machine
+priv const EVENT_SIZE: u64 = 32
+/// The buffer of Com_ReadFromPipe.
+priv const PIPE_SIZE: u64 = 1023
+
+/// sysEventType_t
+@derive(Copy, Eq)
+pub enum EventKind { None, Key, Char, Mouse, JoystickAxis, Console }
+
+/// sysEvent_t
+pub struct Event {
+    pub time: i32 = 0i32
+    pub kind: EventKind = .None
+    pub value: i32 = 0i32
+    pub value2: i32 = 0i32
+    pub data: Vec<u8> = []
+}
+
+/// Com_QueueEvent. Mouse moves in a row are added up. A time of 0 means now.
+pub fn Server.queue_event(mut s: Server, move event: Event) {
+    let count = s.com.events.len()
+    if event.kind == .Mouse && count > 0 && s.com.events[count - 1].kind == .Mouse {
+        s.com.events[count - 1].value += event.value
+        s.com.events[count - 1].value2 += event.value2
+        return
+    }
+    if count >= MAX_EVENTS {
+        s.print("Com_QueueEvent: overflow\n")
+        let _ = try s.com.events.remove(0)
+    }
+    if event.time == 0 { event.time = s.net.now }
+    s.com.events.push(move event)
+}
+
+/// A line typed at the server's own console (Sys_ConsoleInput).
+pub fn Server.console_input(mut s: Server, line: [u8]) {
+    let data = q.cstr(line).to_vec()
+    data.push(0)
+    s.queue_event(Event { kind: .Console, data: move data })
+}
+
+/// Com_GetRealEvent: the next event from the host or the journal, or one of kind None with the time.
+priv fn real_event(mut s: Server) -> Event fails { q.ComError } {
+    if s.com.journaling == 2 { return read_event(mut s)? }
+    let e = Event { time: s.net.now }
+    if s.com.events.len() > 0 && (try s.com.events.remove(0)) is .Ok(next) { e = next }
+    if s.com.journaling == 1 {
+        let out: Vec<u8> = []
+        out.push_u32_le(e.time.to_u32())
+        out.push_u32_le(event_number(e.kind))
+        out.push_u32_le(e.value.to_u32())
+        out.push_u32_le(e.value2.to_u32())
+        out.push_u32_le(e.data.len().to_u32())
+        // padding and a pointer
+        for _ in out.len()..EVENT_SIZE { out.push(0) }
+        out.push_bytes(e.data)
+        if (try s.fs.write(s.com.journal_file, out)) is .Err(_) { fail journal_error("Error writing to journal file") }
+    }
+    e
+}
+
+priv fn journal_error(message: str) -> q.ComError { q.ComError { fatal: true, message: message.clone() } }
+
+priv fn event_number(k: EventKind) -> u32 {
+    match k { .None => 0, .Key => 1, .Char => 2, .Mouse => 3, .JoystickAxis => 4, .Console => 5 }
+}
+
+priv fn read_event(mut s: Server) -> Event fails { q.ComError } {
+    let head = read_exactly(mut s, s.com.journal_file, EVENT_SIZE)?
+    let kinds: [EventKind; 6] = [.None, .Key, .Char, .Mouse, .JoystickAxis, .Console]
+    let kind = q.read_i32(head, 4)
+    if kind < 0 || kind > 5 { fail journal_error("Com_EventLoop: bad event type $kind") }
+    let size = q.read_i32(head, 16)
+    if size < 0 || size > 65536 { fail journal_error("Error reading from journal file") }
+    let data: Vec<u8> = if size > 0 { read_exactly(mut s, s.com.journal_file, size.to_u64())? } else { [] }
+    Event { time: q.read_i32(head, 0), kind: kinds[kind.to_u64()], value: q.read_i32(head, 8), value2: q.read_i32(head, 12), data: move data }
+}
+
+/// Reads what there is, up to the size of the buffer; a file that can't be read has nothing.
+priv fn read_into(mut s: Server, handle: i32, mut to: [u8]) -> u64 {
+    let got: Option<u64> = try s.fs.read(handle, mut to)
+    got ?? 0
+}
+
+priv fn read_exactly(mut s: Server, handle: i32, size: u64) -> Vec<u8> fails { q.ComError } {
+    let data: Vec<u8> = Vec.filled(size, 0u8)
+    let got = read_into(mut s, handle, mut data)
+    if got != size { fail journal_error("Error reading from journal file") }
+    data
+}
+
+/// Com_Milliseconds: the time, from the journal if one is being played. Events met on the way wait their turn.
+priv fn milliseconds(mut s: Server) -> i32 fails { q.ComError } {
+    loop {
+        let e = real_event(mut s)?
+        if e.kind == .None { return e.time }
+        // Com_PushEvent
+        if s.com.pushed.len() >= MAX_PUSHED {
+            if !s.com.push_warned { s.print("WARNING: Com_PushEvent overflow\n") }
+            s.com.push_warned = true
+            let _ = try s.com.pushed.remove(0)
+        } else {
+            s.com.push_warned = false
+        }
+        s.com.pushed.push(move e)
+    }
+}
+
+/// Com_EventLoop: deals with everything that has happened, and returns the time.
+priv fn event_loop(mut s: Server) -> i32 fails { q.ComError } {
+    loop {
+        let e = if s.com.pushed.len() > 0 { (try s.com.pushed.remove(0)).ok() ?? Event {} } else { real_event(mut s)? }
+        match e.kind {
+            .None => {
+                while s.net.receive(.Server, mut s.packet) {
+                    if int_of(s, s.cv.server_running) != 0 { packet_event(mut s, .Loopback)? }
+                }
+                return e.time
+            }
+            .Console => {
+                let line = q.cstr(e.data).to_vec()
+                line.push('\n')
+                s.commands.add_text(line)
+            }
+            _ => s.notes.push(.Input(e))
+        }
+    }
+}
+
+/// Com_ReadFromPipe: commands from another program, in pieces of any size. Whole lines are run next frame.
+pub fn Server.pipe_input(mut s: Server, data: [u8]) {
+    for c in data {
+        s.com.pipe.push(if c == 0 { '\n' } else { c })
+        if c == 0 || c == '\n' || c == '\r' || s.com.pipe.len() >= PIPE_SIZE {
+            let text = std.mem.take(mut s.com.pipe)
+            s.commands.add_text(text)
+        }
+    }
+}
+
+// ---- files ----
+
+/// Com_InitJournaling
+priv fn init_journal(mut s: Server) fails { q.ComError } {
+    startup_variable(mut s, "journal")?
+    s.cv.journal = s.vars.get("journal", "0", q.CVAR_INIT)?
+    let mode = int_of(s, s.cv.journal)
+    if mode == 1 {
+        s.print("Journaling events\n")
+    } else if mode == 2 {
+        s.print("Replaying journaled events\n")
+    } else {
+        return
+    }
+    let how: assets.FileMode = if mode == 1 { .Write } else { .Read }
+    s.com.journal_file = open_or_zero(mut s, "journal.dat", how)
+    s.com.journal_data = open_or_zero(mut s, "journaldata.dat", how)
+    if s.com.journal_file == 0 || s.com.journal_data == 0 {
+        s.com.journal_file = 0
+        s.com.journal_data = 0
+        s.print("Couldn't open journal files\n")
+        return
+    }
+    s.com.journaling = mode
+}
+
+priv fn open_or_zero(mut s: Server, name: str, how: assets.FileMode) -> i32 {
+    if (try s.fs.open(name, how)) is .Ok(o) { o.handle } else { 0 }
+}
+
+/// FS_ReadFile for a script, which the journal keeps a copy of.
+priv fn read_config(mut s: Server, name: str) -> Option<Vec<u8>> fails { q.ComError } {
+    let scripted = name.contains(".cfg")
+    if scripted && s.com.journaling == 2 {
+        let size = q.read_i32(read_exactly(mut s, s.com.journal_data, 8)?, 0)
+        if size <= 0 { return .None }
+        return .Some(read_exactly(mut s, s.com.journal_data, size.to_u64())?)
+    }
+    let data = read_file(mut s, name)?
+    if scripted && s.com.journaling == 1 {
+        let out: Vec<u8> = []
+        out.push_u64_le(if data is .Some(d) { d.len() } else { 0 })
+        if data is .Some(d) { out.push_bytes(d) }
+        if (try s.fs.write(s.com.journal_data, out)) is .Err(_) { fail journal_error("Write to com_journalDataFile failed") }
+    }
+    data
+}
+
+/// Com_WriteConfigToFile
+priv fn write_config_to(mut s: Server, name: str) {
+    let text = std.bytes.of_str("// generated by ${s.settings.product}, do not modify\n")
+    text.push_bytes(s.com.bindings)
+    text.push_bytes(s.vars.archive_text())
+    if !((try s.fs.write_file(name, text)).ok() ?? false) { s.print("Couldn't write $name.\n") }
+}
+
+/// Com_WriteConfiguration: saves settings if any have changed.
+priv fn write_configuration(mut s: Server) {
+    if !s.com.fully_initialized || (s.vars.modified_flags & q.CVAR_ARCHIVE) == 0 { return }
+    s.vars.modified_flags &= ~q.CVAR_ARCHIVE
+    let name = s.settings.config_file.clone()
+    write_config_to(mut s, name)
+}
+
+priv const DAYS: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+priv fn two(n: i32) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// asctime, without its newline
+priv fn time_text(t: RealTime) -> str {
+    "${DAYS[(t.wday % 7).to_u64()]} ${MONTHS[(t.mon % 12).to_u64()]} ${pad_left("${t.mday}", 2)} ${two(t.hour)}:${two(t.min)}:${two(t.sec)} ${t.year + 1900}"
+}
+
+/// The end of Com_Printf: copies console text to qconsole.log when the logfile variable is set.
+priv fn log_to_file(mut s: Server, text: [u8]) {
+    if !s.com.started || int_of(s, s.cv.logfile) == 0 || s.com.opening_log || s.com.stopped { return }
+    if s.com.log_file == 0 {
+        s.com.opening_log = true
+        s.com.log_file = open_or_zero(mut s, "qconsole.log", .Write)
+        if s.com.log_file != 0 {
+            s.print("logfile opened on ${time_text(s.real_time)}\n\n")
+        } else {
+            s.print("Opening qconsole.log failed!\n")
+            complain(mut s, try s.vars.set("logfile", "0"))
+        }
+        s.com.opening_log = false
+    }
+    if s.com.log_file != 0 { let _ = try s.fs.write(s.com.log_file, text) }
+}

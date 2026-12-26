@@ -1,0 +1,500 @@
+/// Starting up, frame timing and error recovery (the parts of common.c a server needs).
+namespace server
+
+/// errorParm_t
+@derive(Copy, Eq)
+pub enum ErrorLevel {
+    /// The program can't go on.
+    Fatal
+    /// Stop the game but keep running.
+    Drop
+    /// The server a client was on has gone.
+    ServerDisconnect
+    /// Stop the game without an error message.
+    Disconnect
+    NeedCd
+}
+
+/// The variables of common.c that aren't console variables.
+pub struct Common {
+    /// com_frameTime: the time of the last frame's events.
+    pub frame_time: i32 = 0i32
+    pub frame_number: i32 = 0i32
+    /// The length the last frame counted for, after timescale and the like. The local client's frame uses it too.
+    pub frame_msec: i32 = 0i32
+    /// Key bindings as "bind" lines, for the config file. The local client keeps this up to date.
+    pub bindings: Vec<u8> = []
+    /// Console variables exist.
+    priv started: bool = false
+    pub fully_initialized: bool = false
+    /// Quit, or a fatal error: nothing runs any more.
+    pub stopped: bool = false
+    /// Waiting for [[Server.game_changed]].
+    pub game_restarting: bool = false
+    priv in_error: bool = false
+    priv error_count: i32 = 0i32
+    priv last_error_time: i32 = 0i32
+    priv last_time: i32 = 0i32
+    priv bias: i32 = 0i32
+    /// The time between frames has been worked out for the coming one.
+    priv planned: bool = false
+    priv min_msec: i32 = 0i32
+    /// The command line, cut at each "+".
+    priv lines: Vec<Vec<u8>> = []
+    priv events: Vec<Event> = []
+    priv pushed: Vec<Event> = []
+    priv push_warned: bool = false
+    /// 1 while recording events to journal.dat, 2 while playing them back.
+    priv journaling: i32 = 0i32
+    priv journal_file: i32 = 0i32
+    priv journal_data: i32 = 0i32
+    priv log_file: i32 = 0i32
+    priv opening_log: bool = false
+    priv pipe: Vec<u8> = []
+}
+
+priv const MAX_CONSOLE_LINES: u64 = 32
+/// Time between errors, below which they count as a stream.
+priv const ERROR_STREAM_MSEC: i32 = 100
+
+// ---- the command line ----
+
+/// Com_ParseCommandLine
+priv fn parse_command_line(mut s: Server, text: [u8]) {
+    s.com.lines = [[]]
+    let quoted = false
+    for c in q.cstr(text) {
+        if c == '"' { quoted = !quoted }
+        if (c == '+' && !quoted) || c == '\n' || c == '\r' {
+            // what follows the last one stays part of it, as in C
+            if s.com.lines.len() < MAX_CONSOLE_LINES {
+                s.com.lines.push([])
+                continue
+            }
+        }
+        s.com.lines[s.com.lines.len() - 1].push(c)
+    }
+}
+
+/// Com_SafeMode: "+safe" skips the saved settings.
+priv fn safe_mode(mut s: Server) -> bool {
+    for i in 0..s.com.lines.len() {
+        s.commands.args.tokenize(s.com.lines[i])
+        let name = s.commands.args.argv(0)
+        if q.same_name(name, "safe") || q.same_name(name, "cvar_restart") {
+            s.com.lines[i].clear()
+            return true
+        }
+    }
+    false
+}
+
+/// Com_StartupVariable: applies the "+set" lines, or only those for one variable.
+priv fn startup_variable(mut s: Server, only: str) fails { q.ComError } {
+    for i in 0..s.com.lines.len() {
+        s.commands.args.tokenize(s.com.lines[i])
+        if !s.commands.args.argv(0).eq("set") { continue }
+        let name = s.commands.args.argv(1).to_vec()
+        if only.len() > 0 && !name.view_of().eq(only) { continue }
+        let value = s.commands.args.args_from(2)
+        if s.vars.flags(name) == q.CVAR_NONEXISTENT {
+            let _ = s.vars.get(name, value, q.CVAR_USER_CREATED)?
+        } else {
+            let _ = s.vars.set2(name, .Some(value), false)?
+        }
+    }
+}
+
+/// Com_AddStartupCommands
+priv fn add_startup_commands(mut s: Server) {
+    for i in 0..s.com.lines.len() {
+        let line = s.com.lines[i].clone()
+        if line.len() == 0 || q.stricmpn(line, "set ", 4) == 0 { continue }
+        line.push('\n')
+        s.commands.add_text(line)
+    }
+}
+
+// ---- starting ----
+
+/// Com_Init. The command line is what follows the program's name, such as "+set sv_pure 0 +map q3dm1". Mount
+/// the game's files and set the time in [[Server.net]] first.
+pub fn Server.init(mut s: Server, command_line: [u8]) {
+    let done = try start(mut s, command_line)
+    print_logs(mut s)
+    if done is .Err(e) {
+        if s.com.stopped { return }
+        handle_error(mut s, if e.fatal { .Fatal } else { .Drop }, e.message)
+        if !s.com.stopped { handle_error(mut s, .Fatal, "Error during initialization") }
+    }
+}
+
+priv fn start(mut s: Server, command_line: [u8]) fails { q.ComError } {
+    s.print("${s.settings.version}\n")
+    parse_command_line(mut s, command_line)
+    startup_variable(mut s, "")?
+    s.cv.developer = s.vars.get("developer", "0", q.CVAR_TEMP)?
+    s.cv.standalone = s.vars.get("com_standalone", "0", q.CVAR_ROM)?
+    s.cv.base_game = s.vars.get("com_basegame", s.settings.base_game, q.CVAR_INIT)?
+    let _ = s.vars.get("com_homepath", "", q.CVAR_INIT | q.CVAR_PROTECTED)?
+    init_files(mut s)?
+    s.vars.set("com_standalone", if s.settings.standalone { "1" } else { "0" })?
+    init_journal(mut s)?
+    add_common_commands(mut s)
+    run_configs(mut s)?
+    startup_variable(mut s, "")?
+    let kind = s.settings.dedicated
+    if kind != 0 {
+        s.cv.dedicated = s.vars.get("dedicated", "$kind", q.CVAR_INIT)?
+        s.vars.check_range(s.cv.dedicated, 1.0, 2.0, true)?
+    } else {
+        s.cv.dedicated = s.vars.get("dedicated", "0", q.CVAR_LATCH)?
+        s.vars.check_range(s.cv.dedicated, 0.0, 2.0, true)?
+    }
+    s.vars.modified_flags &= ~q.CVAR_ARCHIVE
+    declare_common(mut s)?
+    s.com.started = true
+    make_net(mut s)?
+    vm.register(mut s.vars, mut s.commands, CMD_VMPROFILE, CMD_VMINFO)?
+    s.cv.no_areas = s.vars.get("cm_noAreas", "0", q.CVAR_CHEAT)?
+    s.cv.no_curves = s.vars.get("cm_noCurves", "0", q.CVAR_CHEAT)?
+    s.cv.player_curve_clip = s.vars.get("cm_playerCurveClip", "1", q.CVAR_ARCHIVE | q.CVAR_CHEAT)?
+    init_server(mut s)?
+    let _ = s.vars.take_modified(s.cv.dedicated)
+    s.com.frame_time = milliseconds(mut s)?
+    add_startup_commands(mut s)
+    s.vars.set("r_uiFullScreen", "1")?
+    s.vars.set("ui_singlePlayerActive", "0")?
+    s.com.fully_initialized = true
+    let _ = s.vars.get("com_pipefile", "", q.CVAR_ARCHIVE | q.CVAR_LATCH)?
+    s.print("--- Common Initialization Complete ---\n")
+    configure_net(mut s)?
+}
+
+/// The console variables of Com_Init.
+priv fn declare_common(mut s: Server) fails { q.ComError } {
+    let cheat = q.CVAR_CHEAT
+    let saved = q.CVAR_ARCHIVE
+    s.cv.max_fps = s.vars.get("com_maxfps", "85", saved)?
+    let _ = s.vars.get("com_blood", "1", saved)?
+    s.cv.logfile = s.vars.get("logfile", "0", q.CVAR_TEMP)?
+    s.cv.timescale = s.vars.get("timescale", "1", cheat | q.CVAR_SYSTEMINFO)?
+    s.cv.fixedtime = s.vars.get("fixedtime", "0", cheat)?
+    s.cv.showtrace = s.vars.get("com_showtrace", "0", cheat)?
+    s.cv.timedemo = s.vars.get("timedemo", "0", cheat)?
+    s.cv.camera_mode = s.vars.get("com_cameraMode", "0", cheat)?
+    s.cv.client_paused = s.vars.get("cl_paused", "0", q.CVAR_ROM)?
+    s.cv.server_paused = s.vars.get("sv_paused", "0", q.CVAR_ROM)?
+    let _ = s.vars.get("cl_packetdelay", "0", cheat)?
+    let _ = s.vars.get("sv_packetdelay", "0", cheat)?
+    s.cv.server_running = s.vars.get("sv_running", "0", q.CVAR_ROM)?
+    s.cv.client_running = s.vars.get("cl_running", "0", q.CVAR_ROM)?
+    s.cv.build_script = s.vars.get("com_buildScript", "0", 0)?
+    s.cv.unfocused = s.vars.get("com_unfocused", "0", q.CVAR_ROM)?
+    s.cv.max_fps_unfocused = s.vars.get("com_maxfpsUnfocused", "0", saved)?
+    s.cv.minimized = s.vars.get("com_minimized", "0", q.CVAR_ROM)?
+    s.cv.max_fps_minimized = s.vars.get("com_maxfpsMinimized", "0", saved)?
+    let _ = s.vars.get("com_errorMessage", "", q.CVAR_ROM | q.CVAR_NORESTART)?
+    let info = q.CVAR_SERVERINFO | q.CVAR_INIT
+    let _ = s.vars.get("version", s.settings.version, q.CVAR_ROM | q.CVAR_SERVERINFO)?
+    s.cv.game_name = s.vars.get("com_gamename", s.settings.game_name, info)?
+    s.cv.protocol = s.vars.get("com_protocol", "${q.PROTOCOL_VERSION}", info)?
+    s.cv.legacy_protocol = s.vars.get("com_legacyprotocol", "${q.PROTOCOL_LEGACY_VERSION}", q.CVAR_INIT)?
+    // mods look for the plain name
+    let protocol = str_of(s, if int_of(s, s.cv.legacy_protocol) > 0 { s.cv.legacy_protocol } else { s.cv.protocol }).to_vec()
+    let _ = s.vars.get("protocol", protocol, q.CVAR_ROM)?
+}
+
+/// The variables of FS_InitFilesystem that mean something here, and the mod's folder.
+priv fn init_files(mut s: Server) fails { q.ComError } {
+    let _ = s.vars.get("fs_basegame", "", q.CVAR_INIT)?
+    let _ = s.vars.get("fs_game", "", q.CVAR_INIT | q.CVAR_SYSTEMINFO)?
+    choose_games(mut s)?
+    if (s.fs.file_length("default.cfg") ?? 0) == 0 { fail q.ComError { fatal: true, message: "Couldn't load default.cfg" } }
+}
+
+priv fn choose_games(mut s: Server) fails { q.ComError } {
+    let (second, game) = (q.text(s.vars.string("fs_basegame")), q.text(s.vars.string("fs_game")))
+    if (try s.fs.set_games(second, game)) is .Err(_) { fail drop_error("Invalid fs_game '$game'") }
+}
+
+/// Netchan_Init, keeping what the host has set.
+priv fn make_net(mut s: Server) fails { q.ComError } {
+    let port = random_bits(mut s)
+    let net = q.Net.new(mut s.vars, port)?
+    net.now = s.net.now
+    net.open4 = s.net.open4
+    net.open6 = s.net.open6
+    net.local = std.mem.take(mut s.net.local)
+    s.net = net
+}
+
+/// NET_Config: tells the host which sockets to open or close.
+priv fn configure_net(mut s: Server) fails { q.ComError } {
+    let change = s.net.configure(mut s.vars, true, if s.settings.dedicated != 0 { .Server } else { .Client })?
+    if change.stop || change.start { s.notes.push(.Network(change)) }
+}
+
+/// Com_ExecuteCfg
+priv fn run_configs(mut s: Server) fails { q.ComError } {
+    run_line(mut s, "exec default.cfg")?
+    run_buffer(mut s)?
+    if safe_mode(mut s) { return }
+    let own = "exec ${s.settings.config_file}"
+    for line in [own, "exec autoexec.cfg"] {
+        run_line(mut s, line)?
+        run_buffer(mut s)?
+    }
+}
+
+/// Com_GameRestart: changes to the folder in fs_game. The host mounts its files, then calls [[Server.game_changed]].
+pub fn Server.restart_game_folder(mut s: Server) fails { q.ComError } {
+    if s.com.game_restarting || !s.com.fully_initialized { return }
+    s.com.game_restarting = true
+    s.shutdown_server("Game directory changed")
+    choose_games(mut s)?
+    s.notes.push(.GameChanged(q.text(s.vars.string("fs_game"))))
+}
+
+/// Answers [[Note.GameChanged]]: the files are in place, so settings are read again.
+pub fn Server.game_changed(mut s: Server) {
+    if !s.com.game_restarting { return }
+    guard(mut s, try finish_game_change(mut s))
+    s.com.game_restarting = false
+}
+
+priv fn finish_game_change(mut s: Server) fails { q.ComError } {
+    s.vars.restart(true)?
+    run_configs(mut s)?
+    configure_net(mut s)?
+}
+
+// ---- running console commands ----
+
+/// Cbuf_Execute
+priv fn run_buffer(mut s: Server) fails { q.ComError } {
+    while !s.com.stopped && s.commands.next_line() is .Some(line) { run_line(mut s, line)? }
+}
+
+/// Cmd_ExecuteString
+priv fn run_line(mut s: Server, line: [u8]) fails { q.ComError } {
+    let run = s.commands.execute(mut s.vars, line)?
+    print_logs(mut s)
+    match move run {
+        .Done => {}
+        .Host(id) => if id < HOST_COMMANDS { server_command(mut s, id)? } else { s.notes.push(.Command(id)) }
+        .Exec { path, quiet } => {
+            if read_config(mut s, q.text(path))? is .Some(script) {
+                s.commands.exec_text(path, quiet, script)
+            } else {
+                s.commands.exec_missing(path)
+            }
+            print_logs(mut s)
+        }
+        .Game => {
+            // SV_GameCommand
+            if s.com.started && int_of(s, s.cv.server_running) != 0 && s.level.state == .Game
+                && s.call_game([GAME_CONSOLE_COMMAND])? != 0 { return }
+            s.notes.push(.Unclaimed(line.to_vec()))
+        }
+    }
+}
+
+/// Runs a console line right away, as the local client's menus and game do.
+pub fn Server.run_command(mut s: Server, line: [u8]) { guard(mut s, try run_line(mut s, line)) }
+
+// ---- errors ----
+
+/// What Com_Frame does where C's longjmp lands.
+priv fn guard(mut s: Server, result: Result<(), q.ComError>) {
+    print_logs(mut s)
+    if result is .Err(e) { handle_error(mut s, if e.fatal { .Fatal } else { .Drop }, e.message) }
+}
+
+/// Com_Error, for the local client's errors.
+pub fn Server.error(mut s: Server, level: ErrorLevel, message: str) { handle_error(mut s, level, message) }
+
+priv fn handle_error(mut s: Server, asked: ErrorLevel, message: str) {
+    if s.com.stopped { return }
+    let level = asked
+    s.com.in_error = true
+    let code: i32 = match level { .Fatal => 0, .Drop => 1, .ServerDisconnect => 2, .Disconnect => 3, .NeedCd => 4 }
+    complain(mut s, try s.vars.set("com_errorCode", "$code"))
+    if s.com.started && int_of(s, s.cv.build_script) != 0 { level = .Fatal }
+    let now = s.net.now
+    if std.i32.wrapping_sub(now, s.com.last_error_time) < ERROR_STREAM_MSEC && s.com.last_error_time != 0 {
+        s.com.error_count += 1
+        if s.com.error_count > 3 { level = .Fatal }
+    } else {
+        s.com.error_count = 0
+    }
+    s.com.last_error_time = now
+    let text = q.text(clipped(q.cstr(message), 4096))
+    if level != .Disconnect && level != .NeedCd { complain(mut s, try s.vars.set("com_errorMessage", text)) }
+    s.com.game_restarting = false
+    s.com.planned = false
+    let reason = match level {
+        .Fatal => "Server fatal crashed: $text"
+        .Drop => "Server crashed: $text"
+        .NeedCd => "Server didn't have CD"
+        _ => "Server disconnected"
+    }
+    if level == .Drop { s.print_long("********************\nERROR: $text\n********************\n") }
+    if s.console.redirect.is_some() { end_redirect(mut s) }
+    s.shutdown_server(reason)
+    print_logs(mut s)
+    s.com.in_error = false
+    if level == .Fatal {
+        stop(mut s)
+        s.notes.push(.Fatal(text))
+        return
+    }
+    if level == .NeedCd { s.print("Server didn't have CD\n") }
+    s.notes.push(.Disconnect { flush: true })
+    s.fs.set_server_paks("")
+    s.fs.set_server_referenced_paks("", "")
+}
+
+/// Com_Shutdown
+priv fn stop(mut s: Server) {
+    s.com.stopped = true
+    for h in [s.com.log_file, s.com.journal_file, s.com.journal_data] { if h != 0 { s.fs.close(h) } }
+    s.com.log_file = 0
+    s.com.journal_file = 0
+    s.com.journal_data = 0
+}
+
+/// Com_Quit_f
+priv fn quit(mut s: Server) fails { q.ComError } {
+    let reason = s.commands.args.args()
+    s.com.in_error = true
+    s.shutdown_server(if reason.len() > 0 { q.text(reason) } else { "Server quit" })
+    stop(mut s)
+    s.notes.push(.Quit)
+    // leaves whatever is running; nothing is reported once stopped
+    fail q.ComError { fatal: true, message: "quit" }
+}
+
+// ---- frames ----
+
+/// Hands over a packet from another machine. It is dealt with at once.
+pub fn Server.receive(mut s: Server, from: q.NetAdr, data: [u8]) {
+    if s.com.stopped || !s.com.started { return }
+    let .Some(sender) = s.net.accept(from, data, mut s.packet) else { return }
+    if int_of(s, s.cv.server_running) == 0 { return }
+    guard(mut s, try packet_event(mut s, sender))
+}
+
+/// Com_Frame, cut where C sleeps. "now" is a millisecond clock. Runs a frame and returns 0 if it is time for one;
+/// if not, sends what can go out between frames and returns how long to wait, unless a packet comes first.
+pub fn Server.step(mut s: Server, now: i32) -> i32 {
+    s.net.now = now
+    if s.com.stopped || !s.com.fully_initialized || s.com.game_restarting { return IDLE_MSEC }
+    let wait: i32 = 0
+    match (try advance(mut s)) {
+        .Ok(w) => {
+            wait = w
+            print_logs(mut s)
+        }
+        .Err(e) => guard(mut s, .Err(e))
+    }
+    wait
+}
+
+priv const IDLE_MSEC: i32 = 100
+
+priv fn advance(mut s: Server) -> i32 fails { q.ComError } {
+    if !s.com.planned {
+        write_configuration(mut s)
+        s.net.sync(s.vars)
+        sync_collision(mut s)
+        plan_frame(mut s)
+    }
+    let between = std.i32.MAX
+    if int_of(s, s.cv.server_running) != 0 { between = send_queued_packets(mut s)? }
+    let wait = time_left(s)
+    if wait > 0 { return std.num.clamp(between, 1, wait) }
+    s.com.planned = false
+    run_frame(mut s)?
+    0
+}
+
+/// Works out how long after the last frame the next one is due.
+priv fn plan_frame(mut s: Server) {
+    s.com.planned = true
+    let least: i32 = 1
+    if int_of(s, s.cv.timedemo) == 0 {
+        if int_of(s, s.cv.dedicated) != 0 {
+            least = frame_msec(s)
+        } else {
+            let fps = int_of(s, s.cv.max_fps)
+            if int_of(s, s.cv.minimized) != 0 && int_of(s, s.cv.max_fps_minimized) > 0 {
+                fps = int_of(s, s.cv.max_fps_minimized)
+            } else if int_of(s, s.cv.unfocused) != 0 && int_of(s, s.cv.max_fps_unfocused) > 0 {
+                fps = int_of(s, s.cv.max_fps_unfocused)
+            }
+            if fps > 0 { least = 1000 / fps }
+            // a frame that came late makes the next one come sooner
+            let late = std.i32.wrapping_sub(s.com.frame_time, s.com.last_time) - least
+            s.com.bias = std.num.min(s.com.bias.saturating_add(late), least)
+            least -= s.com.bias
+        }
+    }
+    s.com.min_msec = least
+}
+
+/// Com_TimeVal
+priv fn time_left(s: Server) -> i32 {
+    let passed = std.i32.wrapping_sub(s.net.now, s.com.frame_time)
+    if passed >= s.com.min_msec { 0 } else { s.com.min_msec - passed }
+}
+
+/// Com_Frame from its first events on.
+priv fn run_frame(mut s: Server) fails { q.ComError } {
+    s.com.last_time = s.com.frame_time
+    s.com.frame_time = event_loop(mut s)?
+    let passed = std.i32.wrapping_sub(s.com.frame_time, s.com.last_time)
+    run_buffer(mut s)?
+    if s.com.game_restarting { return }
+    let msec = modify_msec(mut s, passed)
+    s.com.frame_msec = msec
+    server_frame(mut s, msec)?
+    if s.vars.vars[s.cv.dedicated.to_u64()].modified {
+        let _ = s.vars.get("dedicated", "0", 0)?
+        let _ = s.vars.take_modified(s.cv.dedicated)
+        if int_of(s, s.cv.dedicated) == 0 {
+            s.shutdown_server("dedicated set to 0")
+            s.notes.push(.Disconnect { flush: true })
+        }
+    }
+    if s.settings.dedicated == 0 {
+        // again, so that the local client sees this frame's packets without delay
+        let _ = event_loop(mut s)?
+        run_buffer(mut s)?
+    }
+    s.net.flush_delayed()
+    if int_of(s, s.cv.showtrace) != 0 {
+        let c = s.stage.field.map.counters
+        s.print("${pad_left("${c.traces}", 4)} traces  (${c.brush_traces}b ${c.patch_traces}p) ${pad_left("${c.point_contents}", 4)} points\n")
+        s.stage.field.map.counters = cm.Counters {}
+    }
+    s.com.frame_number = std.i32.wrapping_add(s.com.frame_number, 1)
+}
+
+/// Com_ModifyMsec
+priv fn modify_msec(mut s: Server, passed: i32) -> i32 {
+    let msec = passed
+    let scale = num_of(s, s.cv.timescale)
+    if int_of(s, s.cv.fixedtime) != 0 {
+        msec = int_of(s, s.cv.fixedtime)
+    } else if scale != 0.0 || int_of(s, s.cv.camera_mode) != 0 {
+        msec = (msec.to_f32() * scale).to_i32()
+    }
+    if msec < 1 && scale != 0.0 { msec = 1 }
+    let running = int_of(s, s.cv.server_running) != 0
+    if int_of(s, s.cv.dedicated) != 0 {
+        if running && msec > 500 { s.print("Hitch warning: $msec msec frame time\n") }
+        return std.num.min(msec, 5000)
+    }
+    std.num.min(msec, if running { 200 } else { 5000 })
+}

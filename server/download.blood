@@ -1,0 +1,203 @@
+/// Sending pk3 files to clients that lack them (the download half of sv_client.c).
+namespace server
+
+priv const WINDOW: i32 = 48
+priv const BLOCK_SIZE: u64 = 1024
+priv const DLF_ENABLE: i32 = 1
+priv const DLF_NO_UDP: i32 = 4
+
+/// SV_CloseDownload
+priv fn close_download(mut s: Server, i: u64) {
+    let handle = s.clients[i].download.handle
+    if handle != 0 { s.fs.close(handle) }
+    s.clients[i].download.handle = 0
+    s.clients[i].download.name.clear()
+    s.clients[i].download.blocks.clear()
+    s.clients[i].download.asked = .None
+}
+
+/// SV_NextDownload_f: the client got block n.
+priv fn next_download(mut s: Server, i: u64) fails { q.ComError } {
+    let block = q.atoi(s.commands.args.argv(1))
+    if block != s.clients[i].download.client_block {
+        drop_client(mut s, i, "broken download")?
+        return
+    }
+    debug_print(mut s, "clientDownload: $i : client acknowledge of block $block\n")
+    let slot = (block % WINDOW).to_u64()
+    let last = slot >= s.clients[i].download.blocks.len() || s.clients[i].download.blocks[slot].len() == 0
+    if last {
+        s.print(join3("clientDownload: $i : file \"", s.clients[i].download.name, "\" completed\n"))
+        close_download(mut s, i)
+        return
+    }
+    s.clients[i].download.send_time = s.time
+    s.clients[i].download.client_block += 1
+}
+
+/// FS_idPak: one of the paks that come with the game, which may not be given away.
+priv fn is_base_pak(pak: str, base: str, count: u64) -> bool {
+    for i in 0..count { if assets.same_name(pak, "$base/pak$i") { return true } }
+    false
+}
+
+/// Opens the file a client asked for. The text is why it can't be had, and .None means the host is still fetching it.
+priv fn open_download(mut s: Server, i: u64) -> Option<str> fails { q.ComError } {
+    let name = q.text(s.clients[i].download.name)
+    let pak = ""
+    let referenced = false
+    if assets.same_name(assets.extension(name), "pk3") {
+        pak = assets.strip_extension(name)
+        for known in s.fs.referenced_pak_names().split(" ") { if assets.same_name(known, pak) { referenced = true } }
+    }
+    let expansion = referenced && is_base_pak(pak, s.settings.expansion, s.settings.expansion_paks)
+    let base = expansion || (referenced && is_base_pak(pak, s.settings.base_game, s.settings.base_paks))
+    let allowed = int_of(s, s.cv.allow_download)
+    let disabled = (allowed & DLF_ENABLE) == 0 || (allowed & DLF_NO_UDP) != 0
+    if !disabled && !base && referenced {
+        let opened = open_loose(mut s, name)
+        if opened.handle != 0 {
+            s.clients[i].download.handle = opened.handle
+            s.clients[i].download.size = opened.length
+            s.print("clientDownload: $i : beginning \"$name\"\n")
+            return .None
+        }
+        // paks are kept unpacked, so the host is asked for the file itself, once
+        if s.clients[i].download.asked.is_none() {
+            s.clients[i].download.asked = .Some(s.time)
+            s.notes.push(.NeedFile(name.clone()))
+        }
+        if s.clients[i].download.asked != .Some(-1) { return .None }
+    }
+    if !referenced {
+        s.print("clientDownload: $i : \"$name\" is not referenced and cannot be downloaded.\n")
+        return .Some("File \"$name\" is not referenced and cannot be downloaded.")
+    }
+    if base {
+        s.print("clientDownload: $i : \"$name\" cannot download id pk3 files\n")
+        if expansion {
+            return .Some("Cannot autodownload Team Arena file \"$name\"\nThe Team Arena mission pack can be found in your local game store.")
+        }
+        return .Some("Cannot autodownload id pk3 file \"$name\"")
+    }
+    if disabled {
+        s.print("clientDownload: $i : \"$name\" download disabled\n")
+        let start = "Could not download \"$name\" because autodownloading is disabled on the server.\n\n"
+        if int_of(s, s.cv.pure) != 0 {
+            return .Some("${start}You will need to get this file elsewhere before you can connect to this pure server.\n")
+        }
+        return .Some("${start}The server you are connecting to is not a pure server, set autodownload to No in your settings and you might be able to join the game anyway.\n")
+    }
+    s.print("clientDownload: $i : \"$name\" file not found on server\n")
+    .Some("File \"$name\" not found on server for autodownloading.\n")
+}
+
+/// FS_BaseDir_FOpenFileRead
+priv fn open_loose(mut s: Server, name: str) -> assets.Opened {
+    match (try s.fs.open_read_path(name)) {
+        .Ok(o) => if o.length >= 0 { o } else { assets.Opened { handle: 0, length: -1 } },
+        .Err(_) => assets.Opened { handle: 0, length: -1 },
+    }
+}
+
+/// Answers [[Note.NeedFile]]. .None means there is no such file.
+pub fn Server.provide_file(mut s: Server, path: str, move bytes: Option<Vec<u8>>) {
+    if bytes is .Some(b) {
+        s.fs.put_loose(path, b.clone())
+        return
+    }
+    for i in 0..s.clients.len() {
+        if s.clients[i].download.asked.is_some() && s.clients[i].download.name.view_of().eq(path) { s.clients[i].download.asked = .Some(-1) }
+    }
+}
+
+/// SV_WriteDownloadToClient: writes the next block to `s.msg`, if there is one to send.
+priv fn write_download(mut s: Server, i: u64) -> bool fails { q.ComError } {
+    if s.clients[i].download.name.len() == 0 { return false }
+    if s.clients[i].download.handle == 0 {
+        if open_download(mut s, i)? is .Some(why) {
+            s.msg.write_byte(q.SVC_DOWNLOAD)
+            s.msg.write_short(0)
+            s.msg.write_long(-1)
+            s.msg.write_string(clipped(why, 1024))
+            s.clients[i].download.name.clear()
+            s.clients[i].download.asked = .None
+            return true
+        }
+        if s.clients[i].download.handle == 0 { return false }
+        s.clients[i].download.current_block = 0
+        s.clients[i].download.client_block = 0
+        s.clients[i].download.xmit_block = 0
+        s.clients[i].download.count = 0
+        s.clients[i].download.eof = false
+        s.clients[i].download.blocks.clear()
+        for _ in 0..WINDOW { s.clients[i].download.blocks.push([]) }
+    }
+    while s.clients[i].download.current_block - s.clients[i].download.client_block < WINDOW
+        && s.clients[i].download.size != s.clients[i].download.count {
+        let block: Vec<u8> = Vec.zeroed_u8(BLOCK_SIZE)
+        let got: Option<u64> = try s.fs.read(s.clients[i].download.handle, mut block)
+        let n = got ?? 0
+        if n == 0 {
+            s.clients[i].download.count = s.clients[i].download.size
+            break
+        }
+        block.truncate(n)
+        s.clients[i].download.blocks[(s.clients[i].download.current_block % WINDOW).to_u64()] = move block
+        s.clients[i].download.count += n.to_i32()
+        s.clients[i].download.current_block += 1
+    }
+    if s.clients[i].download.count == s.clients[i].download.size && !s.clients[i].download.eof
+        && s.clients[i].download.current_block - s.clients[i].download.client_block < WINDOW {
+        s.clients[i].download.blocks[(s.clients[i].download.current_block % WINDOW).to_u64()].clear()
+        s.clients[i].download.current_block += 1
+        s.clients[i].download.eof = true
+    }
+    if s.clients[i].download.client_block == s.clients[i].download.current_block { return false }
+    if s.clients[i].download.xmit_block == s.clients[i].download.current_block {
+        // the whole window is out: after a second without an answer, send it again
+        if s.time - s.clients[i].download.send_time <= 1000 { return false }
+        s.clients[i].download.xmit_block = s.clients[i].download.client_block
+    }
+    let number = s.clients[i].download.xmit_block
+    let slot = (number % WINDOW).to_u64()
+    s.msg.write_byte(q.SVC_DOWNLOAD)
+    s.msg.write_short(number)
+    if number == 0 { s.msg.write_long(s.clients[i].download.size) }
+    s.msg.write_short(s.clients[i].download.blocks[slot].len().to_i32())
+    s.msg.write_data(s.clients[i].download.blocks[slot])
+    debug_print(mut s, "clientDownload: $i : writing block $number\n")
+    s.clients[i].download.xmit_block += 1
+    s.clients[i].download.send_time = s.time
+    true
+}
+
+/// SV_SendDownloadMessages: a block to every client that is downloading. Returns how many were sent.
+priv fn send_downloads(mut s: Server) -> i32 fails { q.ComError } {
+    let count: i32 = 0
+    for i in 0..max_clients(s) {
+        if s.clients[i].state == .Free || s.clients[i].download.name.len() == 0 { continue }
+        s.msg.clear()
+        s.msg.bitstream()
+        s.msg.write_long(s.clients[i].last_command)
+        if write_download(mut s, i)? {
+            s.msg.write_byte(q.SVC_EOF)
+            s.clients[i].link.transmit(mut s.net, mut s.msg)?
+            count += 1
+        }
+    }
+    count
+}
+
+/// SV_SendQueuedMessages: the next piece of every large message whose turn has come. Returns the milliseconds
+/// until another is due, or -1.
+priv fn send_queued(mut s: Server) -> i32 fails { q.ComError } {
+    let next: i32 = -1
+    for i in 0..max_clients(s) {
+        if s.clients[i].state == .Free { continue }
+        let wait = rate_msec(mut s, i)?
+        if wait == 0 { wait = transmit_next(mut s, i)? }
+        if wait >= 0 && (next == -1 || next > wait) { next = wait }
+    }
+    next
+}
