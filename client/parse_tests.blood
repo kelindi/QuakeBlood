@@ -1,0 +1,88 @@
+/// Server messages against cl_parse.c (client/oracle/parse_oracle.c), with every recorded demo there is.
+namespace client
+
+const DEMOS: [(str, str); 11] = [
+    ("baseoa/pak6-misc", "flyby_compromise.dm_70"), ("baseoa/pak6-misc", "flyby_hydronex.dm_70"),
+    ("baseoa/pak6-misc", "flyby_oaspirit.dm_70"), ("baseoa/pak6-misc", "flyby_oa_dm3.dm_70"),
+    ("baseoa/pak6-misc", "flyby_suspended.dm_70"), ("baseoa/pak6-misc", "stress_bases3.dm_70"),
+    ("baseoa/pak6-misc", "stress_q3dm6ishv2.dm_70"), ("baseoa/pak6-misc", "stress_sago.dm_70"),
+    ("baseoa/pak6-misc", "stress_schism.dm_70"), ("baseoa/pak6-patch088", "demo088-test1.dm_71"),
+    ("missionpack/mp-pak0", "boomtest.dm_68"),
+]
+
+fn hash_words(h: u32, words: [u32]) -> u32 {
+    let d: Vec<u8> = []
+    for w in words { d.push_u32_le(w) }
+    hash_bytes(h, d)
+}
+
+fn hash_string(h: u32, s: [u8]) -> u32 { hash_bytes(hash_bytes(h, s), [0u8]) }
+
+/// PlayerState as the stock engine's struct lies in memory.
+fn hash_player(p: q.PlayerState) -> u32 {
+    let w = p.to_words()
+    let d: Vec<u32> = []
+    for i in 0..133u64 { if i < 110 || i >= 126 { d.push(w[i]) } }
+    hash_words(HASH_START, d)
+}
+
+/// The first line that differs from C's, or nothing.
+fn compare_demo(demo: Vec<u8>, expected: Vec<str>) -> str fails { q.ComError, TestError } {
+    let fs = assets.Vfs.new("none") catch { _ => fail TestError { what: "no file system" } }
+    let c = Client.new(Config { base_game: "none" }, move fs, 1000)?
+    let (at, commands, count, line_number) = (0u64, 0i32, 0u64, 0u64)
+    let all = HASH_START
+    let started = false
+    let msg = q.Msg.new(q.MAX_MSGLEN)
+    while at + 8 <= demo.len() {
+        c.conn.server_message = q.read_i32(demo, at)
+        let size = q.read_i32(demo, at + 4)
+        if size < 0 || at + 8 + size.to_u64() > demo.len() { break }
+        msg.load(demo.view_of()[at + 8..at + 8 + size.to_u64()])
+        at += 8 + size.to_u64()
+        msg.begin_reading()
+        let done = provide { Interpreted } { try c.parse_server_message(mut msg) }
+        if !started {
+            // There is no game here to start, so this one ends with an error after it has all been read.
+            started = true
+            let h = HASH_START
+            for i in 0..q.MAX_CONFIGSTRINGS { h = hash_string(h, c.active.config_string(i)) }
+            let b = HASH_START
+            for e in c.active.baselines { b = hash_words(b, e.to_words()) }
+            let line = "game ${hex(h)} ${hex(b)} ${c.conn.client_num} ${c.conn.checksum_feed}"
+            if line != expected[0] { return "got $line, not ${expected[0]}" }
+        } else if done is .Err(e) {
+            return "message ${c.conn.server_message}: ${e.message}"
+        }
+        let texts = HASH_START
+        while commands < c.conn.server_command {
+            commands += 1
+            texts = hash_string(texts, c.conn.server_commands[ring(commands, RELIABLE)])
+        }
+        let s = c.active.snap
+        let entities = HASH_START
+        for i in 0..s.entity_count { entities = hash_words(entities, c.active.entity(s, i).to_words()) }
+        let line = "${c.conn.server_message} ${c.conn.reliable_acknowledge} ${c.conn.server_command} ${hex(texts)} ${if s.valid { 1i32 } else { 0i32 }} ${s.flags} ${s.server_time} ${s.message} ${s.delta} ${s.server_command} ${hex(hash_bytes(HASH_START, s.area_mask))} ${hex(hash_player(s.player))} ${s.first_entity} ${s.entity_count} ${hex(entities)}"
+        all = hash_bytes(all, line)
+        count += 1
+        if count % 32 == 0 {
+            line_number += 1
+            let full = "$line ${hex(all)}"
+            if full != expected[line_number] { return "got $full, not ${expected[line_number]}" }
+        }
+    }
+    if line_number + 1 != expected.len() { return "${line_number + 1} lines, not ${expected.len()}" }
+    ""
+}
+
+test "every message of eleven demos reads as in C" {
+    provide { std.sys.Host } {
+        for (pak, name) in DEMOS {
+            let fs = assets.Vfs.new("baseoa")?
+            fs.mount_pak("baseoa", "demos.pk3", load_file("${q.OPENARENA}/$pak.pk3")?)?
+            let bad = compare_demo(read_all(mut fs, "demos/$name")?, load_lines("$name.txt")?)?
+            if bad != "" { std.sys.Stdio.eprintln("$name: $bad") }
+            assert bad == ""
+        }
+    }
+}

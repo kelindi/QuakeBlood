@@ -10,7 +10,12 @@ cp -R $code/{client,qcommon,sys,renderercommon,ui,cgame,game,botlib} $out/src/
 cp $here/*.c $here/*.h(N) $out/src/client/
 flags=(-O2 -std=gnu99 -fno-strict-aliasing -ffp-contract=off -w -DARCH_STRING='"arm64"' -DPRODUCT_VERSION='"oracle"' -I$out/src/client -I$out/src/qcommon)
 clang $flags $out/src/client/cin_oracle.c $out/src/qcommon/q_shared.c $out/src/qcommon/q_math.c -o $out/cin_oracle -lm
+clang $flags $out/src/client/parse_oracle.c $out/src/qcommon/{msg,huffman,q_shared,q_math}.c -o $out/parse_oracle -lm
 if [[ $2 == fixture ]]; then
+  data=.reference/openarena/data/openarena-0.8.8
+  mkdir -p $out/demos
+  for p in baseoa/pak6-misc baseoa/pak6-patch088 missionpack/mp-pak0; do unzip -oqj $data/$p.pk3 'demos/*' -d $out/demos; done
+  for d in $out/demos/*.dm_*; do $out/parse_oracle $d > $here/${d:t}.txt; done
   for n in 1 2 3 4; do $out/cin_oracle make $n $here/random$n.roq; $out/cin_oracle run $here/random$n.roq > $here/random$n.txt; done
   mkdir -p $out/pak
   unzip -oqj .reference/openarena/data/openarena-0.8.8/baseoa/pak6-misc.pk3 video/idlogo.RoQ -d $out/pak

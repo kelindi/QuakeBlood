@@ -548,7 +548,16 @@ fn Client.shutdown_cgame(mut c: Client) needs { vm.Native } fails { q.ComError }
     c.cgame.clear()
 }
 
+/// stereoFrame_t
+fn stereo_number(eye: world.Eye) -> i32 {
+    match eye {
+        .Center => 0
+        .Left => 1
+        .Right => 2
+    }
+}
+
 /// CL_CGameRendering
 fn Client.draw_game(mut c: Client) needs { vm.Native } fails { q.ComError } {
-    let _ = c.call_cgame([CG_DRAW_ACTIVE_FRAME, c.active.server_time, 0, truth(c.conn.playing)])?
+    let _ = c.call_cgame([CG_DRAW_ACTIVE_FRAME, c.active.server_time, stereo_number(c.eye), truth(c.conn.playing)])?
 }

@@ -22,11 +22,32 @@ fn Client.update_screen(mut c: Client) needs { vm.Native } fails { q.ComError } 
     c.screen_depth += 1
     if c.screen_depth == 1 {
         c.frame.clear()
-        c.in_2d = false
+        // Red and cyan glasses need the picture twice.
+        if c.vars.integer(b"r_anaglyphMode") != 0 {
+            let first = try c.draw_eye(.Left)
+            if first.is_ok() { first = try c.draw_eye(.Right) }
+            c.screen_depth = std.num.max(c.screen_depth - 1, 0)
+            c.shading.end_frame(mut c.frame)
+            return first?
+        }
+        let done = try c.draw_eye(.Center)
+        c.screen_depth = std.num.max(c.screen_depth - 1, 0)
+        c.shading.end_frame(mut c.frame)
+        return done?
     }
+    // A picture asked for by a game program in the middle of one goes on top of it.
     let done = try c.draw_screen()
     c.screen_depth = std.num.max(c.screen_depth - 1, 0)
     done?
+}
+
+/// The whole picture as one eye sees it.
+fn Client.draw_eye(mut c: Client, eye: world.Eye) needs { vm.Native } fails { q.ComError } {
+    c.eye = eye
+    c.in_2d = false
+    c.shading.begin_frame(mut c.frame, eye)
+    c.world.begin_frame()
+    c.draw_screen()?
 }
 
 /// SCR_DrawScreenField

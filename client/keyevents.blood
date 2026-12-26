@@ -16,13 +16,49 @@ struct History {
 /// CL_KeyEvent: a key went down or up. time is when, in the milliseconds of begin_frame.
 pub fn Client.key(mut c: Client, key: i32, down: bool, time: i32) needs { vm.Native } fails { q.ComError } {
     if !c.running || key < 0 || key >= MAX_KEYS { return }
-    let done = try c.key_event(key, down, time)
+    let wanted = if c.is_console_key(key, 0) { K_CONSOLE } else { key }
+    c.last_key_down = if down { wanted } else { 0 }
+    let done = try c.key_event(wanted, down, time)
     c.settle(move done)?
 }
 
-/// CL_CharEvent: a character was typed.
+/// IN_IsConsoleKey: whether cl_consoleKeys names this key, or this character as a number such as 0x7e.
+fn Client.is_console_key(c: Client, key: i32, ch: i32) -> bool {
+    for word in q.text(c.vars.string(b"cl_consoleKeys")).split(" ") {
+        if word.is_empty() { continue }
+        let code = hex_value(word)
+        if code > 0 {
+            if code == ch { return true }
+        } else {
+            let k = key_number(word)
+            if k > 0 && k == key { return true }
+        }
+    }
+    false
+}
+
+/// Com_HexStrToInt: -1 for anything but 0x and digits.
+fn hex_value(s: str) -> i32 {
+    if s.len() < 3 || s.len() > 9 || !s.starts_with("0x") { return -1 }
+    let n: i32 = 0
+    for i in 2..s.len() {
+        let c = q.to_lower(s.byte(i)).to_i32()
+        let v = if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else { return -1 }
+        n = n * 16 + v
+    }
+    n
+}
+
+/// CL_CharEvent: a character was typed. One that cl_consoleKeys names works the console instead, and
+/// a key that did so types nothing.
 pub fn Client.character(mut c: Client, ch: i32) needs { vm.Native } fails { q.ComError } {
     if !c.running || ch == 127 { return }
+    if c.last_key_down == K_CONSOLE { return }
+    if c.is_console_key(0, ch) {
+        let toggled = try c.key_event(K_CONSOLE, true, c.now)
+        c.settle(move toggled)?
+        return c.key(K_CONSOLE, false, c.now)?
+    }
     let done = try c.char_event(ch)
     c.settle(move done)?
 }

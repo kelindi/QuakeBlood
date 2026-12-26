@@ -25,7 +25,9 @@ fn Client.start_renderer(mut c: Client) fails { q.ComError } {
     c.reload_scripts()
     c.shading.resize(c.config.gpu, c.config.width, c.config.height)
     c.world_changed = true
+    c.shading.registry.images.max_size = c.config.max_texture_size
     c.frame.clear()
+    c.probes.clear()
     c.in_2d = false
     c.console.fit(c.config.width.to_u64(), c.vars.value(b"con_scale"))
     c.char_set = c.shading.registry.register_shader("gfx/2d/bigchars")
@@ -63,9 +65,9 @@ fn Client.load_world(mut c: Client, name: str) fails { q.ComError } {
     std.mem.swap(mut c.fs, mut c.files.fs)
     if done is .Err(e) { fail drop_error("RE_LoadWorldMap: $name: ${e.reason}") }
     c.world_changed = true
+    c.probes.clear()
     if !c.world.world.cubemaps.is_empty() {
-        c.world.render_probes(mut c.shading, mut c.frame) catch { world.NoWorld { .. } => {} }
-        c.in_2d = false
+        c.world.render_probes(mut c.shading, mut c.probes) catch { world.NoWorld { .. } => {} }
     }
 }
 
@@ -108,6 +110,7 @@ fn Client.write_glconfig(c: Client, mut d: [u8], at: u64) {
 /// RE_RenderScene
 fn Client.render_scene(mut c: Client, d: [u8], at: u64) needs { vm.Native } fails { q.ComError } {
     let refdef = world.RefDef.read(d, at) catch { world.BadRecord { what } => fail drop_error("RE_RenderScene: bad $what") }
+    refdef.eye = c.eye
     c.upload_videos()?
     c.world.render_scene(refdef, mut c.shading, mut c.frame) catch { world.NoWorld { .. } => fail drop_error("R_RenderScene: NULL worldmodel") }
     // Pictures drawn next go over the scene.

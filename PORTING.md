@@ -34,8 +34,8 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | common | server | part | first version merged |
 | sv_* | server | part | bot matches compared byte for byte with C; longer runs, ioq3ded comparison and frame costs in progress |
 | sv_rankings | - | out | needs the closed GRank library, which no longer exists; not compiled by ioquake3 either |
-| cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | todo | demos (record, play, timedemo), server browser, downloads |
-| cl_cin (RoQ video, in-world video shaders) | client | todo | |
+| cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | part | demos play, snapshots equal C on 11 demos, local games work; network play against a dedicated server and downloads in progress; server browser untested |
+| cl_cin (RoQ video, in-world video shaders) | client | part | decoding equals C; not yet seen on a page |
 | cl_avi (video recording) | client | todo | |
 | cl_http_* | web | todo | browser: fetch |
 | libmumblelink | - | out | shares memory with a native Mumble app; a browser page cannot |

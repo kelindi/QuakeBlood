@@ -145,6 +145,9 @@ pub struct Client {
     /// Goes up when every picture and mesh the host has uploaded is out of date.
     pub generation: u32 = 0u32
     in_2d: bool = false
+    eye: world.Eye = .Center
+    /// A new map's reflection probes. When it has draws, draw it once, before frame, and clear it.
+    pub probes: render.Frame = render.Frame {}
     corners: Vec<world.PolyVert> = []
     polygon: Vec<q.Vec3> = []
     big_config: Vec<u8> = []
@@ -188,6 +191,7 @@ pub struct Client {
     mounted: Set<str> = Set.new()
     shownet: i32 = 0i32
     seed: i32 = 0i32
+    last_key_down: i32 = 0i32
     /// The next error is the player's own doing and needs no message (ERR_DISCONNECT).
     leaving: bool = false
     /// It is the server's doing (ERR_SERVERDISCONNECT).
@@ -503,8 +507,9 @@ pub fn Client.run_unclaimed(mut c: Client, line: [u8]) needs { vm.Native } fails
 
 fn Client.offer_command(mut c: Client) needs { vm.Native } fails { q.ComError } { if !c.game_command()? { c.unknown_command()? } }
 
-/// Runs one of the client's own commands, which a server's script held. Its words are in cmds.args.
-pub fn Client.run_command(mut c: Client, id: u32) needs { vm.Native } fails { q.ComError } {
+/// Runs one of the client's own commands, which a server's script held (server.Note.Command).
+pub fn Client.run_command(mut c: Client, id: u32, line: [u8]) needs { vm.Native } fails { q.ComError } {
+    c.cmds.args.tokenize(line)
     let done = try c.own_command(id)
     c.settle(move done)?
 }

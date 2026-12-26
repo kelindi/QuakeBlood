@@ -20,6 +20,7 @@ priv struct Rig {
     loudest: f32 = 0.0
     quiet_frames: i32 = 0i32
     empty_frames: i32 = 0i32
+    quitting: bool = false
 }
 
 fn sample_config() -> Config {
@@ -51,7 +52,7 @@ fn Rig.frame(mut r: Rig, msec: i32) needs { vm.Native } fails { q.ComError } {
     r.c.update(r.now)?
     r.frames += 1
     r.c.shading.registry.images.uploads.clear()
-    r.c.requests.clear()
+    for ask in std.mem.take(mut r.c.requests) { if ask is .Quit { r.quitting = true } }
     r.draws += r.c.frame.draws.len()
     if r.c.frame.draws.is_empty() { r.empty_frames += 1 }
     let loud: f32 = 0.0
@@ -87,5 +88,44 @@ test "a new demo plays from start to end" {
         let r = Rig { c: sample_client("")? }
         r.frame(16)?
         assert r.play("demo088-test1")?
+    }
+}
+
+/// Presses a key and lets it go, a few frames apart.
+fn Rig.tap(mut r: Rig, key: i32) needs { vm.Native } fails { q.ComError } {
+    r.c.key(key, true, r.now)?
+    r.frame(16)?
+    r.c.key(key, false, r.now)?
+    for _ in 0..5 { r.frame(16)? }
+}
+
+test "the menu opens and answers keys" {
+    provide { std.sys.Host, Interpreted } {
+        let r = Rig { c: sample_client("")? }
+        for _ in 0..20 { r.frame(16)? }
+        assert r.c.keys.catcher & KEYCATCH_UI != 0
+        assert r.draws > 0
+        // Into the menu of single players and back out.
+        let before = r.c.frame.draws.len()
+        r.tap(K_ENTER)?
+        for _ in 0..20 { r.frame(16)? }
+        assert r.loudest > 0.0
+        assert r.c.frame.draws.len() != before
+        r.tap(K_ESCAPE)?
+        for _ in 0..20 { r.frame(16)? }
+        assert r.c.frame.draws.len() == before
+        assert !r.quitting
+        // Up from the first line wraps to the last, Exit, which runs "wait 2; quit".
+        r.tap(K_UPARROW)?
+        r.tap(K_ENTER)?
+        assert r.quitting
+        // The console opens over it, and runs what is typed.
+        r.tap(96)?
+        assert r.c.keys.catcher & KEYCATCH_CONSOLE != 0
+        for ch in b"\\seta typed 12" { r.c.character(ch.to_i32())? }
+        r.tap(K_ENTER)?
+        assert r.c.vars.string("typed") == b"12"
+        r.tap(96)?
+        assert r.c.keys.catcher & KEYCATCH_CONSOLE == 0
     }
 }

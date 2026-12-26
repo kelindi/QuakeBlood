@@ -22,10 +22,7 @@ fn Both.notes(mut b: Both) needs { vm.Native } fails { q.ComError } {
             .MapLoading => b.c.map_loading()?
             .Disconnect { flush } => b.c.server_stopped(flush)?
             .Unclaimed(line) => b.c.run_unclaimed(line)?
-            .Command { id, line } => if id >= FIRST_COMMAND {
-                b.c.cmds.args.tokenize(line)
-                b.c.run_command(id)?
-            }
+            .Command { id, line } => if id >= FIRST_COMMAND { b.c.run_command(id, line)? }
             _ => {}
         }
     }
