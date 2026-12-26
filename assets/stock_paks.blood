@@ -1,0 +1,100 @@
+/// FS_CheckPak0: are the archives of the original games here and intact?
+namespace assets
+
+const DEMO_PAK0: u32 = 2985612116
+/// baseq3/pak0 to pak8 as released.
+const BASE_PAKS: [u32; 9] = [1566731103, 298122907, 412165236, 2991495316, 1197932710, 4087071573, 3709064859, 908855077, 977125798]
+/// missionpack/pak0 to pak3
+const TEAM_ARENA_PAKS: [u32; 4] = [2430342401, 511014160, 2662638993, 1438664554]
+
+/// What the search path holds of Quake III Arena and Team Arena.
+pub struct StockPaks {
+    /// com_standalone: none of either, and another base game.
+    pub standalone: bool
+    /// Damaged or renamed archives, one line each.
+    pub warnings: Vec<str>
+    /// Numbers of the archives that aren't there. C refuses to run without all nine of baseq3, and
+    /// without all four of missionpack while that is the active game. A host may be more lenient.
+    pub missing_base: Vec<u32>
+    pub missing_team_arena: Vec<u32>
+    /// The "Quake 3 data files are missing" text, when C would stop.
+    pub error: Option<str>
+}
+
+pub fn Vfs.check_stock_paks(fs: Vfs) -> StockPaks {
+    let warnings: Vec<str> = []
+    let base: u32 = 0
+    let team: u32 = 0
+    let renamed = false
+    let demo = false
+    for m in fs.mounts {
+        let .Pak(i) = m else { continue }
+        let p = fs.paks[i.to_u64()]
+        let sum = p.checksum.to_u32()
+        if same_name(p.game, "demoq3") && same_name(p.name, "pak0") {
+            if sum == DEMO_PAK0 { demo = true }
+        } else if same_name(p.game, "baseq3") && stock_number(p.name, 9) is .Some(n) {
+            if sum != BASE_PAKS[n.to_u64()] {
+                warnings.push(if n == 0 { "baseq3/pak0.pk3 is present but its checksum ($sum) is not correct. Please re-copy pak0.pk3 from your legitimate Q3 CDROM." } else { "baseq3/pak$n.pk3 is present but its checksum ($sum) is not correct. Please re-install the point release" })
+            }
+            base |= 1 << n
+        } else if same_name(p.game, "missionpack") && stock_number(p.name, 4) is .Some(n) {
+            if sum != TEAM_ARENA_PAKS[n.to_u64()] { warnings.push("missionpack/pak$n.pk3 is present but its checksum ($sum) is not correct. Please re-install Team Arena") }
+            team |= 1 << n
+        } else {
+            for n in 0..BASE_PAKS.len() {
+                if sum == BASE_PAKS[n] {
+                    warnings.push("${p.game}/${p.file} is renamed pak file baseq3/pak$n.pk3. Running in standalone mode won't work")
+                    renamed = true
+                }
+            }
+            for n in 0..TEAM_ARENA_PAKS.len() {
+                if sum == TEAM_ARENA_PAKS[n] {
+                    warnings.push("${p.game}/${p.file} is renamed pak file missionpack/pak$n.pk3. Running in standalone mode won't work")
+                    renamed = true
+                }
+            }
+        }
+    }
+    let standalone = base == 0 && team == 0 && !renamed && !same_name(fs.base_game, "baseq3")
+    if !standalone && base & 1 == 0 && demo {
+        warnings.push("It looks like you're using pak0.pk3 from the demo. This may work fine, but it is not guaranteed or supported.")
+        base |= 1
+    }
+    let missing_base = missing(base, 9)
+    let missing_team_arena = missing(team, 4)
+    let error: Option<str> = .None
+    if !standalone {
+        let team_active = false
+        for g in fs.games { if same_name(g, "missionpack") { team_active = true } }
+        if !missing_base.is_empty() { error = .Some("Quake 3 data files are missing. Please copy${pak_list(missing_base)} from the \"baseq3\" directory in your Quake 3 install or CD-ROM.") } else if team_active && !missing_team_arena.is_empty() {
+            error = .Some("Quake 3 Team Arena data files are missing. Please copy${pak_list(missing_team_arena)} from the \"missionpack\" directory in your Quake 3 Team Arena install or CD-ROM.")
+        }
+    }
+    StockPaks { standalone, warnings, missing_base, missing_team_arena, error }
+}
+
+/// The digit of "pak0" to "pakN".
+priv fn stock_number(name: str, count: u8) -> Option<u32> {
+    if name.len() != 4 || !same_prefix(name, "pak", 3) || name.byte(3) < '0' || name.byte(3) >= '0' + count { return .None }
+    .Some((name.byte(3) - '0').to_u32())
+}
+
+priv fn missing(found: u32, count: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for n in 0..count { if found & (1 << n) == 0 { out.push(n) } }
+    out
+}
+
+/// FS_AppendUserFriendlyPakList
+priv fn pak_list(missing: Vec<u32>) -> str {
+    let n = missing.len()
+    if n >= 3 && missing[n - 1] - missing[0] == n.to_u32() - 1 { return " \"pak${missing[0]}.pk3\" through \"pak${missing[n - 1]}.pk3\"" }
+    let out: str = ""
+    for i in 0..n {
+        if i > 0 && n > 2 { out.push(",") }
+        if i == n - 1 && n > 1 { out.push(" and") }
+        out.push(" \"pak${missing[i]}.pk3\"")
+    }
+    out
+}

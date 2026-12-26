@@ -1,0 +1,218 @@
+/// jdarith.c of jpeg-9f: arithmetic decoding of sequential and progressive scans.
+namespace assets
+
+/// Each statistics byte holds the likelier symbol in its top bit and an index into ARITH_STATES.
+priv struct ArithReader {
+    /// 16 DC tables of 64 bytes, 16 AC tables of 256 bytes, then one that never changes.
+    stats: Vec<u8>
+    code: i64
+    range: i64
+    /// Bits left in code; -1 after bad data, which ends decoding until the next restart.
+    left: i32
+    context: [u64; 4]
+}
+
+const AC_STATS: u64 = 1024
+const FIXED_STAT: u64 = 5120
+
+priv fn new_arith() -> ArithReader { ArithReader { stats: [], code: 0, range: 0, left: -16, context: [0u64; 4] } }
+
+priv fn restart_arith(mut a: ArithReader) {
+    a.code = 0
+    a.range = 0
+    a.left = -16
+}
+
+/// Clears the statistics of a DC and an AC table.
+priv fn forget_stats(mut a: ArithReader, dc: Option<u64>, ac: Option<u64>) {
+    if a.stats.is_empty() {
+        a.stats = Vec.zeroed_u8(FIXED_STAT + 1)
+        a.stats[FIXED_STAT] = 113
+    }
+    if dc is .Some(t) {
+        for i in t * 64..t * 64 + 64 { a.stats[i] = 0 }
+        a.context = [0u64; 4]
+    }
+    if ac is .Some(t) { for i in AC_STATS + t * 256..AC_STATS + t * 256 + 256 { a.stats[i] = 0 } }
+}
+
+/// arith_decode: one yes or no, with its statistics at stats[st].
+priv fn decide(mut s: JpegReader, d: [u8], st: u64) -> bool {
+    while s.arith.range < 0x8000 {
+        s.arith.left -= 1
+        if s.arith.left < 0 {
+            let data: u32 = 0
+            if s.marker == 0 {
+                data = next_byte(mut s, d)
+                if data == 0xFF {
+                    while data == 0xFF { data = next_byte(mut s, d) }
+                    if data == 0 { data = 0xFF } else {
+                        s.marker = data
+                        data = 0
+                    }
+                }
+            }
+            s.arith.code = (s.arith.code << 8) | data.to_i64()
+            s.arith.left += 8
+            if s.arith.left < 0 {
+                s.arith.left += 1
+                if s.arith.left == 0 { s.arith.range = 0x8000 }
+            }
+        }
+        s.arith.range <<= 1
+    }
+    let old = s.arith.stats[st]
+    let state = ARITH_STATES[(old & 0x7F).to_u64()]
+    let likely = ((state >> 8) & 255).to_u8()
+    let unlikely = (state & 255).to_u8()
+    let share = (state >> 16).to_i64()
+    let rest = s.arith.range - share
+    let limit = rest << s.arith.left.to_i64()
+    let flip = false
+    if s.arith.code >= limit {
+        s.arith.code -= limit
+        flip = rest >= share
+        s.arith.range = share
+        s.arith.stats[st] = (old & 0x80) ^ (if flip { unlikely } else { likely })
+    } else {
+        s.arith.range = rest
+        if rest < 0x8000 {
+            flip = rest < share
+            s.arith.stats[st] = (old & 0x80) ^ (if flip { unlikely } else { likely })
+        }
+    }
+    (old & 0x80 != 0) != flip
+}
+
+priv fn arith_group(mut s: JpegReader, d: [u8], group: Group) {
+    if s.progressive && s.from == 0 && s.high > 0 {
+        for i in 0..group.count { if decide(mut s, d, FIXED_STAT) { s.coefs[group.at[i]] |= short(1 << s.low) } }
+        return
+    }
+    if s.arith.left == -1 { return }
+    if s.progressive && s.from > 0 {
+        if s.high > 0 { arith_refine(mut s, d, group.at[0]) } else { arith_ac(mut s, d, group.at[0], 0) }
+        return
+    }
+    for n in 0..group.count {
+        let i = group.part[n]
+        if !arith_dc(mut s, d, i) { return }
+        s.coefs[group.at[n]] = short(s.last_dc[i] << (if s.progressive { s.low } else { 0 }))
+        if !s.progressive && !arith_ac(mut s, d, group.at[n], i) { return }
+    }
+}
+
+/// The rest of a number's size: its magnitude doubles for every yes. 0 means bad data.
+priv fn arith_size(mut s: JpegReader, d: [u8], m: i32, mut st: u64) -> i32 {
+    let size = m
+    while decide(mut s, d, st) {
+        size <<= 1
+        if size == 0x8000 {
+            s.arith.left = -1
+            return 0
+        }
+        st += 1
+    }
+    size
+}
+
+/// The bits below the highest one, and the sign.
+priv fn arith_value(mut s: JpegReader, d: [u8], size: i32, st: u64, negative: bool) -> i32 {
+    let v = size
+    let bit = size >> 1
+    while bit != 0 {
+        if decide(mut s, d, st) { v |= bit }
+        bit >>= 1
+    }
+    if negative { -(v + 1) } else { v + 1 }
+}
+
+/// A DC difference; false after bad data.
+@overflow(wrap)
+priv fn arith_dc(mut s: JpegReader, d: [u8], i: u64) -> bool {
+    let table = s.parts[s.scan[i]].dc_table
+    let st = table * 64 + s.arith.context[i]
+    if !decide(mut s, d, st) {
+        s.arith.context[i] = 0
+        return true
+    }
+    let negative = decide(mut s, d, st + 1)
+    st += if negative { 3 } else { 2 }
+    let m: i32 = 0
+    if decide(mut s, d, st) {
+        st = table * 64 + 20
+        m = arith_size(mut s, d, 1, mut st)
+        if m == 0 { return false }
+    }
+    let side: u64 = if negative { 4 } else { 0 }
+    s.arith.context[i] = if m < (1 << s.dc_low[table].to_i32()) >> 1 { 0 } else if m > (1 << s.dc_high[table].to_i32()) >> 1 { 12 + side } else { 4 + side }
+    s.last_dc[i] += arith_value(mut s, d, m, st + 14, negative)
+    true
+}
+
+/// The AC coefficients of a block; false after bad data.
+priv fn arith_ac(mut s: JpegReader, d: [u8], at: u64, i: u64) -> bool {
+    let table = s.parts[s.scan[i]].ac_table
+    let base = AC_STATS + table * 256
+    let last = if s.progressive { s.to } else { 63 }
+    let k = if s.progressive { s.from - 1 } else { 0 }
+    while k < last {
+        let st = base + 3 * k
+        if decide(mut s, d, st) { break }
+        k += 1
+        while !decide(mut s, d, st + 1) {
+            st += 3
+            if k >= last {
+                s.arith.left = -1
+                return false
+            }
+            k += 1
+        }
+        let negative = decide(mut s, d, FIXED_STAT)
+        st += 2
+        let m: i32 = 0
+        if decide(mut s, d, st) {
+            m = 1
+            if decide(mut s, d, st) {
+                st = base + (if k <= s.ac_split[table].to_u64() { 189 } else { 217 })
+                m = arith_size(mut s, d, 2, mut st)
+                if m == 0 { return false }
+            }
+        }
+        let v = arith_value(mut s, d, m, st + 14, negative)
+        s.coefs[at + s.order[k].to_u64()] = short(v << (if s.progressive { s.low } else { 0 }))
+    }
+    true
+}
+
+/// decode_mcu_AC_refine.
+@overflow(wrap)
+priv fn arith_refine(mut s: JpegReader, d: [u8], at: u64) {
+    let base = AC_STATS + s.parts[s.scan[0]].ac_table * 256
+    let bit = short(1 << s.low)
+    let known = s.to
+    while known > 0 && s.coefs[at + s.order[known].to_u64()] == 0 { known -= 1 }
+    let k = s.from - 1
+    while k < s.to {
+        let st = base + 3 * k
+        if k >= known && decide(mut s, d, st) { return }
+        loop {
+            k += 1
+            let c = at + s.order[k].to_u64()
+            let v = s.coefs[c]
+            if v != 0 {
+                if decide(mut s, d, st + 2) { s.coefs[c] = if v < 0 { v - bit } else { v + bit } }
+                break
+            }
+            if decide(mut s, d, st + 1) {
+                s.coefs[c] = if decide(mut s, d, FIXED_STAT) { -bit } else { bit }
+                break
+            }
+            st += 3
+            if k >= s.to {
+                s.arith.left = -1
+                return
+            }
+        }
+    }
+}

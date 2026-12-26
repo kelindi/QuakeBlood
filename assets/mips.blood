@@ -183,15 +183,37 @@ pub struct UploadOptions {
     pub max_size: u32 = 4096u32
     /// IMGTYPE_NORMAL and IMGTYPE_NORMALHEIGHT
     pub normal_map: bool = false
+    /// r_imageUpsample: how often to double small textures. As in C, only for those with
+    /// IMGFLAG_PICMIP; leave it at 0 for the others.
+    pub upsample: u32 = 0u32
+    /// r_imageUpsampleMaxSize
+    pub upsample_max: u32 = 1024u32
+    /// r_imageUpsampleType
+    pub upsample_kind: UpsampleKind = UpsampleKind.Quick
+    /// IMGFLAG_CLAMPTOEDGE: the texture doesn't repeat, which matters when it is enlarged.
+    pub clamp: bool = false
 }
 
-/// RawImage_ScaleToPower2, without the r_imageUpsample option.
+/// RawImage_ScaleToPower2
 pub fn Picture.fit_for_upload(move p: Picture, t: MipTables, o: UploadOptions) -> Picture fails { BadPicture } {
     let width = if o.mipmap { next_power_of_two(p.width) } else { p.width }
     let height = if o.mipmap { next_power_of_two(p.height) } else { p.height }
     if o.round_down && width > p.width { width = width >> 1 }
     if o.round_down && height > p.height { height = height >> 1 }
     let out = if width != p.width || height != p.height { p.resample(width, height)? } else { move p }
+    if o.upsample > 0 && width < o.upsample_max && height < o.upsample_max {
+        let times = std.num.min(o.upsample, 16)
+        let limit = std.num.min(o.upsample_max, o.max_size)
+        width = width << times
+        height = height << times
+        while width > limit || height > limit {
+            width = width >> 1
+            height = height >> 1
+        }
+        enlarge(mut out, width, height, o.upsample_kind, o.clamp, o.normal_map)
+        width = out.width
+        height = out.height
+    }
     let shift = std.num.min(o.picmip, 31)
     width = width >> shift
     height = height >> shift

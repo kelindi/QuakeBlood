@@ -61,6 +61,9 @@ pub struct Voip {
     priv out_generation: u8 = 0
 }
 
+/// The state before a connection; call start once connected.
+pub fn Voip.new() -> Voip { Voip {} }
+
 /// A recording for the host to encode as one Opus packet, with OPUS_APPLICATION_VOIP.
 pub struct ToEncode {
     /// Reset the encoder first (OPUS_RESET_STATE).

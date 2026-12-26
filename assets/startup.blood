@@ -1,0 +1,227 @@
+/// FS_Startup, FS_Restart and archives that arrive while the engine runs.
+namespace assets
+
+/// What conditional_restart did.
+@derive(Copy, Eq, Show)
+pub enum Restarted {
+    /// Nothing, or only the order of the archives changed.
+    No
+    /// The search path was rebuilt.
+    Files
+    /// The server runs another mod. Nothing is done yet: shut the game down, call set_games and restart
+    /// (Com_GameRestart).
+    GameNeeded
+}
+
+/// FS_Restart: closes every file, mounts pk3 files that were written or put here since, forgets which
+/// archives were used and rebuilds the search path. The host calls it once at the start too, when
+/// everything is mounted. True if the active mod is another than at the last restart: q3config.cfg
+/// should run again.
+pub fn Vfs.restart(mut fs: Vfs, checksum_feed: i32) -> bool fails { FsError } {
+    fs.close_all()
+    fs.mount_new_files()
+    fs.set_checksum_feed(checksum_feed)
+    rebuild_mounts(mut fs)
+    reorder_pure_paks(mut fs)
+    if (fs.file_length("default.cfg") ?? 0) == 0 {
+        // this might happen when connecting to a pure server not using the base game's archives
+        if fs.last_good.is_empty() { fail FsError.NoDefaultConfig { recovered: false } }
+        fs.server_paks.clear()
+        fs.games = std.mem.take(mut fs.last_good)
+        fs.game = fs.games[fs.games.len() - 1].clone()
+        let _ = fs.restart(checksum_feed)?
+        fail FsError.NoDefaultConfig { recovered: true }
+    }
+    let changed = !fs.last_good.is_empty() && !same_name(fs.last_good[fs.last_good.len() - 1], fs.game)
+    fs.last_good = fs.games.clone()
+    changed
+}
+
+/// FS_ConditionalRestart: what to do when a server's fs_game and checksum feed arrive. This is
+/// where archives take the pure server's order.
+pub fn Vfs.conditional_restart(mut fs: Vfs, game: str, checksum_feed: i32) -> Restarted fails { FsError } {
+    let wanted = if game.is_empty() { fs.base_game.clone() } else { game.clone() }
+    let current = if fs.last_good.is_empty() { fs.game.clone() } else { fs.last_good[fs.last_good.len() - 1].clone() }
+    if path_cmp(wanted, current) != .Equal { return .GameNeeded }
+    if checksum_feed != fs.checksum_feed {
+        let _ = fs.restart(checksum_feed)?
+        return .Files
+    }
+    if !fs.server_paks.is_empty() && !fs.reordered { reorder_pure_paks(mut fs) }
+    .No
+}
+
+/// Mounts each "game/name.pk3" among the loose and written files. The bytes move from the file into
+/// the archive. Files that aren't archives stay plain files, as when C skips them.
+priv fn Vfs.mount_new_files(mut fs: Vfs) {
+    fs.paks.retain { p => !p.gone }
+    for i in 0..fs.nodes.len() {
+        if !fs.nodes[i].linked || !has_extension(fs.nodes[i].path, ".pk3") { continue }
+        let path = fs.nodes[i].path.clone()
+        let slash = path.find("/") ?? continue
+        let file = path[slash + 1..].clone()
+        if file.contains("/") { continue }
+        let readable: Option<Vec<PakEntry>> = try read_directory(file, fs.nodes[i].data)
+        if readable.is_none() { continue }
+        let data = std.mem.take(mut fs.nodes[i].data)
+        let opened: Option<Pak> = try Pak.open(path[..slash].clone(), file, move data, fs.checksum_feed)
+        let .Some(pak) = move opened else { continue }
+        let home = fs.nodes[i].home
+        pak.home = home
+        pak.dirty = home && fs.nodes[i].dirty
+        let _ = if home { fs.written.remove(fs.nodes[i].key) } else { fs.loose.remove(fs.nodes[i].key) }
+        fs.nodes[i] = Node {}
+        fs.add_pak(move pak)
+    }
+}
+
+/// Adds an archive, or puts it in place of the one with the same path.
+priv fn Vfs.add_pak(mut fs: Vfs, move pak: Pak) {
+    for i in 0..fs.paks.len() {
+        if fs.paks[i].home == pak.home && same_name(fs.paks[i].game, pak.game) && same_name(fs.paks[i].name, pak.name) {
+            fs.paks[i] = move pak
+            return
+        }
+    }
+    fs.paks.push(move pak)
+}
+
+/// An archive the host is still sending.
+priv struct IncomingPak {
+    game: str
+    file: str
+    bytes: Vec<u8>
+    size: u64
+    open: bool
+}
+
+/// Starts mounting an archive of a known size without ever holding it twice: this sets aside memory
+/// once, add_pak_bytes fills it from pieces of any size, and finish_pak mounts that same memory.
+/// Returns the number to pass to both.
+pub fn Vfs.begin_pak(mut fs: Vfs, game: str, file_name: str, size: u64) -> u32 fails { FsError } {
+    check_game(game)?
+    let p = IncomingPak { game: game.clone(), file: file_name.clone(), bytes: Vec.with_capacity_u8(size), size, open: true }
+    for i in 0..fs.incoming.len() {
+        if !fs.incoming[i].open {
+            fs.incoming[i] = move p
+            return i.to_u32()
+        }
+    }
+    fs.incoming.push(move p)
+    fs.incoming.len().to_u32() - 1
+}
+
+/// Adds the next piece. False if that is more than begin_pak was told, or the number is wrong.
+pub fn Vfs.add_pak_bytes(mut fs: Vfs, id: u32, piece: [u8]) -> bool {
+    let i = id.to_u64()
+    if i >= fs.incoming.len() || !fs.incoming[i].open || fs.incoming[i].bytes.len() + piece.len() > fs.incoming[i].size { return false }
+    fs.incoming[i].bytes.push_bytes(piece)
+    true
+}
+
+/// Mounts the archive. If it is incomplete or damaged its memory is freed.
+pub fn Vfs.finish_pak(mut fs: Vfs, id: u32) fails { BadPak, FsError } {
+    let i = id.to_u64()
+    if i >= fs.incoming.len() || !fs.incoming[i].open { fail FsError.BadHandle }
+    let bytes = std.mem.take(mut fs.incoming[i].bytes)
+    let file = fs.incoming[i].file.clone()
+    let game = fs.incoming[i].game.clone()
+    fs.incoming[i].open = false
+    if bytes.len() != fs.incoming[i].size { fail BadPak { name: file, why: "cut short" } }
+    fs.mount_pak(game, file, move bytes)?
+}
+
+/// Gives up on an archive, freeing its memory.
+pub fn Vfs.cancel_pak(mut fs: Vfs, id: u32) {
+    if id.to_u64() < fs.incoming.len() {
+        fs.incoming[id.to_u64()].bytes = []
+        fs.incoming[id.to_u64()].open = false
+    }
+}
+
+/// Where a game program was found; pass it back to find_vm to look further.
+@derive(Copy, Eq, Show)
+pub struct VmPlace { priv mount: u32 }
+
+/// FS_FindVM: the next place holding "vm/name.qvm", so that a program that won't load can be skipped.
+/// After one in an archive, the other archives of that folder are passed over. Native libraries
+/// (vm_game 0) can't be loaded, so they aren't looked for.
+pub fn Vfs.find_vm(fs: Vfs, name: str, after: Option<VmPlace>) -> Option<VmPlace> {
+    let file = "vm/$name.qvm"
+    let start: u64 = 0
+    let last: Option<u32> = .None
+    if after is .Some(a) {
+        start = a.mount.to_u64() + 1
+        if a.mount.to_u64() < fs.mounts.len() && fs.mounts[a.mount.to_u64()] is .Pak(p) { last = .Some(p) }
+    }
+    for i in start..fs.mounts.len() {
+        match fs.mounts[i] {
+            .Folder(_) => { if !fs.server_paks.is_empty() { continue } },
+            .Pak(p) => {
+                if last is .Some(l) && fs.paks[l.to_u64()].home == fs.paks[p.to_u64()].home && same_name(fs.paks[l.to_u64()].game, fs.paks[p.to_u64()].game) { continue }
+            },
+        }
+        if find_in(fs, fs.mounts[i], file, true) != Found.Nothing { return .Some(VmPlace { mount: i.to_u32() }) }
+    }
+    .None
+}
+
+/// FS_ReadFileDir: reads a file from the place find_vm gave and nowhere else. unpure reads from an
+/// archive the pure server doesn't list.
+pub fn Vfs.read_file_at(mut fs: Vfs, place: VmPlace, name: str, unpure: bool) -> Option<Vec<u8>> fails { BadPak } {
+    if place.mount.to_u64() >= fs.mounts.len() { return .None }
+    let found = find_in(fs, fs.mounts[place.mount.to_u64()], name, unpure)
+    read_found(mut fs, found, name)?
+}
+
+/// FS_CompareZipChecksum: is this file, just downloaded to "game/name.pk3.tmp", an archive the server
+/// asked for?
+pub fn Vfs.is_wanted_pak(fs: Vfs, path: str) -> bool {
+    let .Some(i) = fs.written.lookup(file_key(path)) else { return false }
+    let entries: Option<Vec<PakEntry>> = try read_directory(path, fs.nodes[i.to_u64()].data)
+    let .Some(e) = entries else { return false }
+    let sum = block_checksum(crc_list(e))
+    for w in fs.wanted_paks { if w.checksum == sum { return true } }
+    false
+}
+
+/// FS_Which_f: where a file would come from.
+pub fn Vfs.which(fs: Vfs, name: str) -> Option<str> {
+    for m in fs.mounts {
+        if find_in(fs, m, name, true) == Found.Nothing { continue }
+        return .Some(fs.mount_name(m))
+    }
+    .None
+}
+
+priv fn Vfs.mount_name(fs: Vfs, m: Mount) -> str {
+    match m {
+        .Pak(p) => join(fs.paks[p.to_u64()].game, fs.paks[p.to_u64()].file),
+        .Folder(i) => fs.folders[i.to_u64()].path.clone(),
+    }
+}
+
+/// FS_Path_f: the lines the "path" command prints.
+pub fn Vfs.describe_path(fs: Vfs) -> Vec<str> {
+    let out: Vec<str> = ["We are looking in the current search path:"]
+    for m in fs.mounts {
+        let name = fs.mount_name(m)
+        match m {
+            .Pak(p) => {
+                out.push("$name (${fs.paks[p.to_u64()].entries.len()} files)")
+                if !fs.server_paks.is_empty() { out.push(if pak_is_pure(fs, p) { "    on the pure list" } else { "    not on the pure list" }) }
+            },
+            .Folder(_) => out.push(name),
+        }
+    }
+    out.push("")
+    for h in 1..fs.handles.len() {
+        match fs.handles[h].target {
+            .Closed => {},
+            .InPak { pak, entry } => out.push("handle $h: ${fs.paks[pak.to_u64()].entries[entry.to_u64()].name}"),
+            .InNode(n) => out.push("handle $h: ${fs.nodes[n.to_u64()].path}"),
+            .Archive(p) => out.push("handle $h: ${fs.mount_name(.Pak { index: p })}"),
+        }
+    }
+    out
+}

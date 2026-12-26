@@ -1,0 +1,98 @@
+/// tr_image_pvr.c: Dreamcast textures. The other files called .pvr, for PowerVR phones, are another
+/// format, which C refuses as well.
+namespace assets
+
+/// R_LoadPVR. .None is a file C skips, a failure one that stops the game. Files with smaller levels
+/// give the largest. If a side of a twiddled picture isn't a power of two from 8 to 1024 there is no
+/// picture; C fills one with a single color if the file also has smaller levels.
+pub fn decode_pvr(d: [u8]) -> Option<Picture> fails { BadPicture } {
+    let at: u64 = 0
+    if d.len() >= 8 && d[0..4] == b"GBIX" { at = 8 + q.read_u32(d, 4).to_u64() }
+    if at + 16 > d.len() || d[at..at + 4] != b"PVRT" { fail BadPicture { why: "magic identifier does not match expected" } }
+    let pixel_type = d[at + 8]
+    let image_type = d[at + 9]
+    let width = q.read_u16(d, at + 12)
+    let height = q.read_u16(d, at + 14)
+    if pixel_type > 2 { fail BadPicture { why: "unsupported pixel type $pixel_type" } }
+    let packed = image_type == 3 || image_type == 4
+    let levels = image_type == 2 || image_type == 4 || image_type == 10
+    let twiddled = image_type < 9
+    if image_type == 0 || (image_type > 4 && image_type != 9 && image_type != 10) { fail BadPicture { why: "unsupported image type $image_type" } }
+    if width == 0 || height == 0 { return .None }
+    let first = at + 16
+    if levels {
+        // the smaller levels come first
+        let .Some(skip) = level_offset(width, packed) else { return .None }
+        first += skip
+    }
+    if twiddled && (side_bits(width) < 0 || side_bits(height) < 0) { return .None }
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let out = blank(width, height)?
+    if packed {
+        let book = at + 16
+        let indexes = first + 2048
+        for y in 0..h / 2 {
+            for x in 0..w / 2 {
+                let i = indexes + twiddle(x, y, width, height)
+                if i >= d.len() { fail BadPicture { why: "file truncated" } }
+                let colors = book + d[i].to_u64() * 8
+                store_pvr(mut out, (y * 2 * w + x * 2) * 4, q.read_u16(d, colors), pixel_type)
+                store_pvr(mut out, ((y * 2 + 1) * w + x * 2) * 4, q.read_u16(d, colors + 2), pixel_type)
+                store_pvr(mut out, (y * 2 * w + x * 2 + 1) * 4, q.read_u16(d, colors + 4), pixel_type)
+                store_pvr(mut out, ((y * 2 + 1) * w + x * 2 + 1) * 4, q.read_u16(d, colors + 6), pixel_type)
+            }
+        }
+        return .Some(Picture { width, height, pixels: move out })
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let i = first + (if twiddled { twiddle(x, y, width, height) } else { y * w + x }) * 2
+            if i + 2 > d.len() { fail BadPicture { why: "file truncated" } }
+            store_pvr(mut out, (y * w + x) * 4, q.read_u16(d, i), pixel_type)
+        }
+    }
+    .Some(Picture { width, height, pixels: move out })
+}
+
+/// log2approx: the only sides that may be stored out of order.
+priv fn side_bits(n: u32) -> i32 {
+    for i in 3u32..11 { if n == 1u32 << i { return i.to_i32() } }
+    -1
+}
+
+/// pvr_detwiddle: the bits of x and y alternate as far as both go.
+priv fn twiddle(x: u64, y: u64, width: u32, height: u32) -> u64 {
+    let across = side_bits(width).to_u64()
+    let down = side_bits(height).to_u64()
+    let out: u64 = 0
+    for i in 0..10u64 {
+        let a = (x >> i) & 1
+        let b = (y >> i) & 1
+        if i < across && i < down { out |= (b << (i * 2)) | (a << (i * 2 + 1)) } else if i < across { out |= a << (i + down) } else if i < down { out |= b << (i + across) }
+    }
+    out
+}
+
+/// mm_offset and mm_offset_vq: the bytes before the largest level.
+priv fn level_offset(width: u32, packed: bool) -> Option<u64> {
+    let side: u64 = 1
+    // a level of one pixel has padding before it, or shares the first index
+    let at: u64 = if packed { 0 } else { 6 }
+    while side < width.to_u64() && side < 1024 {
+        at += if !packed { side * side * 2 } else if side == 1 { 1 } else { side * side / 4 }
+        side *= 2
+    }
+    if side == width.to_u64() { .Some(at) } else { .None }
+}
+
+/// argb1555_to_rgba8888, rgb565_to_rgba8888 and argb4444_to_rgba8888, mistakes included: with
+/// 1 bit alpha a color's highest bit is lost, and 4 bit alpha is never below 15.
+priv fn store_pvr(mut out: Vec<u8>, to: u64, color: u32, pixel_type: u8) {
+    let v = match pixel_type {
+        0 => [(color >> 6) & 0x1F0, (color >> 1) & 0x1F0, (color << 4) & 0x1F0, (color >> 15) * 255],
+        1 => [(color >> 8) & 0xF8, (color >> 3) & 0xFC, (color << 3) & 0xF8, 255],
+        _ => [(color >> 4) & 0xF0, color & 0xF0, (color << 4) & 0xF0, (color >> 12) | 15],
+    }
+    for c in 0..4u64 { out[to + c] = (v[c] & 255).to_u8() }
+}

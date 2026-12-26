@@ -1,0 +1,179 @@
+/// From coefficients to pixels: the output half of jdcoefct.c, jdsample.c and jdcolor.c of jpeg-9f.
+namespace assets
+
+/// The samples of one band of the picture, and the pixels finished so far.
+priv struct JpegOutput {
+    color: JpegColor
+    /// Bands of 8 * max_v rows.
+    bands: u64
+    planes: Vec<Vec<u8>>
+    pixels: Vec<u8>
+}
+
+priv fn new_output(s: JpegReader, color: JpegColor) -> JpegOutput {
+    let planes: Vec<Vec<u8>> = []
+    for p in s.parts { planes.push(Vec.zeroed_u8(plane_width(p) * p.v * plane_step(p))) }
+    let size = s.max_v * 8
+    JpegOutput { color, bands: (s.height + size - 1) / size, planes: move planes, pixels: Vec.zeroed_u8(s.width * s.height * 4) }
+}
+
+priv fn plane_width(p: JpegPart) -> u64 { p.stride * (if p.wide { 16 } else { 8 }) }
+
+/// Rows of samples in a row of blocks.
+priv fn plane_step(p: JpegPart) -> u64 { if p.tall { 16 } else { 8 } }
+
+priv fn show_block(mut o: JpegOutput, s: JpegReader, part: u64, block: [i16], x: u64, y: u64) {
+    let stride = plane_width(s.parts[part])
+    let at = y * plane_step(s.parts[part]) * stride + x * (if s.parts[part].wide { 16 } else { 8 })
+    inverse_dct(block, s.parts[part].scale, mut o.planes[part], at, stride, s.parts[part].wide, s.parts[part].tall)
+}
+
+/// sep_upsample and the color conversions: fills in the band's rows of pixels.
+priv fn finish_band(mut o: JpegOutput, s: JpegReader, band: u64) {
+    let size = s.max_v * 8
+    let top = band * size
+    let columns: [u64; 3] = [1u64; 3]
+    let rows: [u64; 3] = [1u64; 3]
+    let strides: [u64; 3] = [0u64; 3]
+    for i in 0..s.parts.len() {
+        let p = s.parts[i]
+        columns[i] = s.max_h / (if p.wide { p.h * 2 } else { p.h })
+        rows[i] = s.max_v / (if p.tall { p.v * 2 } else { p.v })
+        strides[i] = plane_width(p)
+    }
+    for y in 0..std.num.min(size, s.height - top) {
+        let to = (top + y) * s.width * 4
+        let a = y * strides[0]
+        if s.parts.len() == 1 {
+            gray_row(o.planes[0][a..a + s.width], mut o.pixels, to)
+            continue
+        }
+        let b = y / rows[1] * strides[1]
+        let c = y / rows[2] * strides[2]
+        a = y / rows[0] * strides[0]
+        if columns == [1u64; 3] && o.color == .Ycc {
+            color_row(o.planes[0][a..a + s.width], o.planes[1][b..b + s.width], o.planes[2][c..c + s.width], mut o.pixels, to)
+            continue
+        }
+        for x in 0..s.width {
+            let p0 = o.planes[0][a + x / columns[0]].to_i32()
+            let p1 = o.planes[1][b + x / columns[1]].to_i32()
+            let p2 = o.planes[2][c + x / columns[2]].to_i32()
+            store_color(o.color, s.green_removed, p0, p1, p2, mut o.pixels, to + x * 4)
+        }
+    }
+}
+
+priv fn gray_row(a: [u8], mut out: Vec<u8>, at: u64) {
+    for x in 0..a.len() {
+        out[at + x * 4] = a[x]
+        out[at + x * 4 + 1] = a[x]
+        out[at + x * 4 + 2] = a[x]
+        out[at + x * 4 + 3] = 255
+    }
+}
+
+/// ycc_rgb_convert, without its tables.
+priv fn color_row(a: [u8], b: [u8], c: [u8], mut out: Vec<u8>, at: u64) {
+    for x in 0..a.len() { store_color(.Ycc, false, a[x].to_i32(), b[x].to_i32(), c[x].to_i32(), mut out, at + x * 4) }
+}
+
+@inline
+priv fn byte(v: i32) -> u8 { std.num.clamp(v, 0, 255).to_u8() }
+
+@inline
+priv fn store_color(color: JpegColor, green_removed: bool, p0: i32, p1: i32, p2: i32, mut out: Vec<u8>, at: u64) {
+    let blue = p1 - 128
+    let red = p2 - 128
+    match color {
+        .Ycc => {
+            out[at] = byte(p0 + ((91881 * red + 32768) >> 16))
+            out[at + 1] = byte(p0 + ((32768 - 22553 * blue - 46802 * red) >> 16))
+            out[at + 2] = byte(p0 + ((116130 * blue + 32768) >> 16))
+        },
+        .BigYcc => {
+            out[at] = byte(p0 + ((183763 * red + 32768) >> 16))
+            out[at + 1] = byte(p0 + ((32768 - 45107 * blue - 93603 * red) >> 16))
+            out[at + 2] = byte(p0 + ((232260 * blue + 32768) >> 16))
+        },
+        .Gray | .Rgb => {
+            out[at] = (if green_removed { (p0 + p1 - 128) & 255 } else { p0 }).to_u8()
+            out[at + 1] = p1.to_u8()
+            out[at + 2] = (if green_removed { (p2 + p1 - 128) & 255 } else { p2 }).to_u8()
+        },
+    }
+    out[at + 3] = 255
+}
+
+/// decompress_data, or decompress_smooth_data for a progressive file that ended early.
+priv fn show_stored(mut o: JpegOutput, s: JpegReader, band: u64, smooth: bool) {
+    for i in 0..s.parts.len() {
+        let first = band * s.parts[i].v
+        for y in first..std.num.min(first + s.parts[i].v, s.parts[i].down) {
+            for x in 0..s.parts[i].across {
+                let at = s.parts[i].first + (y * s.parts[i].stride + x) * 64
+                if smooth {
+                    let block = guess_block(s, i, x, y)
+                    show_block(mut o, s, i, block[0..64], x, y - first)
+                } else { show_block(mut o, s, i, s.coefs[at..at + 64], x, y - first) }
+            }
+        }
+    }
+    finish_band(mut o, s, band)
+}
+
+/// The five coefficients that are guessed from the blocks around when the file didn't give them.
+const GUESSED: [u64; 5] = [1, 8, 16, 9, 2]
+
+/// smoothing_ok.
+priv fn needs_smoothing(s: JpegReader) -> bool {
+    if !s.progressive { return false }
+    let useful = false
+    for i in 0..s.parts.len() {
+        if !s.parts[i].latched || s.missing_bits[i][0] < 0 || s.parts[i].scale[0] == 0 { return false }
+        for k in 0..5u64 {
+            if s.parts[i].scale[GUESSED[k]] == 0 { return false }
+            if s.missing_bits[i][k + 1] != 0 { useful = true }
+        }
+    }
+    useful
+}
+
+/// The block at x, y with its lowest missing frequencies guessed from the neighbors' averages.
+@overflow(wrap)
+priv fn guess_block(s: JpegReader, part: u64, x: u64, y: u64) -> [i16; 64] {
+    let p = s.parts[part]
+    let out = [0i16; 64]
+    let at = p.first + (y * p.stride + x) * 64
+    for k in 0..64u64 { out[k] = s.coefs[at + k] }
+    let left = if x > 0 { x - 1 } else { x }
+    let right = if x + 1 < p.across { x + 1 } else { x }
+    let above = if y > 0 { y - 1 } else { y }
+    let below = if y + 1 < p.down { y + 1 } else { y }
+    let mean = [0i32; 9]
+    let n: u64 = 0
+    for row in [above, y, below] {
+        for column in [left, x, right] {
+            mean[n] = s.coefs[p.first + (row * p.stride + column) * 64].to_i32()
+            n += 1
+        }
+    }
+    let slopes = [
+        36 * (mean[3] - mean[5]),
+        36 * (mean[1] - mean[7]),
+        9 * (mean[1] + mean[7] - 2 * mean[4]),
+        5 * (mean[0] - mean[2] - mean[6] + mean[8]),
+        9 * (mean[3] + mean[5] - 2 * mean[4]),
+    ]
+    for k in 0..5u64 {
+        let missing = s.missing_bits[part][k + 1]
+        let to = GUESSED[k]
+        if missing == 0 || out[to] != 0 { continue }
+        let step = p.scale[to].to_i64()
+        let num = p.scale[0].to_i64() * slopes[k].to_i64()
+        let guess = ((step << 7) + (if num < 0 { -num } else { num })) / (step << 8)
+        if missing > 0 && guess >= 1i64 << missing.to_i64() { guess = (1i64 << missing.to_i64()) - 1 }
+        out[to] = short(((if num < 0 { -guess } else { guess }) & 0xffff).to_i32())
+    }
+    out
+}

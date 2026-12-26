@@ -1,0 +1,129 @@
+/// snd_codec.c: finding a sound under its name or another extension, whole or as a stream.
+namespace assets
+
+/// The sound formats, in the order they are tried when a name has no extension.
+@derive(Copy, Eq, Show)
+pub enum SoundKind { Wav, Ogg, Opus }
+
+const SOUND_KINDS: [(str, SoundKind); 3] = [("wav", .Wav), ("ogg", .Ogg), ("opus", .Opus)]
+
+/// A sound and the file it came from.
+pub struct LoadedSound { pub name: str, pub sound: Sound }
+
+/// snd_stream_t: a sound decoded piece by piece, for music and videos. It holds the compressed file,
+/// so it doesn't need the file system any more. Drop it to close it.
+pub struct SoundStream {
+    /// Samples a second.
+    pub rate: i32
+    /// Bytes in one sample: 1 (unsigned) or 2 (signed, little endian).
+    pub width: u32
+    pub channels: u32
+    /// Samples for each channel in the whole file, by what the file says.
+    pub samples: u64
+    source: StreamSource
+}
+
+enum StreamSource {
+    Taken
+    Wav(WavStream)
+    Vorbis(VorbisStream)
+}
+
+struct WavStream { data: Vec<u8>, at: u64 }
+
+/// A stream and the file it came from.
+pub struct OpenSound { pub name: str, pub stream: SoundStream }
+
+/// The load function of the codec for one file's bytes.
+pub fn decode_sound(d: [u8], kind: SoundKind) -> Sound fails { BadSound } {
+    match kind {
+        .Wav => decode_wav(d)?,
+        .Ogg => decode_vorbis(d)?,
+        .Opus => fail BadSound { why: "not yet" },
+    }
+}
+
+/// The open function of the codec, for a file already in memory.
+pub fn SoundStream.open(move d: Vec<u8>, kind: SoundKind) -> SoundStream fails { BadSound } {
+    match kind {
+        .Wav => {
+            let s = decode_wav(d)?
+            SoundStream { rate: s.rate, width: s.width, channels: s.channels, samples: s.samples, source: .Wav(WavStream { data: move s.data, at: 0 }) }
+        },
+        .Ogg => {
+            let s = open_vorbis(move d) catch { BadStream { why } => fail BadSound { why } }
+            SoundStream { rate: s.codec.rate, width: 2, channels: s.codec.channels.to_u32(), samples: s.samples, source: .Vorbis(move s) }
+        },
+        .Opus => fail BadSound { why: "not yet" },
+    }
+}
+
+/// S_CodecReadStream: adds up to size bytes of samples to out and returns how many, in whole samples
+/// for all channels. 0 means the end. A damaged place in a compressed file gives less than asked,
+/// or 0, once; C stops its music there, and so may the caller.
+pub fn SoundStream.read(mut s: SoundStream, mut out: Vec<u8>, size: u64) -> u64 {
+    // a payload can't be changed inside the enum, so it is taken out and put back
+    let count: u64 = 0
+    match move std.mem.replace(mut s.source, .Taken) {
+        .Wav(w) => {
+            count = std.num.min(size, w.data.len() - w.at)
+            out.push_bytes(w.data[w.at..w.at + count])
+            w.at += count
+            s.source = .Wav(move w)
+        },
+        .Vorbis(v) => {
+            count = read_vorbis(mut v, mut out, size)
+            s.source = .Vorbis(move v)
+        },
+        .Taken => {},
+    }
+    count
+}
+
+/// S_CodecLoad: tries the name as given if it ends in a known extension, then the same name with each
+/// extension. .None means no such file.
+pub fn Vfs.load_sound(mut fs: Vfs, name: str) -> Option<LoadedSound> fails { BadSound, FsError, BadPak } {
+    let problem: str = ""
+    for (file, kind) in sound_names(name) {
+        let .Some(data) = fs.read_file(file)? else { continue }
+        // a damaged file is remembered and the search goes on, as in C
+        let got = try decode_sound(data, kind)
+        match move got {
+            .Ok(sound) => { return .Some(LoadedSound { name: file.clone(), sound }) },
+            .Err(e) => { problem = "$file: ${e.why}" },
+        }
+    }
+    if !problem.is_empty() { fail BadSound { why: move problem } }
+    .None
+}
+
+/// S_CodecOpenStream: like load_sound, but only reads the headers.
+pub fn Vfs.open_sound(mut fs: Vfs, name: str) -> Option<OpenSound> fails { BadSound, FsError, BadPak } {
+    let problem: str = ""
+    for (file, kind) in sound_names(name) {
+        let .Some(data) = fs.read_file(file)? else { continue }
+        let got = try SoundStream.open(move data, kind)
+        match move got {
+            .Ok(stream) => { return .Some(OpenSound { name: file.clone(), stream }) },
+            .Err(e) => { problem = "$file: ${e.why}" },
+        }
+    }
+    if !problem.is_empty() { fail BadSound { why: move problem } }
+    .None
+}
+
+/// The files S_CodecGetSound tries, in order.
+priv fn sound_names(name: str) -> Vec<(str, SoundKind)> {
+    let base = cut_name(name)
+    let out: Vec<(str, SoundKind)> = []
+    let given: Option<SoundKind> = .None
+    for (ext, kind) in SOUND_KINDS {
+        if same_name(ext, extension(base)) {
+            out.push((base.clone(), kind))
+            given = .Some(kind)
+        }
+    }
+    if given.is_some() { base = cut_name(strip_extension(name)) }
+    for (ext, kind) in SOUND_KINDS { if given != .Some(kind) { out.push(("$base.$ext", kind)) } }
+    out
+}

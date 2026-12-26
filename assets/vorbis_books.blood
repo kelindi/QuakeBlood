@@ -1,0 +1,366 @@
+/// bitwise.c of libogg, and codebook.c and sharedbook.c of libvorbis: reading bits and code words.
+namespace assets
+
+/// oggpack_buffer: bits from the lowest. Reading past the end gives 0 and sets dead.
+@derive(Copy)
+priv struct PacketBits { held: u64, count: u32, at: u64, end: u64, dead: bool }
+
+priv fn packet_bits(start: u64, end: u64) -> PacketBits { PacketBits { held: 0, count: 0, at: start, end, dead: false } }
+
+/// Holds at least 32 bits if the packet has them.
+@inline
+priv fn refill(mut b: PacketBits, d: [u8]) {
+    if b.count > 32 { return }
+    if b.at + 4 <= b.end {
+        b.held |= q.read_u32(d, b.at).to_u64() << b.count.to_u64()
+        b.count += 32
+        b.at += 4
+        return
+    }
+    while b.at < b.end && b.count <= 56 {
+        b.held |= d[b.at].to_u64() << b.count.to_u64()
+        b.count += 8
+        b.at += 1
+    }
+}
+
+/// oggpack_read of up to 32 bits.
+@inline
+priv fn read_bits(mut b: PacketBits, d: [u8], n: u32) -> u32 {
+    if b.count < n { refill(mut b, d) }
+    if b.count < n || b.dead {
+        b.dead = true
+        b.count = 0
+        b.held = 0
+        b.at = b.end
+        return 0
+    }
+    let v = (b.held & ((1u64 << n.to_u64()) - 1)).to_u32()
+    b.held >>= n.to_u64()
+    b.count -= n
+    v
+}
+
+/// Whole bytes not yet begun: storage - oggpack_bytes.
+priv fn bytes_left(b: PacketBits) -> u64 { b.end - b.at + (b.count / 8).to_u64() }
+
+/// ov_ilog: how many bits a number takes.
+priv fn bit_length(v: u32) -> u32 {
+    let n: u32 = 0
+    while n < 32 && v >> n != 0 { n += 1 }
+    n
+}
+
+priv fn turn_bits(v: u32) -> u32 {
+    let x = v
+    x = ((x >> 16) & 0x0000ffff) | ((x & 0x0000ffff) << 16)
+    x = ((x >> 8) & 0x00ff00ff) | ((x & 0x00ff00ff) << 8)
+    x = ((x >> 4) & 0x0f0f0f0f) | ((x & 0x0f0f0f0f) << 4)
+    x = ((x >> 2) & 0x33333333) | ((x & 0x33333333) << 2)
+    ((x >> 1) & 0x55555555) | ((x & 0x55555555) << 1)
+}
+
+/// codebook, ready for decoding. Codes are sorted by their bits, first bit highest.
+priv struct Codebook {
+    dim: u64
+    entries: u32
+    /// Whether entries stand for vectors.
+    has_values: bool
+    codes: Vec<u32>
+    lengths: Vec<u8>
+    /// The entry of each code.
+    numbers: Vec<u32>
+    /// dim numbers for each code.
+    values: Vec<f32>
+    longest: u32
+    quick_bits: u32
+    /// By the next quick_bits bits: a code + 1, or the high bit and hints where to search.
+    quick: Vec<u32>
+}
+
+/// Why a compressed sound can't be decoded.
+@derive(Eq, Show)
+priv struct BadStream { why: str }
+
+/// vorbis_staticbook_unpack and vorbis_book_init_decode
+priv fn read_codebook(d: [u8], mut b: PacketBits) -> Codebook fails { BadStream } {
+    if read_bits(mut b, d, 24) != 0x564342 { fail BadStream { why: "bad codebook" } }
+    let dim = read_bits(mut b, d, 16)
+    let entries = read_bits(mut b, d, 24)
+    if b.dead || bit_length(dim) + bit_length(entries) > 24 { fail BadStream { why: "bad codebook" } }
+    let lengths = read_lengths(d, mut b, entries)?
+    let kind = read_bits(mut b, d, 4)
+    if kind > 2 { fail BadStream { why: "bad codebook" } }
+    let low: f32 = 0.0
+    let step: f32 = 0.0
+    let quants: Vec<u32> = []
+    let chained = false
+    if kind > 0 {
+        low = unpack_float(read_bits(mut b, d, 32))
+        step = unpack_float(read_bits(mut b, d, 32))
+        let bits = read_bits(mut b, d, 4) + 1
+        chained = read_bits(mut b, d, 1) == 1
+        let count = if kind == 1 { grid_side(entries, dim) } else { entries * dim }
+        if (count.to_u64() * bits.to_u64() + 7) / 8 > bytes_left(b) { fail BadStream { why: "bad codebook" } }
+        for _ in 0..count { quants.push(read_bits(mut b, d, bits)) }
+    }
+    if b.dead { fail BadStream { why: "codebook cut short" } }
+    let book = sort_codes(lengths)?
+    book.dim = dim.to_u64()
+    book.entries = entries
+    book.has_values = kind > 0
+    if kind > 0 {
+        for j in book.numbers {
+            let last: f32 = 0.0
+            let part = j
+            for k in 0..dim {
+                let quant: u32 = 0
+                if kind == 1 {
+                    quant = quants[(part % quants.len().to_u32()).to_u64()]
+                    part /= quants.len().to_u32()
+                } else { quant = quants[(j * dim + k).to_u64()] }
+                let v = (quant.to_f32().to_f64() * step.to_f64() + low.to_f64() + last.to_f64()).to_f32()
+                if chained { last = v }
+                book.values.push(v)
+            }
+        }
+    }
+    book
+}
+
+/// The code length of each entry; 0 for unused ones.
+priv fn read_lengths(d: [u8], mut b: PacketBits, entries: u32) -> Vec<u8> fails { BadStream } {
+    let out: Vec<u8> = []
+    if read_bits(mut b, d, 1) == 0 {
+        let sparse = read_bits(mut b, d, 1) == 1
+        if (entries.to_u64() * (if sparse { 1 } else { 5 }) + 7) / 8 > bytes_left(b) { fail BadStream { why: "codebook cut short" } }
+        for _ in 0..entries { out.push(if sparse && read_bits(mut b, d, 1) == 0 { 0 } else { (read_bits(mut b, d, 5) + 1).to_u8() }) }
+    } else {
+        let length = read_bits(mut b, d, 5) + 1
+        while out.len() < entries.to_u64() {
+            let left = entries - out.len().to_u32()
+            let count = read_bits(mut b, d, bit_length(left))
+            if b.dead || length > 32 || count > left || (count > 0 && (count - 1) >> (length - 1) > 1) { fail BadStream { why: "bad codebook" } }
+            for _ in 0..count { out.push(length.to_u8()) }
+            length += 1
+        }
+    }
+    if b.dead { fail BadStream { why: "codebook cut short" } }
+    out
+}
+
+/// _float32_unpack: Vorbis's own floating point format.
+priv fn unpack_float(v: u32) -> f32 {
+    let mantissa = (v & 0x1fffff).to_f64()
+    if v & 0x80000000 != 0 { mantissa = -mantissa }
+    let exponent = std.num.clamp(((v & 0x7fe00000) >> 21).to_i32() - 788, -63, 63)
+    let size: f64 = 1.0
+    for _ in 0..(if exponent < 0 { -exponent } else { exponent }) { size *= if exponent < 0 { 0.5 } else { 2.0 } }
+    (mantissa * size).to_f32()
+}
+
+/// _book_maptype1_quantvals: the largest side of a cube of dim dimensions with at most entries cells.
+priv fn grid_side(entries: u32, dim: u32) -> u32 {
+    if entries == 0 || dim == 0 { return 0 }
+    if dim == 1 { return entries }
+    let side: u64 = 1
+    loop {
+        let cells: u64 = 1
+        for _ in 0..dim {
+            cells *= side + 1
+            if cells > entries.to_u64() { return side.to_u32() }
+        }
+        side += 1
+    }
+}
+
+/// _make_words: the code of each used entry, given out from the lengths alone.
+@overflow(wrap)
+priv fn make_words(lengths: Vec<u8>) -> Vec<u32> fails { BadStream } {
+    let out: Vec<u32> = []
+    let next = [0u32; 33]
+    for l in lengths {
+        if l == 0 { continue }
+        let length = l.to_u64()
+        let entry = next[length]
+        if length < 32 && entry >> l.to_u32() != 0 { fail BadStream { why: "too many codes in a codebook" } }
+        out.push(entry)
+        let j = length
+        while j > 0 {
+            if next[j] & 1 != 0 {
+                if j == 1 { next[1] += 1 } else { next[j] = next[j - 1] << 1 }
+                break
+            }
+            next[j] += 1
+            j -= 1
+        }
+        for k in length + 1..33 {
+            if next[k] >> 1 != entry { break }
+            entry = next[k]
+            next[k] = next[k - 1] << 1
+        }
+    }
+    if out.len() == 1 && next[2] == 2 { return out }
+    for i in 1u32..33 { if next[i.to_u64()] & (0xffffffff >> (32 - i)) != 0 { fail BadStream { why: "too few codes in a codebook" } } }
+    out
+}
+
+/// The part of vorbis_book_init_decode that makes the search tables.
+priv fn sort_codes(lengths: Vec<u8>) -> Codebook fails { BadStream } {
+    let words = make_words(lengths)?
+    let order: Vec<u64> = []
+    let used: u64 = 0
+    for i in 0..lengths.len() {
+        if lengths[i] == 0 { continue }
+        let word = words[used].to_u64() << (32 - lengths[i].to_u64())
+        order.push((word << 32) | i)
+        used += 1
+    }
+    order.sort_unstable()
+    let book = Codebook { dim: 0, entries: 0, has_values: false, codes: [], lengths: [], numbers: [], values: [], longest: 0, quick_bits: 1, quick: [] }
+    for v in order {
+        let i = v & 0xffffffff
+        book.codes.push((v >> 32).to_u32())
+        book.numbers.push(i.to_u32())
+        book.lengths.push(lengths[i])
+        book.longest = std.num.max(book.longest, lengths[i].to_u32())
+    }
+    if used == 0 { return book }
+    if used == 1 && book.longest == 1 {
+        // either bit stands for the only entry
+        book.quick = [1, 1]
+        return book
+    }
+    book.quick_bits = std.num.clamp(bit_length(used.to_u32()).to_i32() - 4, 5, 8).to_u32()
+    let bits = book.quick_bits
+    book.quick = Vec.filled(1u64 << bits.to_u64(), 0u32)
+    for i in 0..used {
+        let length = book.lengths[i].to_u32()
+        if length > bits { continue }
+        let word = turn_bits(book.codes[i])
+        for j in 0u32..1u32 << (bits - length) { book.quick[(word | (j << length)).to_u64()] = i.to_u32() + 1 }
+    }
+    let mask = 0xfffffffeu32 << (31 - bits)
+    let low: u64 = 0
+    let high: u64 = 0
+    for i in 0u32..1u32 << bits {
+        let word = i << (32 - bits)
+        let slot = turn_bits(word).to_u64()
+        if book.quick[slot] != 0 { continue }
+        while low + 1 < used && book.codes[low + 1] <= word { low += 1 }
+        while high < used && word >= book.codes[high] & mask { high += 1 }
+        book.quick[slot] = 0x80000000 | (std.num.min(low, 0x7fff).to_u32() << 15) | std.num.min(used - high, 0x7fff).to_u32()
+    }
+    book
+}
+
+/// decode_packed_entry_number: the next code's place in the sorted list, or -1.
+@inline
+priv fn next_code(book: Codebook, mut b: PacketBits, d: [u8]) -> i64 {
+    if b.count < book.longest { refill(mut b, d) }
+    let low: u64 = 0
+    let high = book.codes.len()
+    if b.count >= book.quick_bits {
+        let entry = book.quick[b.held & ((1u64 << book.quick_bits.to_u64()) - 1)]
+        if entry & 0x80000000 == 0 {
+            let code = (entry - 1).to_u64()
+            let length = book.lengths[code].to_u32()
+            b.held >>= length.to_u64()
+            b.count -= length
+            return code.to_i64()
+        }
+        low = ((entry >> 15) & 0x7fff).to_u64()
+        high -= (entry & 0x7fff).to_u64()
+    }
+    let have = std.num.min(b.count, book.longest)
+    if have == 0 {
+        b.dead = true
+        return -1
+    }
+    let word = turn_bits((b.held & ((1u64 << have.to_u64()) - 1)).to_u32())
+    while high - low > 1 {
+        let middle = low + (high - low) / 2
+        if book.codes[middle] > word { high = middle } else { low = middle }
+    }
+    let length = book.lengths[low].to_u32()
+    let found = length <= have
+    let taken = if found { length } else { have }
+    b.held >>= taken.to_u64()
+    b.count -= taken
+    if found { low.to_i64() } else { -1 }
+}
+
+/// vorbis_book_decode: the next entry, or -1.
+@inline
+priv fn next_entry(book: Codebook, mut b: PacketBits, d: [u8]) -> i32 {
+    if book.codes.is_empty() { return -1 }
+    let code = next_code(book, mut b, d)
+    if code < 0 { -1 } else { book.numbers[code.to_u64()].to_i32() }
+}
+
+/// vorbis_book_decodev_set, for the first n numbers of out. False at the packet's end.
+priv fn read_vector(book: Codebook, mut b: PacketBits, d: [u8], mut out: Vec<f32>, n: u64) -> bool {
+    if book.codes.is_empty() {
+        for i in 0..n { out[i] = 0.0 }
+        return true
+    }
+    let i: u64 = 0
+    while i < n {
+        let code = next_code(book, mut b, d)
+        if code < 0 { return false }
+        for k in 0..std.num.min(book.dim, n - i) { out[i + k] = book.values[code.to_u64() * book.dim + k] }
+        i += book.dim
+    }
+    true
+}
+
+/// vorbis_book_decodev_add
+priv fn add_vectors(book: Codebook, mut b: PacketBits, d: [u8], mut out: Vec<f32>, at: u64, n: u64) -> bool {
+    if book.codes.is_empty() || book.dim == 0 { return true }
+    let i: u64 = 0
+    while i < n {
+        let code = next_code(book, mut b, d)
+        if code < 0 { return false }
+        let from = code.to_u64() * book.dim
+        for k in 0..std.num.min(book.dim, n - i) { out[at + i + k] += book.values[from + k] }
+        i += book.dim
+    }
+    true
+}
+
+/// vorbis_book_decodevs_add: each vector's numbers lie step apart.
+priv fn add_spread_vectors(book: Codebook, mut b: PacketBits, d: [u8], mut out: Vec<f32>, at: u64, n: u64, mut codes: Vec<u64>) -> bool {
+    if book.codes.is_empty() || book.dim == 0 { return true }
+    let step = n / book.dim
+    codes.clear()
+    for _ in 0..step {
+        let code = next_code(book, mut b, d)
+        if code < 0 { return false }
+        codes.push(code.to_u64() * book.dim)
+    }
+    for i in 0..book.dim { for j in 0..step { out[at + i * step + j] += book.values[codes[j] + i] } }
+    true
+}
+
+/// vorbis_book_decodevv_add: the numbers take turns between the channels, from the first.
+priv fn add_woven_vectors(book: Codebook, mut b: PacketBits, d: [u8], mut out: Vec<Vec<f32>>, channels: Vec<u64>, at: u64, n: u64) -> bool {
+    if book.codes.is_empty() || book.dim == 0 { return true }
+    let i = at / channels.len()
+    let end = (at + n) / channels.len()
+    let c: u64 = 0
+    while i < end {
+        let code = next_code(book, mut b, d)
+        if code < 0 { return false }
+        let from = code.to_u64() * book.dim
+        for k in 0..book.dim {
+            if i >= end { break }
+            out[channels[c]][i] += book.values[from + k]
+            c += 1
+            if c == channels.len() {
+                c = 0
+                i += 1
+            }
+        }
+    }
+    true
+}

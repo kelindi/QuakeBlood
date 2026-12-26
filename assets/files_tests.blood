@@ -201,6 +201,24 @@ test "listings merge loose files and archives" {
     assert fs.list_matching("dir/*.txt") == ["dir/D.txt", "dir/b.TXT", "dir/deep/e.txt", "dir/c.txt"]
 }
 
+test "all names has no limit and follows the search order" {
+    let fs = sample()?
+    // archives keep their names in lower case, as in C
+    assert fs.all_names() == ["a.txt", "dir/b.txt", "dir/c.txt"]
+    fs.put_loose("base/DIR/c.TXT", std.bytes.of_str("loose"))
+    fs.put_loose("base/x.cfg", std.bytes.of_str("cfg"))
+    assert fs.all_names() == ["DIR/c.TXT", "x.cfg", "a.txt", "dir/b.txt"]
+    // a server that allows only pak1 rules out loose files too, but not configuration
+    fs.set_server_paks(fs.loaded_pak_checksums().split(" ")[0])?
+    assert fs.all_names() == ["x.cfg", "a.txt", "dir/b.txt"]
+    fs.set_server_paks("")?
+    let many: Vec<(str, str)> = []
+    for i in 0..5000u64 { many.push(("many/$i.txt", "x")) }
+    fs.mount_pak("base", "pak2.pk3", zip_of(many, false))?
+    assert fs.list_matching("many/*").len() == 4095
+    assert fs.all_names().len() == 5004
+}
+
 test "the mod list names other games with an archive" {
     let fs = sample()?
     fs.mount_pak("alpha", "z.pk3", zip_of([], false))?
@@ -215,25 +233,152 @@ test "a pure server limits and orders the archives" {
     fs.put_loose("base/a.txt", std.bytes.of_str("loose"))
     fs.put_loose("base/x.cfg", std.bytes.of_str("cfg"))
     fs.put_loose("base/demos/x.dm_71", std.bytes.of_str("demo"))
-    fs.set_server_paks("${sums[1]} ${sums[0]}")
+    fs.write_file("default.cfg", b"x")?
+    fs.set_server_paks("${sums[1]} ${sums[0]}")?
+    // allowed at once, but the order waits for the restart
+    assert text_of(mut fs, "a.txt")? == "one"
+    assert fs.conditional_restart("", fs.checksum_feed)? == .No
     assert text_of(mut fs, "a.txt")? == "zero"
-    fs.set_server_paks(sums[0])
+    assert fs.loaded_pak_names() == "pak0 pak1"
+    fs.set_server_paks(sums[0])?
+    assert text_of(mut fs, "a.txt")? == "one"
+    assert fs.conditional_restart("", 77)? == .Files
+    assert fs.checksum_feed == 77 && fs.loaded_pak_names() == "pak1 pak0"
+    assert fs.conditional_restart("MOD", 77)? == .GameNeeded
     assert text_of(mut fs, "a.txt")? == "one"
     assert text_of(mut fs, "dir/c.txt")? == "(none)"
     assert fs.exists("dir/c.txt")
     assert text_of(mut fs, "x.cfg")? == "cfg"
     assert text_of(mut fs, "demos/x.dm_71")? == "demo"
-    fs.set_server_paks("")
+    fs.set_server_paks("")?
     assert text_of(mut fs, "a.txt")? == "loose"
 }
 
 test "archives the server has and we don't" {
     let fs = sample()?
     fs.set_server_referenced_paks("${fs.loaded_pak_checksums()} 5 6 7", "base/pak1 base/pak0 base/pak0 new/thing baseq3/pak0")
+    assert fs.missing_paks()[0].local == "base/pak0.pk3"
+    // only an earlier download makes a second name necessary
+    fs.restore_written("base/pak0.pk3", zip_of([("d", "old download")], true))
     let m = fs.missing_paks()
     assert m.len() == 2
     assert m[0].remote == "base/pak0.pk3" && m[0].local == "base/pak0.00000005.pk3"
     assert m[1].remote == "new/thing.pk3" && m[1].local == "new/thing.pk3"
+}
+
+test "a download is checked, renamed and mounted by the next restart" {
+    let fs = sample()?
+    fs.put_loose("base/default.cfg", std.bytes.of_str("x"))
+    let _ = fs.restart(0)?
+    let zip = zip_of([("a.txt", "downloaded"), ("new.txt", "new")], true)
+    let sum = Pak.open("base", "x.pk3", zip.clone(), 0)?.checksum
+    fs.set_server_referenced_paks("$sum", "base/pak1")
+    let m = fs.missing_paks()
+    let temp = "${m[0].local}.tmp"
+    let w = fs.open_write_path(temp)?
+    assert !fs.is_wanted_pak(temp)
+    let _ = fs.write(w.handle, zip)?
+    fs.close(w.handle)
+    assert fs.is_wanted_pak(temp)
+    fs.rename(temp, m[0].local, false)?
+    assert text_of(mut fs, "a.txt")? == "one"
+    assert !fs.restart(5)?
+    // the same name as the host's archive, but written files outrank those
+    assert text_of(mut fs, "a.txt")? == "downloaded"
+    assert text_of(mut fs, "dir/b.txt")? == "one b"
+    assert fs.loaded_pak_names() == "pak1 pak1 pak0"
+    assert fs.missing_paks().is_empty()
+    // saved like any other written file, and it can be sent on to someone else
+    let c = fs.take_changes()
+    assert c[c.len() - 1].path == "base/pak1.pk3" && !c[c.len() - 1].removed
+    assert (fs.written_data("base/pak1.pk3") ?? []) == zip
+    let r = fs.open_read_path("base/pak1.pk3")?
+    let back: Vec<u8> = Vec.zeroed_u8(r.length.to_u64())
+    assert fs.read(r.handle, mut back)? == zip.len() && back == zip
+    assert fs.seek(r.handle, -4, .End)? == 0 && fs.tell(r.handle)? == r.length - 4
+    assert fs.write(r.handle, b"x")? == 0
+    assert fs.list_files("", ".pk3") == ["pak1.pk3", "pak0.pk3"]
+}
+
+test "an archive can be sent in pieces" {
+    let fs = Vfs.new("base")?
+    let zip = zip_of([("a.txt", "one")], true)
+    let id = fs.begin_pak("base", "p.pk3", zip.len())?
+    assert fs.add_pak_bytes(id, zip[0..10]) && fs.add_pak_bytes(id, zip[10..])
+    assert !fs.add_pak_bytes(id, b"x")
+    fs.finish_pak(id)?
+    assert text_of(mut fs, "a.txt")? == "one"
+    let short = fs.begin_pak("base", "q.pk3", 100)?
+    assert short == id
+    let ok = try {
+        fs.finish_pak(short)?
+        true
+    } catch { BadPak { .. } => false, _ => ? }
+    assert !ok
+}
+
+test "Team Arena is a mod folder over the base game, and mods can build on it" {
+    let fs = Vfs.new("baseq3")?
+    fs.mount_pak("baseq3", "pak0.pk3", zip_of([("default.cfg", "b"), ("who", "base"), ("vm/ui.qvm", "base ui"), ("b", "b")], true))?
+    fs.mount_pak("missionpack", "pak0.pk3", zip_of([("who", "team arena 0"), ("vm/ui.qvm", "ta0 ui")], true))?
+    fs.mount_pak("missionpack", "pak1.pk3", zip_of([("who", "team arena 1"), ("vm/ui.qvm", "ta1 ui")], true))?
+    fs.mount_pak("mymod", "z.pk3", zip_of([("who", "mymod")], true))?
+    assert !fs.restart(0)?
+    assert text_of(mut fs, "who")? == "base"
+    fs.set_games("", "missionpack")?
+    // another mod: its own q3config.cfg should run
+    assert fs.restart(0)?
+    assert text_of(mut fs, "who")? == "team arena 1" && text_of(mut fs, "b")? == "b"
+    // looking further skips the other archives of the same folder
+    let .Some(first) = fs.find_vm("ui", .None) else { fail std.NotFound {} }
+    let .Some(second) = fs.find_vm("ui", .Some(first)) else { fail std.NotFound {} }
+    assert (fs.read_file_at(first, "vm/ui.qvm", false)? ?? []) == b"ta1 ui"
+    assert (fs.read_file_at(second, "vm/ui.qvm", false)? ?? []) == b"base ui"
+    assert fs.find_vm("ui", .Some(second)).is_none()
+    // fs_basegame missionpack, fs_game mymod
+    fs.set_games("missionpack", "mymod")?
+    assert fs.restart(0)?
+    assert text_of(mut fs, "who")? == "mymod" && text_of(mut fs, "vm/ui.qvm")? == "ta1 ui"
+    assert (fs.which("who") ?? "") == "mymod/z.pk3"
+    assert fs.describe_path().contains("missionpack/pak1.pk3 (2 files)")
+}
+
+test "a restart without default.cfg goes back to the last good game" {
+    let fs = Vfs.new("base")?
+    let first = try fs.restart(0)
+    assert first == Result.Err(FsError.NoDefaultConfig { recovered: false })
+    fs.mount_pak("base", "p.pk3", zip_of([("default.cfg", "x"), ("a", "a")], false))?
+    let _ = fs.restart(0)?
+    fs.set_server_paks("12345")?
+    let bad = try fs.restart(1)
+    assert bad == Result.Err(FsError.NoDefaultConfig { recovered: true })
+    assert text_of(mut fs, "a")? == "a"
+}
+
+test "a pk3dir folder ranks among the archives by name" {
+    let fs = sample()?
+    fs.put_loose("base/default.cfg", std.bytes.of_str("x"))
+    fs.put_loose("base/pak05.pk3dir/a.txt", std.bytes.of_str("folder"))
+    fs.put_loose("base/pak05.pk3dir/dir/c.txt", std.bytes.of_str("folder c"))
+    let _ = fs.restart(0)?
+    assert text_of(mut fs, "a.txt")? == "one"
+    assert text_of(mut fs, "dir/c.txt")? == "folder c"
+    assert (fs.which("dir/c.txt") ?? "") == "base/pak05.pk3dir"
+    fs.set_server_paks("1")?
+    assert text_of(mut fs, "dir/c.txt")? == "(none)"
+}
+
+test "the original games' archives are checked by name and content" {
+    let fs = Vfs.new("baseq3")?
+    let c = fs.check_stock_paks()
+    assert !c.standalone && c.missing_base.len() == 9
+    assert (c.error ?? "").contains("Please copy \"pak0.pk3\" through \"pak8.pk3\" from")
+    fs.mount_pak("baseq3", "pak1.pk3", zip_of([], false))?
+    let d = fs.check_stock_paks()
+    assert d.warnings.len() == 1 && d.missing_base == [0, 2, 3, 4, 5, 6, 7, 8]
+    assert (d.error ?? "").contains(" \"pak0.pk3\", \"pak2.pk3\",") && (d.error ?? "").contains(", and \"pak8.pk3\"")
+    let free = Vfs.new("mygame")?.check_stock_paks()
+    assert free.standalone && free.error.is_none()
 }
 
 test "damaged archives fail and never trap" {

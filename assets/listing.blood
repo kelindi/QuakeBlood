@@ -27,12 +27,25 @@ priv fn folder_of(name: str) -> (u64, i64) {
 
 /// FS_ListFiles: the names under path that end in extension, without the path itself. As in C,
 /// archives also give files up to two folders deeper ("heavy/lower.md3"), and "/" as the
-/// extension lists folders: with a final slash from archives, bare from loose files.
-pub fn Vfs.list_files(fs: Vfs, path: str, extension: str) -> Vec<str> {
+/// extension lists folders: with a final slash from archives, bare from loose files. The game folder
+/// itself, "", also shows the pk3 files in it.
+pub fn Vfs.list_files(fs: Vfs, path: str, extension: str) -> Vec<str> { fs.list_files_with(path, extension, ListOptions {}) }
+
+/// The parameters of FS_ListFilteredFiles that FS_ListFiles fixes.
+@derive(Copy)
+pub struct ListOptions {
+    /// Leave the path off names from archives. Names of loose files never have it.
+    pub strip_path: bool = true
+    /// Look at loose files even while a pure server limits them; the console does, to complete names.
+    pub allow_loose: bool = false
+}
+
+/// FS_ListFilteredFiles without a filter.
+pub fn Vfs.list_files_with(fs: Vfs, path: str, extension: str, o: ListOptions) -> Vec<str> {
     let names = Names {}
     let path_len = path.len()
     if path_len > 0 && (path.byte(path_len - 1) == '/' || path.byte(path_len - 1) == '\\') { path_len -= 1 }
-    let skip = if path_len > 0 { path_len + 1 } else { 0 }
+    let skip = if path_len > 0 && o.strip_path { path_len + 1 } else { 0 }
     let (_, path_depth) = folder_of(path)
     for m in fs.mounts {
         match m {
@@ -44,8 +57,7 @@ pub fn Vfs.list_files(fs: Vfs, path: str, extension: str) -> Vec<str> {
                     if has_extension(e.name, extension) { names.add(from_char(e.name, skip)) }
                 }
             },
-            .Written(g) => { if fs.server_paks.is_empty() { fs.list_folder(join(fs.games[g.to_u64()], path), extension, true, mut names) } },
-            .Loose(g) => { if fs.server_paks.is_empty() { fs.list_folder(join(fs.games[g.to_u64()], path), extension, false, mut names) } },
+            .Folder(i) => { if fs.server_paks.is_empty() || o.allow_loose { fs.list_folder(join(fs.folders[i.to_u64()].path, path), extension, fs.folders[i.to_u64()].home, mut names) } },
         }
     }
     move names.list
@@ -72,33 +84,88 @@ priv fn Vfs.list_folder(fs: Vfs, path: str, extension: str, home: bool, mut name
             if slash < rest.len() { names.add(rest[..slash].clone()) }
         } else if slash == rest.len() && has_extension(rest, extension) { names.add(rest) }
     }
+    // mounted archives are files too
+    for p in fs.paks {
+        if p.home != home || p.gone || "${file_key(p.game)}/" != folder { continue }
+        if folders_only {
+            names.add(".")
+            names.add("..")
+        } else if has_extension(p.file, extension) { names.add(p.file) }
+    }
 }
 
 /// FS_ListFilteredFiles with a filter: every name matching a pattern such as "*maps/*.bsp",
-/// with its path. Names of loose files in the game folder itself start with '/', as in C.
+/// with its path. As in C, loose folders are listed as well, even "." and "..", and names in the
+/// game folder itself start with '/'.
 pub fn Vfs.list_matching(fs: Vfs, filter: str) -> Vec<str> {
     let names = Names {}
     for m in fs.mounts {
-        let (home, game) = match m {
+        match m {
             .Pak(p) => {
-                if pak_is_pure(fs, p) {
-                    for e in fs.paks[p.to_u64()].entries { if matches_filter(filter, e.name) { names.add(e.name) } }
-                }
-                continue
+                if !pak_is_pure(fs, p) { continue }
+                for e in fs.paks[p.to_u64()].entries { if matches_filter(filter, e.name) { names.add(e.name) } }
             },
-            .Written(g) => (true, g),
-            .Loose(g) => (false, g),
-        }
-        if !fs.server_paks.is_empty() { continue }
-        let folder = "${file_key(fs.games[game.to_u64()])}/"
-        for n in fs.nodes {
-            if n.home != home || !n.linked || !n.key.starts_with(folder) { continue }
-            let rest = from_char(n.path, folder.len())
-            let name = if rest.contains("/") { rest } else { "/$rest" }
-            if matches_filter(filter, name) { names.add(name) }
+            .Folder(i) => { if fs.server_paks.is_empty() { fs.match_folder(filter, fs.folders[i.to_u64()], mut names) } },
         }
     }
     move names.list
+}
+
+/// The name of every file that read_file can open now, with its path, each once and in search order.
+/// This has no C counterpart: list_matching stops at 4095 names as C does. Names that differ only in
+/// case or slashes are one file, and the first found gives the spelling. Archives and loose files
+/// that a pure server rules out are left out, as are folders.
+pub fn Vfs.all_names(fs: Vfs) -> Vec<str> {
+    let list: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for m in fs.mounts {
+        match m {
+            .Pak(p) => {
+                if !pak_is_pure(fs, p) { continue }
+                for e in fs.paks[p.to_u64()].entries { fs.note_name(m, e.name, mut list, mut seen) }
+            },
+            .Folder(i) => {
+                let place = fs.folders[i.to_u64()]
+                let folder = "${file_key(place.path)}/"
+                for n in fs.nodes {
+                    if n.home != place.home || !n.linked || !n.key.starts_with(folder) { continue }
+                    fs.note_name(m, from_char(n.path, folder.len()), mut list, mut seen)
+                }
+            },
+        }
+    }
+    move list
+}
+
+/// Adds a name to all_names if a lookup in this place finds it.
+priv fn Vfs.note_name(fs: Vfs, m: Mount, name: str, mut list: Vec<str>, mut seen: Set<str>) {
+    if name.ends_with("/") || find_in(fs, m, name, false) == Found.Nothing { return }
+    if seen.insert(file_key(name)) { list.push(name.clone()) }
+}
+
+/// Sys_ListFilteredFiles
+priv fn Vfs.match_folder(fs: Vfs, filter: str, place: Folder, mut names: Names) {
+    let folder = "${file_key(place.path)}/"
+    let seen = Names {}
+    for p in fs.paks { if p.home == place.home && !p.gone && "${file_key(p.game)}/" == folder { seen.add("/${p.file}") } }
+    for n in fs.nodes {
+        if n.home != place.home || !n.linked || !n.key.starts_with(folder) { continue }
+        let rest = from_char(n.path, folder.len())
+        seen.add(if rest.contains("/") { rest.clone() } else { "/$rest" })
+        let slash = rest.find("/") ?? rest.len()
+        while slash < rest.len() {
+            let sub = rest[..slash].clone()
+            seen.add(if sub.contains("/") { sub.clone() } else { "/$sub" })
+            seen.add("$sub/.")
+            seen.add("$sub/..")
+            slash = rest.find_from("/", slash + 1) ?? rest.len()
+        }
+    }
+    if !seen.list.is_empty() {
+        seen.add("/.")
+        seen.add("/..")
+    }
+    for name in seen.list { if matches_filter(filter, name) { names.add(name) } }
 }
 
 /// FS_SortFileList: by path, ignoring case.
@@ -128,19 +195,25 @@ pub fn Vfs.get_file_list(mut fs: Vfs, path: str, extension: str, size: u64) -> F
 /// C writes a 0 first, whatever it finds.
 priv fn end_list(mut list: FileList, size: u64) { if list.bytes.is_empty() && size > 0 { list.bytes.push(0) } }
 
-/// FS_GetModList: folder and description of every other game with an archive, whether active or
-/// not. The description is the start of its description.txt, or the folder name.
+/// FS_GetModList: folder and description of every other game with an archive or an unpacked
+/// "*.pk3dir", whether active or not. The description is the start of its description.txt, or the
+/// folder name.
 pub fn Vfs.get_mod_list(fs: Vfs, size: u64) -> FileList {
+    let games = Names {}
+    for p in fs.paks { if !p.gone { games.add(p.game) } }
+    for n in fs.nodes {
+        if !n.linked { continue }
+        let slash = n.path.find("/") ?? continue
+        let rest = n.path[slash + 1..].clone()
+        let next = rest.find("/") ?? rest.len()
+        if has_extension(rest, ".pk3") && next == rest.len() || next < rest.len() && has_extension(rest[..next], ".pk3dir") { games.add(n.path[..slash].clone()) }
+    }
     let out = FileList { count: 0, bytes: [] }
-    let seen = Names {}
-    for p in fs.paks {
-        if same_name(p.game, fs.base_game) || p.game.starts_with(".") { continue }
-        let before = seen.list.len()
-        seen.add(p.game)
-        if seen.list.len() == before { continue }
-        let text = fs.description(p.game)
-        if out.bytes.len() + p.game.len() + 2 + text.len() + 2 >= size { break }
-        out.bytes.push_str(p.game)
+    for game in games.list {
+        if same_name(game, fs.base_game) || game.starts_with(".") { continue }
+        let text = fs.description(game)
+        if out.bytes.len() + game.len() + 2 + text.len() + 2 >= size { break }
+        out.bytes.push_str(game)
         out.bytes.push(0)
         out.bytes.push_bytes(text)
         out.bytes.push(0)

@@ -20,10 +20,18 @@ pub struct PakEntry {
 }
 
 pub struct Pak {
-    /// Game folder: "baseq3" or "eliminate".
+    /// Game folder: "baseq3".
     pub game: str
     /// File name without ".pk3".
     pub name: str
+    /// File name as given.
+    pub file: str
+    /// Came from the written files, such as a download, not from the host.
+    pub home: bool = false
+    /// The file was deleted or replaced; the archive goes at the next restart.
+    priv gone: bool = false
+    /// Not yet reported by take_changes.
+    priv dirty: bool = false
     /// What a pure server compares.
     pub checksum: i32
     /// The same mixed with the server's random number, to prove the client has the file.
@@ -46,16 +54,16 @@ pub fn Pak.open(game: str, file_name: str, move bytes: Vec<u8>, checksum_feed: i
     let index: Map<str, u32> = Map.new()
     // with two files of one name the later one wins, as in the C hash chains
     for i in 0..entries.len() { index.insert(pak_key(entries[i].name), i.to_u32()) }
-    let pak = Pak { game: game.clone(), name, checksum: 0, pure_checksum: 0, entries, index, bytes }
-    pak.checksum = block_checksum(pak.crc_list())
+    let pak = Pak { game: game.clone(), name, file: file_name.clone(), checksum: 0, pure_checksum: 0, entries, index, bytes }
+    pak.checksum = block_checksum(crc_list(pak.entries))
     pak.set_feed(checksum_feed)
     pak
 }
 
 /// The CRC of every file that isn't empty, little endian: the text the checksums are made from.
-priv fn Pak.crc_list(p: Pak) -> Vec<u8> {
+priv fn crc_list(entries: Vec<PakEntry>) -> Vec<u8> {
     let out: Vec<u8> = []
-    for e in p.entries { if e.size > 0 { out.push_u32_le(e.crc) } }
+    for e in entries { if e.size > 0 { out.push_u32_le(e.crc) } }
     out
 }
 
@@ -63,7 +71,7 @@ priv fn Pak.crc_list(p: Pak) -> Vec<u8> {
 pub fn Pak.set_feed(mut p: Pak, feed: i32) {
     let mixed: Vec<u8> = []
     mixed.push_u32_le(feed.to_u32())
-    mixed.push_bytes(p.crc_list())
+    mixed.push_bytes(crc_list(p.entries))
     p.pure_checksum = block_checksum(mixed)
 }
 

@@ -1,0 +1,99 @@
+/// Ogg files of every kind, whole and damaged, against what the engine's codecs read from them.
+/// oracle/sounds.c makes them.
+namespace assets
+
+/// damage() of sounds.c
+priv fn damaged(move d: Vec<u8>, seed: u32, kind: u64) -> Vec<u8> {
+    let dice = Dice { seed }
+    roll(mut dice)
+    roll(mut dice)
+    if kind == 0 { return d }
+    if kind == 1 {
+        d.truncate(below(mut dice, d.len()))
+        return d
+    }
+    if kind == 2 {
+        let at = below(mut dice, d.len())
+        d[at] ^= 1u8 << (roll(mut dice) & 7).to_u8()
+        return d
+    }
+    let starts: Vec<u64> = []
+    let at: u64 = 0
+    while at < d.len() {
+        starts.push(at)
+        let head = 27 + d[at + 26].to_u64()
+        let next = at + head
+        for i in at + 27..at + head { next += d[i].to_u64() }
+        at = next
+    }
+    let n = below(mut dice, starts.len())
+    let from = starts[n]
+    let to = if n + 1 < starts.len() { starts[n + 1] } else { d.len() }
+    if kind == 3 {
+        let out = d[0..from].to_vec()
+        out.push_bytes(d[to..])
+        return out
+    }
+    let head = from + 27 + d[from + 26].to_u64()
+    if to > head {
+        let spot = head + below(mut dice, to - head)
+        d[spot] = roll(mut dice).to_u8()
+        d.put_u32_le(from + 22, page_sum(d, from, to))
+    }
+    d
+}
+
+priv fn below(mut d: Dice, n: u64) -> u64 {
+    let v = roll(mut d) << 16
+    v |= roll(mut d) << 8
+    v |= roll(mut d)
+    v.to_u64() % n
+}
+
+/// readAll() of sounds.c
+priv fn read_in_pieces(move d: Vec<u8>, kind: SoundKind) -> str {
+    let s = SoundStream.open(d, kind) catch { BadSound { .. } => return "none" }
+    let bytes: Vec<u8> = []
+    let empty: u64 = 0
+    let rounds: u64 = 0
+    while rounds < 3000 && empty < 300 {
+        let at = bytes.len()
+        bytes.push_u32_le(0)
+        let n = s.read(mut bytes, 4001)
+        if n == 0 && at == 0 { return "none" }
+        bytes.put_u32_le(at, n.to_u32())
+        rounds += 1
+        empty = if n == 0 { empty + 1 } else { 0 }
+    }
+    // the rest would all be empty
+    for _ in rounds..3000 { bytes.push_u32_le(0) }
+    "${s.rate}|${s.channels}|${s.samples}|${hex(std.hash.crc32(bytes))}"
+}
+
+priv fn check_made(want_kind: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let all = std.sys.Fs.read("assets/fixtures/sounds.bin")?
+    let files: Vec<(str, u64, u64)> = []
+    let wrong: Vec<str> = []
+    let compared: u64 = 0
+    for r in fixture("sounds_made.txt")? {
+        if r[0] != "read" {
+            files.push((r[0].clone(), std.num.parse_u64(r[1])?, std.num.parse_u64(r[2])?))
+            continue
+        }
+        let i = std.num.parse_u64(r[1])?
+        let k = std.num.parse_u64(r[2])?
+        let (name, at, len) = files[i]
+        // C hangs on a few damaged files
+        if r[3] == "crash" || !name.starts_with(want_kind) { continue }
+        let d = damaged(all[at..at + len].to_vec(), (i * 100 + k).to_u32(), std.num.min(k, 4))
+        let got = read_in_pieces(d, if want_kind == "ogg" { .Ogg } else { .Opus })
+        compared += 1
+        if got != joined_from(r, 3) { wrong.push("$name $k: $got, not ${joined_from(r, 3)}") }
+    }
+    wrong.push("$compared compared")
+    std.text.join(wrong, "\n")
+}
+
+test "made up Vorbis files read as in C" {
+    provide { std.sys.SystemFs } { assert check_made("ogg")? == "720 compared" }
+}

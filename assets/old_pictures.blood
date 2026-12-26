@@ -2,8 +2,8 @@
 namespace assets
 
 /// R_LoadBMP: uncompressed 8, 24 and 32 bit files. Rows run from the bottom whatever the
-/// header's height says. C's 16 bit path reads its own output buffer and writes past the end of it,
-/// so those files are refused here.
+/// header's height says. In 16 bit files 5 bits hold each color. C means to read them so, but takes
+/// the pixels from its own unwritten output and runs past the end of it.
 pub fn decode_bmp(d: [u8]) -> Picture fails { BadPicture } {
     if d.len() < 54 { fail BadPicture { why: "header too short" } }
     let at = q.read_u32(d, 10).to_u64()
@@ -13,7 +13,7 @@ pub fn decode_bmp(d: [u8]) -> Picture fails { BadPicture } {
     if d[0] != 'B' && d[1] != 'M' { fail BadPicture { why: "only Windows-style BMP files supported" } }
     if q.read_u32(d, 2).to_u64() != d.len() { fail BadPicture { why: "header size does not match file size" } }
     if q.read_u32(d, 30) != 0 { fail BadPicture { why: "only uncompressed BMP files supported" } }
-    if bits != 8 && bits != 24 && bits != 32 { fail BadPicture { why: "only 8, 24 and 32 bit BMP files supported" } }
+    if bits != 8 && bits != 16 && bits != 24 && bits != 32 { fail BadPicture { why: "illegal pixel size" } }
     let columns = q.read_i32(d, 18)
     let rows = q.read_i32(d, 22)
     if columns <= 0 || rows == 0 || rows == std.i32.MIN { fail BadPicture { why: "invalid image size" } }
@@ -25,7 +25,13 @@ pub fn decode_bmp(d: [u8]) -> Picture fails { BadPicture } {
     let count = width * height
     for i in 0..count {
         let to = flipped(i, width, count)
-        if step == 1 { put_pixel(mut out, to, d, 54 + d[at + i].to_u64() * 4, 3) } else { put_pixel(mut out, to, d, at + i * step, step) }
+        if step == 2 {
+            let v = q.read_u16(d, at + i * 2)
+            out[to] = ((v >> 7) & 0xF8).to_u8()
+            out[to + 1] = ((v >> 2) & 0xF8).to_u8()
+            out[to + 2] = ((v << 3) & 0xF8).to_u8()
+            out[to + 3] = 255
+        } else if step == 1 { put_pixel(mut out, to, d, 54 + d[at + i].to_u64() * 4, 3) } else { put_pixel(mut out, to, d, at + i * step, step) }
     }
     Picture { width: width.to_u32(), height: height.to_u32(), pixels: move out }
 }

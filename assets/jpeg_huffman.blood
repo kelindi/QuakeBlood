@@ -1,0 +1,267 @@
+/// jdhuff.c of jpeg-9f: Huffman decoding of sequential and progressive scans.
+namespace assets
+
+/// The last bits read from the file; the newest is the lowest.
+@derive(Copy)
+priv struct BitReader {
+    bits: u64
+    have: u32
+    /// The scan ended early. Reading goes on with zeros to the end of the group, then stops.
+    starved: bool
+}
+
+priv struct Huffman {
+    present: bool
+    counts: [u8; 17]
+    values: [u8; 256]
+    /// For the next 8 bits: the code's length times 256 plus its value, or 0 for longer codes.
+    look: [u16; 256]
+    /// The largest code of each length, or -1.
+    limit: [i32; 18]
+    offset: [i32; 17]
+}
+
+/// jpeg_std_huff_table: files may leave out tables 0 and 1.
+priv fn standard_huffman() -> Vec<Huffman> {
+    let out: Vec<Huffman> = []
+    let blank = Huffman { present: false, counts: [0u8; 17], values: [0u8; 256], look: [0u16; 256], limit: [-1i32; 18], offset: [0i32; 17] }
+    for _ in 0..8 { out.push(blank.clone()) }
+    out[0].set(DC_BRIGHT_COUNTS, DC_VALUES)
+    out[1].set(DC_COLOR_COUNTS, DC_VALUES)
+    out[4].set(AC_BRIGHT_COUNTS, AC_BRIGHT_VALUES)
+    out[5].set(AC_COLOR_COUNTS, AC_COLOR_VALUES)
+    out
+}
+
+priv fn Huffman.set(mut t: Huffman, counts: [u8; 17], values: [u8]) {
+    t.present = true
+    t.counts = counts
+    for i in 0..values.len() { t.values[i] = values[i] }
+}
+
+/// jpeg_make_d_derived_tbl.
+priv fn build_huffman(mut s: JpegReader, number: u64, dc: bool) fails { BadJpeg } {
+    let slot = if dc { number } else { number + 4 }
+    if number >= 4 || !s.huffman[slot].present { fail BadJpeg { why: "missing Huffman table" } }
+    s.huffman[slot].build(dc)?
+}
+
+priv fn Huffman.build(mut t: Huffman, dc: bool) fails { BadJpeg } {
+    t.look = [0u16; 256]
+    t.limit = [-1i32; 18]
+    t.limit[17] = 0xFFFFF
+    let code: i32 = 0
+    let p: i32 = 0
+    for length in 1..17u64 {
+        let n = t.counts[length].to_i32()
+        if p + n > 256 { fail BadJpeg { why: "bad Huffman table" } }
+        // codes only start counting at the shortest length in use
+        if p == 0 && n == 0 { continue }
+        t.offset[length] = p - code
+        for _ in 0..n {
+            if dc && t.values[p.to_u64()] > 15 { fail BadJpeg { why: "bad Huffman table" } }
+            if length <= 8 && code < 1 << length.to_i32() {
+                let first = (code << (8 - length.to_i32())).to_u64()
+                for k in 0..(1u64 << (8 - length)) { t.look[first + k] = (length * 256).to_u16() | t.values[p.to_u64()].to_u16() }
+            }
+            code += 1
+            p += 1
+        }
+        if n > 0 { t.limit[length] = code - 1 }
+        if code >= 1 << length.to_i32() && any_left(t.counts, length, n) { fail BadJpeg { why: "bad Huffman table" } }
+        code <<= 1
+    }
+}
+
+/// The library checks a length only if its codes, or later ones, are in use.
+priv fn any_left(counts: [u8; 17], length: u64, n: i32) -> bool {
+    if n > 0 { return true }
+    for k in length + 1..17 { if counts[k] > 0 { return true } }
+    false
+}
+
+/// jpeg_fill_bit_buffer. Stops at a marker, which it leaves in s.marker.
+priv fn fill_bits(mut s: JpegReader, d: [u8]) {
+    while s.bits.have <= 48 && s.marker == 0 {
+        let c = next_byte(mut s, d)
+        if c == 0xFF {
+            while c == 0xFF { c = next_byte(mut s, d) }
+            if c != 0 {
+                s.marker = c
+                return
+            }
+            c = 0xFF
+        }
+        s.bits.bits = (s.bits.bits << 8) | c.to_u64()
+        s.bits.have += 8
+    }
+}
+
+/// CHECK_BIT_BUFFER and GET_BITS, for 0 to 16 bits.
+@inline
+priv fn take_bits(mut s: JpegReader, d: [u8], n: u32) -> i32 {
+    if s.bits.have < n { need_bits(mut s, d, n) }
+    s.bits.have -= n
+    ((s.bits.bits >> s.bits.have.to_u64()) & ((1u64 << n.to_u64()) - 1)).to_i32()
+}
+
+priv fn need_bits(mut s: JpegReader, d: [u8], n: u32) {
+    fill_bits(mut s, d)
+    if s.bits.have >= n { return }
+    s.bits.starved = true
+    s.bits.bits <<= (48 - s.bits.have).to_u64()
+    s.bits.have = 48
+}
+
+/// HUFF_DECODE. A code that isn't in the table counts as 0.
+@inline
+priv fn symbol(mut s: JpegReader, d: [u8], slot: u64) -> u32 {
+    if s.bits.have < 8 { fill_bits(mut s, d) }
+    if s.bits.have >= 8 {
+        let found = s.huffman[slot].look[(s.bits.bits >> (s.bits.have - 8).to_u64()) & 255].to_u32()
+        if found != 0 {
+            s.bits.have -= found >> 8
+            return found & 255
+        }
+    }
+    slow_symbol(mut s, d, slot)
+}
+
+priv fn slow_symbol(mut s: JpegReader, d: [u8], slot: u64) -> u32 {
+    let code = take_bits(mut s, d, 1)
+    let length: u64 = 1
+    while code > s.huffman[slot].limit[length] {
+        code = (code << 1) | take_bits(mut s, d, 1)
+        length += 1
+    }
+    if length > 16 { return 0 }
+    s.huffman[slot].values[((code + s.huffman[slot].offset[length]) & 255).to_u64()].to_u32()
+}
+
+/// HUFF_EXTEND: n more bits as a signed number.
+@inline
+priv fn signed_bits(mut s: JpegReader, d: [u8], n: u32) -> i32 {
+    if n == 0 { return 0 }
+    let v = take_bits(mut s, d, n)
+    let top = 1i32 << (n.to_i32() - 1)
+    if v < top { v - top * 2 + 1 } else { v }
+}
+
+/// What a C cast to a 16 bit coefficient keeps.
+@inline
+priv fn short(v: i32) -> i16 { ((v << 16) >> 16).to_i16() }
+
+/// One block of decode_mcu.
+@overflow(wrap)
+priv fn sequential_block(mut s: JpegReader, d: [u8], at: u64, i: u64) {
+    let part = s.scan[i]
+    let dc = s.parts[part].dc_table
+    let ac = s.parts[part].ac_table + 4
+    s.last_dc[i] += signed_bits(mut s, d, symbol(mut s, d, dc))
+    s.coefs[at] = short(s.last_dc[i])
+    let k: u64 = 1
+    while k < 64 {
+        let v = symbol(mut s, d, ac)
+        let bits = v & 15
+        if bits == 0 {
+            if v != 0xF0 { return }
+            k += 16
+            continue
+        }
+        k += (v >> 4).to_u64()
+        s.coefs[at + s.order[k].to_u64()] = short(signed_bits(mut s, d, bits))
+        k += 1
+    }
+}
+
+priv fn progressive_group(mut s: JpegReader, d: [u8], group: Group) {
+    if s.from == 0 && s.high > 0 {
+        // this pass alone goes on reading zeros after the scan's end
+        for i in 0..group.count { if take_bits(mut s, d, 1) == 1 { s.coefs[group.at[i]] |= short(1 << s.low) } }
+        return
+    }
+    if s.bits.starved { return }
+    if s.from == 0 { return first_dc(mut s, d, group) }
+    if s.high == 0 { first_ac(mut s, d, group.at[0]) } else { refine_ac(mut s, d, group.at[0]) }
+}
+
+/// decode_mcu_DC_first.
+@overflow(wrap)
+priv fn first_dc(mut s: JpegReader, d: [u8], group: Group) {
+    for n in 0..group.count {
+        let i = group.part[n]
+        let slot = s.parts[s.scan[i]].dc_table
+        s.last_dc[i] += signed_bits(mut s, d, symbol(mut s, d, slot))
+        s.coefs[group.at[n]] = short(s.last_dc[i] << s.low)
+    }
+}
+
+/// decode_mcu_AC_first.
+priv fn first_ac(mut s: JpegReader, d: [u8], at: u64) {
+    if s.band_end > 0 {
+        s.band_end -= 1
+        return
+    }
+    let slot = s.parts[s.scan[0]].ac_table + 4
+    let k = s.from
+    while k <= s.to {
+        let v = symbol(mut s, d, slot)
+        let run = v >> 4
+        if v & 15 == 0 {
+            if run != 15 {
+                if run > 0 { s.band_end = (1u32 << run) + take_bits(mut s, d, run).to_u32() - 1 }
+                return
+            }
+            k += 16
+            continue
+        }
+        k += run.to_u64()
+        s.coefs[at + s.order[k].to_u64()] = short(signed_bits(mut s, d, v & 15) << s.low)
+        k += 1
+    }
+}
+
+/// One more bit for a coefficient that is already known not to be zero.
+@inline
+@overflow(wrap)
+priv fn refine(mut s: JpegReader, d: [u8], at: u64) {
+    if take_bits(mut s, d, 1) == 0 { return }
+    let bit = short(1 << s.low)
+    let v = s.coefs[at]
+    if v & bit == 0 { s.coefs[at] = if v >= 0 { v + bit } else { v - bit } }
+}
+
+/// decode_mcu_AC_refine.
+priv fn refine_ac(mut s: JpegReader, d: [u8], at: u64) {
+    let slot = s.parts[s.scan[0]].ac_table + 4
+    let k = s.from
+    if s.band_end == 0 {
+        while k <= s.to {
+            let v = symbol(mut s, d, slot)
+            let run = v >> 4
+            let fresh: i32 = 0
+            if v & 15 != 0 { fresh = if take_bits(mut s, d, 1) == 1 { 1i32 << s.low } else { -(1i32 << s.low) } } else if run != 15 {
+                s.band_end = (1u32 << run) + take_bits(mut s, d, run).to_u32()
+                break
+            }
+            while k <= s.to {
+                let c = at + s.order[k].to_u64()
+                if s.coefs[c] != 0 { refine(mut s, d, c) } else {
+                    if run == 0 { break }
+                    run -= 1
+                }
+                k += 1
+            }
+            if fresh != 0 { s.coefs[at + s.order[k].to_u64()] = short(fresh) }
+            k += 1
+        }
+    }
+    if s.band_end > 0 {
+        while k <= s.to {
+            let c = at + s.order[k].to_u64()
+            if s.coefs[c] != 0 { refine(mut s, d, c) }
+            k += 1
+        }
+        s.band_end -= 1
+    }
+}

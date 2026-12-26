@@ -41,7 +41,13 @@ pub fn SeekFrom.from_i32(n: i32) -> SeekFrom fails { FsError } {
 pub struct Opened { pub handle: i32, pub length: i32 }
 
 @derive(Copy, Eq)
-priv enum Target { Closed, InPak { pak: u32, entry: u32 }, InNode { node: u32 } }
+priv enum Target {
+    Closed
+    InPak { pak: u32, entry: u32 }
+    InNode { node: u32 }
+    /// A whole pk3 file, opened to send it to someone.
+    Archive { pak: u32 }
+}
 
 priv struct Handle {
     target: Target = .Closed
@@ -74,12 +80,21 @@ pub fn Vfs.open_read(mut fs: Vfs, name: str) -> Opened fails { FsError } {
     }
 }
 
-/// FS_BaseDir_FOpenFileRead: a loose or written file by its full path, "game/dir/file".
+/// FS_BaseDir_FOpenFileRead: a loose or written file by its full path, "game/dir/file". A mounted
+/// archive can be read this way too, as a server does to send it to a client.
 pub fn Vfs.open_read_path(mut fs: Vfs, path: str) -> Opened fails { FsError } {
     let key = file_key(path)
     if fs.written.lookup(key) is .Some(node) { return fs.open_node(node, .Read)? }
+    if archive_at(fs, path, true) is .Some(pak) { return fs.open_archive(pak)? }
     if fs.loose.lookup(key) is .Some(node) { return fs.open_node(node, .Read)? }
+    if archive_at(fs, path, false) is .Some(pak) { return fs.open_archive(pak)? }
     NOT_FOUND
+}
+
+priv fn Vfs.open_archive(mut fs: Vfs, pak: u32) -> Opened fails { FsError } {
+    let h = fs.free_handle()?
+    fs.handles[h] = Handle { target: .Archive { pak } }
+    Opened { handle: h.to_i32(), length: fs.paks[pak.to_u64()].bytes.len().to_i32() }
 }
 
 /// FS_BaseDir_FOpenFileWrite: creates a file by its full path, "game/dir/file".
@@ -130,7 +145,7 @@ pub fn Vfs.close(mut fs: Vfs, handle: i32) {
     fs.handles[h] = Handle {}
 }
 
-/// Closes every handle, as when a game program is unloaded or the level restarts.
+/// Closes every handle, as restart does.
 pub fn Vfs.close_all(mut fs: Vfs) { for h in 1..fs.handles.len() { fs.close(h.to_i32()) } }
 
 /// The file's current length.
@@ -138,6 +153,7 @@ pub fn Vfs.length(fs: Vfs, handle: i32) -> u64 fails { FsError } {
     match fs.handles[fs.slot(handle)?].target {
         .InPak { pak, entry } => fs.paks[pak.to_u64()].entries[entry.to_u64()].size.to_u64(),
         .InNode(node) => fs.nodes[node.to_u64()].data.len(),
+        .Archive(pak) => fs.paks[pak.to_u64()].bytes.len(),
         .Closed => 0,
     }
 }
@@ -164,6 +180,7 @@ pub fn Vfs.read(mut fs: Vfs, handle: i32, mut dst: [u8]) -> u64 fails { FsError,
             }
         },
         .InNode(node) => { if fs.handles[h].mode == .Read { n = copy_from(mut dst, fs.nodes[node.to_u64()].data, at) } },
+        .Archive(pak) => n = copy_from(mut dst, fs.paks[pak.to_u64()].bytes, at),
         .Closed => {},
     }
     fs.handles[h].at = at + n
@@ -180,6 +197,7 @@ priv fn copy_from(mut dst: [u8], src: [u8], at: u64) -> u64 {
 pub fn Vfs.write(mut fs: Vfs, handle: i32, src: [u8]) -> u64 fails { FsError } {
     if handle == 0 { return 0 }
     let h = fs.slot(handle)?
+    if fs.handles[h].target is .Archive { .. } { return 0 }
     let .InNode(node) = fs.handles[h].target else { fail FsError.InArchive }
     if fs.handles[h].mode == .Read || src.len() == 0 { return 0 }
     let i = node.to_u64()

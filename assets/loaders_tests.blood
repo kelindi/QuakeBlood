@@ -58,7 +58,10 @@ test "BMP" {
     assert decode_bmp(bmp(32, -2, b"\x01\x02\x03\x04\x05\x06\x07\x08"))?.pixels == b"\x07\x06\x05\x08\x03\x02\x01\x04"
     assert decode_bmp(bmp(8, 2, b"\x07\x09"))?.pixels == b"\x09\x09\x09\xff\x07\x07\x07\xff"
     assert (try decode_bmp(bmp(24, 2, b"\x01\x02\x03"))).is_err()
-    assert (try decode_bmp(bmp(16, 1, b"\x01\x02"))).is_err()
+    // 01111 10000 00001
+    assert decode_bmp(bmp(16, 2, b"\x01\x3E\xFF\x7F"))?.pixels == b"\xf8\xf8\xf8\xff\x78\x80\x08\xff"
+    assert (try decode_bmp(bmp(16, 2, b"\x01\x02"))).is_err()
+    assert (try decode_bmp(bmp(4, 1, b"\x01\x02"))).is_err()
 }
 
 test "PCX" {
@@ -93,8 +96,15 @@ test "a missing picture is looked for in the other formats, PNG first" {
         names.push(if got is .Some(l) { l.name.clone() } else { "-" })
     }
     assert names == ["t/a.png", "t/a.tga", "t/a.png", "t/b.tga", "t/b.tga", "-", "-"]
-    let dds = try { fs.load_picture("t/c")?.is_some() } catch { BadPicture { .. } => true, _ => ? }
-    assert dds
+    // as in C, a bad .dds is as good as none
+    assert fs.load_picture("t/c")?.is_none()
+    fs.put_loose("base/t/a.dds", encode_dds(b"\x01\x02\x03\x04", 1, 1, false))
+    fs.put_loose("base/t/e.dds", encode_dds(b"\x01\x02\x03\x04", 1, 1, false))
+    let found: Vec<str> = []
+    for (ask, first) in [("t/a.tga", true), ("t/a.tga", false), ("t/e.jpg", false), ("t/e", true)] {
+        found.push(if fs.load_texture(ask, first)? is .Some(l) { l.name.clone() } else { "-" })
+    }
+    assert found == ["t/a.dds", "t/a.tga", "t/e.dds", "t/e.dds"]
 }
 
 test "sizes are rounded and reduced as the renderer's settings say" {

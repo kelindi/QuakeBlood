@@ -1,0 +1,262 @@
+/// The r_imageUpsample option and generated normal maps of renderergl2/tr_image.c: textures are
+/// doubled in size by looking for the direction in which their brightness changes least.
+namespace assets
+
+/// r_imageUpsampleType: 0, 1 and 2.
+@derive(Copy, Eq, Show)
+pub enum UpsampleKind { Linear, Quick, Curves }
+
+/// WORKBLOCK_SIZE and WORKBLOCK_BORDER
+const PART: u64 = 128
+const EDGE: u64 = 4
+
+/// A quarter resolution grid being filled in, and the result.
+struct Grid { from: Vec<u8>, to: Vec<u8>, width: u64, height: u64 }
+
+/// RGBAtoYCoCgA
+priv fn to_brightness(mut pixels: Vec<u8>) {
+    for i in 0..pixels.len() / 4 {
+        let r = pixels[i * 4].to_i32()
+        let g = pixels[i * 4 + 1].to_i32()
+        let b = pixels[i * 4 + 2].to_i32()
+        let mean = (r + b) >> 1
+        pixels[i * 4] = ((g + mean) >> 1).to_u8()
+        pixels[i * 4 + 1] = ((r - b + 256) >> 1).to_u8()
+        pixels[i * 4 + 2] = ((g - mean + 256) >> 1).to_u8()
+    }
+}
+
+/// YCoCgAtoRGBA
+priv fn from_brightness(mut pixels: Vec<u8>) {
+    for i in 0..pixels.len() / 4 {
+        let y = pixels[i * 4].to_i32()
+        let orange = pixels[i * 4 + 1].to_i32()
+        let green = pixels[i * 4 + 2].to_i32()
+        pixels[i * 4] = byte(y + orange - green)
+        pixels[i * 4 + 1] = byte(y + green - 128)
+        pixels[i * 4 + 2] = byte(y - orange - green + 256)
+    }
+}
+
+/// The enlarging half of RawImage_ScaleToPower2: doubles until the picture is width by height.
+/// clamp says the texture doesn't repeat at its edges. normal_map keeps directions unit length.
+priv fn enlarge(mut p: Picture, width: u32, height: u32, kind: UpsampleKind, clamp: bool, normal_map: bool) {
+    if !normal_map { to_brightness(mut p.pixels) }
+    while p.width < width || p.height < height { double(mut p, kind, clamp, normal_map) }
+    if normal_map { fill_in_depth(mut p.pixels) } else { from_brightness(mut p.pixels) }
+}
+
+/// ExpandHalfTextureToGrid and FCBIByBlock.
+priv fn double(mut p: Picture, kind: UpsampleKind, clamp: bool, normal_map: bool) {
+    let old = p.width.to_u64()
+    let old_height = p.height.to_u64()
+    let w = old * 2
+    let h = old_height * 2
+    let out: Vec<u8> = Vec.zeroed_u8(w * h * 4)
+    let side = PART + EDGE * 2
+    let g = Grid { from: Vec.zeroed_u8(side * side * 4), to: Vec.zeroed_u8(side * side * 4), width: 0, height: 0 }
+    // C works in place, so blocks after the first read the finished edge of the ones before them;
+    // those pixels are on the even grid and don't change
+    for part_y in 0..(h + PART - 1) / PART {
+        for part_x in 0..(w + PART - 1) / PART {
+            let left = part_x * PART
+            let top = part_y * PART
+            let inner_width = std.num.min(PART, w - left)
+            let inner_height = std.num.min(PART, h - top)
+            g.width = inner_width + EDGE * 2
+            g.height = inner_height + EDGE * 2
+            for y in 0..g.height / 2 {
+                let row = around(top / 2 + y, old_height, clamp)
+                for x in 0..g.width / 2 {
+                    let at = (row * old + around(left / 2 + x, old, clamp)) * 4
+                    for c in 0..4u64 { g.from[(y * 2 * g.width + x * 2) * 4 + c] = p.pixels[at + c] }
+                }
+            }
+            blend(mut g)
+            if kind != .Linear {
+                follow(mut g, 0, kind == .Quick)
+                if normal_map { follow(mut g, 1, kind == .Quick) }
+            }
+            for y in 0..inner_height {
+                out.copy_from_slice(((top + y) * w + left) * 4, g.to, ((y + EDGE) * g.width + EDGE) * 4, inner_width * 4)
+            }
+        }
+    }
+    p.width = w.to_u32()
+    p.height = h.to_u32()
+    p.pixels = move out
+}
+
+/// Two pixels of border: v counts from 2 before the first pixel.
+@inline
+priv fn around(v: u64, size: u64, clamp: bool) -> u64 {
+    if clamp { return if v < 2 { 0 } else { std.num.min(v - 2, size - 1) } }
+    (v + size * 2 - 2) % size
+}
+
+@inline
+priv fn at(g: Grid, x: u64, y: u64, c: u64) -> i32 { g.from[(y * g.width + x) * 4 + c].to_i32() }
+
+/// DoLinear: every new pixel is the mean of the four around it.
+priv fn blend(mut g: Grid) {
+    for y in 0..g.height / 2 {
+        for x in 0..g.width / 2 {
+            let i = (y * 2 * g.width + x * 2) * 4
+            for c in 0..4u64 { g.to[i + c] = g.from[i + c] }
+        }
+    }
+    for y2 in 0..(g.height - 1) / 2 {
+        let y = y2 * 2 + 1
+        for x2 in 0..(g.width - 1) / 2 {
+            let x = x2 * 2 + 1
+            for c in 0..4u64 {
+                let v = ((at(g, x - 1, y - 1, c) + at(g, x + 1, y + 1, c) + at(g, x + 1, y - 1, c) + at(g, x - 1, y + 1, c)) >> 2).to_u8()
+                g.to[(y * g.width + x) * 4 + c] = v
+            }
+        }
+    }
+    keep_centers(mut g, 1, 0, 4)
+    for y in 1..g.height - 1 {
+        let x = y % 2 + 1
+        while x < g.width - 1 {
+            for c in 0..4u64 {
+                g.to[(y * g.width + x) * 4 + c] = ((at(g, x - 1, y, c) + at(g, x + 1, y, c) + at(g, x, y - 1, c) + at(g, x, y + 1, c)) >> 2).to_u8()
+            }
+            x += 2
+        }
+    }
+}
+
+/// The new pixels at odd positions become samples for the ones between them.
+priv fn keep_centers(mut g: Grid, border: u64, first: u64, count: u64) {
+    let y = border
+    while y < g.height - border {
+        let x = border
+        while x < g.width - border {
+            let i = (y * g.width + x) * 4
+            for c in first..first + count { g.from[i + c] = g.to[i + c] }
+            x += 2
+        }
+        y += 2
+    }
+}
+
+/// DoFCBI, or DoFCBIQuick, for one component.
+priv fn follow(mut g: Grid, c: u64, quick: bool) {
+    let border: u64 = if quick { 4 } else { 3 }
+    let y: u64 = 3
+    while y < g.height - border {
+        let x: u64 = 3
+        while x < g.width - border {
+            let d = at(g, x - 1, y - 1, c)
+            let e = at(g, x + 1, y - 1, c)
+            let h = at(g, x - 1, y + 1, c)
+            let i = at(g, x + 1, y + 1, c)
+            let first = d + i
+            let second = e + h
+            let along = apart(d, i) < apart(e, h)
+            if !quick && apart(d, i) <= 100 && apart(e, h) <= 100 && apart(first, second) <= 200 {
+                let bend2 = at(g, x - 3, y + 1, c) + at(g, x + 1, y - 3, c) - 3 * second + at(g, x - 1, y + 3, c) + at(g, x + 3, y - 1, c) + first
+                let bend1 = at(g, x - 1, y - 3, c) + at(g, x + 3, y + 1, c) - 3 * first + at(g, x - 3, y - 1, c) + at(g, x + 1, y + 3, c) + second
+                along = apart(bend1, 0) > apart(bend2, 0)
+            }
+            g.to[(y * g.width + x) * 4 + c] = ((if along { first } else { second }) >> 1).to_u8()
+            x += 2
+        }
+        y += 2
+    }
+    keep_centers(mut g, 3, c, 1)
+    for row in 2..g.height - 3 {
+        let x = (row + 1) % 2 + 2
+        while x < g.width - 3 {
+            let d = at(g, x, row - 1, c)
+            let i = at(g, x, row + 1, c)
+            let f = at(g, x - 1, row, c)
+            let k = at(g, x + 1, row, c)
+            let across = f + k
+            let down = d + i
+            let along = apart(f, k) < apart(d, i)
+            if !quick && apart(f, k) <= 100 && apart(d, i) <= 100 && apart(across, down) <= 200 {
+                let bend1 = at(g, x - 2, row - 1, c) + at(g, x + 2, row - 1, c) - 3 * across + at(g, x - 2, row + 1, c) + at(g, x + 2, row + 1, c) + down
+                let bend2 = at(g, x - 1, row - 2, c) + at(g, x - 1, row + 2, c) - 3 * down + at(g, x + 1, row - 2, c) + at(g, x + 1, row + 2, c) + across
+                along = apart(bend1, 0) > apart(bend2, 0)
+            }
+            g.to[(row * g.width + x) * 4 + c] = ((if along { across } else { down }) >> 1).to_u8()
+            x += 2
+        }
+    }
+}
+
+@inline
+priv fn apart(a: i32, b: i32) -> i32 { if a > b { a - b } else { b - a } }
+
+/// FloatToOffsetByte
+@inline
+priv fn offset_byte(v: f32) -> u8 { (v * 127.5 + 128.0).to_i32().to_u8() }
+
+/// FillInNormalizedZ
+priv fn fill_in_depth(mut pixels: Vec<u8>) {
+    for i in 0..pixels.len() / 4 {
+        let x = offset_float(pixels[i * 4])
+        let y = offset_float(pixels[i * 4 + 1])
+        let rest = 1.0 - x * x - y * y
+        pixels[i * 4 + 2] = offset_byte(if rest >= 0.0 { std.f64.sqrt(rest.to_f64()).to_f32() } else { 0.0 })
+    }
+}
+
+/// RGBAtoNormal: makes a normal map from a texture's brightness, with the height in alpha.
+pub fn Picture.make_normal_map(p: Picture, clamp: bool) -> Picture {
+    let w = p.width.to_u64()
+    let h = p.height.to_u64()
+    let out: Vec<u8> = Vec.zeroed_u8(w * h * 4)
+    let highest: u32 = 1
+    for i in 0..w * h {
+        let v = ((p.pixels[i * 4].to_u32() >> 2) + (p.pixels[i * 4 + 1].to_u32() >> 1) + (p.pixels[i * 4 + 2].to_u32() >> 2)) & 255
+        v = v * v / 255
+        out[i * 4 + 3] = v.to_u8()
+        highest = std.num.max(highest, v)
+    }
+    for i in 0..w * h { out[i * 4 + 3] += (255 - highest).to_u8() }
+    for y in 0..h {
+        for x in 0..w {
+            let s = [0i32; 9]
+            let n: u64 = 0
+            for dy in 0..3u64 {
+                let row = beside(y + dy, h, clamp)
+                for dx in 0..3u64 {
+                    s[n] = out[(row * w + beside(x + dx, w, clamp)) * 4 + 3].to_i32()
+                    n += 1
+                }
+            }
+            let v = q.Vec3 { x: (s[0] - s[2] + 2 * s[3] - 2 * s[5] + s[6] - s[8]).to_f32(), y: (s[0] + 2 * s[1] + s[2] - s[6] - 2 * s[7] - s[8]).to_f32(), z: (s[4] * 4).to_f32() }
+            let length = v.dot(v)
+            let to = (y * w + x) * 4
+            if length == 0.0 { v = q.Vec3 { x: 0.0, y: 0.0, z: 1.0 } } else {
+                let scale = 1.0 / std.f64.sqrt(length.to_f64()).to_f32()
+                v = q.Vec3 { x: v.x * scale, y: v.y * scale, z: v.z * scale }
+            }
+            out[to] = offset_byte(v.x)
+            out[to + 1] = offset_byte(v.y)
+            out[to + 2] = offset_byte(v.z)
+        }
+    }
+    Picture { width: p.width, height: p.height, pixels: move out }
+}
+
+/// A neighbor's row or column; v is one more than its number.
+@inline
+priv fn beside(v: u64, size: u64, clamp: bool) -> u64 {
+    if clamp { return if v < 1 { 0 } else { std.num.min(v - 1, size - 1) } }
+    (v + size - 1) % size
+}
+
+/// From R_FindImageFile: brightens a texture where its generated normal map leans away, to make up
+/// for the light it will lose there.
+pub fn Picture.brighten_for(mut p: Picture, normals: Picture) {
+    to_brightness(mut p.pixels)
+    for i in 0..std.num.min(p.pixels.len(), normals.pixels.len()) / 4 {
+        let share = std.num.max(normals.pixels[i * 4 + 2].to_i32() - 127, 16)
+        p.pixels[i * 4] = byte(p.pixels[i * 4].to_i32() * 128 / share)
+    }
+    from_brightness(mut p.pixels)
+}

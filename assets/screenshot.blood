@@ -1,0 +1,63 @@
+/// Writing pictures of the screen. pixels are 4 bytes each, red first, as readPixels gives them;
+/// from_bottom says that the first row is the lowest one, as OpenGL and WebGL have it. Alpha is
+/// ignored. encode_jpeg is in jpeg_write.blood.
+namespace assets
+
+priv fn check_shot(pixels: [u8], width: u32, height: u32) fails { BadPicture } {
+    if width == 0 || height == 0 || width > 65535 || height > 65535 { fail BadPicture { why: "bad screenshot size" } }
+    if pixels.len() < width.to_u64() * height.to_u64() * 4 { fail BadPicture { why: "too few pixels" } }
+}
+
+/// RB_TakeScreenshot: a 24 bit TGA, lowest row first.
+pub fn encode_tga(pixels: [u8], width: u32, height: u32, from_bottom: bool) -> Vec<u8> fails { BadPicture } {
+    check_shot(pixels, width, height)?
+    let out: Vec<u8> = Vec.zeroed_u8(18 + width.to_u64() * height.to_u64() * 3)
+    out[2] = 2
+    out[12] = (width & 255).to_u8()
+    out[13] = (width >> 8).to_u8()
+    out[14] = (height & 255).to_u8()
+    out[15] = (height >> 8).to_u8()
+    out[16] = 24
+    blue_first(pixels, width, height, from_bottom, 1, mut out, 18)
+    out
+}
+
+/// The frame RB_TakeVideoFrameCmd gives to CL_WriteAVIVideoFrame when cl_aviMotionJpeg is off:
+/// blue first, lowest row first, rows padded to a multiple of 4 bytes. With it on, use encode_jpeg
+/// with r_aviMotionJpegQuality.
+pub fn avi_frame(pixels: [u8], width: u32, height: u32, from_bottom: bool) -> Vec<u8> fails { BadPicture } {
+    check_shot(pixels, width, height)?
+    let row = (width.to_u64() * 3 + 3) / 4 * 4
+    let out: Vec<u8> = Vec.zeroed_u8(row * height.to_u64())
+    blue_first(pixels, width, height, from_bottom, 4, mut out, 0)
+    out
+}
+
+priv fn blue_first(pixels: [u8], width: u32, height: u32, from_bottom: bool, padding: u64, mut out: Vec<u8>, at: u64) {
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let row = (w * 3 + padding - 1) / padding * padding
+    for y in 0..h {
+        let from = (if from_bottom { y } else { h - 1 - y }) * w * 4
+        for x in 0..w {
+            let to = at + y * row + x * 3
+            out[to] = pixels[from + x * 4 + 2]
+            out[to + 1] = pixels[from + x * 4 + 1]
+            out[to + 2] = pixels[from + x * 4]
+        }
+    }
+}
+
+/// A PNG, which stock Quake 3 can't write.
+pub fn encode_png(pixels: [u8], width: u32, height: u32, from_bottom: bool) -> Vec<u8> fails { BadPicture } {
+    check_shot(pixels, width, height)?
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let turned: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        let from = (if from_bottom { h - 1 - y } else { y }) * w * 4
+        turned.push_bytes(pixels[from..from + w * 4])
+    }
+    for i in 0..w * h { turned[i * 4 + 3] = 255 }
+    image.png_encode(image.Image { w: width, h: height, pixels: move turned }) catch { _ => fail BadPicture { why: "can't write PNG" } }
+}

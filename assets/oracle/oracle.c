@@ -80,26 +80,12 @@ void Cmd_TokenizeString(const char *s) {
 }
 int Cmd_Argc(void) { return tokc; }
 char *Cmd_Argv(int i) { return i < tokc ? tokv[i] : ""; }
-int Com_FilterPath(char *f, char *n, int c) { return 0; }
-
-char **Sys_ListFiles(const char *dir, const char *ext, char *filter, int *n, qboolean subs) {
-	DIR *d = opendir(dir); struct dirent *e; char **list = calloc(4096, sizeof *list); int k = 0; struct stat st; char p[2048];
-	*n = 0;
-	if (!d) return NULL;
-	if (!ext) ext = "";
-	if (ext[0] == '/' && !ext[1]) { ext = ""; subs = qtrue; }
-	while ((e = readdir(d))) {
-		snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
-		if (stat(p, &st) || !!subs != !!S_ISDIR(st.st_mode)) continue;
-		if (*ext && !COM_CompareExtension(e->d_name, ext)) continue;
-		list[k++] = strdup(e->d_name);
-	}
-	closedir(d); *n = k;
-	return k ? list : NULL;
-}
+/* Com_Filter and Sys_ListFiles, lifted from common.c and sys_unix.c */
+#include "../sys/sys_local.h"
+#define MAX_FOUND_FILES 0x1000
+#include "listing.inc"
+char **FS_ListFilteredFiles(const char *path, const char *extension, char *filter, int *numfiles, qboolean stripPath, qboolean allowNonPureFilesOnDisk);
 void Sys_FreeFileList(char **l) {}
-snd_stream_t *S_CodecUtilOpen(const char *f, snd_codec_t *c) { return NULL; }
-void S_CodecUtilClose(snd_stream_t **s) {}
 
 /* ---- the image code under test ---- */
 float Q_rsqrt_(float f) { return Q_rsqrt(f); }
@@ -119,18 +105,37 @@ static FILE *out(const char *dir, const char *name) {
 }
 static unsigned srcCrc(const char *name) { void *b = NULL; long n = FS_ReadFile(name, &b); unsigned c = b ? crc(b, n) : 0; if (b) FS_FreeFile(b); return c; }
 
+static int byName(const void *a, const void *b) { return strcmp(*(char **)a, *(char **)b); }
+/* The order files come off a disk isn't defined, so lists that may hold some are sorted. */
+static void joined(FILE *f, char **l, int n) {
+	int i; unsigned c = 0;
+	qsort(l, n, sizeof *l, byName);
+	for (i = 0; i < n; i++) c = crc32(crc32(c, (void *)l[i], strlen(l[i])), (void *)"\n", 1);
+	fprintf(f, "%d|%08x\n", n, c);
+}
 static void list(FILE *f, const char *path, const char *ext, int size) {
-	char *buf = calloc(1, size + 1); int n = FS_GetFileList(path, ext, buf, size), i, at = 0;
-	for (i = 0; i < n; i++) at += strlen(buf + at) + 1;
-	fprintf(f, "list|%s|%s|%d|%d|%d|%08x\n", path, ext, size, n, at, crc(buf, at));
+	char *buf = calloc(1, size + 1); int n = FS_GetFileList(path, ext, buf, size), i, at = 0; char *l[4096];
+	if (!*path) {
+		for (i = 0; i < n; i++) { l[i] = buf + at; at += strlen(buf + at) + 1; }
+		fprintf(f, "root|%s|", ext); joined(f, l, n);
+	} else {
+		for (i = 0; i < n; i++) at += strlen(buf + at) + 1;
+		fprintf(f, "list|%s|%s|%d|%d|%d|%08x\n", path, ext, size, n, at, crc(buf, at));
+	}
 	free(buf);
 }
-static void paks(FILE *f, int feed) {
-	fprintf(f, "names|%d|%s\n", feed, FS_LoadedPakNames());
-	fprintf(f, "sums|%d|%s\n", feed, FS_LoadedPakChecksums());
-	fprintf(f, "pure|%d|%s\n", feed, FS_LoadedPakPureChecksums());
-	fprintf(f, "refs|%d|%s\n", feed, FS_ReferencedPakPureChecksums());
-	fprintf(f, "refnames|%d|%s\n", feed, FS_ReferencedPakNames());
+static void filtered(FILE *f, char *filter) {
+	int n; char **l = FS_ListFilteredFiles("", "", filter, &n, qfalse, qfalse);
+	fprintf(f, "filter|%s|", filter); joined(f, l, n);
+}
+static void paks(FILE *f, const char *stage) {
+	fprintf(f, "stage|%s\n", stage);
+	fprintf(f, "names|%s\n", FS_LoadedPakNames());
+	fprintf(f, "sums|%s\n", FS_LoadedPakChecksums());
+	fprintf(f, "pure|%s\n", FS_LoadedPakPureChecksums());
+	fprintf(f, "refs|%s\n", FS_ReferencedPakPureChecksums());
+	fprintf(f, "refnames|%s\n", FS_ReferencedPakNames());
+	fprintf(f, "refsums|%s\n", FS_ReferencedPakChecksums());
 }
 static void seeks(FILE *f, const char *name) {
 	static const int ops[][2] = { {100,FS_SEEK_SET}, {50,FS_SEEK_CUR}, {-20,FS_SEEK_CUR}, {-10,FS_SEEK_END}, {-99999999,FS_SEEK_CUR},
@@ -145,50 +150,75 @@ static void seeks(FILE *f, const char *name) {
 	FS_FCloseFile(h);
 }
 
-int main(int argc, char **argv) {
-	FILE *f; char *names = malloc(1 << 20); const char *out_ = argv[3]; char **files; int n, i, k, w, h; byte *pic;
-	static const char *dirs[] = { "models/players", "models/players/heavy", "sound", "scripts", "maps", "textures", "textures/onrail", "vm", "nothere", "SOUND/weap", "" };
-	static const char *exts[] = { "", "/", ".skin", ".png", ".wav", ".shader", ".bsp", ".qvm" };
-	static const char *mips[] = { "icons/iconw_plasma.png" };
+void fs_gamedirvar_clean(void) { Cvar_Get("fs_game", "", 0)->modified = qfalse; }
+static char *files[32768]; static int numFiles;
+/* Every name in the archives, or below a folder, found through the shell because FS_ListFiles limits the depth. */
+static void everyName(const char *cmd) {
+	FILE *p = popen(cmd, "r"); char line[1024]; int i;
+	while (fgets(line, sizeof line, p)) {
+		line[strcspn(line, "\n")] = 0;
+		if (!*line || line[strlen(line) - 1] == '/') continue;
+		Q_strlwr(line);
+		files[numFiles++] = strdup(line);
+	}
+	pclose(p);
+	qsort(files, numFiles, sizeof *files, byName);
+	for (i = 1, p = NULL; i < numFiles; i++) if (!strcmp(files[i], files[i - 1])) { memmove(files + i, files + i + 1, (numFiles - i - 1) * sizeof *files); numFiles--; i--; }
+}
 
-	Q_strncpyz(basePath, argv[1], sizeof basePath); Q_strncpyz(homePath, argv[2], sizeof homePath);
-	com_basegame = Cvar_Get("com_basegame", "eliminate", 0); com_journal = Cvar_Get("journal", "0", 0);
-	com_protocol = Cvar_Get("com_protocol", "71", 0); com_legacyprotocol = Cvar_Get("com_legacyprotocol", "68", 0);
-	com_standalone = Cvar_Get("com_standalone", "1", 0);
-	ri.FS_ReadFile = FS_ReadFile; ri.FS_FreeFile = FS_FreeFile; ri.Printf = quiet; ri.Error = Com_Error;
-	ri.Malloc = Z_Malloc; ri.Free = Z_Free; ri.Hunk_AllocateTempMemory = Hunk_AllocateTempMemory; ri.Hunk_FreeTempMemory = Hunk_FreeTempMemory;
-	if (setjmp(trap)) { fprintf(stderr, "oracle: %s\n", lastError); return 1; }
-
-	FS_InitFilesystem();
-	if (!strcmp(argv[4], "names")) {
-	f = out(out_, "fs.txt");
-	paks(f, 0);
+/* The search path, listings and checksums over a real game. */
+static void fileSystem(const char *dir) {
+	static const char *dirs[] = { "models/players", "models/players/sarge", "sound", "scripts", "maps", "textures", "textures/evil8_wall", "vm", "nothere", "SOUND/weap", "music/", "" };
+	static const char *exts[] = { "", "/", ".skin", ".jpg", ".wav", ".shader", ".bsp", ".qvm", ".pk3" };
+	FILE *f = out(dir, "fs.txt"); int i, k; char sums[4096]; char *names[4096]; int n; unsigned c; char cmd[2048], folder[256] = "", part[256];
+	paks(f, "start");
 	for (i = 0; i < ARRAY_LEN(dirs); i++) for (k = 0; k < ARRAY_LEN(exts); k++) list(f, dirs[i], exts[k], 65536);
 	list(f, "models/players", ".skin", 1024); list(f, "models/players", ".skin", 100);
-	seeks(f, "maps/onrail.bsp");
+	filtered(f, "*maps/*.bsp"); filtered(f, "*pak*"); filtered(f, "*"); filtered(f, "sound/*/?a*.ogg"); filtered(f, "*[0-3].aas"); filtered(f, "/*");
+	seeks(f, "maps/oa_dm1.bsp"); seeks(f, "vm/cgame.qvm");
 	srcCrc("vm/cgame.qvm"); srcCrc("vm/ui.qvm");
 	FS_Restart(12345);
-	srcCrc("vm/cgame.qvm"); srcCrc("vm/ui.qvm"); srcCrc("maps/onrail.bsp");
-	paks(f, 12345);
-	fclose(f);
-	return 0;
-	}
-
-	f = out(out_, "files.txt");
-	files = calloc(8192, sizeof *files); n = 0;
-	{
-		/* every name in the archives, found through the shell because FS_ListFiles limits the depth */
-		FILE *p; char cmd[2048], line[1024];
-		snprintf(cmd, sizeof cmd, "unzip -Z1 '%s/eliminate/data.pk3'; unzip -Z1 '%s/eliminate/code.pk3'", basePath, basePath);
-		p = popen(cmd, "r");
-		while (fgets(line, sizeof line, p)) { line[strcspn(line, "\n")] = 0; if (line[strlen(line) - 1] != '/') files[n++] = strdup(line); }
-		pclose(p);
-	}
-	for (i = 0; i < n; i++) { void *b; long len = FS_ReadFile(files[i], &b); fprintf(f, "%s|%ld|%08x\n", files[i], len, b ? crc(b, len) : 0); if (b) FS_FreeFile(b); }
+	srcCrc("vm/cgame.qvm"); srcCrc("vm/ui.qvm"); srcCrc("maps/oa_dm1.bsp");
+	paks(f, "feed 12345");
+	/* a pure server with two archives of its own order */
+	Com_sprintf(sums, sizeof sums, "%s", FS_LoadedPakChecksums());
+	{ char *t[16]; int nt = 0; for (char *p = strtok(sums, " "); p; p = strtok(NULL, " ")) t[nt++] = p; Com_sprintf(cmd, sizeof cmd, "%s %s", t[nt - 1], t[1]); }
+	FS_PureServerSetLoadedPaks(cmd, ""); paks(f, "pure list");
+	fprintf(f, "crc|%08x\n", srcCrc("vm/cgame.qvm")); list(f, "maps", ".bsp", 65536);
+	fs_gamedirvar_clean();
+	FS_ConditionalRestart(12345, qfalse); paks(f, "pure order"); fprintf(f, "crc|%08x\n", srcCrc("vm/cgame.qvm"));
+	FS_ConditionalRestart(777, qfalse); paks(f, "pure restart");
+	FS_PureServerSetLoadedPaks("", ""); paks(f, "pure off");
+	Cvar_Set("fs_game", "missionpack"); FS_Restart(0); srcCrc("vm/ui.qvm"); paks(f, "missionpack"); list(f, "vm", ".qvm", 65536); list(f, "", ".pk3", 65536);
+	{ char m[4096]; n = FS_GetModList(m, sizeof m); fprintf(f, "mods|%d\n", n); }
 	fclose(f);
 
-	f = out(out_, "images.txt");
-	for (i = 0; i < n; i++) for (k = 0; k < ARRAY_LEN(loaders); k++) if (COM_CompareExtension(files[i], loaders[k].ext)) {
+	/* one line for each folder: files, and the checksum of their names, lengths and checksums */
+	Cvar_Set("fs_game", ""); FS_Restart(0);
+	f = out(dir, "files.txt");
+	snprintf(cmd, sizeof cmd, "for p in '%s'/%s/*.pk3; do unzip -Z1 \"$p\"; done", basePath, com_basegame->string);
+	everyName(cmd);
+	for (i = 0, n = 0, c = 0; i <= numFiles; i++) {
+		char *s; void *b; long len; char line[1200];
+		part[0] = 0;
+		if (i < numFiles) { Q_strncpyz(part, files[i], sizeof part); s = strrchr(part, '/'); if (s) *s = 0; else part[0] = 0; }
+		if (i == numFiles || (n && strcmp(part, folder))) { fprintf(f, "%s|%d|%08x\n", folder, n, c); n = 0; c = 0; }
+		if (i == numFiles) break;
+		strcpy(folder, part);
+		len = FS_ReadFile(files[i], &b);
+		snprintf(line, sizeof line, "%s|%ld|%08x\n", files[i], len, b ? crc(b, len) : 0);
+		if (b) FS_FreeFile(b);
+		c = crc32(c, (void *)line, strlen(line)); n++;
+	}
+	fclose(f);
+	(void)names;
+}
+
+static void media(const char *dir, const char *tag, const char *cmd, qboolean pngOnly) {
+	FILE *f; char p[256]; int i, k, w, h; byte *pic;
+	everyName(cmd);
+	snprintf(p, sizeof p, "images_%s.txt", tag); f = out(dir, p);
+	for (i = 0; i < numFiles; i++) for (k = 0; k < ARRAY_LEN(loaders); k++) if (COM_CompareExtension(files[i], loaders[k].ext)) {
 		pic = NULL; w = h = 0;
 		if (setjmp(trap)) { fprintf(f, "%s|%08x|error\n", files[i], srcCrc(files[i])); continue; }
 		loaders[k].load(files[i], &pic, &w, &h);
@@ -197,21 +227,30 @@ int main(int argc, char **argv) {
 		if (pic) free(pic);
 	}
 	fclose(f);
-
-	f = out(out_, "sounds.txt");
-	for (i = 0; i < n; i++) if (COM_CompareExtension(files[i], ".wav")) {
+	snprintf(p, sizeof p, "sounds_%s.txt", tag); f = out(dir, p);
+	for (i = 0; i < numFiles; i++) if (COM_CompareExtension(files[i], ".wav") || COM_CompareExtension(files[i], ".ogg") || COM_CompareExtension(files[i], ".opus")) {
 		snd_info_t info; void *d; memset(&info, 0, sizeof info);
-		d = S_WAV_CodecLoad(files[i], &info);
+		d = (COM_CompareExtension(files[i], ".wav") ? S_WAV_CodecLoad : COM_CompareExtension(files[i], ".ogg") ? S_OGG_CodecLoad : S_OggOpus_CodecLoad)(files[i], &info);
 		if (d) fprintf(f, "%s|%08x|%d|%d|%d|%d|%d|%08x\n", files[i], srcCrc(files[i]), info.rate, info.width, info.channels, info.samples, info.size, crc(d, info.size));
 		else fprintf(f, "%s|%08x|none\n", files[i], srcCrc(files[i]));
 	}
 	fclose(f);
+}
 
-	/* The one JPEG with reduced colour resolution, where jpeg-9f and libjpeg-turbo round differently. */
-	f = out(out_, "bullet_mrk.rgba");
-	R_LoadJPG("models/weapons2/magrail/bullet_mrk.jpg", &pic, &w, &h);
-	fwrite(pic, 4, w * h, f);
-	fclose(f);
+int main(int argc, char **argv) {
+	FILE *f; const char *out_ = argv[4]; int i, k, w, h;
+	Q_strncpyz(basePath, argv[2], sizeof basePath); Q_strncpyz(homePath, argv[3], sizeof homePath);
+	com_basegame = Cvar_Get("com_basegame", argv[5], 0); com_journal = Cvar_Get("journal", "0", 0);
+	com_protocol = Cvar_Get("com_protocol", "71", 0); com_legacyprotocol = Cvar_Get("com_legacyprotocol", "68", 0);
+	com_standalone = Cvar_Get("com_standalone", "1", 0);
+	ri.FS_ReadFile = FS_ReadFile; ri.FS_FreeFile = FS_FreeFile; ri.Printf = quiet; ri.Error = Com_Error;
+	ri.Malloc = Z_Malloc; ri.Free = Z_Free; ri.Hunk_AllocateTempMemory = Hunk_AllocateTempMemory; ri.Hunk_FreeTempMemory = Hunk_FreeTempMemory;
+	if (setjmp(trap)) { fprintf(stderr, "oracle: %s\n", lastError); return 1; }
+
+	FS_InitFilesystem();
+	if (!strcmp(argv[1], "files")) { fileSystem(out_); return 0; }
+	media(out_, argv[1], argv[6], qfalse);
+	if (argc < 8) return 0;
 
 	/* Fixed pseudo-random pictures of awkward sizes, so the result doesn't depend on the game data. */
 	f = out(out_, "mips.txt");

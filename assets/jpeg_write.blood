@@ -1,0 +1,281 @@
+/// The JPEG writer: RE_SaveJPGToBuffer and the parts of jpeg-9f it uses (jcparam.c, jccolor.c,
+/// jfdctint.c, jcdctmgr.c, jchuff.c, jcmarker.c). The file is the same byte for byte.
+namespace assets
+
+const BRIGHT_STEPS: [i32; 64] = [
+    16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
+    14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
+    18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92,
+    49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+]
+const COLOR_STEPS: [i32; 64] = [
+    16, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99,
+    24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+]
+
+/// The code of each value and its length.
+struct CodeTable { code: [u32; 256], length: [u32; 256] }
+
+struct JpegWriter { out: Vec<u8>, bits: u32, have: u32 }
+
+/// A picture as a JPEG file. Quality goes from 1 to 100; below 85 color has half the resolution.
+/// from_bottom says the first row of pixels is the bottom one, as the graphics card returns them.
+/// Alpha is ignored. Fails for more than 65500 pixels a side, or too few pixels.
+pub fn encode_jpeg(pixels: [u8], width: u32, height: u32, quality: i32, from_bottom: bool) -> Vec<u8> fails { BadPicture } {
+    if width == 0 || height == 0 || width > 65500 || height > 65500 || pixels.len() < width.to_u64() * height.to_u64() * 4 { fail BadPicture { why: "invalid image size" } }
+    let order = zigzag(8)
+    let steps = [scaled_steps(BRIGHT_STEPS, quality), scaled_steps(COLOR_STEPS, quality)]
+    let halved = quality < 85
+    let w = JpegWriter { out: [], bits: 0, have: 0 }
+    write_headers(mut w, steps, order, width, height, halved)
+    let dc = [code_table(DC_BRIGHT_COUNTS, DC_VALUES), code_table(DC_COLOR_COUNTS, DC_VALUES)]
+    let ac = [code_table(AC_BRIGHT_COUNTS, AC_BRIGHT_VALUES), code_table(AC_COLOR_COUNTS, AC_COLOR_VALUES)]
+    let last = [0i32; 3]
+    let size: u64 = if halved { 16 } else { 8 }
+    let across = width.to_u64()
+    let down = height.to_u64()
+    let columns = (across + size - 1) / size
+    let rows = (down + size - 1) / size
+    // one group's samples: brightness, then the two colors
+    let samples = [[0i32; 256]; 3]
+    let block = [0i32; 64]
+    for y in 0..rows {
+        for x in 0..columns {
+            load_group(pixels, across, down, x * size, y * size, size, from_bottom, mut samples)
+            if halved {
+                for n in 0..4u64 {
+                    let left = n % 2 * 8
+                    let top = n / 2 * 8
+                    // blocks wholly outside the picture only repeat the last average
+                    let empty = x * 16 + left >= across || y * 16 + top >= down
+                    if empty { block = [0i32; 64] } else { forward_dct(samples[0], top * 16 + left, 16, false, steps[0], mut block) }
+                    if empty { block[0] = last[0] }
+                    write_block(mut w, block, mut last[0], dc[0], ac[0], order)
+                }
+            } else {
+                forward_dct(samples[0], 0, 8, false, steps[0], mut block)
+                write_block(mut w, block, mut last[0], dc[0], ac[0], order)
+            }
+            for c in 1..3u64 {
+                forward_dct(samples[c], 0, size, halved, steps[1], mut block)
+                write_block(mut w, block, mut last[c], dc[1], ac[1], order)
+            }
+        }
+    }
+    put_bits(mut w, 0x7F, 7)
+    w.out.push_bytes(b"\xff\xd9")
+    move w.out
+}
+
+/// jpeg_quality_scaling and jpeg_add_quant_table.
+priv fn scaled_steps(table: [i32; 64], quality: i32) -> [i32; 64] {
+    let q = std.num.clamp(quality, 1, 100)
+    let scale = if q < 50 { 5000 / q } else { 200 - q * 2 }
+    let out = [0i32; 64]
+    for i in 0..64u64 { out[i] = std.num.clamp((table[i] * scale + 50) / 100, 1, 255) }
+    out
+}
+
+priv fn code_table(counts: [u8; 17], values: [u8]) -> CodeTable {
+    let t = CodeTable { code: [0u32; 256], length: [0u32; 256] }
+    let code: u32 = 0
+    let p: u64 = 0
+    for length in 1..17u32 {
+        for _ in 0..counts[length.to_u64()] {
+            t.code[values[p].to_u64()] = code
+            t.length[values[p].to_u64()] = length
+            code += 1
+            p += 1
+        }
+        code <<= 1
+    }
+    t
+}
+
+priv fn write_headers(mut w: JpegWriter, steps: [[i32; 64]; 2], order: [u8; 80], width: u32, height: u32, halved: bool) {
+    w.out.push_bytes(b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0")
+    for t in 0..2u64 {
+        w.out.push_bytes(b"\xff\xdb\0\x43")
+        w.out.push(t.to_u8())
+        for i in 0..64u64 { w.out.push(steps[t][order[i].to_u64()].to_u8()) }
+    }
+    w.out.push_bytes(b"\xff\xc0\0\x11\x08")
+    w.out.push_u16_be(height.to_u16())
+    w.out.push_u16_be(width.to_u16())
+    w.out.push_bytes(b"\x03\x01")
+    w.out.push(if halved { 0x22 } else { 0x11 })
+    w.out.push_bytes(b"\0\x02\x11\x01\x03\x11\x01")
+    write_table(mut w, 0, DC_BRIGHT_COUNTS, DC_VALUES)
+    write_table(mut w, 0x10, AC_BRIGHT_COUNTS, AC_BRIGHT_VALUES)
+    write_table(mut w, 1, DC_COLOR_COUNTS, DC_VALUES)
+    write_table(mut w, 0x11, AC_COLOR_COUNTS, AC_COLOR_VALUES)
+    w.out.push_bytes(b"\xff\xda\0\x0c\x03\x01\0\x02\x11\x03\x11\0\x3f\0")
+}
+
+priv fn write_table(mut w: JpegWriter, index: u8, counts: [u8; 17], values: [u8]) {
+    w.out.push_bytes(b"\xff\xc4")
+    w.out.push_u16_be((values.len() + 19).to_u16())
+    w.out.push(index)
+    for i in 1..17u64 { w.out.push(counts[i]) }
+    w.out.push_bytes(values)
+}
+
+/// rgb_ycc_convert for one group of pixels; the last row and column are repeated past the edge.
+priv fn load_group(pixels: [u8], width: u64, height: u64, left: u64, top: u64, size: u64, from_bottom: bool, mut samples: [[i32; 256]; 3]) {
+    for y in 0..size {
+        let row = std.num.min(top + y, height - 1)
+        let start = (if from_bottom { height - 1 - row } else { row }) * width
+        for x in 0..size {
+            let at = (start + std.num.min(left + x, width - 1)) * 4
+            let r = pixels[at].to_i32()
+            let g = pixels[at + 1].to_i32()
+            let b = pixels[at + 2].to_i32()
+            let to = y * size + x
+            samples[0][to] = ((19595 * r + 38470 * g + 7471 * b + 32768) >> 16) - 128
+            samples[1][to] = ((32768 * b - 11058 * r - 21710 * g + 8421375) >> 16) - 128
+            samples[2][to] = ((32768 * r - 27439 * g - 5329 * b + 8421375) >> 16) - 128
+        }
+    }
+}
+
+/// jpeg_fdct_islow or, for halved colors, jpeg_fdct_16x16, and forward_DCT's division by the steps.
+priv fn forward_dct(samples: [i32; 256], at: u64, stride: u64, halved: bool, steps: [i32; 64], mut out: [i32; 64]) {
+    let rows: u64 = if halved { 16 } else { 8 }
+    let work = [0i32; 128]
+    let x = [0i32; 16]
+    let o = [0i32; 8]
+    for r in 0..rows {
+        for c in 0..rows { x[c] = samples[at + r * stride + c] }
+        if halved { forward16(x, mut o) } else { forward8(x, mut o) }
+        for c in 0..8u64 { work[r * 8 + c] = (o[c] + 1024) >> 11 }
+    }
+    let shift = if halved { 17 } else { 15 }
+    for c in 0..8u64 {
+        for r in 0..rows { x[r] = work[r * 8 + c] }
+        if halved { forward16(x, mut o) } else { forward8(x, mut o) }
+        for r in 0..8u64 {
+            let v = (o[r] + (1 << (shift - 1))) >> shift
+            let step = steps[r * 8 + c] * 8
+            out[r * 8 + c] = if v < 0 { -((step / 2 - v) / step) } else { (v + step / 2) / step }
+        }
+    }
+}
+
+/// One line of 8 samples to 8 frequencies, scaled by 8192.
+@inline
+priv fn forward8(x: [i32; 16], mut o: [i32; 8]) {
+    let t0 = x[0] + x[7]
+    let t1 = x[1] + x[6]
+    let t2 = x[2] + x[5]
+    let t3 = x[3] + x[4]
+    let a = t0 - t3
+    let b = t1 - t2
+    o[0] = (t0 + t3 + t1 + t2) << 13
+    o[4] = (t0 + t3 - t1 - t2) << 13
+    let z = (a + b) * 4433
+    o[2] = z + a * 6270
+    o[6] = z - b * 15137
+    t0 = x[0] - x[7]
+    t1 = x[1] - x[6]
+    t2 = x[2] - x[5]
+    t3 = x[3] - x[4]
+    z = (t0 + t2 + t1 + t3) * 9633
+    a = z - (t0 + t2) * 3196
+    b = z - (t1 + t3) * 16069
+    z = (t0 + t3) * -7373
+    o[1] = t0 * 12299 + z + a
+    o[7] = t3 * 2446 + z + b
+    z = (t1 + t2) * -20995
+    o[3] = t1 * 25172 + z + b
+    o[5] = t2 * 16819 + z + a
+}
+
+/// One line of 16 samples to the lowest 8 frequencies, scaled by 8192.
+@inline
+priv fn forward16(x: [i32; 16], mut o: [i32; 8]) {
+    let t0 = x[0] + x[15]
+    let t1 = x[1] + x[14]
+    let t2 = x[2] + x[13]
+    let t3 = x[3] + x[12]
+    let t4 = x[4] + x[11]
+    let t5 = x[5] + x[10]
+    let t6 = x[6] + x[9]
+    let t7 = x[7] + x[8]
+    let a0 = t0 + t7
+    let a4 = t0 - t7
+    let a1 = t1 + t6
+    let a5 = t1 - t6
+    let a2 = t2 + t5
+    let a6 = t2 - t5
+    let a3 = t3 + t4
+    let a7 = t3 - t4
+    o[0] = (a0 + a1 + a2 + a3) << 13
+    o[4] = (a0 - a3) * 10703 + (a1 - a2) * 4433
+    let z = (a7 - a5) * 2260 + (a4 - a6) * 11363
+    o[2] = z + a5 * 11893 + a6 * 17799
+    o[6] = z - a4 * 1730 - a7 * 8697
+    t0 = x[0] - x[15]
+    t1 = x[1] - x[14]
+    t2 = x[2] - x[13]
+    t3 = x[3] - x[12]
+    t4 = x[4] - x[11]
+    t5 = x[5] - x[10]
+    t6 = x[6] - x[9]
+    t7 = x[7] - x[8]
+    let b1 = (t0 + t1) * 11086 + (t6 - t7) * 3363
+    let b2 = (t0 + t2) * 10217 + (t5 + t7) * 5461
+    let b3 = (t0 + t3) * 8956 + (t4 - t7) * 7350
+    let b4 = (t1 + t2) * 1136 + (t6 - t5) * 11529
+    let b5 = (t1 + t3) * -5461 - (t4 + t6) * 10217
+    let b6 = (t2 + t3) * -11086 + (t5 - t4) * 3363
+    o[1] = b1 + b2 + b3 - t0 * 18730 + t7 * 6387
+    o[3] = b1 + b4 + b5 + t1 * 589 - t6 * 13631
+    o[5] = b2 + b4 + b6 - t2 * 9222 + t5 * 10055
+    o[7] = b3 + b5 + b6 + t3 * 8728 + t4 * 17760
+}
+
+/// emit_bits_s: a zero byte follows every byte of ones.
+@inline
+priv fn put_bits(mut w: JpegWriter, code: u32, length: u32) {
+    w.bits = (w.bits << length) | code
+    w.have += length
+    while w.have >= 8 {
+        w.have -= 8
+        let b = (w.bits >> w.have) & 255
+        w.out.push(b.to_u8())
+        if b == 255 { w.out.push(0) }
+        w.bits &= (1u32 << w.have) - 1
+    }
+}
+
+/// A number's length in bits, and the bits: negative ones are stored minus one.
+priv fn put_number(mut w: JpegWriter, v: i32, run: u32, table: CodeTable) {
+    let size = if v < 0 { -v } else { v }
+    let n: u32 = 32 - std.u32.leading_zeros(size.to_u32())
+    let symbol = (run * 16 + n).to_u64()
+    put_bits(mut w, table.code[symbol], table.length[symbol])
+    if n > 0 { put_bits(mut w, (if v < 0 { v + (1i32 << n.to_i32()) - 1 } else { v }).to_u32(), n) }
+}
+
+/// encode_one_block.
+priv fn write_block(mut w: JpegWriter, block: [i32; 64], mut last: i32, dc: CodeTable, ac: CodeTable, order: [u8; 80]) {
+    put_number(mut w, block[0] - last, 0, dc)
+    last = block[0]
+    let run: u32 = 0
+    for k in 1..64u64 {
+        let v = block[order[k].to_u64()]
+        if v == 0 {
+            run += 1
+            continue
+        }
+        while run > 15 {
+            put_bits(mut w, ac.code[0xF0], ac.length[0xF0])
+            run -= 16
+        }
+        put_number(mut w, v, run, ac)
+        run = 0
+    }
+    if run > 0 { put_bits(mut w, ac.code[0], ac.length[0]) }
+}

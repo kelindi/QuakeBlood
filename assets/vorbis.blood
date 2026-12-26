@@ -1,0 +1,572 @@
+/// The decoding half of libvorbis 1.3.7 (info.c, res0.c, mapping0.c, synthesis.c, block.c) and what
+/// vorbisfile.c does to read a file from start to end.
+namespace assets
+
+/// vorbis_info_residue0: the fine detail of a spectrum.
+priv struct Residue {
+    kind: u32
+    begin: u64
+    end: u64
+    group: u64
+    classes: u32
+    class_book: u64
+    /// classes to the power of the class book's dimensions
+    words: i32
+    /// 8 for each class: the book of each pass, or -1.
+    books: Vec<i32>
+    passes: u64
+}
+
+/// vorbis_info_mapping0
+priv struct Mapping { couples: Vec<(u64, u64)>, sub_of: Vec<u64>, floors: Vec<u64>, residues: Vec<u64> }
+
+/// vorbis_info_mode
+@derive(Copy)
+priv struct BlockMode { long: bool, mapping: u64 }
+
+/// vorbis_info, vorbis_dsp_state and vorbis_block
+priv struct Vorbis {
+    channels: u64
+    rate: i32
+    /// blocksizes
+    sizes: [u64; 2]
+    books: Vec<Codebook>
+    floors: Vec<Floor>
+    residues: Vec<Residue>
+    mappings: Vec<Mapping>
+    modes: Vec<BlockMode>
+    transforms: Vec<Mdct>
+    /// The rising half of the window for each size.
+    windows: Vec<Vec<f32>>
+    /// The block being decoded, for each channel.
+    block: Vec<Vec<f32>>
+    /// Two halves that take turns: finished samples, and the end of the last block.
+    pcm: Vec<Vec<f32>>
+    heights: Vec<Vec<i32>>
+    curves: Vec<Vec<f32>>
+    loud: Vec<bool>
+    bundle: Vec<u64>
+    parts: Vec<u32>
+    codes: Vec<u64>
+    long: bool
+    center: u64
+    /// Finished samples not yet read, in pcm; from is -1 before the first block.
+    from: i64
+    to: i64
+    granule: i64
+    sequence: i64
+    count: i64
+}
+
+/// _vorbis_unpack_info: the first header packet.
+priv fn read_vorbis_info(d: [u8]) -> Vorbis fails { BadStream } {
+    if d.len() < 7 || d[0..7] != b"\x01vorbis" { fail BadStream { why: "not a Vorbis stream" } }
+    if d.len() < 30 { fail BadStream { why: "header cut short" } }
+    let channels = d[11].to_u64()
+    let rate = q.read_u32(d, 12)
+    let small = 1u64 << (d[28] & 15).to_u64()
+    let large = 1u64 << (d[28] >> 4).to_u64()
+    if q.read_u32(d, 7) != 0 || channels == 0 || rate == 0 || rate > 0x7fffffff { fail BadStream { why: "bad header" } }
+    if small < 64 || large < small || large > 8192 || d[29] & 1 == 0 { fail BadStream { why: "bad block sizes" } }
+    Vorbis {
+        channels,
+        rate: rate.to_i32(),
+        sizes: [small, large],
+        books: [],
+        floors: [],
+        residues: [],
+        mappings: [],
+        modes: [],
+        transforms: [new_mdct(small), new_mdct(large)],
+        windows: [half_window(small / 2), half_window(large / 2)],
+        block: Vec.from_fn(channels, { _ => Vec.filled(large, 0.0f32) }),
+        pcm: Vec.from_fn(channels, { _ => Vec.filled(large, 0.0f32) }),
+        heights: Vec.from_fn(channels, { _ => Vec.filled(65, 0i32) }),
+        curves: Vec.from_fn(channels, { _ => Vec.filled(257, 0.0f32) }),
+        loud: Vec.filled(channels, false),
+        bundle: [],
+        parts: [],
+        codes: [],
+        long: false,
+        center: large / 2,
+        from: -1,
+        to: 0,
+        granule: -1,
+        sequence: -1,
+        count: -1,
+    }
+}
+
+/// The tables of window.c, which are printed with 10 decimals.
+priv fn half_window(n: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..n {
+        let s = std.f64.sin((i.to_f64() + 0.5) / n.to_f64() * PI / 2.0)
+        out.push((std.f64.floor(std.f64.sin(PI / 2.0 * s * s) * 1.0e10 + 0.5) / 1.0e10).to_f32())
+    }
+    out
+}
+
+/// _vorbis_unpack_comment, only to see that the packet is sound.
+priv fn check_comments(d: [u8]) fails { BadStream } {
+    if d.len() < 11 || d[0..7] != b"\x03vorbis" { fail BadStream { why: "missing comments" } }
+    let at = 11 + q.read_u32(d, 7).to_u64()
+    if at + 4 > d.len() { fail BadStream { why: "comments cut short" } }
+    let count = q.read_u32(d, at)
+    at += 4
+    for _ in 0..count {
+        if at + 4 > d.len() { fail BadStream { why: "comments cut short" } }
+        at += 4 + q.read_u32(d, at).to_u64()
+        if at > d.len() { fail BadStream { why: "comments cut short" } }
+    }
+    if at >= d.len() || d[at] & 1 == 0 { fail BadStream { why: "comments cut short" } }
+}
+
+/// _vorbis_unpack_books: the third header packet.
+priv fn read_setup(mut v: Vorbis, d: [u8]) fails { BadStream } {
+    if d.len() < 7 || d[0..7] != b"\x05vorbis" { fail BadStream { why: "missing setup" } }
+    let b = packet_bits(7, d.len())
+    for _ in 0..read_bits(mut b, d, 8) + 1 { v.books.push(read_codebook(d, mut b)?) }
+    for _ in 0..read_bits(mut b, d, 6) + 1 { if read_bits(mut b, d, 16) != 0 { fail BadStream { why: "bad time setting" } } }
+    for _ in 0..read_bits(mut b, d, 6) + 1 { v.floors.push(read_floor(d, mut b, v.books, [v.sizes[0] / 2, v.sizes[1] / 2])?) }
+    for _ in 0..read_bits(mut b, d, 6) + 1 { v.residues.push(read_residue(d, mut b, v.books)?) }
+    for _ in 0..read_bits(mut b, d, 6) + 1 { v.mappings.push(read_mapping(d, mut b, v)?) }
+    for _ in 0..read_bits(mut b, d, 6) + 1 {
+        let long = read_bits(mut b, d, 1) == 1
+        let plain = read_bits(mut b, d, 32) == 0
+        let mapping = read_bits(mut b, d, 8).to_u64()
+        if !plain || mapping >= v.mappings.len() { fail BadStream { why: "bad mode" } }
+        v.modes.push(BlockMode { long, mapping })
+    }
+    if read_bits(mut b, d, 1) != 1 { fail BadStream { why: "setup cut short" } }
+}
+
+/// res0_unpack and res0_look
+priv fn read_residue(d: [u8], mut b: PacketBits, books: Vec<Codebook>) -> Residue fails { BadStream } {
+    let kind = read_bits(mut b, d, 16)
+    if kind > 2 { fail BadStream { why: "unknown residue type" } }
+    let begin = read_bits(mut b, d, 24).to_u64()
+    let end = read_bits(mut b, d, 24).to_u64()
+    let group = read_bits(mut b, d, 24).to_u64() + 1
+    let classes = read_bits(mut b, d, 6) + 1
+    let class_book = read_bits(mut b, d, 8).to_u64()
+    let r = Residue { kind, begin, end, group, classes, class_book, words: 1, books: [], passes: 0 }
+    let used: Vec<u32> = []
+    for _ in 0..classes {
+        let mask = read_bits(mut b, d, 3)
+        if read_bits(mut b, d, 1) == 1 { mask |= read_bits(mut b, d, 5) << 3 }
+        used.push(mask)
+        r.passes = std.num.max(r.passes, bit_length(mask).to_u64())
+    }
+    for mask in used {
+        for i in 0u32..8 {
+            let n: i32 = -1
+            if (mask >> i) & 1 == 1 {
+                n = read_bits(mut b, d, 8).to_i32()
+                if n.to_u64() >= books.len() || !books[n.to_u64()].has_values { fail BadStream { why: "bad residue" } }
+            }
+            r.books.push(n)
+        }
+    }
+    if b.dead || class_book >= books.len() || books[class_book].dim == 0 { fail BadStream { why: "bad residue" } }
+    for _ in 0..books[class_book].dim {
+        r.words *= classes.to_i32()
+        if r.words > books[class_book].entries.to_i32() { fail BadStream { why: "bad residue" } }
+    }
+    r
+}
+
+/// mapping0_unpack
+priv fn read_mapping(d: [u8], mut b: PacketBits, v: Vorbis) -> Mapping fails { BadStream } {
+    if read_bits(mut b, d, 16) != 0 { fail BadStream { why: "unknown mapping type" } }
+    let subs = if read_bits(mut b, d, 1) == 1 { read_bits(mut b, d, 4) + 1 } else { 1 }
+    let m = Mapping { couples: [], sub_of: [], floors: [], residues: [] }
+    if read_bits(mut b, d, 1) == 1 {
+        let bits = bit_length(v.channels.to_u32() - 1)
+        for _ in 0..read_bits(mut b, d, 8) + 1 {
+            let size = read_bits(mut b, d, bits).to_u64()
+            let angle = read_bits(mut b, d, bits).to_u64()
+            if b.dead || size == angle || size >= v.channels || angle >= v.channels { fail BadStream { why: "bad channel coupling" } }
+            m.couples.push((size, angle))
+        }
+    }
+    if read_bits(mut b, d, 2) != 0 { fail BadStream { why: "bad mapping" } }
+    for _ in 0..v.channels {
+        let sub = if subs > 1 { read_bits(mut b, d, 4) } else { 0 }
+        if sub >= subs { fail BadStream { why: "bad mapping" } }
+        m.sub_of.push(sub.to_u64())
+    }
+    for _ in 0..subs {
+        read_bits(mut b, d, 8)
+        let floor = read_bits(mut b, d, 8).to_u64()
+        let residue = read_bits(mut b, d, 8).to_u64()
+        if b.dead || floor >= v.floors.len() || residue >= v.residues.len() { fail BadStream { why: "bad mapping" } }
+        m.floors.push(floor)
+        m.residues.push(residue)
+    }
+    m
+}
+
+/// vorbis_packet_blocksize: 0 for a packet that isn't sound.
+priv fn block_size(v: Vorbis, d: [u8], start: u64, end: u64) -> i64 {
+    let b = packet_bits(start, end)
+    if read_bits(mut b, d, 1) != 0 { return 0 }
+    let n = read_bits(mut b, d, bit_length(v.modes.len().to_u32() - 1)).to_u64()
+    if b.dead || n >= v.modes.len() { return 0 }
+    v.sizes[if v.modes[n].long { 1u64 } else { 0 }].to_i64()
+}
+
+/// vorbis_synthesis and mapping0_inverse, then vorbis_synthesis_blockin. False if the packet isn't
+/// sound.
+priv fn decode_block(mut v: Vorbis, d: [u8], p: OggPacket) -> bool {
+    let b = packet_bits(p.start, p.end)
+    if read_bits(mut b, d, 1) != 0 { return false }
+    let n = read_bits(mut b, d, bit_length(v.modes.len().to_u32() - 1)).to_u64()
+    if b.dead || n >= v.modes.len() { return false }
+    let mode = v.modes[n]
+    if mode.long {
+        // the shapes of the neighbors; they show from the blocks themselves
+        read_bits(mut b, d, 2)
+        if b.dead { return false }
+    }
+    let size = if mode.long { 1u64 } else { 0 }
+    let half = v.sizes[size] / 2
+    for c in 0..v.channels {
+        let floor = v.mappings[mode.mapping].floors[v.mappings[mode.mapping].sub_of[c]]
+        v.loud[c] = match v.floors[floor] {
+            .Curve(f) => read_curve(f, v.books, d, mut b, mut v.curves[c]),
+            .Lines(f) => read_lines(f, v.books, d, mut b, mut v.heights[c]),
+        }
+        for i in 0..half { v.block[c][i] = 0.0 }
+    }
+    let heard = v.loud.clone()
+    for (size_of, angle_of) in v.mappings[mode.mapping].couples {
+        if v.loud[size_of] || v.loud[angle_of] {
+            v.loud[size_of] = true
+            v.loud[angle_of] = true
+        }
+    }
+    for sub in 0..v.mappings[mode.mapping].floors.len() { decode_residue(mut v, d, mut b, mode.mapping, sub, half) }
+    let k = v.mappings[mode.mapping].couples.len()
+    while k > 0 {
+        k -= 1
+        let (size_of, angle_of) = v.mappings[mode.mapping].couples[k]
+        uncouple(mut v.block, size_of, angle_of, half)
+    }
+    for c in 0..v.channels {
+        let floor = v.mappings[mode.mapping].floors[v.mappings[mode.mapping].sub_of[c]]
+        if !heard[c] { for i in 0..half { v.block[c][i] = 0.0 } } else {
+            match v.floors[floor] {
+                .Curve(f) => apply_curve(f, f.maps[size], mut v.curves[c], mut v.block[c]),
+                .Lines(f) => apply_lines(f, v.heights[c], mut v.block[c], half),
+            }
+        }
+        inverse_mdct(v.transforms[size], mut v.block[c])
+    }
+    join_block(mut v, mode.long, p)
+    true
+}
+
+/// Turns size and angle back into two channels.
+priv fn uncouple(mut block: Vec<Vec<f32>>, size_of: u64, angle_of: u64, half: u64) {
+    for i in 0..half {
+        let size = block[size_of][i]
+        let angle = block[angle_of][i]
+        if size > 0.0 {
+            if angle > 0.0 { block[angle_of][i] = size - angle } else {
+                block[angle_of][i] = size
+                block[size_of][i] = size + angle
+            }
+        } else if angle > 0.0 { block[angle_of][i] = size + angle } else {
+            block[angle_of][i] = size
+            block[size_of][i] = size - angle
+        }
+    }
+}
+
+/// res0_inverse, res1_inverse and res2_inverse for the channels of one submap.
+priv fn decode_residue(mut v: Vorbis, d: [u8], mut b: PacketBits, mapping: u64, sub: u64, half: u64) {
+    let r = v.residues[v.mappings[mapping].residues[sub]]
+    v.bundle.clear()
+    let any = false
+    for c in 0..v.channels {
+        if v.mappings[mapping].sub_of[c] != sub { continue }
+        if v.loud[c] { any = true }
+        if v.loud[c] || r.kind == 2 { v.bundle.push(c) }
+    }
+    if !any { return }
+    let woven = r.kind == 2
+    let end = std.num.min(r.end, if woven { half * v.bundle.len() } else { half })
+    if end <= r.begin { return }
+    let count = (end - r.begin) / r.group
+    let lanes = if woven { 1 } else { v.bundle.len() }
+    let book = v.books[r.class_book]
+    let words = (count + book.dim - 1) / book.dim
+    // the class of each part, lane by lane
+    let stride = words * book.dim
+    v.parts.clear()
+    for _ in 0..stride * lanes { v.parts.push(0) }
+    for pass in 0..r.passes {
+        for word in 0..words {
+            if pass == 0 {
+                for lane in 0..lanes {
+                    let entry = next_entry(book, mut b, d)
+                    if entry < 0 || entry >= r.words { return }
+                    let rest = entry.to_u32()
+                    let k = book.dim
+                    while k > 0 {
+                        k -= 1
+                        v.parts[lane * stride + word * book.dim + k] = rest % r.classes
+                        rest /= r.classes
+                    }
+                }
+            }
+            for i in word * book.dim..std.num.min((word + 1) * book.dim, count) {
+                for lane in 0..lanes {
+                    let n = r.books[v.parts[lane * stride + i].to_u64() * 8 + pass]
+                    if n < 0 { continue }
+                    let at = r.begin + i * r.group
+                    let part = v.books[n.to_u64()]
+                    let whole = if woven { add_woven_vectors(part, mut b, d, mut v.block, v.bundle, at, r.group) } else if r.kind == 1 { add_vectors(part, mut b, d, mut v.block[v.bundle[lane]], at, r.group) } else { add_spread_vectors(part, mut b, d, mut v.block[v.bundle[lane]], at, r.group, mut v.codes) }
+                    if !whole { return }
+                }
+            }
+        }
+    }
+}
+
+/// vorbis_synthesis_blockin: overlaps the block with the one before.
+priv fn join_block(mut v: Vorbis, long: bool, p: OggPacket) {
+    let was_long = v.long
+    v.long = long
+    if v.sequence == -1 || v.sequence + 1 != p.number {
+        v.granule = -1
+        v.count = -1
+    }
+    v.sequence = p.number
+    let n0 = v.sizes[0] / 2
+    let n1 = v.sizes[1] / 2
+    let n = if long { n1 } else { n0 }
+    let here = if v.center > 0 { n1 } else { 0 }
+    let before = if v.center > 0 { 0 } else { n1 }
+    let side = n1 / 2 - n0 / 2
+    for c in 0..v.channels {
+        if was_long && long { cross_fade(v.windows[1], mut v.pcm[c], before, v.block[c], 0, n1) } else if was_long { cross_fade(v.windows[0], mut v.pcm[c], before + side, v.block[c], 0, n0) } else if long {
+            cross_fade(v.windows[0], mut v.pcm[c], before, v.block[c], side, n0)
+            for i in n0..n1 / 2 + n0 / 2 { v.pcm[c][before + i] = v.block[c][side + i] }
+        } else { cross_fade(v.windows[0], mut v.pcm[c], before, v.block[c], 0, n0) }
+        for i in 0..n { v.pcm[c][here + i] = v.block[c][n + i] }
+    }
+    v.center = if v.center > 0 { 0 } else { n1 }
+    let gained = ((if was_long { n1 } else { n0 }) / 2 + n / 2).to_i64()
+    if v.from == -1 {
+        v.from = here.to_i64()
+        v.to = here.to_i64()
+    } else {
+        v.from = before.to_i64()
+        v.to = before.to_i64() + gained
+    }
+    v.count = if v.count == -1 { 0 } else { v.count + gained }
+    // what the file's sample count says is too much
+    if v.granule == -1 {
+        if p.granule == -1 { return }
+        v.granule = p.granule
+        let extra = std.num.min(v.count - p.granule, v.to - v.from)
+        if extra <= 0 { return }
+        if p.last { v.to -= extra } else { v.from += extra }
+    } else {
+        v.granule += gained
+        if p.granule == -1 || v.granule == p.granule { return }
+        let extra = std.num.min(v.granule - p.granule, v.to - v.from)
+        if extra > 0 && p.last { v.to -= extra }
+        v.granule = p.granule
+    }
+}
+
+priv fn cross_fade(window: Vec<f32>, mut pcm: Vec<f32>, at: u64, block: Vec<f32>, from: u64, n: u64) {
+    for i in 0..n { pcm[at + i] = pcm[at + i] * window[n - i - 1] + block[from + i] * window[i] }
+}
+
+/// OggVorbis_File: a file being played.
+priv struct VorbisStream { file: Vec<u8>, at: u64, ogg: OggStream, codec: Vorbis, samples: u64, skip: u64 }
+
+const HEADER_REACH: u64 = 65536
+
+/// ov_open_callbacks and S_OGG_CodecOpenStream. Only files with one stream after another in time are
+/// refused; other streams beside the first Vorbis one are ignored.
+priv fn open_vorbis(move file: Vec<u8>) -> VorbisStream fails { BadStream } {
+    let at: u64 = 0
+    let (ogg, codec) = open_vorbis_headers(file, mut at)?
+    let start = at
+    // _initial_pcmoffset: how far into the recording the file begins
+    let counted: i64 = 0
+    let last: i64 = 0
+    let offset: i64 = 0
+    while next_page(file, mut at, file.len()) is .Some(page) {
+        if page_flags(file, page) & FIRST != 0 { break }
+        if page_serial(file, page) != ogg.serial { continue }
+        add_page(mut ogg, file, page)
+        loop {
+            match next_packet(mut ogg) {
+                .Packet(p) => {
+                    let size = block_size(codec, ogg.data, p.start, p.end)
+                    if size == 0 { continue }
+                    if last > 0 { counted += (last + size) / 4 }
+                    last = size
+                },
+                .Hole => {},
+                .None => break,
+            }
+        }
+        let granule = page_granule(file, page)
+        if granule != -1 {
+            offset = std.num.max(granule - counted, 0)
+            break
+        }
+    }
+    let .Some(end) = last_granule(file, ogg.serial, vorbis_serials(file)) else { fail BadStream { why: "more than one stream" } }
+    let serial = ogg.serial
+    let skip = misplaced_drops(file, start, serial, codec)
+    VorbisStream { file, at: start, ogg: new_ogg_stream(serial), codec, samples: std.num.max(std.num.max(end, 0) - offset, 0).to_u64(), skip }
+}
+
+/// ov_raw_seek looks for the first sample count when it goes to the start of the sound. For each
+/// packet before it that isn't sound it drops one from the front, which may be a good one.
+priv fn misplaced_drops(d: [u8], start: u64, serial: u32, codec: Vorbis) -> u64 {
+    let at = start
+    let ogg = new_ogg_stream(serial)
+    let drops: u64 = 0
+    let last: i64 = 0
+    loop {
+        if next_packet(mut ogg) is .Packet(p) {
+            last = block_size(codec, ogg.data, p.start, p.end)
+            if last == 0 { drops += 1 }
+            if p.granule != -1 { return drops }
+            continue
+        }
+        if last > 0 { return drops }
+        let .Some(page) = next_page(d, mut at, d.len()) else { return drops }
+        add_page(mut ogg, d, page)
+    }
+}
+
+/// The streams that begin at the start of the file.
+priv fn vorbis_serials(d: [u8]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at: u64 = 0
+    while next_page(d, mut at, d.len()) is .Some(page) {
+        if page_flags(d, page) & FIRST == 0 { break }
+        out.push(page_serial(d, page))
+    }
+    out
+}
+
+/// _fetch_headers. at ends behind the page with the last header.
+priv fn open_vorbis_headers(d: [u8], mut at: u64) -> (OggStream, Vorbis) fails { BadStream } {
+    let (ogg, codec) = find_vorbis(d, mut at)?
+    let read: u64 = 0
+    let late = false
+    while read < 2 {
+        match next_packet(mut ogg) {
+            .Packet(p) => {
+                if read == 0 { check_comments(ogg.data[p.start..p.end])? } else { read_setup(mut codec, ogg.data[p.start..p.end])? }
+                read += 1
+                continue
+            },
+            .Hole => fail BadStream { why: "a header is missing" },
+            .None => {},
+        }
+        let .Some(page) = next_page(d, mut at, at + HEADER_REACH) else { fail BadStream { why: "a header is missing" } }
+        if page_serial(d, page) == ogg.serial { add_page(mut ogg, d, page) } else if page_flags(d, page) & FIRST != 0 {
+            if late { fail BadStream { why: "a header is missing" } }
+            late = true
+        }
+    }
+    (ogg, codec)
+}
+
+/// Reads the pages that begin streams, up to the first that doesn't, for one that is Vorbis.
+priv fn find_vorbis(d: [u8], mut at: u64) -> (OggStream, Vorbis) fails { BadStream } {
+    let seen: Vec<u32> = []
+    let found: Option<(OggStream, Vorbis)> = .None
+    loop {
+        let back = at
+        let .Some(page) = next_page(d, mut at, at + HEADER_REACH) else { fail BadStream { why: "not an Ogg Vorbis file" } }
+        if page_flags(d, page) & FIRST == 0 {
+            at = back
+            break
+        }
+        let serial = page_serial(d, page)
+        if seen.contains(serial) { fail BadStream { why: "a stream begins twice" } }
+        seen.push(serial)
+        if found.is_some() { continue }
+        let ogg = new_ogg_stream(serial)
+        add_page(mut ogg, d, page)
+        if next_packet(mut ogg) is .Packet(p) {
+            if p.end - p.start >= 7 && ogg.data[p.start..p.start + 7] == b"\x01vorbis" {
+                let codec = read_vorbis_info(ogg.data[p.start..p.end])?
+                found = .Some((move ogg, move codec))
+            }
+        }
+    }
+    let .Some(out) = move found else { fail BadStream { why: "no Vorbis stream" } }
+    out
+}
+
+/// S_OGG_CodecReadStream and ov_read: adds up to size bytes of 16 bit samples to out and returns how
+/// many. Less than asked means the end, or a damaged place in the file, after which the next call
+/// goes on.
+priv fn read_vorbis(mut s: VorbisStream, mut out: Vec<u8>, size: u64) -> u64 {
+    let frame = s.codec.channels * 2
+    let left = size / frame
+    while left > 0 {
+        let ready = if s.codec.from >= 0 { std.num.min((s.codec.to - s.codec.from).to_u64(), left) } else { 0 }
+        if ready > 0 {
+            let from = s.codec.from.to_u64()
+            for i in from..from + ready { for c in 0..s.codec.channels { out.push_u16_le(sample_bits(s.codec.pcm[c][i])) } }
+            s.codec.from += ready.to_i64()
+            left -= ready
+            continue
+        }
+        if !next_block(mut s) { break }
+    }
+    size / frame * frame - left * frame
+}
+
+/// A sample from -1 to 1 as 16 bits.
+@inline
+priv fn sample_bits(v: f32) -> u16 {
+    let wide = v * 32768.0
+    // the last case is for the NaN of a damaged file
+    let n: i32 = if wide >= 32767.0 { 32767 } else if wide > -32768.0 { std.f64.floor(wide.to_f64() + 0.5).to_i32() } else if wide <= -32768.0 { -32768 } else { 0 }
+    (n & 0xffff).to_u16()
+}
+
+/// _fetch_and_process_packet. False at the end or a hole.
+priv fn next_block(mut s: VorbisStream) -> bool {
+    loop {
+        let next = next_packet(mut s.ogg)
+        if s.skip > 0 && next is .Packet(_) {
+            s.skip -= 1
+            continue
+        }
+        match next {
+            .Packet(p) => { if decode_block(mut s.codec, s.ogg.data, p) { return true } },
+            .Hole => return false,
+            .None => {
+                let .Some(page) = next_page(s.file, mut s.at, s.file.len()) else { return false }
+                add_page(mut s.ogg, s.file, page)
+            },
+        }
+    }
+}
+
+/// S_OGG_CodecLoad: a whole Ogg Vorbis file.
+pub fn decode_vorbis(d: [u8]) -> Sound fails { BadSound } {
+    let s = open_vorbis(d.to_vec()) catch { BadStream { why } => fail BadSound { why } }
+    let data: Vec<u8> = []
+    let frame = s.codec.channels * 2
+    read_vorbis(mut s, mut data, s.samples * frame)
+    if data.is_empty() { fail BadSound { why: "no sound in the file" } }
+    Sound { rate: s.codec.rate, width: 2, channels: s.codec.channels.to_u32(), samples: data.len() / frame, data }
+}

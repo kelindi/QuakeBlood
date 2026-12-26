@@ -1,111 +1,193 @@
-names|0|data code
-sums|0|23868187 -1012104978 
-pure|0|46078357 -354399493 
-refs|0|@ 0 
-refnames|0|
-list|models/players||65536|844|20309|ca33b17f
-list|models/players|/|65536|15|123|4a57b261
-list|models/players|.skin|65536|413|11202|daac7a59
-list|models/players|.png|65536|289|6546|71a4f6de
+stage|start
+names|pak6-patch088 pak6-patch085 pak6-misc pak5-TA pak4-textures pak2-players pak2-players-mature pak1-maps pak0
+sums|-693262601 -633993734 1197836179 553326033 1886599373 1807528105 267250180 1809027058 -1059476049 
+pure|-1529239078 -2004947783 1302943892 -1345335501 193046102 -1018498584 1734528140 43465863 1344562776 
+refs|@ 0 
+refnames|
+refsums|
+list|models/players||65536|693|14607|5cceef87
+list|models/players|/|65536|23|175|1272999e
+list|models/players|.skin|65536|255|6254|97c8f1d2
+list|models/players|.jpg|65536|2|43|19916130
 list|models/players|.wav|65536|0|0|00000000
-list|models/players|.shader|65536|0|0|00000000
+list|models/players|.shader|65536|1|30|8f0b4964
 list|models/players|.bsp|65536|0|0|00000000
 list|models/players|.qvm|65536|0|0|00000000
-list|models/players/heavy||65536|67|1076|73e7ffde
-list|models/players/heavy|/|65536|1|1|d202ef8d
-list|models/players/heavy|.skin|65536|33|618|54ba2e18
-list|models/players/heavy|.png|65536|26|375|0862780e
-list|models/players/heavy|.wav|65536|0|0|00000000
-list|models/players/heavy|.shader|65536|0|0|00000000
-list|models/players/heavy|.bsp|65536|0|0|00000000
-list|models/players/heavy|.qvm|65536|0|0|00000000
-list|sound||65536|79|2195|cfe30fd1
-list|sound|/|65536|7|49|45b35d14
+list|models/players|.pk3|65536|0|0|00000000
+list|models/players/sarge||65536|42|650|5bccb651
+list|models/players/sarge|/|65536|2|10|0186375f
+list|models/players/sarge|.skin|65536|21|389|dd717604
+list|models/players/sarge|.jpg|65536|0|0|00000000
+list|models/players/sarge|.wav|65536|0|0|00000000
+list|models/players/sarge|.shader|65536|0|0|00000000
+list|models/players/sarge|.bsp|65536|0|0|00000000
+list|models/players/sarge|.qvm|65536|0|0|00000000
+list|models/players/sarge|.pk3|65536|0|0|00000000
+list|sound||65536|189|3796|04f15c21
+list|sound|/|65536|8|52|7c909f6c
 list|sound|.skin|65536|0|0|00000000
-list|sound|.png|65536|0|0|00000000
-list|sound|.wav|65536|72|2146|4848ae70
+list|sound|.jpg|65536|0|0|00000000
+list|sound|.wav|65536|177|3670|fbae21ec
 list|sound|.shader|65536|0|0|00000000
 list|sound|.bsp|65536|0|0|00000000
 list|sound|.qvm|65536|0|0|00000000
-list|scripts||65536|26|365|0fe34ce5
+list|sound|.pk3|65536|0|0|00000000
+list|scripts||65536|109|1942|0c414b1b
 list|scripts|/|65536|1|1|d202ef8d
 list|scripts|.skin|65536|0|0|00000000
-list|scripts|.png|65536|0|0|00000000
+list|scripts|.jpg|65536|0|0|00000000
 list|scripts|.wav|65536|0|0|00000000
-list|scripts|.shader|65536|24|355|d403b8b5
+list|scripts|.shader|65536|104|1895|a8e2dcbc
 list|scripts|.bsp|65536|0|0|00000000
 list|scripts|.qvm|65536|0|0|00000000
-list|maps||65536|31|335|a453b336
+list|scripts|.pk3|65536|0|0|00000000
+list|maps||65536|144|1973|07364fc5
 list|maps|/|65536|1|1|d202ef8d
 list|maps|.skin|65536|0|0|00000000
-list|maps|.png|65536|0|0|00000000
+list|maps|.jpg|65536|0|0|00000000
 list|maps|.wav|65536|0|0|00000000
 list|maps|.shader|65536|0|0|00000000
-list|maps|.bsp|65536|15|167|bd5eeb32
+list|maps|.bsp|65536|72|993|d8d3bedd
 list|maps|.qvm|65536|0|0|00000000
-list|textures||65536|139|3688|14943397
-list|textures|/|65536|21|220|f95851a6
+list|maps|.pk3|65536|0|0|00000000
+list|textures||65536|1990|46485|dd1f7515
+list|textures|/|65536|105|1154|5d46f7e3
 list|textures|.skin|65536|0|0|00000000
-list|textures|.png|65536|112|3257|374f0d6c
+list|textures|.jpg|65536|1370|33489|133fec20
 list|textures|.wav|65536|0|0|00000000
 list|textures|.shader|65536|0|0|00000000
 list|textures|.bsp|65536|0|0|00000000
 list|textures|.qvm|65536|0|0|00000000
-list|textures/onrail||65536|15|297|d43597d7
-list|textures/onrail|/|65536|1|1|d202ef8d
-list|textures/onrail|.skin|65536|0|0|00000000
-list|textures/onrail|.png|65536|14|296|fa68e0ee
-list|textures/onrail|.wav|65536|0|0|00000000
-list|textures/onrail|.shader|65536|0|0|00000000
-list|textures/onrail|.bsp|65536|0|0|00000000
-list|textures/onrail|.qvm|65536|0|0|00000000
-list|vm||65536|4|29|af058bd6
+list|textures|.pk3|65536|0|0|00000000
+list|textures/evil8_wall||65536|4|48|f1d01bcb
+list|textures/evil8_wall|/|65536|1|1|d202ef8d
+list|textures/evil8_wall|.skin|65536|0|0|00000000
+list|textures/evil8_wall|.jpg|65536|3|47|e681032b
+list|textures/evil8_wall|.wav|65536|0|0|00000000
+list|textures/evil8_wall|.shader|65536|0|0|00000000
+list|textures/evil8_wall|.bsp|65536|0|0|00000000
+list|textures/evil8_wall|.qvm|65536|0|0|00000000
+list|textures/evil8_wall|.pk3|65536|0|0|00000000
+list|vm||65536|4|29|ce3387ae
 list|vm|/|65536|1|1|d202ef8d
 list|vm|.skin|65536|0|0|00000000
-list|vm|.png|65536|0|0|00000000
+list|vm|.jpg|65536|0|0|00000000
 list|vm|.wav|65536|0|0|00000000
 list|vm|.shader|65536|0|0|00000000
 list|vm|.bsp|65536|0|0|00000000
-list|vm|.qvm|65536|3|28|24213919
+list|vm|.qvm|65536|3|28|45173561
+list|vm|.pk3|65536|0|0|00000000
 list|nothere||65536|0|0|00000000
 list|nothere|/|65536|0|0|00000000
 list|nothere|.skin|65536|0|0|00000000
-list|nothere|.png|65536|0|0|00000000
+list|nothere|.jpg|65536|0|0|00000000
 list|nothere|.wav|65536|0|0|00000000
 list|nothere|.shader|65536|0|0|00000000
 list|nothere|.bsp|65536|0|0|00000000
 list|nothere|.qvm|65536|0|0|00000000
-list|SOUND/weap||65536|60|1397|070e5620
-list|SOUND/weap|/|65536|15|184|20f0ca4b
+list|nothere|.pk3|65536|0|0|00000000
+list|SOUND/weap||65536|67|1380|7abe5f05
+list|SOUND/weap|/|65536|14|157|b28b7028
 list|SOUND/weap|.skin|65536|0|0|00000000
-list|SOUND/weap|.png|65536|0|0|00000000
-list|SOUND/weap|.wav|65536|45|1213|6d3749d7
+list|SOUND/weap|.jpg|65536|0|0|00000000
+list|SOUND/weap|.wav|65536|52|1212|6d342145
 list|SOUND/weap|.shader|65536|0|0|00000000
 list|SOUND/weap|.bsp|65536|0|0|00000000
 list|SOUND/weap|.qvm|65536|0|0|00000000
-list|||65536|378|10853|e355c6ca
-list||/|65536|51|743|7cf8ed5c
-list||.skin|65536|1|26|ba35b77c
-list||.png|65536|130|4749|4c733edd
-list||.wav|65536|72|2578|96d3f57c
-list||.shader|65536|24|547|71cdc3ce
-list||.bsp|65536|15|242|606e956c
-list||.qvm|65536|3|37|56169ac7
-list|models/players|.skin|1024|41|1017|568b9fe7
-list|models/players|.skin|100|3|77|89614d7a
-open|maps/onrail.bsp|428889
-seek|100|2|100|100|8|973cd1c6
-seek|50|0|50|158|8|c23c3dbd
-seek|-20|0|-20|146|8|3d6e6c24
-seek|-10|1|-10|428879|8|3589484a
-seek|-99999999|0|-99999999|0|8|48f2dfc0
-seek|0|1|0|428889|0|00000000
-seek|-5|2|-5|0|8|48f2dfc0
-seek|99999999|2|99999999|428889|0|00000000
-seek|7|2|7|7|8|8a065641
-seek|5|1|5|428889|0|00000000
-names|12345|data code
-sums|12345|23868187 -1012104978 
-pure|12345|-297646197 -1177734326 
-refs|12345|-1177734326 -1177734326 @ -297646197 -1177734326 1469007098 
-refnames|12345|eliminate/data eliminate/code
+list|SOUND/weap|.pk3|65536|0|0|00000000
+list|music/||65536|8|64|389baf4e
+list|music/|/|65536|1|1|d202ef8d
+list|music/|.skin|65536|0|0|00000000
+list|music/|.jpg|65536|0|0|00000000
+list|music/|.wav|65536|0|0|00000000
+list|music/|.shader|65536|0|0|00000000
+list|music/|.bsp|65536|0|0|00000000
+list|music/|.qvm|65536|0|0|00000000
+list|music/|.pk3|65536|0|0|00000000
+root||2177|719f50f1
+root|/|161|dc2e6038
+root|.skin|1|0bdf8925
+root|.jpg|1472|1e1d982e
+root|.wav|177|2e44229e
+root|.shader|104|79c3299b
+root|.bsp|72|ed9e1e3a
+root|.qvm|3|e9ecbe07
+root|.pk3|9|f173a39d
+list|models/players|.skin|1024|42|1022|b753b7a1
+list|models/players|.skin|100|4|81|e3c8c1e0
+filter|*maps/*.bsp|72|ed9e1e3a
+filter|*pak*|9|0ca831a7
+filter|*|4095|9edb6172
+filter|sound/*/?a*.ogg|0|00000000
+filter|*[0-3].aas|0|00000000
+filter|/*|11|f5027241
+open|maps/oa_dm1.bsp|1404976
+seek|100|2|100|100|8|0b635f0e
+seek|50|0|50|158|8|178ea963
+seek|-20|0|-20|146|8|6bf046f0
+seek|-10|1|-10|1404966|8|680cb303
+seek|-99999999|0|-99999999|0|8|72800f60
+seek|0|1|0|1404976|0|00000000
+seek|-5|2|-5|0|8|72800f60
+seek|99999999|2|99999999|1404976|0|00000000
+seek|7|2|7|7|8|8850771e
+seek|5|1|5|1404976|0|00000000
+open|vm/cgame.qvm|449840
+seek|100|2|100|100|8|938d8769
+seek|50|0|50|158|8|0467b9c2
+seek|-20|0|-20|146|8|d97164cb
+seek|-10|1|-10|449830|8|d89f8e96
+seek|-99999999|0|-99999999|0|8|a90643fe
+seek|0|1|0|449840|0|00000000
+seek|-5|2|-5|0|8|a90643fe
+seek|99999999|2|99999999|449840|0|00000000
+seek|7|2|7|7|8|dfbb0eba
+seek|5|1|5|449840|0|00000000
+stage|feed 12345
+names|pak6-patch088 pak6-patch085 pak6-misc pak5-TA pak4-textures pak2-players pak2-players-mature pak1-maps pak0
+sums|-693262601 -633993734 1197836179 553326033 1886599373 1807528105 267250180 1809027058 -1059476049 
+pure|-2038873929 2134462319 -241422613 -1366988706 -208586485 -1356450267 -1773868364 1033760728 350862937 
+refs|-2038873929 -2038873929 @ -2038873929 1033760728 -1142644908 
+refnames|baseoa/pak6-patch088 baseoa/pak1-maps
+refsums|-693262601 1809027058 
+stage|pure list
+names|pak6-patch088 pak6-patch085 pak6-misc pak5-TA pak4-textures pak2-players pak2-players-mature pak1-maps pak0
+sums|-693262601 -633993734 1197836179 553326033 1886599373 1807528105 267250180 1809027058 -1059476049 
+pure|-2038873929 2134462319 -241422613 -1366988706 -208586485 -1356450267 -1773868364 1033760728 350862937 
+refs|-2038873929 -2038873929 @ -2038873929 1033760728 -1142644908 
+refnames|baseoa/pak6-patch088 baseoa/pak1-maps
+refsums|-693262601 1809027058 
+crc|438cf2c5
+list|maps|.bsp|65536|12|182|c2b59c62
+stage|pure order
+names|pak0 pak6-patch085 pak6-patch088 pak6-misc pak5-TA pak4-textures pak2-players pak2-players-mature pak1-maps
+sums|-1059476049 -633993734 -693262601 1197836179 553326033 1886599373 1807528105 267250180 1809027058 
+pure|350862937 2134462319 -2038873929 -241422613 -1366988706 -208586485 -1356450267 -1773868364 1033760728 
+refs|2134462319 -2038873929 @ 2134462319 -2038873929 1033760728 -992096198 
+refnames|baseoa/pak6-patch085 baseoa/pak6-patch088 baseoa/pak1-maps
+refsums|-633993734 -693262601 1809027058 
+crc|b2b99e5d
+stage|pure restart
+names|pak0 pak6-patch085 pak6-patch088 pak6-misc pak5-TA pak4-textures pak2-players pak2-players-mature pak1-maps
+sums|-1059476049 -633993734 -693262601 1197836179 553326033 1886599373 1807528105 267250180 1809027058 
+pure|2066646246 -27807129 -1767305088 -1146297494 -1527169761 -959066466 851053394 356596980 508937162 
+refs|@ 777 
+refnames|
+refsums|
+stage|pure off
+names|pak6-patch088 pak6-patch085 pak6-misc pak5-TA pak4-textures pak2-players pak2-players-mature pak1-maps pak0
+sums|-693262601 -633993734 1197836179 553326033 1886599373 1807528105 267250180 1809027058 -1059476049 
+pure|-1767305088 -27807129 -1146297494 -1527169761 -959066466 851053394 356596980 508937162 2066646246 
+refs|@ 777 
+refnames|
+refsums|
+stage|missionpack
+names|mp-pak0 pak6-patch088 pak6-patch085 pak6-misc pak5-TA pak4-textures pak2-players pak2-players-mature pak1-maps pak0
+sums|-818701182 -693262601 -633993734 1197836179 553326033 1886599373 1807528105 267250180 1809027058 -1059476049 
+pure|864828229 -1529239078 -2004947783 1302943892 -1345335501 193046102 -1018498584 1734528140 43465863 1344562776 
+refs|864828229 @ 864828229 864828228 
+refnames|missionpack/mp-pak0
+refsums|-818701182 
+list|vm|.qvm|65536|3|28|45173561
+root|.pk3|10|f7d80e2e
+mods|1

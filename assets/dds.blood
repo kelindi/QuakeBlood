@@ -1,0 +1,90 @@
+/// tr_image_dds.c: textures for the GPU, usually compressed.
+namespace assets
+
+const FOUR_CC: u32 = 4
+const MIP_COUNT: u32 = 0x20000
+const CUBE: u32 = 0xFE00
+
+/// R_LoadDDS. .None is a file C refuses, or one without the bytes of its first level. Levels the
+/// file doesn't hold are left out; C reads past the end for them.
+pub fn decode_dds(d: [u8]) -> Option<Texture> {
+    if d.len() < 128 || d[0..4] != b"DDS " { return .None }
+    let flags = q.read_u32(d, 8)
+    let height = q.read_u32(d, 12)
+    let width = q.read_u32(d, 16)
+    let pixel_flags = q.read_u32(d, 80)
+    let code = d[84..88]
+    let start: u64 = 128
+    let format: TextureFormat = .Rgba8
+    if pixel_flags & FOUR_CC != 0 && code == b"DX10" {
+        if d.len() < 148 { return .None }
+        start = 148
+        let .Some(f) = format_from_dxgi(q.read_u32(d, 128)) else { return .None }
+        format = f
+    } else if pixel_flags & FOUR_CC != 0 {
+        let .Some(f) = format_from_code(code) else { return .None }
+        format = f
+    } else if pixel_flags != 0x41 || q.read_u32(d, 88) != 32 || q.read_u32(d, 92) != 0xFF || q.read_u32(d, 96) != 0xFF00 || q.read_u32(d, 100) != 0xFF0000 || q.read_u32(d, 104) != 0xFF000000 { return .None }
+    let room = d.len() - start
+    // the size of a level can't overflow if both sides are within a byte count
+    if width == 0 || height == 0 || width.to_u64() * height.to_u64() / 2 > room { return .None }
+    let faces: u32 = if q.read_u32(d, 112) & CUBE == CUBE { 6 } else { 1 }
+    let claimed = if flags & MIP_COUNT != 0 { std.num.clamp(q.read_u32(d, 28), 1, 32) } else { 1 }
+    let levels: u32 = 0
+    let size: u64 = 0
+    while levels < claimed {
+        let next = size + level_bytes(width, height, format, levels)
+        if next * faces.to_u64() > room { break }
+        // nothing follows the level of one pixel
+        if levels > 0 && width >> (levels - 1) <= 1 && height >> (levels - 1) <= 1 { break }
+        size = next
+        levels += 1
+    }
+    if levels == 0 { return .None }
+    .Some(Texture { width, height, format, levels, faces, data: d[start..start + size * faces.to_u64()].to_vec() })
+}
+
+/// DXGI_FORMAT numbers; the TYPELESS ones count as UNORM.
+priv fn format_from_dxgi(n: u32) -> Option<TextureFormat> {
+    match n {
+        28 | 31 => .Some(.Rgba8),
+        29 => .Some(.Rgba8Srgb),
+        70 | 71 => .Some(.Bc1),
+        72 => .Some(.Bc1Srgb),
+        73 | 74 => .Some(.Bc2),
+        75 => .Some(.Bc2Srgb),
+        76 | 77 => .Some(.Bc3),
+        78 => .Some(.Bc3Srgb),
+        79 | 80 => .Some(.Bc4),
+        81 => .Some(.Bc4Signed),
+        82 | 83 => .Some(.Bc5),
+        84 => .Some(.Bc5Signed),
+        94 | 95 => .Some(.Bc6h),
+        96 => .Some(.Bc6hSigned),
+        97 | 98 => .Some(.Bc7),
+        99 => .Some(.Bc7Srgb),
+        _ => .None,
+    }
+}
+
+priv fn format_from_code(code: [u8]) -> Option<TextureFormat> {
+    if code == b"DXT1" { return .Some(.Bc1) }
+    if code == b"DXT2" || code == b"DXT3" { return .Some(.Bc2) }
+    if code == b"DXT4" || code == b"DXT5" { return .Some(.Bc3) }
+    if code == b"ATI1" || code == b"BC4U" { return .Some(.Bc4) }
+    if code == b"BC4S" { return .Some(.Bc4Signed) }
+    if code == b"ATI2" || code == b"BC5U" { return .Some(.Bc5) }
+    if code == b"BC5S" { return .Some(.Bc5Signed) }
+    .None
+}
+
+/// R_SaveDDS: plain RGBA, one picture or the six faces of a cube map one after the other.
+pub fn encode_dds(pixels: [u8], width: u32, height: u32, cube: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str("DDS ")
+    for v in [124u32, 0x1007, height, width] { out.push_u32_le(v) }
+    for _ in 0..14 { out.push_u32_le(0) }
+    for v in [32u32, 0x41, 0, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000, 0x1008, if cube { CUBE } else { 0 }, 0, 0, 0] { out.push_u32_le(v) }
+    out.push_bytes(pixels)
+    out
+}

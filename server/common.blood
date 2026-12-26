@@ -351,8 +351,12 @@ priv fn handle_error(mut s: Server, asked: ErrorLevel, message: str) {
     }
     if level == .NeedCd { s.print("Server didn't have CD\n") }
     s.notes.push(.Disconnect { flush: true })
-    s.fs.set_server_paks("")
     s.fs.set_server_referenced_paks("", "")
+    if (try s.fs.set_server_paks("")) is .Err(_) {
+        // C's file system restart raises an error of its own here, and an error within an error ends the program.
+        stop(mut s)
+        s.notes.push(.Fatal("recursive error after: $text"))
+    }
 }
 
 /// Com_Shutdown

@@ -1,0 +1,253 @@
+/// Textures as they come from a file: plain pixels or blocks for the GPU, with their smaller levels.
+/// Every format can also be turned into plain pixels, for a browser whose GPU lacks it.
+namespace assets
+
+/// The formats R_LoadDDS knows, named as Direct3D names them. OpenGL's names are beside them.
+@derive(Copy, Eq, Show)
+pub enum TextureFormat {
+    /// GL_RGBA8
+    Rgba8
+    /// GL_SRGB8_ALPHA8_EXT
+    Rgba8Srgb
+    /// GL_COMPRESSED_RGB_S3TC_DXT1_EXT: as in C, never transparent.
+    Bc1
+    /// GL_COMPRESSED_SRGB_S3TC_DXT1_EXT
+    Bc1Srgb
+    /// GL_COMPRESSED_RGBA_S3TC_DXT3_EXT
+    Bc2
+    /// GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT
+    Bc2Srgb
+    /// GL_COMPRESSED_RGBA_S3TC_DXT5_EXT
+    Bc3
+    /// GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT
+    Bc3Srgb
+    /// GL_COMPRESSED_RED_RGTC1
+    Bc4
+    /// GL_COMPRESSED_SIGNED_RED_RGTC1
+    Bc4Signed
+    /// GL_COMPRESSED_RG_RGTC2
+    Bc5
+    /// GL_COMPRESSED_SIGNED_RG_RGTC2
+    Bc5Signed
+    /// GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_ARB
+    Bc6h
+    /// GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT_ARB
+    Bc6hSigned
+    /// GL_COMPRESSED_RGBA_BPTC_UNORM_ARB
+    Bc7
+    /// GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM_ARB
+    Bc7Srgb
+}
+
+pub struct Texture {
+    pub width: u32
+    pub height: u32
+    pub format: TextureFormat
+    /// How many levels data holds, at least 1. Each is half the size of the one before, rounded down.
+    pub levels: u32
+    /// 6 for a cube map, whose faces follow each other with all their levels; else 1.
+    pub faces: u32
+    pub data: Vec<u8>
+}
+
+/// A plain picture with one level.
+pub fn Texture.from_picture(move p: Picture) -> Texture {
+    Texture { width: p.width, height: p.height, format: .Rgba8, levels: 1, faces: 1, data: move p.pixels }
+}
+
+pub fn TextureFormat.is_compressed(f: TextureFormat) -> bool { f != .Rgba8 && f != .Rgba8Srgb }
+
+/// Whether the color bytes are sRGB, so that the GPU must turn them into light when it samples.
+pub fn TextureFormat.is_srgb(f: TextureFormat) -> bool { f == .Rgba8Srgb || f == .Bc1Srgb || f == .Bc2Srgb || f == .Bc3Srgb || f == .Bc7Srgb }
+
+/// Whether values go from -1 to 1. unpack gives such bytes in two's complement, as RGBA8_SNORM wants.
+pub fn TextureFormat.is_signed(f: TextureFormat) -> bool { f == .Bc4Signed || f == .Bc5Signed || f == .Bc6hSigned }
+
+/// Bytes in a block of 4 by 4 pixels, or in one pixel of a plain format.
+pub fn TextureFormat.block_bytes(f: TextureFormat) -> u64 {
+    match f {
+        .Rgba8 | .Rgba8Srgb => 4,
+        .Bc1 | .Bc1Srgb | .Bc4 | .Bc4Signed => 8,
+        _ => 16,
+    }
+}
+
+/// The size of a level in pixels, never less than 1.
+pub fn Texture.level_size(t: Texture, level: u32) -> (u32, u32) {
+    let shift = std.num.min(level, 31)
+    (std.num.max(t.width >> shift, 1), std.num.max(t.height >> shift, 1))
+}
+
+/// Bytes of one level of one face.
+priv fn level_bytes(width: u32, height: u32, format: TextureFormat, level: u32) -> u64 {
+    let shift = std.num.min(level, 31)
+    let w = std.num.max(width >> shift, 1).to_u64()
+    let h = std.num.max(height >> shift, 1).to_u64()
+    if format.is_compressed() { (w + 3) / 4 * ((h + 3) / 4) * format.block_bytes() } else { w * h * 4 }
+}
+
+/// Where a level lies in data, first byte and the one after the last; the bytes to give to
+/// compressedTexImage2D. Level and face must exist.
+pub fn Texture.level_range(t: Texture, level: u32, face: u32) -> (u64, u64) {
+    let whole: u64 = 0
+    let before: u64 = 0
+    for l in 0..t.levels {
+        if l == level { before = whole }
+        whole += level_bytes(t.width, t.height, t.format, l)
+    }
+    let start = whole * face.to_u64() + before
+    (start, start + level_bytes(t.width, t.height, t.format, level))
+}
+
+/// A level as plain RGBA. BC4 fills only red and BC5 red and green, as the GPU reads them. BC6H is
+/// cut to the range 0 to 1; unpack_half keeps all of it.
+pub fn Texture.unpack(t: Texture, level: u32, face: u32) -> Picture {
+    let (width, height) = t.level_size(level)
+    let (start, end) = t.level_range(level, face)
+    if !t.format.is_compressed() { return Picture { width, height, pixels: t.data[start..end].to_vec() } }
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let out: Vec<u8> = Vec.zeroed_u8(w * h * 4)
+    let step = t.format.block_bytes()
+    let across = (w + 3) / 4
+    let block = [0u8; 64]
+    let half = [0u16; 48]
+    for y in 0..(h + 3) / 4 {
+        for x in 0..across {
+            let at = start + (y * across + x) * step
+            match t.format {
+                .Bc7 | .Bc7Srgb => decode_bc7(t.data[..], at, mut block),
+                .Bc6h | .Bc6hSigned => {
+                    decode_bc6h(t.data[..], at, t.format == .Bc6hSigned, mut half)
+                    for i in 0..16u64 {
+                        for c in 0..3u64 { block[i * 4 + c] = half_to_byte(half[i * 3 + c].to_u32()) }
+                        block[i * 4 + 3] = 255
+                    }
+                },
+                _ => decode_simple_block(t.data[..], at, t.format, mut block),
+            }
+            for row in 0..std.num.min(4u64, h - y * 4) {
+                for column in 0..std.num.min(4u64, w - x * 4) {
+                    let to = ((y * 4 + row) * w + x * 4 + column) * 4
+                    for c in 0..4u64 { out[to + c] = block[(row * 4 + column) * 4 + c] }
+                }
+            }
+        }
+    }
+    Picture { width, height, pixels: move out }
+}
+
+/// A BC6H level as RGBA half floats, for an RGBA16F texture. Fails for other formats.
+pub fn Texture.unpack_half(t: Texture, level: u32, face: u32) -> Vec<u16> fails { BadPicture } {
+    if t.format != .Bc6h && t.format != .Bc6hSigned { fail BadPicture { why: "not a half float texture" } }
+    let (width, height) = t.level_size(level)
+    let (start, _) = t.level_range(level, face)
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let out: Vec<u16> = Vec.filled(w * h * 4, 0x3C00u16)
+    let half = [0u16; 48]
+    let across = (w + 3) / 4
+    for y in 0..(h + 3) / 4 {
+        for x in 0..across {
+            decode_bc6h(t.data[..], start + (y * across + x) * 16, t.format == .Bc6hSigned, mut half)
+            for row in 0..std.num.min(4u64, h - y * 4) {
+                for column in 0..std.num.min(4u64, w - x * 4) {
+                    for c in 0..3u64 { out[((y * 4 + row) * w + x * 4 + column) * 4 + c] = half[(row * 4 + column) * 3 + c] }
+                }
+            }
+        }
+    }
+    move out
+}
+
+/// A half float cut to 0..1 as a byte, rounded.
+priv fn half_to_byte(half: u32) -> u8 {
+    if half >= 0x8000 { return 0 }
+    if half >= 0x3C00 { return 255 }
+    let exponent = half >> 10
+    let v = (half & 1023).to_f32() / 1024.0
+    let size = if exponent == 0 { v / 16384.0 } else { (v + 1.0) / (1u32 << (15 - exponent)).to_f32() }
+    (size * 255.0 + 0.5).to_u32().to_u8()
+}
+
+/// The S3TC and RGTC blocks: BC1 to BC5.
+priv fn decode_simple_block(d: [u8], at: u64, format: TextureFormat, mut out: [u8; 64]) {
+    match format {
+        .Bc4 | .Bc4Signed => {
+            for i in 0..16u64 {
+                out[i * 4 + 1] = 0
+                out[i * 4 + 2] = 0
+                out[i * 4 + 3] = if format == .Bc4 { 255 } else { 127 }
+            }
+            decode_ramp(d, at, format == .Bc4Signed, 0, mut out)
+        },
+        .Bc5 | .Bc5Signed => {
+            for i in 0..16u64 {
+                out[i * 4 + 2] = 0
+                out[i * 4 + 3] = if format == .Bc5 { 255 } else { 127 }
+            }
+            decode_ramp(d, at, format == .Bc5Signed, 0, mut out)
+            decode_ramp(d, at + 8, format == .Bc5Signed, 1, mut out)
+        },
+        .Bc2 | .Bc2Srgb => {
+            decode_colors(d, at + 8, true, mut out)
+            for i in 0..16u64 { out[i * 4 + 3] = ((d[at + i / 2] >> (if i % 2 == 0 { 0u8 } else { 4 })) & 15) * 17 }
+        },
+        .Bc3 | .Bc3Srgb => {
+            decode_colors(d, at + 8, true, mut out)
+            decode_ramp(d, at, false, 3, mut out)
+        },
+        _ => decode_colors(d, at, false, mut out),
+    }
+}
+
+/// 255 * sum / whole, rounded.
+@inline
+priv fn mix(sum: u32, whole: u32) -> u32 { (sum * 510 + whole) / (whole * 2) }
+
+/// Two 5:6:5 colors and 2 bits a pixel. four says the colors' order doesn't matter.
+priv fn decode_colors(d: [u8], at: u64, four: bool, mut out: [u8; 64]) {
+    let a = q.read_u16(d, at)
+    let b = q.read_u16(d, at + 2)
+    let palette = [[0u32; 4]; 3]
+    for c in 0..3u64 {
+        let shift: u32 = if c == 0 { 11 } else if c == 1 { 5 } else { 0 }
+        let top: u32 = if c == 1 { 63 } else { 31 }
+        let x = (a >> shift) & top
+        let y = (b >> shift) & top
+        palette[c] = if four || a > b { [mix(x, top), mix(y, top), mix(2 * x + y, top * 3), mix(x + 2 * y, top * 3)] } else { [mix(x, top), mix(y, top), mix(x + y, top * 2), 0] }
+    }
+    let indexes = q.read_u32(d, at + 4)
+    for i in 0..16u64 {
+        let index = (indexes & 3).to_u64()
+        indexes >>= 2
+        for c in 0..3u64 { out[i * 4 + c] = palette[c][index].to_u8() }
+        out[i * 4 + 3] = 255
+    }
+}
+
+/// Two ends and 3 bits a pixel, for one channel.
+priv fn decode_ramp(d: [u8], at: u64, signed: bool, channel: u64, mut out: [u8; 64]) {
+    let bits = read_u64(d, at)
+    let a = (bits & 255).to_i32()
+    let b = ((bits >> 8) & 255).to_i32()
+    let low: i32 = 0
+    let high: i32 = 255
+    if signed {
+        low = -127
+        high = 127
+        a = std.num.max(sign_extend(a, 8), low)
+        b = std.num.max(sign_extend(b, 8), low)
+    }
+    let ramp = [a, b, low, low, low, low, low, high]
+    let steps: i32 = if a > b { 7 } else { 5 }
+    for i in 1..steps {
+        // rounded to the nearest, with an offset that keeps the sum positive
+        ramp[(i + 1).to_u64()] = (((steps - i) * (a + 128) + i * (b + 128)) * 2 + steps) / (steps * 2) - 128
+    }
+    bits >>= 16
+    for i in 0..16u64 {
+        out[i * 4 + channel] = (ramp[bits & 7] & 255).to_u8()
+        bits >>= 3
+    }
+}

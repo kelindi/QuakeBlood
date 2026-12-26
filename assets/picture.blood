@@ -1,6 +1,5 @@
 /// R_LoadImage from renderergl2/tr_image.c: finds a texture by name and decodes it to RGBA.
-/// PNG and JPEG go through Blood's image package; the other formats are in tga.blood and
-/// old_pictures.blood.
+/// PNG goes through Blood's image package; the other formats have files of their own.
 namespace assets
 
 /// Pixels as the engine keeps them: 4 bytes each (red, green, blue, alpha), rows from the top,
@@ -16,10 +15,10 @@ pub struct Picture {
 pub struct BadPicture { pub why: str }
 
 @derive(Copy, Eq, Show)
-pub enum PictureKind { Png, Tga, Jpeg, Pcx, Bmp }
+pub enum PictureKind { Png, Tga, Jpeg, Pcx, Bmp, Pvr }
 
 /// The formats in the order they are tried when the named file is missing.
-const LOADERS: [(str, PictureKind); 6] = [("png", .Png), ("tga", .Tga), ("jpg", .Jpeg), ("jpeg", .Jpeg), ("pcx", .Pcx), ("bmp", .Bmp)]
+const LOADERS: [(str, PictureKind); 7] = [("png", .Png), ("tga", .Tga), ("jpg", .Jpeg), ("jpeg", .Jpeg), ("pcx", .Pcx), ("bmp", .Bmp), ("pvr", .Pvr)]
 
 /// The loaders' limit, about 134 million pixels, is above what the image package allows.
 const MAX_PIXELS: u64 = 67_108_864
@@ -33,16 +32,33 @@ pub fn PictureKind.from_extension(ext: str) -> Option<PictureKind> {
 /// A picture and the file it came from, which may not be the one asked for.
 pub struct LoadedPicture { pub name: str, pub picture: Picture }
 
-/// R_LoadImage. Tries the name as given, then without its extension in every other format.
-/// .None means no usable file. Names are cut to 63 characters, as in C.
+/// R_LoadImage with r_ext_compressed_textures off: the picture in plain RGBA. Tries the name as
+/// given, then without its extension in every other format, last as DDS, whose largest level is
+/// unpacked. .None means no usable file. Names are cut to 63 characters, as in C.
 pub fn Vfs.load_picture(mut fs: Vfs, name: str) -> Option<LoadedPicture> fails { BadPicture, FsError, BadPak } {
+    let .Some(found) = fs.load_texture(name, false)? else { return .None }
+    let picture = if found.texture.format == .Rgba8 && found.texture.levels == 1 && found.texture.faces == 1 {
+        let texture = move found.texture
+        Picture { width: texture.width, height: texture.height, pixels: move texture.data }
+    } else { found.texture.unpack(0, 0) }
+    .Some(LoadedPicture { name: found.name.clone(), picture })
+}
+
+/// A texture as its file holds it, and the file's name.
+pub struct LoadedTexture { pub name: str, pub texture: Texture }
+
+/// R_LoadImage. compressed_first is r_ext_compressed_textures: whether a .dds beside the named
+/// file is preferred to it. Without it a .dds is still used if there is nothing else.
+pub fn Vfs.load_texture(mut fs: Vfs, name: str, compressed_first: bool) -> Option<LoadedTexture> fails { BadPicture, FsError, BadPak } {
     let base = cut_name(name)
+    let dds = cut_name("${cut_name(strip_extension(name))}.dds")
+    if compressed_first && try_dds(mut fs, dds)? is .Some(t) { return .Some(t) }
     let ext = extension(base)
     let tried: Option<u64> = .None
     if !ext.is_empty() && !same_name(ext, "dds") {
         for i in 0..LOADERS.len() {
             if !same_name(LOADERS[i].0, ext) { continue }
-            if try_picture(mut fs, base, LOADERS[i].1)? is .Some(p) { return .Some(p) }
+            if try_picture(mut fs, base, LOADERS[i].1)? is .Some(t) { return .Some(t) }
             tried = .Some(i)
             break
         }
@@ -51,41 +67,45 @@ pub fn Vfs.load_picture(mut fs: Vfs, name: str) -> Option<LoadedPicture> fails {
     for i in 0..LOADERS.len() {
         if tried == .Some(i) { continue }
         let other = "$base.${LOADERS[i].0}"
-        if try_picture(mut fs, other, LOADERS[i].1)? is .Some(p) { return .Some(p) }
+        if try_picture(mut fs, other, LOADERS[i].1)? is .Some(t) { return .Some(t) }
     }
-    // C would now try the two compressed texture formats, which this port doesn't read
-    for other in ["$base.pvr", "${strip_extension(base)}.dds"] {
-        if fs.file_length(other).is_some() { fail BadPicture { why: "$other: compressed textures aren't supported" } }
-    }
-    .None
+    if compressed_first { return .None }
+    try_dds(mut fs, dds)?
 }
 
-priv fn try_picture(mut fs: Vfs, name: str, kind: PictureKind) -> Option<LoadedPicture> fails { BadPicture, FsError, BadPak } {
+priv fn try_dds(mut fs: Vfs, name: str) -> Option<LoadedTexture> fails { FsError, BadPak } {
+    let .Some(data) = fs.read_file(name)? else { return .None }
+    let .Some(texture) = decode_dds(data) else { return .None }
+    .Some(LoadedTexture { name: name.clone(), texture })
+}
+
+priv fn try_picture(mut fs: Vfs, name: str, kind: PictureKind) -> Option<LoadedTexture> fails { BadPicture, FsError, BadPak } {
     let .Some(data) = fs.read_file(name)? else { return .None }
     let found = decode_picture(data, kind) catch { BadPicture { why } => fail BadPicture { why: "$name: $why" } }
-    let .Some(picture) = found else { return .None }
-    .Some(LoadedPicture { name: name.clone(), picture })
+    let .Some(picture) = move found else { return .None }
+    .Some(LoadedTexture { name: name.clone(), texture: Texture.from_picture(move picture) })
 }
 
 /// Decodes one file. .None means the C loader would skip it and try another format; a failure
 /// means it would stop the game.
 pub fn decode_picture(data: [u8], kind: PictureKind) -> Option<Picture> fails { BadPicture } {
     match kind {
-        .Png => decode_with_package(data, .Png),
-        .Jpeg => decode_with_package(data, .Jpeg),
+        .Png => decode_png(data),
+        .Jpeg => decode_jpeg(data),
         .Tga => .Some(decode_tga(data)?),
         .Bmp => .Some(decode_bmp(data)?),
         .Pcx => decode_pcx(data),
+        .Pvr => decode_pvr(data)?,
     }
 }
 
-/// R_LoadPNG and R_LoadJPG: anything wrong with the file only means there is no picture.
-priv fn decode_with_package(data: [u8], format: image.Format) -> Option<Picture> {
+/// R_LoadPNG: anything wrong with the file only means there is no picture.
+priv fn decode_png(data: [u8]) -> Option<Picture> {
     let caps = image.Caps { max_pixels: MAX_PIXELS, max_chunks: 1_000_000 }
     let seen: Option<image.Header> = try image.inspect(data, caps)
     let .Some(header) = seen else { return .None }
-    // the loaders go by content, not name; libjpeg is asked for RGB and can't make it from CMYK
-    if header.format != format || (format == .Jpeg && header.channels == 4) { return .None }
+    // the loader goes by content, not name
+    if header.format != .Png { return .None }
     let decoded: Option<image.Image> = try image.decode(data, caps)
     let .Some(out) = move decoded else { return .None }
     .Some(Picture { width: out.w, height: out.h, pixels: move out.pixels })

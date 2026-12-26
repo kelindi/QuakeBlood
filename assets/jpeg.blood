@@ -1,0 +1,586 @@
+/// The JPEG reader: tr_image_jpg.c and the parts of jpeg-9f it reaches (jdmarker.c, jdinput.c,
+/// jdcoefct.c). Sequential and progressive files, Huffman and arithmetic coding. The pixels equal the
+/// library's bit for bit. Damaged files are read as far as the library reads them.
+namespace assets
+
+/// Any of the library's fatal errors.
+@derive(Eq, Show)
+priv struct BadJpeg { why: str }
+
+priv struct JpegPart {
+    id: u32
+    /// Sampling factors, 1 to 4.
+    h: u64
+    v: u64
+    quant: u32
+    dc_table: u64
+    ac_table: u64
+    /// The size in blocks, and with whole groups at the right and bottom.
+    across: u64
+    down: u64
+    stride: u64
+    rows: u64
+    /// Whether the transform makes 16 samples instead of 8 in each direction.
+    wide: bool
+    tall: bool
+    /// Steps to dequantize with; zero until the part's first scan.
+    scale: [i32; 64]
+    latched: bool
+    /// The part's first number in JpegReader.coefs.
+    first: u64
+}
+
+@derive(Copy, Eq)
+priv enum JpegColor { Gray, Ycc, BigYcc, Rgb }
+
+priv struct JpegReader {
+    /// The next byte to read. Past the end of the file there are end markers for ever.
+    pos: u64
+    /// A marker that was read and not yet acted on.
+    marker: u32
+    begun: bool
+    baseline: bool
+    progressive: bool
+    arithmetic: bool
+    precision: u32
+    width: u64
+    height: u64
+    parts: Vec<JpegPart>
+    /// Index into quant_tables and huffman tables (0-3 DC, 4-7 AC).
+    quant_tables: [Option<[u16; 64]>; 4]
+    huffman: Vec<Huffman>
+    dc_low: [u8; 16]
+    dc_high: [u8; 16]
+    ac_split: [u8; 16]
+    restart_interval: u32
+    jfif: bool
+    adobe: Option<u32>
+    green_removed: bool
+    // the current scan: its parts and its parameters
+    scan: [u64; 4]
+    scan_parts: u64
+    from: u64
+    to: u64
+    high: i32
+    low: i32
+    next_restart: u32
+    max_h: u64
+    max_v: u64
+    order: [u8; 80]
+    /// Per part and coefficient, how many low bits are still missing; -1 before the first scan.
+    missing_bits: Vec<[i32; 64]>
+    coefs: Vec<i16>
+    // entropy decoding
+    restarts_left: u32
+    last_dc: [i32; 4]
+    bits: BitReader
+    band_end: u32
+    arith: ArithReader
+}
+
+/// R_LoadJPG: the picture in RGBA, or .None for anything the library can't turn into RGB.
+pub fn decode_jpeg(d: [u8]) -> Option<Picture> {
+    let out: Option<Picture> = try read_jpeg(d)
+    out
+}
+
+priv fn new_reader() -> JpegReader {
+    JpegReader {
+        pos: 0
+        marker: 0
+        begun: false
+        baseline: false
+        progressive: false
+        arithmetic: false
+        precision: 0
+        width: 0
+        height: 0
+        parts: []
+        quant_tables: [.None, .None, .None, .None]
+        huffman: standard_huffman()
+        dc_low: [0u8; 16]
+        dc_high: [1u8; 16]
+        ac_split: [5u8; 16]
+        restart_interval: 0
+        jfif: false
+        adobe: .None
+        green_removed: false
+        scan: [0u64; 4]
+        scan_parts: 0
+        from: 0
+        to: 0
+        high: 0
+        low: 0
+        next_restart: 0
+        max_h: 1
+        max_v: 1
+        order: zigzag(8)
+        missing_bits: []
+        coefs: []
+        restarts_left: 0
+        last_dc: [0i32; 4]
+        bits: BitReader { bits: 0, have: 0, starved: false }
+        band_end: 0
+        arith: new_arith()
+    }
+}
+
+priv fn read_jpeg(d: [u8]) -> Picture fails { BadJpeg } {
+    if d.is_empty() { fail BadJpeg { why: "empty file" } }
+    let s = new_reader()
+    let set_up = false
+    while !set_up || s.scan_parts == 0 {
+        if !read_to_scan(mut s, d)? { fail BadJpeg { why: "no picture" } }
+        if !set_up { set_up_parts(mut s)? }
+        set_up = true
+    }
+    let color = choose_color(s)?
+    let out = new_output(s, color)
+    if s.scan_parts == s.parts.len() && !s.progressive {
+        start_scan(mut s, d)?
+        s.coefs = Vec.filled(640, 0i16)
+        for band in 0..out.bands { read_band(mut s, d, band, mut out) }
+    } else {
+        let size: u64 = 0
+        for p in mut s.parts {
+            p.first = size
+            size += p.stride * p.rows * 64
+        }
+        s.coefs = Vec.filled(size, 0i16)
+        s.missing_bits = [[-1i32; 64]; 3].to_vec()
+        loop {
+            if s.scan_parts > 0 {
+                start_scan(mut s, d)?
+                for band in 0..out.bands { store_band(mut s, d, band) }
+                s.bits = BitReader { bits: 0, have: 0, starved: false }
+            }
+            if !read_to_scan(mut s, d)? { break }
+        }
+        let smooth = needs_smoothing(s)
+        for band in 0..out.bands { show_stored(mut out, s, band, smooth) }
+    }
+    Picture { width: s.width.to_u32(), height: s.height.to_u32(), pixels: move out.pixels }
+}
+
+/// The source manager's buffer, with fill_mem_input_buffer's end marker after the file.
+@inline
+priv fn next_byte(mut s: JpegReader, d: [u8]) -> u32 {
+    let at = s.pos
+    s.pos += 1
+    if at < d.len() { return d[at].to_u32() }
+    if (at - d.len()) % 2 == 0 { 0xFF } else { 0xD9 }
+}
+
+priv fn next_pair(mut s: JpegReader, d: [u8]) -> u32 {
+    let high = next_byte(mut s, d)
+    high * 256 + next_byte(mut s, d)
+}
+
+/// next_marker: skips anything up to the next marker.
+priv fn next_marker(mut s: JpegReader, d: [u8]) -> u32 {
+    loop {
+        let c = next_byte(mut s, d)
+        while c != 0xFF { c = next_byte(mut s, d) }
+        while c == 0xFF { c = next_byte(mut s, d) }
+        if c != 0 { return c }
+    }
+}
+
+/// read_markers: true at the start of a scan, false at the end of the picture.
+priv fn read_to_scan(mut s: JpegReader, d: [u8]) -> bool fails { BadJpeg } {
+    loop {
+        if s.marker == 0 {
+            if s.begun { s.marker = next_marker(mut s, d) } else {
+                if next_pair(mut s, d) != 0xFFD8 { fail BadJpeg { why: "not a JPEG file" } }
+                s.begun = true
+                continue
+            }
+        }
+        let m = s.marker
+        s.marker = 0
+        match m {
+            0xC0 | 0xC1 | 0xC2 | 0xC9 | 0xCA => read_frame(mut s, d, m)?,
+            0xDA => {
+                read_scan_header(mut s, d)?
+                return true
+            },
+            0xD9 => return false,
+            0xCC => read_arith_limits(mut s, d)?,
+            0xC4 => read_huffman(mut s, d)?,
+            0xDB => read_quant_tables(mut s, d)?,
+            0xDD => {
+                if next_pair(mut s, d) != 4 { fail BadJpeg { why: "wrong length" } }
+                s.restart_interval = next_pair(mut s, d)
+            },
+            0xF8 => read_color_transform(mut s, d)?,
+            0xFE | 0xDC => {
+                let length = next_pair(mut s, d)
+                if length > 2 { s.pos += (length - 2).to_u64() }
+            },
+            0x01 => {},
+            m if m >= 0xD0 && m <= 0xD7 => {},
+            m if m >= 0xE0 && m <= 0xEF => read_application_data(mut s, d, m),
+            _ => fail BadJpeg { why: "unsupported marker $m" },
+        }
+    }
+}
+
+/// get_sof. A repeated component id is replaced as the library does it.
+priv fn read_frame(mut s: JpegReader, d: [u8], m: u32) fails { BadJpeg } {
+    s.baseline = m == 0xC0
+    s.progressive = m == 0xC2 || m == 0xCA
+    s.arithmetic = m >= 0xC9
+    let length = next_pair(mut s, d)
+    s.precision = next_byte(mut s, d)
+    s.height = next_pair(mut s, d).to_u64()
+    s.width = next_pair(mut s, d).to_u64()
+    let count = next_byte(mut s, d)
+    if !s.parts.is_empty() { fail BadJpeg { why: "two frames" } }
+    if s.height == 0 || s.width == 0 || count == 0 { fail BadJpeg { why: "empty picture" } }
+    if length != 8 + count * 3 { fail BadJpeg { why: "wrong length" } }
+    for _ in 0..count {
+        let id = next_byte(mut s, d)
+        let largest: u32 = 0
+        let taken = false
+        for p in s.parts {
+            largest = std.num.max(largest, p.id)
+            if p.id == id { taken = true }
+        }
+        if taken { id = largest + 1 }
+        let sampling = next_byte(mut s, d).to_u64()
+        let quant = next_byte(mut s, d)
+        s.parts.push(JpegPart { id, h: sampling >> 4, v: sampling & 15, quant, dc_table: 0, ac_table: 0, across: 0, down: 0, stride: 0, rows: 0, wide: false, tall: false, scale: [0i32; 64], latched: false, first: 0 })
+    }
+}
+
+/// get_sos.
+priv fn read_scan_header(mut s: JpegReader, d: [u8]) fails { BadJpeg } {
+    if s.parts.is_empty() { fail BadJpeg { why: "scan before frame" } }
+    let length = next_pair(mut s, d)
+    let count = next_byte(mut s, d)
+    if length != count * 2 + 6 || count > 4 || (count == 0 && !s.progressive) { fail BadJpeg { why: "wrong length" } }
+    s.scan_parts = count.to_u64()
+    for i in 0..s.scan_parts {
+        let id = next_byte(mut s, d)
+        let largest: u32 = 0
+        let taken = false
+        for k in 0..i {
+            let other = s.parts[s.scan[k]].id
+            largest = std.num.max(largest, other)
+            if other == id { taken = true }
+        }
+        if taken { id = largest + 1 }
+        let at: u64 = 0
+        while at < s.parts.len() && s.parts[at].id != id { at += 1 }
+        if at == s.parts.len() { fail BadJpeg { why: "unknown component" } }
+        s.scan[i] = at
+        let tables = next_byte(mut s, d).to_u64()
+        s.parts[at].dc_table = tables >> 4
+        s.parts[at].ac_table = tables & 15
+    }
+    s.from = next_byte(mut s, d).to_u64()
+    s.to = next_byte(mut s, d).to_u64()
+    let bits = next_byte(mut s, d)
+    s.high = (bits >> 4).to_i32()
+    s.low = (bits & 15).to_i32()
+    s.next_restart = 0
+}
+
+/// get_dac.
+priv fn read_arith_limits(mut s: JpegReader, d: [u8]) fails { BadJpeg } {
+    let length = next_pair(mut s, d)
+    if length < 2 || length % 2 != 0 { fail BadJpeg { why: "wrong length" } }
+    for _ in 0..(length - 2) / 2 {
+        let index = next_byte(mut s, d).to_u64()
+        let v = next_byte(mut s, d).to_u8()
+        if index >= 32 { fail BadJpeg { why: "bad table number" } }
+        if index >= 16 { s.ac_split[index - 16] = v } else {
+            if v & 15 > v >> 4 { fail BadJpeg { why: "bad arithmetic coding limits" } }
+            s.dc_low[index] = v & 15
+            s.dc_high[index] = v >> 4
+        }
+    }
+}
+
+/// get_dht.
+priv fn read_huffman(mut s: JpegReader, d: [u8]) fails { BadJpeg } {
+    let left = next_pair(mut s, d).to_i64() - 2
+    while left > 16 {
+        let index = next_byte(mut s, d).to_u64()
+        let counts = [0u8; 17]
+        let count: i64 = 0
+        for i in 1..17u64 {
+            counts[i] = next_byte(mut s, d).to_u8()
+            count += counts[i].to_i64()
+        }
+        left -= 17
+        if count > 256 || count > left { fail BadJpeg { why: "bad Huffman table" } }
+        let slot = if index & 0x10 != 0 { index - 0x10 + 4 } else { index }
+        if index & ~0x10 >= 4 { fail BadJpeg { why: "bad table number" } }
+        s.huffman[slot].counts = counts
+        for i in 0..count.to_u64() { s.huffman[slot].values[i] = next_byte(mut s, d).to_u8() }
+        s.huffman[slot].present = true
+        left -= count
+    }
+    if left != 0 { fail BadJpeg { why: "wrong length" } }
+}
+
+/// get_dqt. A short table covers only the first coefficients and leaves the others at 1.
+priv fn read_quant_tables(mut s: JpegReader, d: [u8]) fails { BadJpeg } {
+    let left = next_pair(mut s, d).to_i64() - 2
+    while left > 0 {
+        left -= 1
+        let head = next_byte(mut s, d)
+        let index = (head & 15).to_u64()
+        let size: i64 = if head >> 4 != 0 { 2 } else { 1 }
+        if index >= 4 { fail BadJpeg { why: "bad table number" } }
+        let table = match s.quant_tables[index] {
+            .Some(t) => t,
+            .None => [0u16; 64],
+        }
+        let count = left / size
+        if count < 64 { table = [1u16; 64] } else { count = 64 }
+        let order = zigzag(match count {
+            4 => 2,
+            9 => 3,
+            16 => 4,
+            25 => 5,
+            36 => 6,
+            49 => 7,
+            _ => 8,
+        })
+        for i in 0..count.to_u64() {
+            let v = if size == 2 { next_pair(mut s, d) } else { next_byte(mut s, d) }
+            table[order[i].to_u64()] = v.to_u16()
+        }
+        s.quant_tables[index] = .Some(table)
+        left -= count * size
+    }
+    if left != 0 { fail BadJpeg { why: "wrong length" } }
+}
+
+/// get_lse: the one color transform the library knows, red and blue stored without green.
+priv fn read_color_transform(mut s: JpegReader, d: [u8]) fails { BadJpeg } {
+    if s.parts.len() < 3 || next_pair(mut s, d) != 24 { fail BadJpeg { why: "unsupported color transform" } }
+    let ids = [s.parts[1].id.to_u8(), s.parts[0].id.to_u8(), s.parts[2].id.to_u8()]
+    let want: Vec<u8> = [0x0Du8, 0, 255, 3]
+    want.push_bytes(ids)
+    want.push_bytes(b"\x80\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0")
+    for b in want { if next_byte(mut s, d) != b.to_u32() { fail BadJpeg { why: "unsupported color transform" } } }
+    s.green_removed = true
+}
+
+/// examine_app0 and examine_app14: the JFIF and Adobe marks tell how colors are stored.
+priv fn read_application_data(mut s: JpegReader, d: [u8], m: u32) {
+    let length = next_pair(mut s, d).to_u64()
+    if length <= 2 { return }
+    let end = s.pos + length - 2
+    let head = [0u8; 14]
+    let n = std.num.min(length - 2, 14)
+    for i in 0..n { head[i] = next_byte(mut s, d).to_u8() }
+    if m == 0xE0 && n >= 14 && head[0..5] == b"JFIF\0" { s.jfif = true }
+    if m == 0xEE && n >= 12 && head[0..5] == b"Adobe" { s.adobe = .Some(head[11].to_u32()) }
+    s.pos = end
+}
+
+/// initial_setup and jpeg_calc_output_dimensions. Files with blocks of another size than 8, an
+/// extension only the library's own tools write, are refused.
+priv fn set_up_parts(mut s: JpegReader) fails { BadJpeg } {
+    if s.width > 65500 || s.height > 65500 || s.width * s.height > MAX_PIXELS { fail BadJpeg { why: "too large" } }
+    if s.precision != 8 { fail BadJpeg { why: "only 8 bit samples are supported" } }
+    if !s.baseline && !(s.progressive && s.scan_parts > 0) && s.to != 63 { fail BadJpeg { why: "only blocks of 8 by 8 are supported" } }
+    for p in s.parts {
+        if p.h == 0 || p.h > 4 || p.v == 0 || p.v > 4 { fail BadJpeg { why: "bad sampling factors" } }
+        s.max_h = std.num.max(s.max_h, p.h)
+        s.max_v = std.num.max(s.max_v, p.v)
+    }
+    for i in 0..s.parts.len() {
+        let h = s.parts[i].h
+        let v = s.parts[i].v
+        let wide = s.max_h % (h * 2) == 0
+        let tall = s.max_v % (v * 2) == 0
+        if s.max_h % h != 0 || s.max_v % v != 0 { fail BadJpeg { why: "fractional sampling" } }
+        let across = (s.width * h + s.max_h * 8 - 1) / (s.max_h * 8)
+        let down = (s.height * v + s.max_v * 8 - 1) / (s.max_v * 8)
+        s.parts[i].wide = wide
+        s.parts[i].tall = tall
+        s.parts[i].across = across
+        s.parts[i].down = down
+        s.parts[i].stride = (across + h - 1) / h * h
+        s.parts[i].rows = (down + v - 1) / v * v
+    }
+}
+
+/// default_decompress_parms, for output in RGB.
+priv fn choose_color(s: JpegReader) -> JpegColor fails { BadJpeg } {
+    if s.parts.len() == 1 && !s.green_removed { return .Gray }
+    if s.parts.len() != 3 { fail BadJpeg { why: "colors can't be turned into RGB" } }
+    let ids = (s.parts[0].id << 16) | (s.parts[1].id << 8) | s.parts[2].id
+    let color: JpegColor = match ids {
+        0x010203 => .Ycc,
+        0x012223 => .BigYcc,
+        0x524742 => .Rgb,
+        0x726762 => fail BadJpeg { why: "colors can't be turned into RGB" },
+        _ => if !s.jfif && s.adobe == .Some(0) { .Rgb } else { .Ycc },
+    }
+    if s.green_removed && color != .Rgb { fail BadJpeg { why: "unsupported color transform" } }
+    color
+}
+
+/// start_input_pass: checks the scan, latches its quantization tables and resets the decoder.
+priv fn start_scan(mut s: JpegReader, d: [u8]) fails { BadJpeg } {
+    let blocks: u64 = 0
+    for i in 0..s.scan_parts {
+        let at = s.scan[i]
+        blocks += s.parts[at].h * s.parts[at].v
+        if !s.parts[at].latched {
+            if s.parts[at].quant >= 4 { fail BadJpeg { why: "bad table number" } }
+            let .Some(table) = s.quant_tables[s.parts[at].quant.to_u64()] else { fail BadJpeg { why: "missing quantization table" } }
+            for k in 0..64u64 { s.parts[at].scale[k] = table[k].to_i32() }
+            s.parts[at].latched = true
+        }
+    }
+    if s.scan_parts > 1 && blocks > 10 { fail BadJpeg { why: "too many blocks in a group" } }
+    if s.progressive {
+        let ok = if s.from == 0 { s.to == 0 } else { s.to >= s.from && s.to <= 63 && s.scan_parts == 1 }
+        if !ok || (s.high != 0 && s.high - 1 != s.low) || s.low > 13 { fail BadJpeg { why: "bad progression" } }
+        for i in 0..s.scan_parts {
+            for k in s.from..s.to + 1 { s.missing_bits[s.scan[i]][k] = s.low }
+        }
+    }
+    for i in 0..s.scan_parts {
+        let dc = s.parts[s.scan[i]].dc_table
+        let ac = s.parts[s.scan[i]].ac_table
+        if s.arithmetic { continue }
+        if !s.progressive || (s.from == 0 && s.high == 0) { build_huffman(mut s, dc, true)? }
+        if !s.progressive || s.from > 0 { build_huffman(mut s, ac, false)? }
+    }
+    s.bits = BitReader { bits: 0, have: 0, starved: false }
+    reset_coder(mut s)
+}
+
+/// What is forgotten at the start of a scan and at each restart marker.
+priv fn reset_coder(mut s: JpegReader) {
+    s.last_dc = [0i32; 4]
+    s.band_end = 0
+    s.restarts_left = s.restart_interval
+    if s.arithmetic {
+        for i in 0..s.scan_parts {
+            let p = s.parts[s.scan[i]]
+            forget_stats(mut s.arith, if !s.progressive || (s.from == 0 && s.high == 0) { .Some(p.dc_table) } else { .None }, if !s.progressive || s.from > 0 { .Some(p.ac_table) } else { .None })
+        }
+        restart_arith(mut s.arith)
+    }
+}
+
+/// process_restart, read_restart_marker and jpeg_resync_to_restart.
+priv fn pass_restart(mut s: JpegReader, d: [u8]) {
+    s.bits.have = 0
+    s.bits.bits = 0
+    if s.marker == 0 { s.marker = next_marker(mut s, d) }
+    let want = s.next_restart
+    if s.marker == 0xD0 + want { s.marker = 0 } else {
+        loop {
+            let m = s.marker
+            if m >= 0xC0 && (m < 0xD0 || m > 0xD7) { break }
+            if m >= 0xC0 {
+                let ahead = (m - 0xD0 + 8 - want) % 8
+                if ahead == 1 || ahead == 2 { break }
+                if ahead != 6 && ahead != 7 {
+                    s.marker = 0
+                    break
+                }
+            }
+            s.marker = next_marker(mut s, d)
+        }
+    }
+    s.next_restart = (want + 1) % 8
+    reset_coder(mut s)
+    if s.marker == 0 { s.bits.starved = false }
+}
+
+/// The blocks of one group: where each lies in coefs and which of the scan's parts it belongs to.
+struct Group { at: [u64; 10], part: [u64; 10], count: u64 }
+
+/// decode_mcu and its variants: one group of blocks.
+@inline
+priv fn read_group(mut s: JpegReader, d: [u8], group: Group) {
+    if s.restart_interval > 0 {
+        if s.restarts_left == 0 { pass_restart(mut s, d) }
+        s.restarts_left -= 1
+    }
+    if s.arithmetic { return arith_group(mut s, d, group) }
+    if s.progressive { return progressive_group(mut s, d, group) }
+    if s.bits.starved { return }
+    for i in 0..group.count { sequential_block(mut s, d, group.at[i], group.part[i]) }
+}
+
+/// decompress_onepass: decodes one band of the picture and shows it at once.
+priv fn read_band(mut s: JpegReader, d: [u8], band: u64, mut out: JpegOutput) {
+    let group = Group { at: [0u64; 10], part: [0u64; 10], count: 0 }
+    let single = s.scan_parts == 1
+    for i in 0..s.scan_parts {
+        let p = s.parts[s.scan[i]]
+        for _ in 0..(if single { 1 } else { p.h * p.v }) {
+            group.at[group.count] = group.count * 64
+            group.part[group.count] = i
+            group.count += 1
+        }
+    }
+    let first = s.scan[0]
+    let across = if single { s.parts[first].across } else { s.parts[first].stride / s.parts[first].h }
+    let down = if single { std.num.min(s.parts[first].v, s.parts[first].down - band * s.parts[first].v) } else { 1 }
+    for y in 0..down {
+        for x in 0..across {
+            for i in 0..group.count * 64 { s.coefs[i] = 0 }
+            read_group(mut s, d, group)
+            if single {
+                show_block(mut out, s, first, s.coefs[0..64], x, y)
+                continue
+            }
+            let block: u64 = 0
+            for i in 0..s.scan_parts {
+                let at = s.scan[i]
+                for row in 0..s.parts[at].v {
+                    for column in 0..s.parts[at].h {
+                        let to = x * s.parts[at].h + column
+                        if to < s.parts[at].across { show_block(mut out, s, at, s.coefs[block..block + 64], to, row) }
+                        block += 64
+                    }
+                }
+            }
+        }
+    }
+    finish_band(mut out, s, band)
+}
+
+/// consume_data: decodes one band into the coefficients of the whole picture.
+priv fn store_band(mut s: JpegReader, d: [u8], band: u64) {
+    let group = Group { at: [0u64; 10], part: [0u64; 10], count: 0 }
+    let first = s.scan[0]
+    if s.scan_parts == 1 {
+        let v = s.parts[first].v
+        group.count = 1
+        for y in band * v..std.num.min(band * v + v, s.parts[first].down) {
+            for x in 0..s.parts[first].across {
+                group.at[0] = s.parts[first].first + (y * s.parts[first].stride + x) * 64
+                read_group(mut s, d, group)
+            }
+        }
+        return
+    }
+    for x in 0..s.parts[first].stride / s.parts[first].h {
+        group.count = 0
+        for i in 0..s.scan_parts {
+            let at = s.scan[i]
+            for row in 0..s.parts[at].v {
+                for column in 0..s.parts[at].h {
+                    group.at[group.count] = s.parts[at].first + ((band * s.parts[at].v + row) * s.parts[at].stride + x * s.parts[at].h + column) * 64
+                    group.part[group.count] = i
+                    group.count += 1
+                }
+            }
+        }
+        read_group(mut s, d, group)
+    }
+}

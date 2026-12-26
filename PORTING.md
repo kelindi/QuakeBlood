@@ -13,11 +13,11 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | net_ip | q | part | logic done; sockets, DNS, multicast join and local address listing belong to the host, not written yet; SOCKS untested against C |
 | json.h | q | done | |
 | files, unzip, ioapi, md4 | assets | part | deferred pure-server reordering; listing root with "" and "/" |
-| tr_image_tga, _png, _jpg, _bmp, _pcx, puff | assets | part | JPEG chroma upsampling must match jpeg-9f; 16-bit BMP fails safely |
-| tr_image_dds, tr_image_pvr | assets | todo | all formats the C loaders accept, plus decode to RGBA where the GPU lacks them |
-| r_imageUpsample paths (tr_image) | assets | todo | |
-| JPEG and PNG writing (screenshots, avi) | assets | todo | |
-| snd_codec, _wav, _ogg, _opus | assets | part | Vorbis and Opus decoding, streaming reads |
+| tr_image_tga, _png, _jpg, _bmp, _pcx, puff | assets | done | |
+| tr_image_dds, tr_image_pvr | assets | done | render still has to load DDS files through it |
+| r_imageUpsample paths (tr_image) | assets | done | not yet used by render |
+| JPEG and PNG writing (screenshots, avi) | assets | done | |
+| snd_codec, _wav, _ogg, _opus | assets | part | Vorbis done, whole and streaming; Opus decoding, then encoding, in progress |
 | snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | done | not yet run in a real browser; host must act on s_initsound and device choice; 8-bit, mono and multichannel device formats and s_alDriver dropped (Web Audio decides) |
 | snd_adpcm, snd_wavelet (and mu-law) | sound | done | |
 | VoIP (client, server, Opus encode, mixing, targeting) | sound | part | logic done and compared with C; needs Opus from assets and the calls from client and server |
@@ -32,7 +32,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | part | merged and compared with C; adapter to render in progress |
 | tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | done | MDR and IQM compared on synthetic models only |
 | common | server | part | first version merged |
-| sv_* | server | part | first version merged, plays bot matches; frame-by-frame comparison with C in progress, its fixture is not committed so the server test fails on main |
+| sv_* | server | part | bot matches compared byte for byte with C; longer runs, ioq3ded comparison and frame costs in progress |
 | sv_rankings | - | out | needs the closed GRank library, which no longer exists; not compiled by ioquake3 either |
 | cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | todo | demos (record, play, timedemo), server browser, downloads |
 | cl_cin (RoQ video, in-world video shaders) | client | todo | |

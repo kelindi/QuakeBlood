@@ -44,7 +44,7 @@ pub fn Vfs.referenced_pak_checksums(fs: Vfs) -> str {
     out
 }
 
-/// FS_ReferencedPakNames: "eliminate/data eliminate/code"
+/// FS_ReferencedPakNames: "baseq3/pak1 baseq3/pak0"
 pub fn Vfs.referenced_pak_names(fs: Vfs) -> str {
     let out: Vec<str> = []
     for m in fs.mounts { if m is .Pak(i) && fs.is_shared(fs.paks[i.to_u64()]) { out.push(join(fs.paks[i.to_u64()].game, fs.paks[i.to_u64()].name)) } }
@@ -78,10 +78,11 @@ pub fn Vfs.clear_pak_references(mut fs: Vfs, flags: u32) {
 }
 
 /// FS_PureServerSetLoadedPaks: only archives with these checksums may be used, in this order.
-/// An empty list allows everything again. Unlike C, the new order applies at once.
-pub fn Vfs.set_server_paks(mut fs: Vfs, checksums: str) {
+/// The limit applies at once but, as in C, the order only at the next restart or conditional_restart.
+/// An empty list allows everything again, and restarts if the order had been changed.
+pub fn Vfs.set_server_paks(mut fs: Vfs, checksums: str) fails { FsError } {
     fs.server_paks = numbers(checksums)
-    rebuild_mounts(mut fs)
+    if fs.server_paks.is_empty() && fs.reordered { let _ = fs.restart(fs.checksum_feed)? }
 }
 
 /// FS_PureServerSetReferencedPaks: what the server uses, for missing_paks.
@@ -99,7 +100,9 @@ pub fn Vfs.set_server_referenced_paks(mut fs: Vfs, checksums: str, names: str) {
 pub struct MissingPak {
     /// "game/name.pk3" to ask the server for.
     pub remote: str
-    /// Where to save it: another name if a different archive is there already.
+    /// Where to save it: another name if a different download is there already. Write to this name with
+    /// ".tmp" added through open_write_path, check it with is_wanted_pak, rename it with safe off, and
+    /// restart to mount it.
     pub local: str
 }
 
@@ -111,9 +114,7 @@ pub fn Vfs.missing_paks(fs: Vfs) -> Vec<MissingPak> {
         let have = false
         for p in fs.paks { if fs.is_active(p.game) && p.checksum == w.checksum { have = true } }
         if have { continue }
-        let taken = fs.written.contains(file_key("${w.name}.pk3"))
-        for p in fs.paks { if same_name(join(p.game, p.name), w.name) { taken = true } }
-        let local = if taken { "${w.name}.${hex8(w.checksum.to_u32())}.pk3" } else { "${w.name}.pk3" }
+        let local = if fs.path_written("${w.name}.pk3") { "${w.name}.${hex8(w.checksum.to_u32())}.pk3" } else { "${w.name}.pk3" }
         out.push(MissingPak { remote: "${w.name}.pk3", local })
     }
     out
