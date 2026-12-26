@@ -209,13 +209,11 @@ priv fn place_level_items<N: Nav>(mut items: Items, mut core: Core, mut nav: N) 
     let ent = nav.next_bsp_entity(0)
     while ent != 0 {
         if nav.value_for_bsp_epair_key(ent, "classname") is .Some(class) {
-            let known = false
-            for i in 0..items.infos.len() {
+            let known = for i in 0..items.infos.len() {
                 if !same(items.infos[i].class_name, std.bytes.of_str(class)) { continue }
                 if !init_item(mut items, mut core, mut nav, ent, class, i) { return }
-                known = true
-                break
-            }
+                break true
+            } else { false }
             if !known { core.write_log("entity $class unknown item\r\n") }
         }
         ent = nav.next_bsp_entity(ent)

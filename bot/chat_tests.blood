@@ -227,6 +227,7 @@ pub fn Talk.chat_case(mut t: Talk, name: str) needs { Files } {
         t.core.vars.set(b"synfile", b"chat/syn_full.c")
         t.core.vars.set(b"rndfile", b"chat/rnd_full.c")
     }
+    if name.contains("quiet") { t.core.vars.set(b"nochat", b"1") }
     t.r.out("${t.chats.setup(mut t.core)}\n")
     t.drain()
     t.dump()
@@ -257,6 +258,36 @@ priv fn sizes_of(name: str, usual: [u8]) -> Vec<u8> {
     if name.contains("minus") { b"-5".to_vec() } else { usual.to_vec() }
 }
 
+/// Every kind of field that a structure can have, as in oracle_chat.c.
+priv fn outer_fields() -> Vec<Field> {
+    let inner: Vec<Field> = [
+        Field { name: "ic", at: 0, kind: FT_CHAR }, Field { name: "ii", at: 4, kind: FT_INT }, Field { name: "if", at: 8, kind: FT_FLOAT }
+    ]
+    [
+        Field { name: "c", at: 0, kind: FT_CHAR }, Field { name: "uc", at: 1, kind: FT_CHAR, unsigned: true },
+        Field { name: "cb", at: 2, kind: FT_CHAR, bounds: .Some((-5.0, 5.0)) }, Field { name: "ca", at: 4, kind: FT_CHAR, count: 4 },
+        Field { name: "i", at: 8, kind: FT_INT }, Field { name: "ui", at: 12, kind: FT_INT, unsigned: true },
+        Field { name: "ib", at: 16, kind: FT_INT, bounds: .Some((10.5, 20.0)) }, Field { name: "f", at: 20, kind: FT_FLOAT },
+        Field { name: "fb", at: 24, kind: FT_FLOAT, bounds: .Some((0.5, 1.5)) }, Field { name: "s", at: 28, kind: FT_STRING },
+        Field { name: "sa", at: 108, kind: FT_STRING, count: 2 },
+        Field { name: "in", at: 268, kind: FT_STRUCT, sub: inner.clone(), sub_size: 12 },
+        Field { name: "ina", at: 280, kind: FT_STRUCT, count: 2, sub: inner, sub_size: 12 },
+        Field { name: "bug", at: 0, kind: FT_STRUCT }, Field { name: "fa", at: 304, kind: FT_FLOAT, count: 3 }
+    ]
+}
+
+pub fn Talk.structure(mut t: Talk, path: [u8]) needs { Files } {
+    let fields = outer_fields()
+    let data = std.Vec.zeroed_u8(316)
+    t.core.set_base_folder(b"botfiles")
+    let .Some(s) = load_source(t.core, path) else { return }
+    t.r.out("${flag(read_structure(mut s, mut t.core, fields, mut data))}\n")
+    t.drain()
+    t.r.put_bytes(data)
+    t.r.put_str(write_structure(fields.slice(0, 13), data))
+    t.r.out("\n")
+}
+
 /// A hand-written file, read by the part of the library that its folder names.
 pub fn Talk.case(mut t: Talk, name: str) needs { Files } {
     let path = std.bytes.of_str(name)
@@ -278,6 +309,7 @@ pub fn Talk.case(mut t: Talk, name: str) needs { Files } {
         t.drain()
         if error == 0 { use_weapons(mut t.r, mut t.core, mut w, mut weights) }
     }
+    if name.starts_with("struct/") { t.structure(path) }
     if name.starts_with("item/") {
         t.core.vars.set(b"itemconfig", path)
         t.core.vars.set(b"max_iteminfo", sizes_of(name, b"256"))

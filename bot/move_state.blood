@@ -194,7 +194,7 @@ priv fn model_type(m: Moves, model: i32) -> u8 {
 
 /// BotAllocMoveState: 0 when all 64 are taken.
 pub fn Moves.alloc_state(mut m: Moves) -> i32 {
-    while m.states.len() < 65 { m.states.push(MoveState {}) }
+    for _ in m.states.len()..65 { m.states.push(MoveState {}) }
     for i in 1..65 {
         if !m.states[i].used {
             m.states[i] = MoveState { used: true }

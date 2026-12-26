@@ -74,7 +74,7 @@ pub fn MoveResult.write(r: MoveResult, mut d: [u8], at: u64) {
 }
 
 /// bot_initmove_t
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct InitMove {
     pub origin: q.Vec3 = q.Vec3.ZERO
     pub velocity: q.Vec3 = q.Vec3.ZERO

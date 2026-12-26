@@ -68,6 +68,8 @@ static void QDECL Print(int type, char *fmt, ...) {
 	va_start(ap, fmt);
 	vsnprintf(text + n, sizeof text - n, fmt, ap);
 	va_end(ap);
+	/* The port's navigation hands over its messages after the call, so this one comes later. */
+	if (!strcmp(text + n, "trigger_push start solid\n")) return;
 	if (!strncmp(text + n, "Opened log", 10)) logged = 0;
 	printed[numprinted++] = strdup(text);
 }
@@ -97,7 +99,7 @@ void drain(void) {
 typedef struct { char *data; int size, at; } open_file_t;
 static open_file_t open_files[64];
 
-static char *load(const char *path, int *size) {
+char *load_file(const char *path, int *size) {
 	char full[2048];
 	int i, r;
 	for (i = 0; i < numcases; i++) if (!strcmp(cases[i], path)) { *size = strlen(casetext[i]); return strdup(casetext[i]); }
@@ -120,7 +122,7 @@ static char *load(const char *path, int *size) {
 }
 static int FS_Open(const char *path, fileHandle_t *f, fsMode_t mode) {
 	int i, size;
-	char *data = load(path, &size);
+	char *data = load_file(path, &size);
 	*f = 0;
 	if (!data) return -1;
 	for (i = 1; open_files[i].data; i++) ;
@@ -142,7 +144,11 @@ void *GetMemory(unsigned long size) { return calloc(1, size); }
 void *GetClearedMemory(unsigned long size) { return calloc(1, size); }
 void *GetHunkMemory(unsigned long size) { return calloc(1, size); }
 void *GetClearedHunkMemory(unsigned long size) { return calloc(1, size); }
+#ifdef MAPS
+void FreeMemory(void *p) { free(p); }
+#else
 void FreeMemory(void *p) { }
+#endif
 void QDECL Com_Error(int level, const char *fmt, ...) { printf("Com_Error %s\n", fmt); exit(1); }
 void QDECL Com_Printf(const char *fmt, ...) { }
 
@@ -154,7 +160,7 @@ int ends_with(const char *s, const char *end) { return strlen(s) >= strlen(end) 
 /* "=== name" starts a file; it ends before the line end in front of the next one. */
 static void read_cases(void) {
 	int size;
-	char *p = load("cases.txt", &size);
+	char *p = load_file("cases.txt", &size);
 	while (p && (p = strstr(p, "=== "))) {
 		char *name = p + 4, *text = strchr(name, '\n'), *next;
 		*text++ = 0;
@@ -167,7 +173,7 @@ static void read_cases(void) {
 }
 static void read_files(void) {
 	int size;
-	char *p = strtok(load("files.lst", &size), "\n");
+	char *p = strtok(load_file("files.lst", &size), "\n");
 	for (; p; p = strtok(NULL, "\n")) files[numfiles++] = p;
 }
 
@@ -201,6 +207,9 @@ int main(int argc, char **argv) {
 	read_cases();
 	remove("botlib.log");
 	oracle_srand(1);
+#ifdef MAPS
+	run_maps();
+#else
 	if (!strcmp(argv[1], "scripts")) run_scripts();
 	else if (!strcmp(argv[1], "edge")) run_edge();
 	else if (!strcmp(argv[1], "basics")) run_basics();
@@ -211,5 +220,6 @@ int main(int argc, char **argv) {
 	else if (!strcmp(argv[1], "cases")) run_cases();
 	else if (!strcmp(argv[1], "library")) run_library();
 	else return 1;
+#endif
 	return 0;
 }

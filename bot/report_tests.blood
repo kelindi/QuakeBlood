@@ -123,6 +123,7 @@ pub fn Report.check(r: Report, name: str) needs { std.sys.Fs, std.sys.Env, std.t
 }
 
 /// The random numbers of the test programs.
+@derive(Copy)
 pub struct Pick {
     pub state: u64 = 0u64
 }

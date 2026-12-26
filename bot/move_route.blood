@@ -177,11 +177,11 @@ priv fn add_to_target(start: q.Vec3, end: q.Vec3, max: f32, mut dist: f32, mut t
 /// BotMovementViewTarget: a point `look_ahead` units along the way. `target` can also change
 /// when the result is false.
 pub fn Moves.movement_view_target<N: Nav>(
-    m: Moves, mut core: Core, mut nav: N, state: i32, goal: Option<Goal>, travel_flags: i32, look_ahead: f32,
+    m: Moves, mut core: Core, mut nav: N, state: i32, wanted: Option<Goal>, travel_flags: i32, look_ahead: f32,
     mut target: q.Vec3
 ) -> bool {
     let .Some(i) = move_state(m, mut core, state) else { return false }
-    let .Some(goal) = goal else { return false }
+    let .Some(goal) = wanted else { return false }
     let none: Vec<AvoidSpot> = []
     let number = m.states[i].last_reach
     let end = m.states[i].origin
@@ -219,9 +219,9 @@ priv fn sees<N: Nav>(mut nav: N, ent: i32, eye: q.Vec3, target: q.Vec3) -> bool 
 /// BotPredictVisiblePosition: the first point on the way to the goal that can be seen from it, or
 /// where the way enters the goal's area.
 pub fn predict_visible_position<N: Nav>(
-    mut nav: N, origin: q.Vec3, area: i32, goal: Option<Goal>, travel_flags: i32
+    mut nav: N, origin: q.Vec3, area: i32, wanted: Option<Goal>, travel_flags: i32
 ) -> Option<q.Vec3> {
-    let goal = goal?
+    let goal = wanted?
     if area == 0 || goal.area == 0 { return .None }
     let none: Vec<AvoidSpot> = []
     let step = RouteStep {

@@ -159,6 +159,8 @@ pub struct Weapons {
     /// weaponinfo_t images by weapon number; empty before setup. A weapon that the file does
     /// not define is all zeros.
     pub infos: Vec<Vec<u8>> = []
+    /// projectileinfo_t images in the order of the file.
+    pub projectiles: Vec<Vec<u8>> = []
     priv states: Vec<WeaponState> = []
 }
 
@@ -171,8 +173,14 @@ priv fn size_setting(mut core: Core, name: [u8], default: [u8]) -> u64 {
     core.vars.get_value(name).to_u64()
 }
 
+/// weaponconfig_t
+priv struct WeaponConfig {
+    weapons: Vec<Vec<u8>>
+    projectiles: Vec<Vec<u8>>
+}
+
 /// LoadWeaponConfig
-priv fn load_weapon_config(mut core: Core, filename: [u8]) -> Option<Vec<Vec<u8>>> needs { Files } {
+priv fn load_weapon_config(mut core: Core, filename: [u8]) -> Option<WeaponConfig> needs { Files } {
     let max_weapons = size_setting(mut core, b"max_weaponinfo", b"32")
     let max_projectiles = size_setting(mut core, b"max_projectileinfo", b"32")
     let path = cut(filename, 64)
@@ -224,14 +232,12 @@ priv fn load_weapon_config(mut core: Core, filename: [u8]) -> Option<Vec<Vec<u8>
             core.print(PRT_ERROR, "weapon ${text_of(weapon)} has no projectile in $name\n")
             return .None
         }
-        let found = false
-        for p in projectiles {
+        let found = for p in projectiles {
             if same(get_text(p, 0, 80), projectile) {
                 for k in 0..PROJECTILE_SIZE { weapons[i][344 + k] = p[k] }
-                found = true
-                break
+                break true
             }
-        }
+        } else { false }
         if !found {
             core.print(PRT_ERROR, "weapon ${text_of(weapon)} uses undefined projectile in $name\n")
             return .None
@@ -239,7 +245,7 @@ priv fn load_weapon_config(mut core: Core, filename: [u8]) -> Option<Vec<Vec<u8>
     }
     if weapons.len() == 0 { core.print(PRT_WARNING, "no weapon info loaded\n") }
     core.print(PRT_MESSAGE, "loaded $name\n")
-    .Some(move weapons)
+    .Some(WeaponConfig { weapons: move weapons, projectiles: move projectiles })
 }
 
 /// A state handle (1 to 64) as an index, or .None after printing why it is wrong.
@@ -265,11 +271,13 @@ priv fn weapon_state(w: Weapons, mut core: Core, handle: i32) -> Option<u64> {
 pub fn Weapons.setup(mut w: Weapons, mut core: Core) -> i32 needs { Files } {
     let filename = core.vars.text(b"weaponconfig", b"weapons.c")
     w.infos = []
-    let .Some(infos) = load_weapon_config(mut core, filename) else {
+    w.projectiles = []
+    let .Some(loaded) = load_weapon_config(mut core, filename) else {
         core.print(PRT_FATAL, "couldn't load the weapon config\n")
         return BLERR_CANNOTLOADWEAPONCONFIG
     }
-    w.infos = move infos
+    w.infos = loaded.weapons.clone()
+    w.projectiles = loaded.projectiles.clone()
     BLERR_NOERROR
 }
 
@@ -355,10 +363,12 @@ pub fn Weapons.choose_best(w: Weapons, weights: Weights, mut core: Core, state: 
     chosen
 }
 
-/// The weapons part of DumpWeaponConfig: lists the weapons in the log. The C function is not in
-/// a normal build. It lists all projectiles first; here only those that a weapon uses remain.
+/// DumpWeaponConfig: lists the projectiles and weapons in the log. The C function is not in a
+/// normal build.
 pub fn Weapons.log_config(w: Weapons, mut core: Core) {
     if !core.log.open { return }
-    let fields = weapon_fields()
+    let fields = projectile_fields()
+    for info in w.projectiles { core.write_log(write_structure(fields, info)) }
+    fields = weapon_fields()
     for info in w.infos { core.write_log(write_structure(fields, info)) }
 }

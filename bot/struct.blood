@@ -2,26 +2,40 @@
 namespace bot
 
 /// Field types (FT_*), and the size of FT_STRING fields.
+priv const FT_CHAR: i32 = 1
 priv const FT_INT: i32 = 2
 priv const FT_FLOAT: i32 = 3
 priv const FT_STRING: i32 = 4
+priv const FT_STRUCT: i32 = 6
 priv const MAX_STRINGFIELD: u64 = 80
 
-/// fielddef_t. `count` is 0 for a field that is not an array.
+/// fielddef_t, with the fields of a structdef_t in `sub`.
 priv struct Field {
     name: str
     at: u64
     kind: i32
+    /// FT_ARRAY and maxarray: 0 for a field that is not an array.
     count: u64 = 0u64
+    /// FT_UNSIGNED
+    unsigned: bool = false
+    /// FT_BOUNDED, floatmin and floatmax
+    bounds: Option<(f32, f32)> = .None
+    /// The fields and size of an FT_STRUCT field.
+    sub: Vec<Field> = []
+    sub_size: u64 = 0u64
 }
 
-/// ReadNumber: into an int or float field.
+/// ReadNumber
 @overflow(wrap)
-priv fn read_field_number(mut s: Source, mut core: Core, kind: i32, mut out: [u8], at: u64) -> bool needs { Files } {
+priv fn read_field_number(mut s: Source, mut core: Core, f: Field, mut out: [u8], at: u64) -> bool needs { Files } {
     let token = Token {}
     if !s.expect_any(mut core, mut token) { return false }
     let negative = false
     if token.kind == TT_PUNCTUATION {
+        if f.unsigned {
+            s.error(mut core, "expected unsigned value, found ${text_of(token.text)}")
+            return false
+        }
         if !token.is(b"-") {
             s.error(mut core, "unexpected punctuation ${text_of(token.text)}")
             return false
@@ -34,24 +48,57 @@ priv fn read_field_number(mut s: Source, mut core: Core, kind: i32, mut out: [u8
         return false
     }
     if (token.subtype & TT_FLOAT) != 0 {
-        if kind != FT_FLOAT {
+        if f.kind != FT_FLOAT {
             s.error(mut core, "unexpected float")
             return false
         }
-        put_f32(mut out, at, if negative { -token.float_value } else { token.float_value })
+        let value = if negative { -token.float_value } else { token.float_value }
+        if f.bounds is .Some(b) {
+            if value < b.0 || value > b.1 {
+                s.error(mut core, "float out of range [${six(b.0)}, ${six(b.1)}]")
+                return false
+            }
+        }
+        put_f32(mut out, at, value)
         return true
     }
     let value: i32 = token.int_value.to_i32()
     if negative { value = -value }
-    if kind == FT_FLOAT {
+    if f.kind == FT_FLOAT {
+        if f.bounds is .Some(b) {
+            if value.to_f32() < b.0 || value.to_f32() > b.1 {
+                s.error(mut core, "value $value out of range [${six(b.0)}, ${six(b.1)}]")
+                return false
+            }
+        }
         put_f32(mut out, at, value.to_f32())
         return true
     }
-    if value < -32768 || value > 32767 {
-        s.error(mut core, "value $value out of range [-32768, 32767]")
+    let (low, high) = if f.kind == FT_CHAR {
+        if f.unsigned { (0i32, 255i32) } else { (-128i32, 127i32) }
+    } else if f.unsigned { (0i32, 65535i32) } else { (-32768i32, 32767i32) }
+    if f.bounds is .Some(b) {
+        if !(low.to_f32() > b.0) { low = b.0.to_i32() }
+        if !(high.to_f32() < b.1) { high = b.1.to_i32() }
+    }
+    if value < low || value > high {
+        s.error(mut core, "value $value out of range [$low, $high]")
         return false
     }
-    put_i32(mut out, at, value)
+    if f.kind == FT_CHAR { out[at] = value.to_u8() } else { put_i32(mut out, at, value) }
+    true
+}
+
+/// ReadChar: a number, or a character in single quotes.
+priv fn read_field_char(mut s: Source, mut core: Core, f: Field, mut out: [u8], at: u64) -> bool needs { Files } {
+    let token = Token {}
+    if !s.expect_any(mut core, mut token) { return false }
+    if token.kind != TT_LITERAL {
+        s.unread_last()
+        return read_field_number(mut s, mut core, f, mut out, at)
+    }
+    let text = strip_quotes(token.text, '\'')
+    out[at] = if text.is_empty() { 0 } else { text[0] }
     true
 }
 
@@ -74,17 +121,28 @@ priv fn read_structure(mut s: Source, mut core: Core, fields: [Field], mut out: 
             return false
         }
         let array = fields[f].count > 0
-        let kind = fields[f].kind
         let at = fields[f].at
         if array && !s.expect_text(mut core, b"{") { return false }
         for _ in 0..std.num.max(fields[f].count, 1) {
             if array && s.check_text(mut core, b"}") { break }
-            if kind == FT_STRING {
+            if fields[f].kind == FT_STRUCT {
+                if fields[f].sub.is_empty() {
+                    s.error(mut core, "BUG: no sub structure defined")
+                    return false
+                }
+                // As in C, an error in there does not end this structure.
+                let end = at + fields[f].sub_size
+                let _ = read_structure(mut s, mut core, fields[f].sub, mut out[at..end])
+                at = end
+            } else if fields[f].kind == FT_CHAR {
+                if !read_field_char(mut s, mut core, fields[f], mut out, at) { return false }
+                at += 1
+            } else if fields[f].kind == FT_STRING {
                 if !s.expect_kind(mut core, TT_STRING, 0, mut token) { return false }
                 put_text(mut out, at, MAX_STRINGFIELD, strip_quotes(token.text, '"'))
                 at += MAX_STRINGFIELD
             } else {
-                if !read_field_number(mut s, mut core, kind, mut out, at) { return false }
+                if !read_field_number(mut s, mut core, fields[f], mut out, at) { return false }
                 at += 4
             }
             if array {
@@ -102,13 +160,26 @@ priv fn read_structure(mut s: Source, mut core: Core, fields: [Field], mut out: 
 
 /// WriteStructure: the struct as text that `read_structure` reads back.
 priv fn write_structure(fields: [Field], d: [u8]) -> str {
-    let out = "{\r\n"
+    let out = ""
+    write_struct_indented(mut out, fields, d, 0)
+    out
+}
+
+/// WriteStructWithIndent. As in C, a structure inside the structure is not written right: its fields
+/// are taken from the start of the outer one.
+priv fn write_struct_indented(mut out: str, fields: [Field], d: [u8], indent: u64) {
+    out.push("${tabs(indent)}{\r\n")
     for f in fields {
-        out.push("\t${f.name}\t")
+        out.push("${tabs(indent + 1)}${f.name}\t")
         if f.count > 0 { out.push("{") }
         for i in 0..std.num.max(f.count, 1) {
             if i > 0 { out.push(",") }
-            if f.kind == FT_STRING {
+            if f.kind == FT_STRUCT {
+                write_struct_indented(mut out, f.sub, d, indent + 1)
+            } else if f.kind == FT_CHAR {
+                let c = d[f.at + i].to_i32()
+                out.push("${if c > 127 { c - 256 } else { c }}")
+            } else if f.kind == FT_STRING {
                 out.push("\"${text_of(get_text(d, f.at + i * MAX_STRINGFIELD, MAX_STRINGFIELD))}\"")
             } else if f.kind == FT_FLOAT {
                 out.push(short_float(q.read_f32(d, f.at + i * 4)))
@@ -118,6 +189,5 @@ priv fn write_structure(fields: [Field], d: [u8]) -> str {
         }
         out.push(if f.count > 0 { "}\r\n" } else { "\r\n" })
     }
-    out.push("}\r\n")
-    out
+    out.push("${tabs(indent)}}\r\n")
 }

@@ -953,3 +953,87 @@ skill 1.5 { 1 0.5 }
 skill 1 { 1.5 0.5 2 5000000000 }
 === botfiles/char/15.c
 skill 1 { "1" 2 }
+=== botfiles/struct/0.c
+{ c 'x' uc 200 cb -5 ca {1,'b',-3,4} i 5 ui 65535 ib 15 f -2.5 fb 1 s "text" sa {"one","two"} in { ic 'q' ii 7 if 0.25 } ina { { ic 1 }, { ii 2 if 3 } } fa {1,2.5,-3} }
+=== botfiles/struct/1.c
+{ c 128 }
+=== botfiles/struct/2.c
+{ c -128 uc -1 }
+=== botfiles/struct/3.c
+{ uc 256 }
+=== botfiles/struct/4.c
+{ cb 6 }
+=== botfiles/struct/5.c
+{ cb -6 }
+=== botfiles/struct/6.c
+{ ui -1 }
+=== botfiles/struct/7.c
+{ ui 65536 }
+=== botfiles/struct/8.c
+{ ib 9 }
+=== botfiles/struct/9.c
+{ ib 10 }
+=== botfiles/struct/10.c
+{ ib 21 }
+=== botfiles/struct/11.c
+{ fb 0.25 }
+=== botfiles/struct/12.c
+{ fb 2 }
+=== botfiles/struct/13.c
+{ fb 0 }
+=== botfiles/struct/14.c
+{ fb -0.75 }
+=== botfiles/struct/15.c
+{ c 1.5 }
+=== botfiles/struct/16.c
+{ c '' }
+=== botfiles/struct/17.c
+{ c "x" }
+=== botfiles/struct/18.c
+{ i 'x' }
+=== botfiles/struct/19.c
+{ bug { } }
+=== botfiles/struct/20.c
+{ in { nope 1 } c 5 }
+=== botfiles/struct/21.c
+{ in 5 c 5 }
+=== botfiles/struct/22.c
+{ ina { { ic 1 } { ic 2 } } }
+=== botfiles/struct/23.c
+{ ca { } c 3 }
+=== botfiles/struct/24.c
+{ ca {1,2,3,4,5} }
+=== botfiles/struct/25.c
+{ ca {1,2} c 9 }
+=== botfiles/struct/26.c
+{ sa {"one" "two"} }
+=== botfiles/struct/27.c
+{ s 5 }
+=== botfiles/struct/28.c
+{ f x }
+=== botfiles/struct/29.c
+{ f + 1 }
+=== botfiles/struct/30.c
+{ c
+=== botfiles/struct/31.c
+c 1
+=== botfiles/struct/32.c
+{ zz 1 }
+=== botfiles/chat/rchat_quiet.c
+["hello", &"bot"] = 5
+{
+ "hi ", 0;
+ "greetings from ", 1, " to ", 2;
+}
+["hello", !"bot"] = 6 { "no bot here"; }
+[name, "who"] = 7 { "my name is mentioned"; WHO; }
+[&female, "you"] = 4 { "she says"; }
+[&male, "you"] = 4 { "he says"; }
+[&it, "you"] = 4.4 { "it says"; }
+[("my name is ", 0, " and I like ", 1)] = 9 { "hello ", 0, ", have some ", 1; }
+[("i will "|"we will ", 2), !"never"] = 3 { "will you ", 2, "?"; "you ", 2, " and ", THING; MISSING_LIST; }
+[<"tester", "bob">] = 8 { "tester or bob"; }
+[<"tester">, &"suck"] = 9 { "bot name"; }
+["the"] = 0 { "low"; }
+["kill", "fight"] = 5 { LOOPED; "too ", 7; WHO, " and ", WHO; }
+["death"] = 5 { }

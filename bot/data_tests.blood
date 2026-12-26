@@ -165,8 +165,10 @@ priv fn use_weapons(mut r: Report, mut core: Core, mut w: Weapons, mut weights: 
         r.out("X $i ")
         r.put_bytes(raw)
     }
-    let fields = weapon_fields()
+    let fields = projectile_fields()
     let listing = ""
+    for info in w.projectiles { listing.push(write_structure(fields, info)) }
+    fields = weapon_fields()
     for info in w.infos { if q.read_i32(info, 0) != 0 { listing.push(write_structure(fields, info)) } }
     r.put_str(listing)
     r.out("\n")

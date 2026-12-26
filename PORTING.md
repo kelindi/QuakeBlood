@@ -25,7 +25,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | vm, vm_interpreted | vm | done | |
 | vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | wip | browser: their job (native-speed game code) is done by translating QVM to WebAssembly |
 | be_aas_* including reach and debug | aas | done | not yet run against the real cm and server; per-frame reachability cost unmeasured |
-| be_ai_*, be_ea, be_interface, l_* | bot | part | merged; whole-game comparison so far on made-up navigation, real aas.World in progress |
+| be_ai_*, be_ea, be_interface, l_* | bot | done | crouch, ladder, BFG-jump and func_bobbing movement compared only on made-up navigation; unused helpers and debug-only messages left out |
 | tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | part | merged, materials compared with C; TrueType fonts missing (off in stock builds) |
 | tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | part | merged; NOTHING compiled or drawn by a real GPU yet; DDS loading and r_imageUpsample to connect |
 | tr_postprocess, tr_flares, tr_shadows, sun shadows, SSAO, HDR tonemap, bokeh, cubemaps, normal/parallax/specular/PBR modes | render + world | wip | |

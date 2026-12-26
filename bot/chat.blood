@@ -62,7 +62,7 @@ pub fn Chats.shutdown(mut c: Chats) { c = Chats {} }
 
 /// BotAllocChatState: 0 when all 64 are taken.
 pub fn Chats.alloc_state(mut c: Chats) -> i32 {
-    while c.states.len() < 65 { c.states.push(ChatState {}) }
+    for _ in c.states.len()..65 { c.states.push(ChatState {}) }
     for i in 1..65 {
         if !c.states[i].used {
             c.states[i] = ChatState { used: true, message: std.Vec.zeroed_u8(MAX_MESSAGE_SIZE + 1) }

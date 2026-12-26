@@ -191,6 +191,44 @@ void run_chat(void) {
 	mark("end");
 }
 
+/* Every kind of field that a structure can have. */
+#define OUTER 316
+static fielddef_t inner_fields[] = {
+	{ "ic", 0, FT_CHAR }, { "ii", 4, FT_INT }, { "if", 8, FT_FLOAT }, { NULL }
+};
+static structdef_t inner = { 12, inner_fields };
+static fielddef_t outer_fields[] = {
+	{ "c", 0, FT_CHAR }, { "uc", 1, FT_CHAR | FT_UNSIGNED }, { "cb", 2, FT_CHAR | FT_BOUNDED, 0, -5, 5 },
+	{ "ca", 4, FT_CHAR | FT_ARRAY, 4 }, { "i", 8, FT_INT }, { "ui", 12, FT_INT | FT_UNSIGNED },
+	{ "ib", 16, FT_INT | FT_BOUNDED, 0, 10.5f, 20 }, { "f", 20, FT_FLOAT }, { "fb", 24, FT_FLOAT | FT_BOUNDED, 0, 0.5f, 1.5f },
+	{ "s", 28, FT_STRING }, { "sa", 108, FT_STRING | FT_ARRAY, 2 }, { "in", 268, FT_STRUCT, 0, 0, 0, &inner },
+	{ "ina", 280, FT_STRUCT | FT_ARRAY, 2, 0, 0, &inner }, { "bug", 0, FT_STRUCT }, { "fa", 304, FT_FLOAT | FT_ARRAY, 3 }, { NULL }
+};
+static structdef_t outer = { OUTER, outer_fields };
+static void structure(char *name) {
+	static char text[1 << 16];
+	unsigned char data[OUTER];
+	source_t *s;
+	FILE *fp;
+	int i;
+	memset(data, 0, sizeof data);
+	PC_SetBaseFolder("botfiles");
+	s = LoadSourceFile(name);
+	out("%d\n", ReadStructure(s, &outer, (char *) data));
+	drain();
+	for (i = 0; i < OUTER; i++) out("%02x", data[i]);
+	out("\n");
+	outer_fields[13].name = NULL;	/* C can't write one without a definition */
+	fp = fopen("struct.tmp", "wb");
+	WriteStructure(fp, &outer, (char *) data);
+	fclose(fp);
+	fp = fopen("struct.tmp", "rb");
+	text[fread(text, 1, sizeof text - 1, fp)] = 0;
+	fclose(fp);
+	put_text(text);
+	out("\n");
+}
+
 /* A hand-written file, read by the part of the library that its folder names. */
 static void run_case(char *path) {
 	char *name = path + 9;
@@ -208,6 +246,7 @@ static void run_case(char *path) {
 		static char *begins[] = { "chat/syn", "chat/rnd", "chat/match", "chat/rchat" };
 		for (k = 0; k < 4; k++) LibVarSet(files[k], strncmp(name, begins[k], strlen(begins[k])) ? "chat/none.c" : name);
 		if (strstr(name, "full")) { LibVarSet("synfile", "chat/syn_full.c"); LibVarSet("rndfile", "chat/rnd_full.c"); }
+		if (strstr(name, "quiet")) LibVarSet("nochat", "1");
 		out("%d\n", BotSetupChatAI());
 		drain();
 		oracle_dump_chat(0);
@@ -237,6 +276,8 @@ static void run_case(char *path) {
 		drain();
 		if (!h) test_weapons();
 		BotShutdownWeaponAI();
+	} else if (!strncmp(name, "struct/", 7)) {
+		structure(name);
 	} else if (!strncmp(name, "item/", 5)) {
 		LibVarSet("itemconfig", name);
 		LibVarSet("max_iteminfo", strstr(name, "few") ? "2" : strstr(name, "minus") ? "-5" : "256");

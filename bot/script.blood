@@ -253,13 +253,7 @@ priv fn read_number(mut s: Script, mut core: Core, mut token: Token) -> bool {
 priv fn read_punctuation(mut s: Script, mut token: Token) -> bool {
     for n in 0..PUNCTUATIONS.len() {
         let p = PUNCTUATIONS[n]
-        let hit = true
-        for k in 0..p.len() {
-            if peek(s, k) != p.byte(k) {
-                hit = false
-                break
-            }
-        }
+        let hit = for k in 0..p.len() { if peek(s, k) != p.byte(k) { break false } } else { true }
         if hit {
             s.at += p.len()
             token.text = std.bytes.of_str(p)

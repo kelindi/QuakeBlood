@@ -1,0 +1,385 @@
+/// Bots walking through real maps on the real navigation and collision code, step for step with
+/// oracle/oracle_maps.c. The maps come from `sh aas/oracle/unpack.sh`.
+///
+/// MAPS=all tries every map, MAPS=name,name those; a few otherwise.
+namespace bot
+
+/// One bot.
+@derive(Copy)
+pub struct Walker {
+    pub goals: i32 = 0i32
+    pub moves: i32 = 0i32
+    pub flags: i32 = 0i32
+    pub until: i32 = 0i32
+    pub teleported: bool = false
+    pub crouched: bool = false
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub velocity: q.Vec3 = q.Vec3.ZERO
+    pub view: q.Vec3 = q.Vec3.ZERO
+}
+
+@derive(Copy)
+pub struct Mover {
+    pub model: i32
+    pub ent: i32
+    pub height: f32
+}
+
+pub struct Walk {
+    pub r: Report = Report { digest: true }
+    pub p: Pick = Pick {}
+    pub nav: RealNav = RealNav {}
+    pub lib: Library = Library.new()
+    pub result: MoveResult = MoveResult {}
+    pub inventory: Vec<i32> = Vec.filled(256, 0)
+    pub walkers: Vec<Walker> = [Walker {}, Walker {}, Walker {}, Walker {}]
+    pub movers: Vec<Mover> = []
+    pub items: Vec<(q.Vec3, i32)> = []
+    pub tick: i32 = 0i32
+}
+
+priv const WALKERS: i32 = 4
+priv const FIRST_MOVER: i32 = 16
+priv const FIRST_ITEM: i32 = 100
+priv const FRAMES: i32 = 150
+
+pub fn Walk.goal(mut g: Walk, goal: Goal) {
+    g.r.out(" ${goal.area} ${goal.entity} ${goal.number} ${hex(goal.flags.to_u32().to_u64())} ${goal.item_info}")
+    g.r.put_vec(goal.origin)
+    g.r.put_vec(goal.mins)
+    g.r.put_vec(goal.maxs)
+}
+
+pub fn Walk.report(mut g: Walk, ent: i32, state: [u8]) { g.r.out(" ${g.lib.update_entity(mut g.nav, ent, state)}") }
+
+/// A bot_entitystate_t.
+priv fn entity_state(kind: i32, origin: q.Vec3, box: (q.Vec3, q.Vec3), solid: i32, model: i32, weapon: i32) -> Vec<u8> {
+    let state = std.Vec.zeroed_u8(112)
+    q.write_i32(mut state, 0, kind)
+    q.write_vec3(mut state, 8, origin)
+    q.write_vec3(mut state, 32, origin)
+    q.write_vec3(mut state, 44, box.0)
+    q.write_vec3(mut state, 56, box.1)
+    q.write_i32(mut state, 72, solid)
+    q.write_i32(mut state, 76, model)
+    q.write_i32(mut state, 100, weapon)
+    state
+}
+
+/// Movers go up and down by up to their height; items stay; now and then a grapple hook flies.
+pub fn Walk.entities(mut g: Walk) {
+    for i in 0..g.movers.len() {
+        let phase = (g.tick + i.to_i32() * 7) % 80
+        if phase > 40 { phase = 80 - phase }
+        let ent = g.movers[i].ent
+        let model = g.movers[i].model
+        let origin = q.Vec3.new(0.0, 0.0, -g.movers[i].height * phase.to_f32() / 40.0)
+        g.nav.place.solids[ent.to_u64()].origin = origin
+        g.report(ent, entity_state(4, origin, g.nav.place.bounds(model), 3, model, 0))
+    }
+    for i in 0i32..WALKERS {
+        let origin = g.walkers[i.to_u64()].origin
+        g.nav.place.solids[i.to_u64()].origin = origin
+        let state = entity_state(1, origin, presence_box(PRESENCE_NORMAL), 2, 0, i)
+        q.write_vec3(mut state, 32, q.Vec3.ZERO)
+        g.report(i, state)
+    }
+    if g.tick % 10 == 0 {
+        let box = (q.Vec3.new(-15.0, -15.0, -15.0), q.Vec3.new(15.0, 15.0, 15.0))
+        for i in 0..g.items.len() {
+            let (origin, model) = g.items[i]
+            let state = entity_state(2, origin, box, 1, model, 0)
+            if (g.tick / 10 + i.to_i32()) % 5 == 0 { state.clear() }
+            g.report(FIRST_ITEM + i.to_i32(), state)
+        }
+    }
+    if g.tick % 16 == 0 {
+        let state = entity_state(3, g.walkers[0].origin, (q.Vec3.ZERO, q.Vec3.ZERO), 0, 0, 10)
+        q.write_vec3(mut state, 32, q.Vec3.ZERO)
+        if g.tick % 32 == 0 { state.clear() }
+        g.report(90, state)
+    }
+}
+
+/// Puts a bot at the start of a random way of travelling, wanting its end, or in a random area.
+pub fn Walk.settle(mut g: Walk, n: u64) {
+    g.walkers[n].until = g.tick + 20 + g.p.next(30)
+    g.walkers[n].velocity = q.Vec3.ZERO
+    g.walkers[n].view = q.Vec3.ZERO
+    g.lib.empty_goal_stack(g.walkers[n].goals)
+    g.walkers[n].flags = if g.p.any(3) { TFL_DEFAULT } else { 0x7FFFFFFF }
+    let ways = g.nav.world.reachability.len()
+    if g.p.any(3) && ways > 1 {
+        let number = 1 + g.p.index(ways - 1)
+        let kind = 2 + g.p.next(18)
+        for _ in 1..ways {
+            if g.nav.world.reachability[number].travel_type & TRAVELTYPE_MASK == kind { break }
+            number += 1
+            if number >= ways { number = 1 }
+        }
+        let reach = g.nav.reachability_from_num(number.to_i32())
+        let origin = reach.start
+        if g.p.any(2) {
+            origin.x += g.p.float(-60.0, 60.0)
+            origin.y += g.p.float(-60.0, 60.0)
+        }
+        g.walkers[n].origin = origin
+        g.lib.push_goal(g.walkers[n].goals, Goal {
+            area: reach.area, origin: reach.end, mins: q.Vec3.new(-8.0, -8.0, -8.0), maxs: q.Vec3.new(8.0, 8.0, 8.0)
+        })
+        g.walkers[n].flags = 0x7FFFFFFF
+        g.r.out("place $number ${reach.travel_type}")
+    } else {
+        let area = 1 + g.p.next((g.nav.world.num_areas - 1).to_u64())
+        let center = g.nav.world.area(area).center
+        let floor = g.nav.drop_to_floor(center, q.Vec3.ZERO, q.Vec3.ZERO)
+        g.walkers[n].origin = floor ?? center
+        g.r.out("place in $area ${flag(floor.is_some())}")
+    }
+    g.r.put_vec(g.walkers[n].origin)
+    g.r.out("\n")
+}
+
+pub fn Walk.choose_goal(mut g: Walk, n: u64) {
+    let s = g.walkers[n].goals
+    let origin = g.walkers[n].origin
+    let flags = g.walkers[n].flags
+    let top = g.lib.top_goal(s)
+    if top is .Some(t) {
+        if Library.touching_goal(origin, t) {
+            g.r.out(" touching")
+            g.lib.set_avoid_goal_time(g.nav, s, t.number, -1.0)
+            g.lib.pop_goal(s)
+            top = g.lib.top_goal(s)
+        }
+    }
+    if top.is_some() && g.p.any(12) { return }
+    for k in 0..256 { g.inventory[k] = if g.p.any(3) { g.p.next(100) } else { 0 } }
+    if top.is_none() {
+        g.r.out(" ltg ${flag(g.lib.choose_long_term_goal(mut g.nav, s, origin, g.inventory, flags))}")
+    } else {
+        let limit = g.p.float(100.0, 3000.0)
+        g.r.out(" nbg ${flag(g.lib.choose_nearby_goal(mut g.nav, s, origin, g.inventory, flags, top, limit))}")
+    }
+    let chosen = g.lib.top_goal(s)
+    g.r.out(" ${flag(chosen.is_some())}")
+    g.goal(chosen ?? Goal {})
+}
+
+/// The parts of the game's movement that the prediction leaves out.
+pub fn Walk.carry(mut g: Walk, n: u64) {
+    let area = g.nav.world.point_area_num(g.walkers[n].origin)
+    if area == 0 { return }
+    let contents = g.nav.world.setting(area).contents
+    let teleports = contents & aas.AREACONTENTS_TELEPORTER != 0
+    let pushes = contents & aas.AREACONTENTS_JUMPPAD != 0
+    if !teleports && !pushes { return }
+    let number = g.nav.next_area_reachability(area, 0)
+    while number != 0 {
+        let reach = g.nav.reachability_from_num(number)
+        if teleports && reach.travel() == TRAVEL_TELEPORT {
+            g.walkers[n].origin = reach.end
+            g.walkers[n].velocity = q.Vec3.ZERO
+            g.walkers[n].teleported = true
+            return
+        }
+        if pushes && reach.travel() == TRAVEL_JUMPPAD {
+            g.walkers[n].velocity = q.Vec3.new((reach.end.x - reach.start.x) * 0.5, (reach.end.y - reach.start.y) * 0.5, 700.0)
+            return
+        }
+        number = g.nav.next_area_reachability(area, number)
+    }
+}
+
+/// What the bot asks for besides its movement.
+pub fn Walk.look(mut g: Walk, n: u64, goal: Option<Goal>) {
+    let w = g.walkers[n]
+    if goal.is_some() && !g.p.any(4) {
+        let target = q.Vec3.ZERO
+        let ahead = g.p.float(50.0, 400.0)
+        g.r.out(" view ${flag(g.lib.movement_view_target(mut g.nav, w.moves, goal, w.flags, ahead, mut target))}")
+        g.r.put_vec(target)
+    }
+    if goal.is_some() && !g.p.any(12) {
+        let area = g.nav.world.point_area_num(w.origin)
+        let seen = Library.predict_visible_position(mut g.nav, w.origin, area, goal, w.flags)
+        g.r.out(" seen ${flag(seen.is_some())}")
+        g.r.put_vec(seen ?? q.Vec3.ZERO)
+    }
+    if !g.p.any(10) { g.r.out(" at ${g.lib.reachability_area(mut g.nav, w.origin, n.to_i32())}") }
+    if g.result.failure != 0 || g.result.blocked != 0 {
+        if g.result.failure != 0 { g.lib.reset_avoid_reach(w.moves) }
+        let x = g.p.float(-1.0, 1.0)
+        let dir = q.Vec3.new(x, g.p.float(-1.0, 1.0), 0.0)
+        let how = if g.p.any(3) { MOVE_WALK } else if g.p.any(2) { MOVE_JUMP } else { MOVE_CROUCH }
+        g.r.out(" aside ${flag(g.lib.move_in_direction(mut g.nav, w.moves, dir, 400.0, how))}")
+    }
+}
+
+pub fn Walk.move_flags(mut g: Walk, n: u64, ground: bool) -> i32 {
+    let flags = (if ground { MFL_ONGROUND } else { 0 }) | (if g.walkers[n].teleported { MFL_TELEPORTED } else { 0 })
+    if !g.p.any(30) { flags = flags | (if g.p.any(2) { MFL_WATERJUMP } else { MFL_WALK }) }
+    if !g.p.any(30) { flags = flags | MFL_GRAPPLEPULL }
+    g.walkers[n].teleported = false
+    flags
+}
+
+/// The bot's command, carried out by the movement prediction.
+pub fn Walk.advance(mut g: Walk, n: u64, presence: i32, ground: bool) {
+    let client = n.to_i32()
+    let i = g.lib.get_input(client, 0.1) ?? Input {}
+    g.lib.reset_input(client)
+    g.r.put_vec(i.dir)
+    g.r.out(" ${bits(i.speed)} ${hex(i.action_flags.to_u32().to_u64())} ${i.weapon}")
+    g.r.put_vec(i.view_angles)
+    let cmd = i.dir.scale(i.speed)
+    g.walkers[n].crouched = i.action_flags & ACTION_CROUCH != 0
+    if i.action_flags & (ACTION_JUMP | ACTION_MOVEUP) != 0 { cmd.z = 400.0 }
+    if g.walkers[n].crouched { cmd.z = -400.0 }
+    let moved = g.nav.predict_client_movement(MovePlan {
+        ent: client, origin: g.walkers[n].origin, presence_type: presence, on_ground: ground, velocity: g.walkers[n].velocity,
+        cmd_move: cmd, cmd_frames: 1, max_frames: 1, frame_time: 0.1
+    })
+    g.walkers[n].origin = moved.end
+    g.walkers[n].velocity = moved.velocity
+    g.carry(n)
+    g.r.out(" now")
+    g.r.put_vec(g.walkers[n].origin)
+    g.r.put_vec(g.walkers[n].velocity)
+    g.r.out("\n")
+}
+
+pub fn Walk.step(mut g: Walk, n: u64) {
+    let presence = if g.walkers[n].crouched { PRESENCE_CROUCH } else { PRESENCE_NORMAL }
+    if g.tick >= g.walkers[n].until { g.settle(n) }
+    let client = n.to_i32()
+    g.r.out("bot $n")
+    g.choose_goal(n)
+    let origin = g.walkers[n].origin
+    let ground = g.nav.on_ground(origin, presence, client)
+    let s = g.walkers[n].moves
+    g.lib.init_move_state(s, InitMove {
+        origin, velocity: g.walkers[n].velocity, view_offset: q.Vec3.new(0.0, 0.0, if g.walkers[n].crouched { 12.0 } else { 26.0 }),
+        entity: client, client, think_time: 0.1, presence_type: presence, view_angles: g.walkers[n].view,
+        or_move_flags: g.move_flags(n, ground)
+    })
+    if !g.p.any(60) {
+        let spot = origin
+        spot.x += g.p.float(-100.0, 100.0)
+        let radius = g.p.float(20.0, 200.0)
+        g.lib.add_avoid_spot(s, spot, radius, g.p.next(3))
+    }
+    let goal = g.lib.top_goal(g.walkers[n].goals)
+    g.lib.move_to_goal(mut g.nav, mut g.result, s, goal, g.walkers[n].flags)
+    let m = g.result
+    g.r.out(" result ${m.failure} ${m.kind} ${m.blocked} ${m.block_entity} ${m.travel_type} ${hex(m.flags.to_u32().to_u64())} ${m.weapon}")
+    g.r.put_vec(m.move_dir)
+    g.r.put_vec(m.ideal_view_angles)
+    g.look(n, goal)
+    if m.flags & (MOVERESULT_MOVEMENTVIEW | MOVERESULT_MOVEMENTVIEWSET | MOVERESULT_SWIMVIEW) != 0 { g.walkers[n].view = m.ideal_view_angles }
+    g.advance(n, presence, ground)
+    g.nav.tell(mut g.lib.core)
+    g.r.drain(mut g.lib.core)
+}
+
+/// The solid movers of the map, and its items.
+pub fn Walk.find_entities(mut g: Walk) {
+    let solid: [str; 6] = ["func_plat", "func_bobbing", "func_door", "func_button", "func_train", "func_static"]
+    let (mins, maxs) = presence_box(PRESENCE_NORMAL)
+    for i in 0..4 { g.nav.place.solids[i] = Solid { contents: CONTENTS_BODY, mins, maxs } }
+    let e = g.nav.next_bsp_entity(0)
+    while e != 0 {
+        let ent = e
+        e = g.nav.next_bsp_entity(e)
+        let .Some(name) = g.nav.value_for_bsp_epair_key(ent, "classname") else { continue }
+        let which: u64 = 0
+        while which < 6 && solid[which] != name { which += 1 }
+        if which < 6 {
+            let model = g.nav.value_for_bsp_epair_key(ent, "model") ?? ""
+            let slot = FIRST_MOVER + g.movers.len().to_i32()
+            if slot >= 64 || !model.starts_with("*") { continue }
+            let number = q.atoi(std.bytes.of_str(model[1..model.len()]))
+            let (lo, hi) = g.nav.place.bounds(number)
+            g.movers.push(Mover { model: number, ent: slot, height: if which < 2 { hi.z - lo.z } else { 0.0 } })
+            g.nav.place.solids[slot.to_u64()] = Solid { contents: CONTENTS_SOLID, model: number }
+        } else if g.items.len() < 256 {
+            let .Some(origin) = g.nav.vector_for_bsp_epair_key(ent, "origin") else { continue }
+            if name.starts_with("item_") || name.starts_with("weapon_") || name.starts_with("ammo_") { g.items.push((origin, 1 + g.p.next(51))) }
+        }
+    }
+}
+
+pub fn Walk.set(mut g: Walk, name: str, value: str) { g.lib.set_variable(std.bytes.of_str(name), std.bytes.of_str(value)) }
+
+pub fn Walk.play(mut g: Walk, name: str) needs { Files } {
+    let checksum = g.nav.place.map.checksum.to_i32()
+    g.p.state = checksum.to_i64().to_u64() & 0xFFFFFFFF
+    g.lib.core.rand.seed(checksum.to_u32())
+    g.set("sv_mapChecksum", "$checksum")
+    g.set("maxclients", "16")
+    g.set("g_gametype", if name.contains("ctf") { "4" } else { "0" })
+    g.set("itemconfig", "items.c")
+    if checksum & 1 != 0 { g.set("offhandgrapple", "1") }
+    g.r.out("setup ${g.lib.setup(mut g.nav)}")
+    let loaded = g.lib.load_map(mut g.nav, std.bytes.of_str(name))
+    g.r.out(" map $loaded\n")
+    g.r.drain(mut g.lib.core)
+    if loaded != 0 || g.nav.world.num_areas < 2 { return }
+    g.find_entities()
+    for i in 0..100000 {
+        if g.nav.world.initialized { break }
+        let _ = g.lib.start_frame(mut g.nav, i.to_f32() * 0.001)
+    }
+    for i in 0..4 {
+        g.walkers[i].goals = g.lib.alloc_goal_state(i.to_i32())
+        g.walkers[i].moves = g.lib.alloc_move_state()
+        let file = std.bytes.of_str(if i & 1 == 1 { "bots/major_i.c" } else { "bots/sarge_i.c" })
+        g.r.out("weights ${g.lib.load_item_weights(g.walkers[i].goals, file)}\n")
+    }
+    for tick in 0i32..FRAMES {
+        g.tick = tick
+        g.r.out("frame $tick ${g.lib.start_frame(mut g.nav, 100.0 + tick.to_f32() * 0.1)}")
+        g.entities()
+        if tick % 5 == 0 { g.lib.update_entity_items(mut g.nav) }
+        g.r.out("\n")
+        for i in 0..4 { g.step(i) }
+    }
+}
+
+priv fn some_maps() -> Vec<str> { ["oa_dm1", "oa_dm4", "am_underworks", "ps37ctf", "fan", "oa_bases3", "aggressor", "wrackdm17"] }
+
+priv fn walk_maps(from: u64, step: u64)
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.Malformed, assets.BadPak, assets.FsError, cm.BadMap }
+{
+    let s = sample(false)?
+    let lines = std.sys.Fs.read_text("bot/oracle/fixtures/maps.txt")?.lines()
+    let wanted = std.sys.Env.var("MAPS") ?? ""
+    let folder = std.sys.Env.var("BOT_FULL")
+    let bad = ""
+    let tried: u64 = 0
+    provide { SampleFiles(s) } {
+        for i in 0..lines.len() {
+            let name = lines[i].split(" ")[0]
+            let chosen = wanted == "all" || (wanted.is_empty() && some_maps().contains(name)) || wanted.split(",").contains(name)
+            if !chosen { continue }
+            tried += 1
+            if tried % step != from { continue }
+            let g = Walk {}
+            g.nav.place.map = cm.Map.load("maps/$name.bsp", std.sys.Fs.read("out/aas-maps/$name.bsp")?, false)?
+            g.nav.file = std.sys.Fs.read("out/aas-maps/$name.aas")?
+            g.play(name)
+            g.r.mark(name)
+            if folder is .Some(f) { std.sys.Fs.write("$f/map_$name.txt", g.r.full.view_of().to_vec())? }
+            let got = g.r.text.to_str()?.trim()
+            assert !g.nav.place.broken
+            if got != lines[i] { bad.push("$got\n    in C: ${lines[i]}\n") }
+        }
+    }
+    assert tried > 0
+    if !bad.is_empty() { std.test.fail_msg(bad) }
+}
+
+test "bots on real maps match C, part 1" { provide { std.sys.Host } { walk_maps(0, 2)? } }
+
+test "bots on real maps match C, part 2" { provide { std.sys.Host } { walk_maps(1, 2)? } }

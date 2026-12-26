@@ -28,7 +28,7 @@ pub fn Sources.load(mut h: Sources, mut core: Core, filename: [u8]) -> i32 needs
     if i >= MAX_SOURCES { return 0 }
     core.set_base_folder(b"")
     let .Some(source) = load_source(core, filename) else { return 0 }
-    while h.open.len() <= i { h.open.push(Source {}) }
+    for _ in h.open.len()..=i { h.open.push(Source {}) }
     h.open[i] = move source
     i.to_i32()
 }

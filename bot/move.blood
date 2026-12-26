@@ -252,7 +252,7 @@ priv fn fly_on<N: Nav>(
 /// BotMoveToGoal: moves the bot through its Actions. `result` is the game's struct as it was
 /// before: the C code leaves some fields alone when it returns early.
 pub fn Moves.move_to_goal<N: Nav>(
-    mut m: Moves, mut core: Core, mut a: Actions, mut nav: N, mut result: MoveResult, state: i32, goal: Option<Goal>, travel_flags: i32
+    mut m: Moves, mut core: Core, mut a: Actions, mut nav: N, mut result: MoveResult, state: i32, wanted: Option<Goal>, travel_flags: i32
 ) {
     result.failure = 0
     result.kind = 0
@@ -262,7 +262,7 @@ pub fn Moves.move_to_goal<N: Nav>(
     result.flags = 0
     let .Some(i) = start_move(mut m, mut core, state) else { return }
     reset_grapple(mut m.states[i], mut core, mut nav)
-    let .Some(goal) = goal else {
+    let .Some(goal) = wanted else {
         result.failure = 1
         return
     }

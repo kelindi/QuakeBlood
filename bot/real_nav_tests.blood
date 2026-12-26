@@ -1,0 +1,238 @@
+/// Test support: the bot library's navigation service on the real `aas.World` and the real
+/// collision code, with a few solid things in the map, as in oracle/oracle_world.c.
+namespace bot
+
+/// Something solid that moves: an inline model of the map, or a box when `model` is 0.
+@derive(Copy, Eq)
+pub struct Solid {
+    pub contents: i32 = 0i32
+    pub model: i32 = 0i32
+    pub origin: q.Vec3 = q.Vec3.ZERO
+    pub mins: q.Vec3 = q.Vec3.ZERO
+    pub maxs: q.Vec3 = q.Vec3.ZERO
+}
+
+pub const NUM_SOLIDS: u64 = 64
+
+pub struct Scene {
+    pub map: cm.Map = cm.Map.empty()
+    pub solids: Vec<Solid> = Vec.filled(NUM_SOLIDS, Solid {})
+    /// Something asked about a model that the map doesn't have. C stops there.
+    pub broken: bool = false
+}
+
+pub fn Scene.bounds(mut p: Scene, model: i32) -> (q.Vec3, q.Vec3) {
+    let found = try p.map.model_bounds(model)
+    if found is .Ok(b) { return b }
+    p.broken = true
+    (q.Vec3.ZERO, q.Vec3.ZERO)
+}
+
+priv fn Scene.shape(mut p: Scene, s: Solid) -> i32 {
+    if s.model == 0 { return p.map.temp_box_model(s.mins, s.maxs, false) }
+    s.model
+}
+
+/// SV_ClipToEntity
+pub fn Scene.clip(mut p: Scene, n: i32, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, mask: i32) -> q.Trace {
+    let miss = q.Trace { end, entity: ENTITYNUM_NONE }
+    if n < 0 || n.to_u64() >= NUM_SOLIDS { return miss }
+    let s = p.solids[n.to_u64()]
+    if s.contents & mask == 0 { return miss }
+    let shape = p.shape(s)
+    let found = try p.map.transformed_box_trace(start, end, mins, maxs, shape, mask, s.origin, q.Vec3.ZERO, false)
+    let .Ok(hit) = found else {
+        p.broken = true
+        return miss
+    }
+    hit.entity = if hit.fraction < 1.0 { n } else { ENTITYNUM_NONE }
+    hit
+}
+
+impl aas.Host for Scene {
+    fn trace(mut h: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, pass_ent: i32, mask: i32) -> q.Trace {
+        let best = h.map.box_trace(start, end, mins, maxs, 0, mask, false) catch { cm.BadModel { .. } => q.Trace { end } }
+        best.entity = if best.fraction != 1.0 { ENTITYNUM_WORLD } else { ENTITYNUM_NONE }
+        if best.fraction == 0.0 { return best }
+        for i in 0i32..64 {
+            if best.all_solid { break }
+            if i == pass_ent || h.solids[i.to_u64()].contents == 0 { continue }
+            let one = h.clip(i, start, mins, maxs, end, mask)
+            if one.all_solid {
+                best.all_solid = true
+                one.entity = i
+            } else if one.start_solid {
+                best.start_solid = true
+                one.entity = i
+            }
+            if one.fraction < best.fraction {
+                one.start_solid = one.start_solid || best.start_solid
+                best = one
+            }
+        }
+        best
+    }
+    fn entity_trace(mut h: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, ent: i32, mask: i32) -> q.Trace {
+        h.clip(ent, start, mins, maxs, end, mask)
+    }
+    fn point_contents(mut h: Self, point: q.Vec3) -> i32 {
+        let c = h.map.point_contents(point, 0) catch { cm.BadModel { .. } => 0 }
+        for i in 0..NUM_SOLIDS {
+            let s = h.solids[i]
+            if s.contents == 0 { continue }
+            let shape = h.shape(s)
+            c = c | (h.map.transformed_point_contents(point, shape, s.origin, q.Vec3.ZERO) catch { cm.BadModel { .. } => 0 })
+        }
+        c
+    }
+    fn in_pvs(mut h: Self, a: q.Vec3, b: q.Vec3) -> bool { true }
+    fn model_bounds(mut h: Self, model: i32, angles: q.Vec3) -> aas.ModelBounds {
+        let (mins, maxs) = h.bounds(model)
+        if angles.x == 0.0 && angles.y == 0.0 && angles.z == 0.0 { return aas.ModelBounds { mins, maxs } }
+        let corner = q.Vec3.ZERO
+        for i in 0..3 { corner.set(i, std.num.max(std.f32.abs(mins.at(i)), std.f32.abs(maxs.at(i)))) }
+        let r = corner.length()
+        aas.ModelBounds { mins: q.Vec3.new(-r, -r, -r), maxs: q.Vec3.new(r, r, r) }
+    }
+}
+
+/// The world and its navigation.
+pub struct RealNav {
+    pub place: Scene = Scene {}
+    pub world: aas.World = aas.World {}
+    /// The map's .aas file.
+    pub file: Vec<u8> = []
+}
+
+pub fn RealNav.tell(mut n: RealNav, mut core: Core) {
+    for m in std.mem.take(mut n.world.messages) {
+        // C prints this one in the middle of a call, so its place differs.
+        if m.text != "trigger_push start solid\n" { core.print(m.kind, m.text.clone()) }
+    }
+}
+
+impl Nav for RealNav {
+    fn setup(mut n: Self, mut core: Core) -> i32 {
+        n.world = aas.World.new(aas.Options {
+            max_clients: core.vars.value(b"maxclients", b"128").to_i32(), max_entities: core.vars.value(b"maxentities", b"1024").to_i32()
+        })
+        let _ = core.vars.value(b"saveroutingcache", b"0")
+        BLERR_NOERROR
+    }
+    fn load_map(mut n: Self, mut core: Core, name: [u8]) -> i32 {
+        let map = text_of(name)
+        let checksum = n.place.map.checksum.to_i32()
+        let loaded = try n.world.load_map(mut n.place, map, n.file, n.place.map.entity_string.clone(), checksum)
+        core.print(PRT_MESSAGE, "trying to load maps/$map.aas\n")
+        if loaded is .Err(e) {
+            n.tell(mut core)
+            return e.code()
+        }
+        core.print(PRT_MESSAGE, "loaded maps/$map.aas\n")
+        n.tell(mut core)
+        BLERR_NOERROR
+    }
+    fn start_frame(mut n: Self, mut core: Core, time: f32) -> i32 {
+        n.world.start_frame(mut n.place, time)
+        n.tell(mut core)
+        BLERR_NOERROR
+    }
+    fn update_entity(mut n: Self, mut core: Core, ent: i32, state: [u8]) -> i32 {
+        let given: Option<aas.EntityState> = if state.is_empty() { .None } else {
+            .Some(aas.EntityState {
+                kind: q.read_i32(state, 0), origin: q.read_vec3(state, 8), old_origin: q.read_vec3(state, 32), mins: q.read_vec3(state, 44),
+                maxs: q.read_vec3(state, 56), solid: q.read_i32(state, 72), model_index: q.read_i32(state, 76), weapon: q.read_i32(state, 100)
+            })
+        }
+        if n.world.update_entity(mut n.place, ent, given) { BLERR_NOERROR } else { BLERR_NOAASFILE }
+    }
+    fn shutdown(mut n: Self, mut core: Core) { n.world.shutdown() }
+    fn time(n: Self) -> f32 { n.world.time }
+    fn loaded(n: Self) -> bool { n.world.loaded }
+
+    fn point_area_num(mut n: Self, point: q.Vec3) -> i32 { n.world.point_area_num(point) }
+    fn area_reachability(mut n: Self, area: i32) -> i32 { n.world.area_reachability(area) }
+    fn area_presence_type(mut n: Self, area: i32) -> i32 { n.world.area_presence_type(area) }
+    fn area_lava(mut n: Self, area: i32) -> bool { n.world.area_lava(area) }
+    fn area_slime(mut n: Self, area: i32) -> bool { n.world.area_slime(area) }
+    fn area_jump_pad(mut n: Self, area: i32) -> bool { n.world.area_jump_pad(area) }
+    fn area_do_not_enter(mut n: Self, area: i32) -> bool { n.world.area_do_not_enter(area) }
+    fn area_contents_travel_flags(mut n: Self, area: i32) -> i32 { n.world.area_contents_travel_flags(area) }
+    fn travel_flag_for_type(n: Self, travel_type: i32) -> i32 { aas.travel_flag_for_type(travel_type) }
+    fn trace_areas(mut n: Self, start: q.Vec3, end: q.Vec3, max: u64, mut hits: Vec<AreaPoint>) {
+        let found: Vec<aas.AreaHit> = []
+        n.world.trace_areas(start, end, max, mut found)
+        hits.clear()
+        for h in found { hits.push(AreaPoint { area: h.area, origin: h.point }) }
+    }
+    fn best_reachable_area(mut n: Self, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> AreaPoint {
+        let p = n.world.best_reachable_area(origin, mins, maxs)
+        AreaPoint { area: p.area, origin: p.origin }
+    }
+    fn best_reachable_from_jump_pad_area(mut n: Self, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> i32 {
+        n.world.best_reachable_from_jump_pad_area(mut n.place, origin, mins, maxs)
+    }
+    fn next_area_reachability(mut n: Self, area: i32, number: i32) -> i32 { n.world.next_area_reachability(area, number) }
+    fn next_model_reachability(mut n: Self, number: i32, model: i32) -> i32 { n.world.next_model_reachability(number, model) }
+    fn reachability_from_num(mut n: Self, number: i32) -> Reach {
+        let r = n.world.reachability_from_num(number)
+        Reach {
+            area: r.area, face: r.face, edge: r.edge, start: r.start, end: r.end, travel_type: r.travel_type,
+            travel_time: r.travel_time.to_i32()
+        }
+    }
+    fn area_travel_time_to_goal_area(mut n: Self, area: i32, origin: q.Vec3, goal_area: i32, travel_flags: i32) -> i32 {
+        n.world.area_travel_time_to_goal_area(area, .Some(origin), goal_area, travel_flags)
+    }
+
+    fn on_ground(mut n: Self, origin: q.Vec3, presence_type: i32, pass_ent: i32) -> bool {
+        n.world.on_ground(mut n.place, origin, presence_type, pass_ent)
+    }
+    fn swimming(mut n: Self, origin: q.Vec3) -> bool { n.world.swimming(mut n.place, origin) }
+    fn against_ladder(mut n: Self, origin: q.Vec3) -> bool { n.world.against_ladder(origin) }
+    fn trace_client_bbox(mut n: Self, start: q.Vec3, end: q.Vec3, presence_type: i32, pass_ent: i32) -> AreaTrace {
+        let t = n.world.trace_client_bbox(mut n.place, start, end, presence_type, pass_ent)
+        AreaTrace { start_solid: t.start_solid, fraction: t.fraction, end: t.end }
+    }
+    fn predict_client_movement(mut n: Self, m: MovePlan) -> MoveOutcome {
+        let r = n.world.predict_client_movement(mut n.place, aas.MoveQuery {
+            ent: m.ent, origin: m.origin, presence_type: m.presence_type, on_ground: m.on_ground, velocity: m.velocity,
+            cmd_move: m.cmd_move, cmd_frames: m.cmd_frames, max_frames: m.max_frames, frame_time: m.frame_time, stop_event: m.stop_event
+        })
+        MoveOutcome { end: r.end, velocity: r.velocity, stop_event: r.stop_event, frames: r.frames }
+    }
+    fn jump_reach_run_start(mut n: Self, reach: Reach) -> q.Vec3 {
+        n.world.jump_reach_run_start(mut n.place, aas.Reachability {
+            area: reach.area, face: reach.face, edge: reach.edge, start: reach.start, end: reach.end, travel_type: reach.travel_type,
+            travel_time: aas.short(reach.travel_time)
+        })
+    }
+    fn horizontal_velocity_for_jump(mut n: Self, z_velocity: f32, start: q.Vec3, end: q.Vec3) -> (bool, f32) {
+        n.world.horizontal_velocity_for_jump(z_velocity, start, end)
+    }
+    fn drop_to_floor(mut n: Self, origin: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> Option<q.Vec3> {
+        n.world.drop_to_floor(mut n.place, origin, mins, maxs)
+    }
+
+    fn trace_box(mut n: Self, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, pass_ent: i32, mask: i32) -> q.Trace {
+        aas.Host.trace(mut n.place, start, mins, maxs, end, pass_ent, mask)
+    }
+    fn contents_at(mut n: Self, point: q.Vec3) -> i32 { aas.Host.point_contents(mut n.place, point) }
+    fn model_box(mut n: Self, model: i32) -> (q.Vec3, q.Vec3) { n.place.bounds(model) }
+
+    fn next_entity(mut n: Self, ent: i32) -> i32 { n.world.next_entity(ent) }
+    fn entity_info(mut n: Self, ent: i32) -> EntityView {
+        let i = n.world.entity_info(ent)
+        EntityView { origin: i.origin, last_vis_origin: i.last_vis_origin, local_time: i.local_time, weapon: i.weapon }
+    }
+    fn entity_type(mut n: Self, ent: i32) -> i32 { n.world.entity_type(ent) }
+    fn entity_modelindex(mut n: Self, ent: i32) -> i32 { n.world.entity_modelindex(ent) }
+    fn entity_model_num(mut n: Self, ent: i32) -> i32 { n.world.entity_model_num(ent) }
+    fn origin_of_mover_with_model_num(mut n: Self, model: i32) -> Option<q.Vec3> { n.world.origin_of_mover_with_model_num(model) }
+
+    fn next_bsp_entity(n: Self, ent: i32) -> i32 { n.world.next_bsp_entity(ent) }
+    fn value_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<str> { n.world.value_for_bsp_epair_key(ent, key) }
+    fn vector_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<q.Vec3> { n.world.vector_for_bsp_epair_key(ent, key) }
+    fn float_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<f32> { n.world.float_for_bsp_epair_key(ent, key) }
+    fn int_for_bsp_epair_key(n: Self, ent: i32, key: str) -> Option<i32> { n.world.int_for_bsp_epair_key(ent, key) }
+}

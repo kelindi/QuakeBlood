@@ -68,6 +68,7 @@ void run_weapons(void);
 void run_chat(void);
 void run_cases(void);
 void run_library(void);
+void run_maps(void);
 /* Added to be_ai_chat.c and be_ai_weap.c by build.sh. */
 void oracle_dump_chat(int state);
 void oracle_write_weapons(FILE *fp);

@@ -66,7 +66,7 @@ pub fn Goals.shutdown(mut g: Goals, mut weights: Weights, core: Core) {
 
 /// BotAllocGoalState: 0 when all 64 are taken.
 pub fn Goals.alloc_state(mut g: Goals, client: i32) -> i32 {
-    while g.states.len() < 65 { g.states.push(GoalState {}) }
+    for _ in g.states.len()..65 { g.states.push(GoalState {}) }
     for i in 1..65 {
         if !g.states[i].used {
             g.states[i] = GoalState { used: true, client, avoided: Vec.filled(MAX_AVOIDGOALS, Avoided {}) }
