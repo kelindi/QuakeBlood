@@ -1,0 +1,30 @@
+/// Looking up names of computers without stopping the game. C's Sys_StringToAdr waits for the answer.
+namespace host
+
+/// More questions than this at a time go unanswered.
+priv const MAX_LOOKUPS: u64 = 16
+
+pub struct Lookup { pub name: str, pub family: q.NetFamily, pub enabled: i32 }
+
+pub struct Answer { pub name: str, pub family: q.NetFamily, pub adr: Option<q.NetAdr> }
+
+/// getaddrinfo and SearchAddrInfo. Waits for the answer.
+pub fn resolve_name(host: str, family: q.NetFamily, enabled: i32) -> Option<q.NetAdr> needs { std.sys.Dns } {
+    let found: Vec<q.NetAdr> = []
+    for text in (try std.sys.Dns.resolve(host)).ok() ?? [] {
+        if q.NetAdr.parse(std.bytes.of_str(text), .Any, 3) is .Found { adr, .. } { found.push(adr) }
+    }
+    q.choose_address(found, family, enabled)
+}
+
+/// Answers questions until the channel closes. Runs beside the game.
+pub fn answer_lookups(asked: std.sync.Channel<Lookup>, answers: std.sync.Channel<Answer>) needs { std.sys.Dns } {
+    loop {
+        let .Ok(l) = try asked.recv() else { return }
+        let adr = resolve_name(l.name, l.family, l.enabled)
+        let _ = answers.try_send(Answer { name: l.name.clone(), family: l.family, adr })
+    }
+}
+
+pub fn new_lookups() -> std.sync.Channel<Lookup> { std.sync.Channel.new(MAX_LOOKUPS) }
+pub fn new_answers() -> std.sync.Channel<Answer> { std.sync.Channel.new(MAX_LOOKUPS) }

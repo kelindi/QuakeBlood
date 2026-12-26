@@ -1,0 +1,183 @@
+/// The WebSocket protocol for browser players (RFC 6455), without sockets. There is no C counterpart.
+///
+/// One binary message is one Quake packet, with nothing added, in both directions. The subprotocol is "quake3".
+namespace host
+
+/// The longest request a browser may send to open a connection.
+pub const MAX_REQUEST: u64 = 8192
+
+pub struct Request {
+    /// Sec-WebSocket-Key
+    pub key: str = ""
+    /// The client offered the subprotocol "quake3".
+    pub quake: bool = false
+    pub origin: str = ""
+    /// How many bytes of input the request took.
+    pub size: u64 = 0
+}
+
+pub enum RequestResult {
+    Incomplete
+    /// An HTTP status and its reason.
+    Refused(str)
+    Accepted(Request)
+}
+
+priv fn has_token(list: str, wanted: str) -> bool {
+    for part in list.split(",") { if std.text.ascii_lower_str(part.trim()) == wanted { return true } }
+    false
+}
+
+/// Reads the request that opens a connection.
+pub fn read_request(input: [u8]) -> RequestResult {
+    let end: u64 = 0
+    loop {
+        if end + 4 > input.len() { return if input.len() >= MAX_REQUEST { .Refused("431 Request Header Fields Too Large") } else { .Incomplete } }
+        if input[end..end + 4] == b"\r\n\r\n" { break }
+        end += 1
+    }
+    if end + 4 > MAX_REQUEST { return .Refused("431 Request Header Fields Too Large") }
+    for c in input[0..end] { if c > 126 || (c < 32 && c != '\r' && c != '\n' && c != '\t') { return .Refused("400 Bad Request") } }
+    let lines = q.text(input[0..end]).split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() != 3 || first[0] != "GET" || first[2] != "HTTP/1.1" { return .Refused("400 Bad Request") }
+    let r = Request { size: end + 4 }
+    let (upgrade, connection, version, keys) = (false, false, "", 0u64)
+    for i in 1..lines.len() {
+        let line = lines[i].clone()
+        let colon = line.find(":") ?? return .Refused("400 Bad Request")
+        let name = std.text.ascii_lower_str(line[..colon].clone()).clone()
+        let value = line[colon + 1..].trim()
+        if name == "upgrade" {
+            if has_token(value, "websocket") { upgrade = true }
+        } else if name == "connection" {
+            if has_token(value, "upgrade") { connection = true }
+        } else if name == "sec-websocket-version" {
+            version = value.clone()
+        } else if name == "sec-websocket-key" {
+            keys += 1
+            r.key = value.clone()
+        } else if name == "sec-websocket-protocol" {
+            if has_token(value, "quake3") { r.quake = true }
+        } else if name == "origin" {
+            r.origin = value.clone()
+        }
+    }
+    if !upgrade || !connection { return .Refused("426 Upgrade Required") }
+    if version != "13" { return .Refused("426 Upgrade Required") }
+    let nonce: [u8; 18] = [0u8; 18]
+    if keys != 1 || r.key.len() != 24 { return .Refused("400 Bad Request") }
+    if (try std.enc.base64_decode_into(r.key, .Standard, mut nonce)).ok() != .Some(16) { return .Refused("400 Bad Request") }
+    .Accepted(r)
+}
+
+/// Whether a page may connect. The list holds origins such as "https://play.example.org", separated by spaces or
+/// commas; an empty list allows every page. With a list, a client that names no origin is refused too.
+pub fn origin_allowed(list: str, origin: str) -> bool {
+    let any = false
+    for part in list.replace(",", " ").split(" ") {
+        if part.len() == 0 { continue }
+        any = true
+        if std.text.ascii_lower_str(part) == std.text.ascii_lower_str(origin) { return true }
+    }
+    !any
+}
+
+/// Sec-WebSocket-Accept
+priv fn accept_key(key: str) -> str {
+    let digest: [u8; 20] = std.crypto.sha1("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+    std.enc.base64_str(digest, .Standard)
+}
+
+pub fn accept_response(r: Request) -> Vec<u8> {
+    let protocol = if r.quake { "Sec-WebSocket-Protocol: quake3\r\n" } else { "" }
+    std.bytes.of_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept_key(r.key)}\r\n$protocol\r\n")
+}
+
+pub fn refuse_response(status: str) -> Vec<u8> {
+    let extra = if status.starts_with("426") { "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" } else { "" }
+    std.bytes.of_str("HTTP/1.1 $status\r\nConnection: close\r\n${extra}Content-Length: 0\r\n\r\n")
+}
+
+/// Appends one whole unmasked frame, as a server sends them.
+pub fn push_frame(mut out: Vec<u8>, opcode: u8, payload: [u8]) {
+    out.push(0x80 | opcode)
+    let n = payload.len()
+    if n < 126 {
+        out.push(n.to_u8())
+    } else if n < 65536 {
+        out.push(126)
+        out.push_u16_be(n.to_u16())
+    } else {
+        out.push(127)
+        out.push_u64_be(n)
+    }
+    out.push_bytes(payload)
+}
+
+pub const FRAME_BINARY: u8 = 2
+pub const FRAME_CLOSE: u8 = 8
+pub const FRAME_PING: u8 = 9
+pub const FRAME_PONG: u8 = 10
+
+pub enum Received {
+    /// Nothing whole is left.
+    Nothing
+    /// A Quake packet, in `message`.
+    Packet
+    /// Answer a ping with the same bytes, in `control`.
+    Ping
+    Pong
+    /// The connection ends, with this status code.
+    Close(u16)
+}
+
+/// Takes frames apart and puts fragmented messages together.
+pub struct FrameReader {
+    pub message: Vec<u8> = []
+    pub control: Vec<u8> = []
+    priv open: bool = false
+}
+
+/// Reads the next frame of input at `at`, which moves past it.
+pub fn FrameReader.next(mut r: FrameReader, input: [u8], mut at: u64) -> Received {
+    if !r.open { r.message.clear() }
+    loop {
+        let left = input.len() - at
+        if left < 2 { return .Nothing }
+        let (a, b) = (input[at], input[at + 1])
+        let opcode = a & 15
+        let last = (a & 0x80) != 0
+        // no extensions were agreed on, and a client must mask what it sends
+        if (a & 0x70) != 0 || (b & 0x80) == 0 { return .Close(1002) }
+        let head: u64 = 2
+        let size = (b & 127).to_u64()
+        if size == 126 {
+            if left < 4 { return .Nothing }
+            size = (input[at + 2].to_u64() << 8) | input[at + 3].to_u64()
+            head = 4
+            if size < 126 { return .Close(1002) }
+        } else if size == 127 {
+            return .Close(1009)
+        }
+        let is_control = opcode >= 8
+        if is_control && (!last || size > 125 || opcode > FRAME_PONG) { return .Close(1002) }
+        if opcode == 1 { return .Close(1003) }
+        if opcode > 2 && !is_control { return .Close(1002) }
+        if !is_control && (opcode == 0) != r.open { return .Close(1002) }
+        if !is_control && r.message.len() + size > q.MAX_MSGLEN { return .Close(1009) }
+        if left < head + 4 + size { return .Nothing }
+        let key: [u8; 4] = [input[at + head], input[at + head + 1], input[at + head + 2], input[at + head + 3]]
+        let from = at + head + 4
+        at = from + size
+        if is_control {
+            r.control.clear()
+            for i in 0..size { r.control.push(input[from + i] ^ key[i & 3]) }
+            return match opcode { 8 => .Close(1000), 9 => .Ping, _ => .Pong }
+        }
+        for i in 0..size { r.message.push(input[from + i] ^ key[i & 3]) }
+        r.open = !last
+        if last && r.message.len() > 0 { return .Packet }
+        if last { r.message.clear() }
+    }
+}

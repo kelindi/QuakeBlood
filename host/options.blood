@@ -1,0 +1,120 @@
+/// The command line and the folders it leads to (main, Sys_ParseArgs and the path half of FS_Startup).
+namespace host
+
+/// Joins the program's arguments into the line Com_Init reads. C cuts it at 1023 characters; this does not.
+/// Anything from --uri on is ignored, as in C.
+pub fn command_line(args: [str]) -> str {
+    let out: str = ""
+    for a in args {
+        if a == "--uri" { break }
+        if a.contains(" ") { out.push("\"$a\" ") } else { out.push("$a ") }
+    }
+    out
+}
+
+/// The value the "+set" parts of a command line give a variable; the last one counts (Com_StartupVariable).
+/// Files have to be found before the server, which reads the same line, can start.
+pub fn startup_value(line: str, name: str) -> Option<str> {
+    let out: Option<str> = .None
+    let args = q.Args.new()
+    for part in split_commands(line) {
+        args.tokenize(part)
+        if args.argv(0).eq("set") && args.argv(1).eq(name) { out = .Some(q.text(args.args_from(2))) }
+    }
+    out
+}
+
+/// Com_ParseCommandLine
+priv fn split_commands(line: str) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = [[]]
+    let quoted = false
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if c == '"' { quoted = !quoted }
+        if ((c == '+' && !quoted) || c == '\n' || c == '\r') && out.len() < 32 { out.push([]) } else { out[out.len() - 1].push(c) }
+    }
+    out
+}
+
+/// Where files are read and written.
+pub struct Folders {
+    /// fs_basepath: the installed game, only read.
+    pub base: str
+    /// fs_homeconfigpath, fs_homedatapath and fs_homestatepath: settings, logs and downloads, and bookkeeping.
+    pub config: str
+    pub data: str
+    pub state: str
+}
+
+/// The environment the default folders depend on.
+pub struct Surroundings {
+    pub home: str = ""
+    pub xdg_config: str = ""
+    pub xdg_data: str = ""
+    pub xdg_state: str = ""
+    /// argv[0]
+    pub program: str = ""
+    pub mac: bool = false
+    /// ~/.q3a exists and the newer folders don't.
+    pub legacy: bool = false
+}
+
+/// Sys_StripAppBundle and Sys_BinaryPath: the folder of the program, or the one its .app bundle is in.
+priv fn install_folder(program: str, mac: bool) -> str {
+    let folder = if (try std.text.rfind(program, "/")) is .Ok(at) { if at == 0 { "/" } else { program[..at].clone() } } else { "." }
+    if mac && folder.ends_with(".app/Contents/MacOS") {
+        let app = folder[..folder.len() - "/Contents/MacOS".len()].clone()
+        return if (try std.text.rfind(app, "/")) is .Ok(at) { app[..at].clone() } else { "." }
+    }
+    folder
+}
+
+/// Sys_HomeConfigPath and its relatives: the XDG folder if set, or the usual place below the home folder.
+priv fn below_home(xdg: str, home: str, usual: str, name: str) -> str {
+    if xdg.len() > 0 { "$xdg/$name" } else if home.len() > 0 { "$home/$usual/$name" } else { "" }
+}
+
+/// The folders for a command line, as FS_Startup chooses them.
+pub fn Folders.choose(line: str, env: Surroundings) -> Folders {
+    let named = startup_value(line, "com_homepath") ?? ""
+    let name = if named.len() > 0 { named.clone() } else { "Quake3" }
+    let install = install_folder(env.program, env.mac)
+    let (config, data, state) = if env.mac {
+        let one = below_home("", env.home, "Library/Application Support", name)
+        (one.clone(), one.clone(), one.clone())
+    } else if env.legacy && named.len() == 0 {
+        let one = "${env.home}/.q3a"
+        (one.clone(), one.clone(), one.clone())
+    } else {
+        (below_home(env.xdg_config, env.home, ".config", name), below_home(env.xdg_data, env.home, ".local/share", name),
+            below_home(env.xdg_state, env.home, ".local/state", name))
+    }
+    let all = startup_value(line, "fs_homepath") ?? ""
+    if all.len() == 0 && config.len() * data.len() * state.len() == 0 { all = install.clone() }
+    if all.len() > 0 {
+        config = all.clone()
+        data = all.clone()
+        state = all.clone()
+    }
+    Folders {
+        base: startup_value(line, "fs_basepath") ?? install
+        config: startup_value(line, "fs_homeconfigpath") ?? config
+        data: startup_value(line, "fs_homedatapath") ?? data
+        state: startup_value(line, "fs_homestatepath") ?? state
+    }
+}
+
+/// The home folder a written file belongs in, going by its name: C's callers each pick one.
+pub fn Folders.home_of(f: Folders, path: str) -> str {
+    let name = std.text.ascii_lower_str(path)
+    if name.ends_with(".cfg") { return f.config.clone() }
+    if name.ends_with(".dat") || name.ends_with("q3history") || name.ends_with("q3key") { return f.state.clone() }
+    f.data.clone()
+}
+
+/// Whether a path the game made up stays inside the folder it is added to.
+pub fn is_safe_path(path: str) -> bool {
+    if path.len() == 0 || path.contains("\0") || path.contains("\\") { return false }
+    for part in path.split("/") { if part.len() == 0 || part == "." || part == ".." { return false } }
+    true
+}

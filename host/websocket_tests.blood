@@ -1,0 +1,91 @@
+namespace host
+
+priv const HELLO: str = "GET /play HTTP/1.1\r\nHost: x\r\nUpgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: chat, quake3\r\nOrigin: https://Example.org\r\n\r\n"
+
+test "the example of RFC 6455 is answered as it says" {
+    let .Accepted(r) = read_request(HELLO) else { assert false; return }
+    assert r.quake && r.origin == "https://Example.org" && r.size == HELLO.len()
+    let answer = q.text(accept_response(r))
+    assert answer.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n")
+    assert answer.contains("Sec-WebSocket-Protocol: quake3\r\n")
+}
+
+test "unfinished, plain and broken requests" {
+    for n in 0..HELLO.len() - 1 { assert read_request(HELLO[0..n]) is .Incomplete }
+    assert read_request("GET / HTTP/1.1\r\nHost: x\r\n\r\n") is .Refused(why) && why.starts_with("426")
+    assert read_request("POST / HTTP/1.1\r\n\r\n") is .Refused(_)
+    assert read_request(HELLO.replace("dGhl", "!!!!")) is .Refused(_)
+    assert read_request(HELLO.replace("Version: 13", "Version: 8")) is .Refused(_)
+    let long: Vec<u8> = Vec.filled(MAX_REQUEST, 'a')
+    assert read_request(long) is .Refused(_)
+}
+
+test "origins" {
+    assert origin_allowed("", "https://any.example") && origin_allowed("  ", "")
+    let list = "https://play.example.org, http://localhost:8080"
+    assert origin_allowed(list, "https://PLAY.example.org") && origin_allowed(list, "http://localhost:8080")
+    assert !origin_allowed(list, "https://evil.example") && !origin_allowed(list, "") && !origin_allowed(list, "null")
+}
+
+/// A frame as a client sends it.
+priv fn masked(first: u8, payload: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [first]
+    if payload.len() < 126 { out.push(0x80 | payload.len().to_u8()) } else {
+        out.push(0xfe)
+        out.push_u16_be(payload.len().to_u16())
+    }
+    let key: [u8; 4] = [1, 2, 3, 250]
+    out.push_bytes(key)
+    for i in 0..payload.len() { out.push(payload[i] ^ key[i & 3]) }
+    out
+}
+
+test "frames, fragments and control frames between them" {
+    let input = masked(0x82, "one")
+    input.push_bytes(masked(0x02, "tw"))
+    input.push_bytes(masked(0x89, "ping"))
+    input.push_bytes(masked(0x80, "o"))
+    input.push_bytes(masked(0x82, ""))
+    input.push_bytes(masked(0x88, ""))
+    let r = FrameReader {}
+    let at: u64 = 0
+    assert r.next(input, mut at) is .Packet && r.message.view_of().eq("one")
+    assert r.next(input, mut at) is .Ping && r.control.view_of().eq("ping")
+    assert r.next(input, mut at) is .Packet && r.message.view_of().eq("two")
+    assert r.next(input, mut at) is .Close(1000)
+    assert at == input.len()
+}
+
+test "what a client may not send" {
+    let at: u64 = 0
+    let r = FrameReader {}
+    assert r.next([0x82, 1, 65], mut at) is .Close(1002)
+    assert r.next(masked(0x81, "text"), mut at) is .Close(1003)
+    assert r.next(masked(0x80, "x"), mut at) is .Close(1002)
+    assert r.next(masked(0xc2, "x"), mut at) is .Close(1002)
+    assert r.next([0x82, 0xff, 0, 0, 0, 1], mut at) is .Close(1009)
+    let most: Vec<u8> = Vec.filled(q.MAX_MSGLEN, 7u8)
+    assert r.next(masked(0x82, most), mut at) is .Packet && r.message.len() == q.MAX_MSGLEN
+    most.push(1)
+    at = 0
+    assert r.next(masked(0x82, most), mut at) is .Close(1009)
+}
+
+test "any bytes at all are survived" {
+    let seed: u32 = 12345
+    for _ in 0u64..3000 {
+        let input: Vec<u8> = []
+        for _ in 0u64..60 {
+            seed = std.u32.wrapping_add(std.u32.wrapping_mul(seed, 1664525), 1013904223)
+            input.push((seed >> 24).to_u8())
+        }
+        let r = FrameReader {}
+        let at: u64 = 0
+        for _ in 0u64..70 {
+            if r.next(input, mut at) is .Nothing | .Close(_) { break }
+            assert at <= input.len()
+        }
+        assert at <= input.len()
+        assert !(read_request(input) is .Accepted(_))
+    }
+}

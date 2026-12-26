@@ -1,0 +1,212 @@
+/// The line editor of the server's terminal (con_tty.c), without its system calls: keys go in with [[Terminal.key]],
+/// and [[Terminal.take_output]] gives what to write where.
+namespace host
+
+pub const PROMPT: str = "]"
+/// CON_HISTORY
+priv const HISTORY: u64 = 32
+
+/// Bytes for standard output (the line being edited) or standard error (console text), in order.
+pub struct Output { pub to_error: bool, pub bytes: Vec<u8> }
+
+/// What a key asks of the caller.
+pub enum KeyAction {
+    None
+    /// A finished line.
+    Line(Vec<u8>)
+    /// Tab: complete `line`, between [[Terminal.hide]] and [[Terminal.show]].
+    Complete
+}
+
+@derive(Copy, Eq)
+priv enum Escape { None, Started, Sequence }
+
+pub struct Terminal {
+    /// ttycon_on: a person is typing at a terminal. Otherwise text is only printed.
+    pub on: bool = false
+    pub line: q.Field = q.Field {}
+    /// The terminal's own erase key.
+    pub erase: u8 = 127
+    priv hidden: u32 = 1u32
+    priv overdue: u32 = 0u32
+    priv history: Vec<Vec<u8>> = []
+    priv current: i32 = -1
+    priv escape: Escape = .None
+    priv output: Vec<Output> = []
+}
+
+priv fn Terminal.emit(mut t: Terminal, to_error: bool, bytes: [u8]) {
+    if bytes.len() == 0 { return }
+    let n = t.output.len()
+    if n > 0 && t.output[n - 1].to_error == to_error { t.output[n - 1].bytes.push_bytes(bytes) } else { t.output.push(Output { to_error, bytes: bytes.to_vec() }) }
+}
+
+pub fn Terminal.take_output(mut t: Terminal) -> Vec<Output> { std.mem.take(mut t.output) }
+
+/// CON_Back, some number of times.
+priv fn Terminal.back(mut t: Terminal, count: u64) { for _ in 0..count { t.emit(false, "\x08 \x08") } }
+
+/// CON_Hide: takes the edited line off the screen. Calls nest.
+pub fn Terminal.hide(mut t: Terminal) {
+    if !t.on { return }
+    if t.hidden == 0 { t.back(t.line.buffer.len() + PROMPT.len()) }
+    t.hidden += 1
+}
+
+/// CON_Show: puts the edited line back once every hide is undone.
+pub fn Terminal.show(mut t: Terminal) {
+    if !t.on || t.hidden == 0 { return }
+    t.hidden -= 1
+    if t.hidden > 0 { return }
+    t.emit(false, PROMPT)
+    let line = t.line.buffer.clone()
+    t.emit(false, line)
+}
+
+/// CON_Init's end: starts editing.
+pub fn Terminal.start(mut t: Terminal) {
+    t.on = true
+    t.hidden = 1
+    t.overdue = 0
+    t.show()
+}
+
+/// CON_Print. With colour, Quake's ^1 codes become the terminal's. Without a terminal, text goes out as it is.
+pub fn Terminal.print(mut t: Terminal, text: [u8], colour: bool) {
+    if text.len() == 0 { return }
+    t.hide()
+    let clean = printable(text)
+    if colour { t.emit(true, ansi_colours(clean)) } else { t.emit(true, clean) }
+    if !t.on { return }
+    if text[text.len() - 1] != '\n' {
+        t.overdue += 1
+        return
+    }
+    t.show()
+    while t.overdue > 0 {
+        t.show()
+        t.overdue -= 1
+    }
+}
+
+/// Text without control characters. Players choose their names and what they send, and C lets them send the
+/// administrator's terminal escape sequences.
+pub fn printable(text: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(text.len())
+    for c in text { if (c >= 32 && c != 127) || c == '\n' || c == '\t' { out.push(c) } }
+    out
+}
+
+/// Sys_AnsiColorPrint
+pub fn ansi_colours(text: [u8]) -> Vec<u8> {
+    let codes: [str; 8] = ["7", "31", "32", "33", "34", "36", "35", "0"]
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text[i]
+        if q.is_color_code(text, i) {
+            out.push_str("\x1b[0m\x1b[")
+            out.push_str(codes[q.color_index(text[i + 1])])
+            out.push('m')
+            i += 2
+            continue
+        }
+        if c == '\n' { out.push_str("\x1b[0m\n") } else { out.push(c) }
+        i += 1
+    }
+    out
+}
+
+/// Hist_Add
+priv fn Terminal.remember(mut t: Terminal) {
+    if t.line.buffer.len() == 0 { return }
+    if t.history.len() == HISTORY { let _ = try t.history.remove(0) }
+    t.history.push(t.line.buffer.clone())
+    t.current = -1
+}
+
+/// Hist_Prev and Hist_Next: the newest line is number 0.
+priv fn Terminal.recall(mut t: Terminal, older: bool) {
+    let line: Vec<u8> = []
+    if older {
+        if t.current + 1 >= t.history.len().to_i32() { return }
+        t.current += 1
+    } else if t.current >= 0 {
+        t.current -= 1
+    }
+    if t.current >= 0 { line = t.history[t.history.len() - 1 - t.current.to_u64()].clone() }
+    t.hide()
+    t.line.cursor = line.len()
+    t.line.buffer = move line
+    t.show()
+}
+
+/// CON_Input for one byte. Unlike C this keeps what was typed ahead after an arrow key.
+pub fn Terminal.key(mut t: Terminal, c: u8) -> KeyAction {
+    if t.escape == .Started {
+        t.escape = if c == '[' || c == 'O' { .Sequence } else { .None }
+        return .None
+    }
+    if t.escape == .Sequence {
+        // numbers and separators come before the letter that names the key
+        if c >= 0x20 && c < 0x40 { return .None }
+        t.escape = .None
+        if c == 'A' { t.recall(true) }
+        if c == 'B' { t.recall(false) }
+        return .None
+    }
+    if c == t.erase || c == 127 || c == 8 {
+        if t.line.buffer.len() > 0 {
+            t.line.buffer.truncate(t.line.buffer.len() - 1)
+            t.line.cursor = t.line.buffer.len()
+            t.back(1)
+        }
+        return .None
+    }
+    if c == '\n' {
+        t.remember()
+        let line = std.mem.take(mut t.line.buffer)
+        t.line.clear()
+        t.emit(false, "\n")
+        t.emit(false, PROMPT)
+        return .Line(move line)
+    }
+    if c == '\t' { return .Complete }
+    if c == 27 {
+        t.escape = .Started
+        return .None
+    }
+    if c < 32 || t.line.buffer.len() >= q.MAX_EDIT_LINE - 1 { return .None }
+    t.line.buffer.push(c)
+    t.line.cursor = t.line.buffer.len()
+    t.emit(false, [c])
+    .None
+}
+
+/// All bytes of one read are in: an escape key pressed by itself is over.
+pub fn Terminal.end_of_keys(mut t: Terminal) { t.escape = .None }
+
+/// CON_Shutdown: takes the prompt away.
+pub fn Terminal.stop(mut t: Terminal) {
+    t.hide()
+    t.on = false
+}
+
+/// Splits what arrives on a pipe into lines.
+pub struct LineReader { priv rest: Vec<u8> = [] }
+
+/// Longer lines are cut, as C's buffer would.
+priv const MAX_LINE: u64 = 1023
+
+pub fn LineReader.add(mut r: LineReader, data: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for c in data {
+        if c == '\n' { out.push(std.mem.take(mut r.rest)) } else if c != '\r' && r.rest.len() < MAX_LINE { r.rest.push(c) }
+    }
+    out
+}
+
+/// A last line without a line break, at the end of the input.
+pub fn LineReader.finish(mut r: LineReader) -> Option<Vec<u8>> {
+    if r.rest.len() == 0 { .None } else { .Some(std.mem.take(mut r.rest)) }
+}

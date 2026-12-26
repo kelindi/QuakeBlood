@@ -1,0 +1,20 @@
+/// The last 32 KB of console text, kept for crashlog.txt (con_log.c).
+namespace host
+
+priv const MAX_LOG: u64 = 32768
+
+pub struct ConsoleLog { priv text: Vec<u8> = [] }
+
+/// CON_LogWrite: makes room by dropping whole lines from the start. Text that can never fit is left out.
+pub fn ConsoleLog.write(mut l: ConsoleLog, text: [u8]) {
+    if text.len() > MAX_LOG - 1 { return }
+    if l.text.len() + text.len() > MAX_LOG - 1 {
+        let least = l.text.len() + text.len() - (MAX_LOG - 1)
+        let at = std.num.min(l.text.view_of().find_byte(least - 1, l.text.len(), '\n') + 1, l.text.len())
+        l.text.consume(at)
+    }
+    l.text.push_bytes(text)
+}
+
+/// CON_LogRead of everything there is.
+pub fn ConsoleLog.take(mut l: ConsoleLog) -> Vec<u8> { std.mem.take(mut l.text) }

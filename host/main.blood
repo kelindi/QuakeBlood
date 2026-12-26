@@ -1,0 +1,147 @@
+namespace host
+
+/// PROTOCOL's fingerprints of id's own archives (pak_checksums and missionpak_checksums in files.c).
+priv const ID_PAKS: [u32; 13] = [
+    1566731103, 298122907, 412165236, 2991495316, 1197932710, 4087071573, 3709064859, 908855077, 977125798,
+    2430342401, 511014160, 2662638993, 1438664554,
+]
+
+/// The part of FS_CheckPak0 that sets com_standalone: another game than Quake III, with none of its archives.
+priv fn is_standalone(fs: assets.Vfs, base_game: str) -> bool {
+    if assets.same_name(base_game, "baseq3") { return false }
+    for p in fs.paks {
+        if assets.same_name(p.game, "baseq3") && p.name.len() == 4 && p.name.starts_with("pak") && p.name.byte(3) >= '0' && p.name.byte(3) <= '8' { return false }
+        for sum in ID_PAKS { if p.checksum.to_u32() == sum { return false } }
+    }
+    true
+}
+
+priv fn random_seed() -> u64 needs { std.sys.Random, std.sys.Clock } {
+    let bytes = (try std.sys.Random.bytes(8)).ok() ?? return std.sys.Clock.now()
+    std.bytes.load_u64_le(bytes, 0)
+}
+
+priv fn surroundings() -> Surroundings needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    Surroundings {
+        home: home.clone()
+        xdg_config: std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+        xdg_data: std.sys.Env.var("XDG_DATA_HOME") ?? ""
+        xdg_state: std.sys.Env.var("XDG_STATE_HOME") ?? ""
+        program: q.text((std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()).view_of())
+        mac: std.os.target() is .MacOs
+        legacy: home.len() > 0 && is_there("$home/.q3a") && !is_there("$home/.local/share/Quake3") && !is_there("$home/.config/Quake3")
+    }
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(path)).ok() ?? false }
+
+/// Sys_Main: reads the command line and the files, then runs the server until it quits.
+pub fn main() -> u8 {
+    provide { std.sys.Host, Native, std.Unsafe, server.Interpreted, std.os.ExitCleanup, std.tasks.PoolTasks } { run() }
+}
+
+priv fn run() -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, std.tasks.Tasks } {
+    let args = std.os.args()
+    if args.len() == 1 && (args[0] == "--version" || args[0] == "-v") {
+        let _ = try std.sys.Stdio.write_out("$VERSION dedicated server\n")
+        return 0
+    }
+    if args.len() > 0 && args[0] == "--probe" { return probe(args.view_of()[1..]) }
+    std.sys.Process.ignore_sigpipe()
+    raise_file_limit()
+    let line = command_line(args)
+    let base_game = startup_value(line, "com_basegame") ?? "baseq3"
+    let disk = Disk.new(Folders.choose(line, surroundings()))
+    std.sys.Stdio.eprintln("----- FS_Startup -----")
+    let s = try {
+        let fs = assets.Vfs.new(base_game)?
+        for game in [base_game.clone(), startup_value(line, "fs_basegame") ?? "", startup_value(line, "fs_game") ?? ""] { disk.add_game(mut fs, game) }
+        std.sys.Stdio.eprintln("${disk.log}\n----------------------")
+        disk.log.clear()
+        let settings = server.Settings {
+            dedicated: 1, base_game: base_game.clone(), standalone: is_standalone(fs, base_game), version: VERSION, product: PRODUCT, seed: random_seed(),
+        }
+        server.Server.new(move settings, move fs)?
+    } catch {
+        q.ComError { message, .. } => {
+            std.sys.Stdio.eprintln(message)
+            return 3
+        },
+        _ => {
+            std.sys.Stdio.eprintln("can't use the game folder $base_game")
+            return 3
+        },
+    }
+    let h = Host.new(move s, move disk)
+    serve(mut h, line)
+}
+
+/// Plays on a server instead of being one; see [[run_probe]].
+priv fn probe(args: [str]) -> u8 needs { std.sys.Host, Native } {
+    try { run_probe(args)? } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln(kind.message())
+            1
+        },
+        q.ComError { message, .. } => {
+            std.sys.Stdio.eprintln(message)
+            1
+        },
+    }
+}
+
+/// Runs the server beside the task that looks names up.
+priv fn serve(mut h: Host, line: str) -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, std.tasks.Tasks } {
+    let asked = new_lookups()
+    let answers = new_answers()
+    let code: u8 = 0
+    scope {
+        let helper = fork { answer_lookups(asked, answers) }
+        code = live(mut h, line, asked, answers)
+        // a lookup can take a minute to fail; nobody waits for it
+        std.sys.Process.exit(code)
+        std.sync.Channel.close(asked)
+        std.tasks.Task.join_ok(move helper)
+    }
+    std.sync.Channel.release(move asked)
+    std.sync.Channel.release(move answers)
+    code
+}
+
+priv fn live(mut h: Host, line: str, asked: std.sync.Channel<Lookup>, answers: std.sync.Channel<Answer>) -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup } {
+    let signals = try { std.sys.Signals.open([.Int, .Term, .Hup, .Quit])? } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("can't watch for signals: ${kind.message()}")
+            return 3
+        }
+    }
+    let signal_fd = if std.sys.Signals.poll_fd(signals) is .Some(fd) { fd.raw_fd() } else { -1 }
+    // gives the terminal back even if the program stops halfway
+    let _ = try std.os.ExitCleanup.register(1, "", 0, 0)
+    h.start_terminal()
+    h.s.real_time = local_time(std.sys.Clock.wall().ns / 1_000_000_000)
+    h.declare()
+    h.add_commands()
+    h.s.init(line)
+    h.declare()
+    h.show_console()
+    h.answer_notes()
+    if h.ending.is_none() && !h.s.com.stopped { h.finish_start() }
+    while h.ending.is_none() && !h.s.com.stopped {
+        h.turn(signal_fd)
+        for l in h.take_questions() { let _ = asked.try_send(Lookup { name: l.name.clone(), family: l.family, enabled: l.enabled }) }
+        while answers.try_recv() is .Ok(a) { h.s.resolved(a.name, a.family, a.adr) }
+        if (try std.sys.Signals.try_recv(signals)) is .Ok(.Some(signal)) {
+            // Sys_SigHandler
+            h.s.shutdown_server("Received signal ${signal.number()}")
+            h.ending = .Some(if signal == .Int || signal == .Term { 1 } else { 2 })
+        }
+    }
+    h.answer_notes()
+    let code = h.ending ?? 3
+    h.finish(code)
+    let _ = std.os.ExitCleanup.finish()
+    let _ = try std.sys.Signals.close(move signals)
+    code
+}

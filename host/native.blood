@@ -1,0 +1,311 @@
+/// System calls that std has no words for: socket options for IPv6, the network interfaces, terminal modes,
+/// waiting on several descriptors, local time, environment changes and named pipes.
+namespace host
+
+/// An int, passed by address.
+@derive(Copy)
+@repr(C)
+priv struct CInt { value: i32 }
+
+/// struct ipv6_mreq
+@derive(Copy)
+@repr(C)
+priv struct GroupRequest { group: [u8; 16], interface: u32 }
+
+/// struct sockaddr_storage
+@derive(Copy)
+@repr(C)
+priv struct AnyAddress { bytes: [u8; 128] }
+
+@derive(Copy)
+@repr(C)
+priv struct CLength { value: u32 }
+
+/// struct termios of either system, as bytes: 72 on macOS, 60 on Linux.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Termios { bytes: [u8; 80] }
+
+@derive(Copy)
+@repr(C)
+priv struct CTime { seconds: i64 }
+
+/// struct tm
+@derive(Copy)
+@repr(C)
+priv struct CalendarTime {
+    sec: i32, min: i32, hour: i32, mday: i32, mon: i32, year: i32, wday: i32, yday: i32, isdst: i32, pad: i32
+    offset: i64, zone: u64
+}
+
+/// struct rlimit
+@derive(Copy)
+@repr(C)
+priv struct FileLimit { now: u64, most: u64 }
+
+/// struct pollfd
+@derive(Copy)
+@repr(C)
+pub struct Watch { fd: i32, events: i16, revents: i16 }
+
+pub const POLL_IN: i16 = 1
+pub const POLL_OUT: i16 = 4
+
+pub shareable extern service Native {
+    fn setsockopt_int(fd: i32, level: i32, name: i32, value: CInt, len: u32) -> i32 fails { std.os.Errno } = "setsockopt";
+    fn setsockopt_group(fd: i32, level: i32, name: i32, value: GroupRequest, len: u32) -> i32 fails { std.os.Errno } = "setsockopt";
+    fn getpeername(fd: i32, mut addr: AnyAddress, mut len: CLength) -> i32 fails { std.os.Errno } = "getpeername";
+    fn if_nametoindex(name: std.ffi.CStr) -> u32 = "if_nametoindex";
+    fn getifaddrs(mut list: Option<std.ffi.Ptr<u8>>) -> i32 fails { std.os.Errno } = "getifaddrs";
+    fn freeifaddrs(list: std.ffi.Ptr<u8>) = "freeifaddrs";
+    fn tcgetattr(fd: i32, mut mode: Termios) -> i32 fails { std.os.Errno } = "tcgetattr";
+    fn tcsetattr(fd: i32, when: i32, mode: Termios) -> i32 fails { std.os.Errno } = "tcsetattr";
+    fn poll(mut fds: [Watch], timeout_ms: i32) -> i32 fails { std.os.Errno } = "poll";
+    fn signal(number: i32, handler: u64) -> u64 = "signal";
+    fn localtime_r(time: CTime, mut out: CalendarTime) -> u64 = "localtime_r";
+    fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, overwrite: i32) -> i32 fails { std.os.Errno } = "setenv";
+    fn unsetenv(name: std.ffi.CStr) -> i32 fails { std.os.Errno } = "unsetenv";
+    fn mkfifo(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "mkfifo";
+    fn open(path: std.ffi.CStr, flags: i32) -> i32 fails { std.os.Errno } = "open";
+    fn read(fd: i32, mut into: [u8]) -> i64 fails { std.os.Errno } = "read";
+    fn getrlimit(what: i32, mut limit: FileLimit) -> i32 fails { std.os.Errno } = "getrlimit";
+    fn setrlimit(what: i32, limit: FileLimit) -> i32 fails { std.os.Errno } = "setrlimit";
+}
+
+priv fn mac() -> bool { std.os.target() is .MacOs }
+
+// ---- sockets ----
+
+priv const IPPROTO_IPV6: i32 = 41
+
+priv fn set_int(fd: i32, level: i32, name: i32, value: i32) needs { Native } fails { std.os.Errno } {
+    let _ = Native.setsockopt_int(fd, level, name, CInt { value }, 4)?
+}
+
+/// SO_BROADCAST
+pub fn allow_broadcast(fd: i32) needs { Native } fails { std.os.Errno } {
+    if mac() { set_int(fd, 0xffff, 0x20, 1)? } else { set_int(fd, 1, 6, 1)? }
+}
+
+/// IPV6_V6ONLY: IPv4 packets go to the IPv4 socket.
+pub fn only_ipv6(fd: i32) needs { Native } fails { std.os.Errno } { set_int(fd, IPPROTO_IPV6, if mac() { 27 } else { 26 }, 1)? }
+
+/// IPV6_MULTICAST_IF
+pub fn set_group_interface(fd: i32, interface: u32) needs { Native } fails { std.os.Errno } {
+    set_int(fd, IPPROTO_IPV6, if mac() { 9 } else { 17 }, interface.to_i32())?
+}
+
+/// IPV6_JOIN_GROUP
+pub fn join_group(fd: i32, group: [u8; 16], interface: u32) needs { Native } fails { std.os.Errno } {
+    let _ = Native.setsockopt_group(fd, IPPROTO_IPV6, if mac() { 12 } else { 20 }, GroupRequest { group, interface }, 20)?
+}
+
+/// IPV6_LEAVE_GROUP
+pub fn leave_group(fd: i32, group: [u8; 16], interface: u32) needs { Native } fails { std.os.Errno } {
+    let _ = Native.setsockopt_group(fd, IPPROTO_IPV6, if mac() { 13 } else { 21 }, GroupRequest { group, interface }, 20)?
+}
+
+/// if_nametoindex, 0 for a name no interface has.
+pub fn interface_index(name: str) -> u32 needs { Native } {
+    provide { std.mem.Arena } { try { Native.if_nametoindex(std.ffi.CStr.from_str(name)?) } catch { std.Malformed { .. } => 0 } }
+}
+
+/// The other end of a TCP connection.
+pub fn peer_address(fd: i32) -> Option<q.NetAdr> needs { Native } {
+    let a = AnyAddress { bytes: [0u8; 128] }
+    let len = CLength { value: 128 }
+    if (try Native.getpeername(fd, mut a, mut len)) is .Err(_) { return .None }
+    let b = a.bytes
+    let family = if mac() { b[1].to_u32() } else { b[0].to_u32() | (b[1].to_u32() << 8) }
+    let port = (b[2].to_u16() << 8) | b[3].to_u16()
+    if family == 2 { return .Some(.Ip { ip: [b[4], b[5], b[6], b[7]], port }) }
+    if family != (if mac() { 30u32 } else { 10u32 }) { return .None }
+    let ip: [u8; 16] = [0u8; 16]
+    for i in 0u64..16 { ip[i] = b[8 + i] }
+    .Some(.Ip6 { ip, port, scope: std.bytes.load_u32_le(b, 24) })
+}
+
+priv fn read_bytes(at: u64, mut out: [u8]) needs { std.Unsafe } {
+    let p: std.ffi.Ptr<u8> = std.ffi.Ptr.from_raw(at)
+    for i in 0..out.len() { out[i] = p.read_at(i) }
+}
+
+priv fn read_word(at: u64) -> u64 needs { std.Unsafe } {
+    let b: [u8; 8] = [0u8; 8]
+    read_bytes(at, mut b)
+    std.bytes.load_u64_le(b, 0)
+}
+
+/// A struct sockaddr as an address without a port; .None for other families than IP.
+priv fn read_sockaddr(at: u64) -> Option<q.NetAdr> needs { std.Unsafe } {
+    if at == 0 { return .None }
+    let head: [u8; 2] = [0u8; 2]
+    read_bytes(at, mut head)
+    let family = if mac() { head[1].to_u32() } else { head[0].to_u32() | (head[1].to_u32() << 8) }
+    if family == 2 {
+        let ip: [u8; 4] = [0u8; 4]
+        read_bytes(at + 4, mut ip)
+        return .Some(.Ip { ip, port: 0 })
+    }
+    if family != (if mac() { 30u32 } else { 10u32 }) { return .None }
+    let ip: [u8; 16] = [0u8; 16]
+    read_bytes(at + 8, mut ip)
+    let scope: [u8; 4] = [0u8; 4]
+    read_bytes(at + 24, mut scope)
+    .Some(.Ip6 { ip, port: 0, scope: std.bytes.load_u32_le(scope, 0) })
+}
+
+/// NET_GetLocalAddress: this computer's addresses, if its first interface is up (C looks only at that one).
+/// macOS leaves the family out of some masks, so a mask is read as the family of its address.
+pub fn local_addresses() -> Vec<q.LocalAdr> needs { Native, std.Unsafe } fails { std.os.Errno } {
+    let head: Option<std.ffi.Ptr<u8>> = .None
+    let _ = Native.getifaddrs(mut head)?
+    let out: Vec<q.LocalAdr> = []
+    let .Some(list) = head else { return out }
+    defer Native.freeifaddrs(list)
+    {
+        let at = list.raw()
+        let up = (read_word(at + 16) & 1) != 0
+        while up && at != 0 {
+            let name: Vec<u8> = []
+            let text_at = read_word(at + 8)
+            while text_at != 0 && name.len() < 63 {
+                let c: [u8; 1] = [0u8]
+                read_bytes(text_at + name.len(), mut c)
+                if c[0] == 0 { break }
+                name.push(c[0])
+            }
+            let mask_at = read_word(at + 32)
+            if text_at != 0 && mask_at != 0 && read_sockaddr(read_word(at + 24)) is .Some(adr) {
+                let mask: q.NetAdr = if adr is .Ip { .. } {
+                    let ip: [u8; 4] = [0u8; 4]
+                    read_bytes(mask_at + 4, mut ip)
+                    .Ip { ip, port: 0 }
+                } else {
+                    let ip: [u8; 16] = [0u8; 16]
+                    read_bytes(mask_at + 8, mut ip)
+                    .Ip6 { ip, port: 0, scope: 0 }
+                }
+                out.push(q.LocalAdr { name: q.text(name), adr, mask })
+            }
+            at = read_word(at)
+        }
+    }
+    out
+}
+
+// ---- waiting ----
+
+/// select, for any number of descriptors. A signal ends the wait early.
+pub fn wait_for(mut fds: Vec<Watch>, timeout_ms: i32) needs { Native } fails { std.os.Errno } {
+    for w in mut fds { w.revents = 0 }
+    let done = try { Native.poll(mut fds, timeout_ms)? } catch {
+        std.os.Errno { code } if code == std.os.EINTR => 0,
+        _ => ?,
+    }
+    let _ = done
+}
+
+/// Sleeps. A signal cuts it short.
+pub fn pause(msec: i32) needs { Native } {
+    let none: Vec<Watch> = []
+    let _ = try wait_for(mut none, msec)
+}
+
+// ---- the terminal ----
+
+priv fn load32(m: Termios, at: u64) -> u32 { std.bytes.load_u32_le(m.bytes, at) }
+
+priv fn clear32(mut m: Termios, at: u64, bits: u32) {
+    let v = load32(m, at) & ~bits
+    for i in 0u64..4 { m.bytes[at + i] = ((v >> (i.to_u32() * 8)) & 255).to_u8() }
+}
+
+/// The terminal's settings.
+pub fn terminal_mode(fd: i32) -> Termios needs { Native } fails { std.os.Errno } {
+    let m = Termios { bytes: [0u8; 80] }
+    let _ = Native.tcgetattr(fd, mut m)?
+    m
+}
+
+pub fn set_terminal_mode(fd: i32, m: Termios) needs { Native } fails { std.os.Errno } { let _ = Native.tcsetattr(fd, 1, m)? }
+
+/// What CON_Init changes: no echo, no line buffering, eight bits, and reads give one byte or more.
+pub fn Termios.for_editing(m: Termios) -> Termios {
+    let out = m
+    if mac() {
+        clear32(mut out, 24, 0x108)
+        clear32(mut out, 0, 0x30)
+        out.bytes[32 + 16] = 1
+        out.bytes[32 + 17] = 0
+    } else {
+        clear32(mut out, 12, 10)
+        clear32(mut out, 0, 0x30)
+        out.bytes[17 + 6] = 1
+        out.bytes[17 + 5] = 0
+    }
+    out
+}
+
+/// c_cc[VERASE]
+pub fn Termios.erase_key(m: Termios) -> u8 { if mac() { m.bytes[35] } else { m.bytes[19] } }
+
+/// SIGTTIN and SIGTTOU would stop a server that runs in the background.
+pub fn ignore_terminal_stops() needs { Native } {
+    let _ = Native.signal(21, 1)
+    let _ = Native.signal(22, 1)
+}
+
+// ---- the rest ----
+
+/// Sys_SetMaxFileLimit
+pub fn raise_file_limit() needs { Native } {
+    let what: i32 = if mac() { 8 } else { 7 }
+    let limit = FileLimit { now: 0, most: 0 }
+    if (try Native.getrlimit(what, mut limit)) is .Err(_) { return }
+    let most = limit.most
+    for n in [most, 10240u64] {
+        limit.now = std.num.min(n, most)
+        if (try Native.setrlimit(what, limit)) is .Ok(_) { return }
+    }
+}
+
+pub fn local_time(unix: i64) -> server.RealTime needs { Native } {
+    let t = CalendarTime { sec: 0, min: 0, hour: 0, mday: 1, mon: 0, year: 70, wday: 4, yday: 0, isdst: 0, pad: 0, offset: 0, zone: 0 }
+    let _ = Native.localtime_r(CTime { seconds: unix }, mut t)
+    server.RealTime {
+        unix: unix.to_i32(), sec: t.sec, min: t.min, hour: t.hour, mday: t.mday, mon: t.mon, year: t.year, wday: t.wday, yday: t.yday, isdst: t.isdst,
+    }
+}
+
+/// Sys_SetEnv: an empty value removes the variable.
+pub fn set_environment(name: str, value: str) needs { Native } {
+    if name.len() == 0 || name.contains("=") || name.contains("\0") || value.contains("\0") { return }
+    provide { std.mem.Arena } {
+        // both fail only for text with a 0 in it, which is ruled out above, or when memory runs out
+        let _: Option<()> = try {
+            let key = std.ffi.CStr.from_str(name)?
+            let _ = if value.len() > 0 { Native.setenv(key, std.ffi.CStr.from_str(value)?, 1)? } else { Native.unsetenv(key)? }
+        }
+    }
+}
+
+/// Sys_Mkfifo: a new named pipe for the owner only, open for reading without waiting.
+pub fn open_pipe(path: str) -> i32 needs { Native } fails { std.os.Errno, std.Malformed } {
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(path)?
+        let _ = Native.mkfifo(name, 0x180)?
+        // open for writing as well, so that it doesn't end when a writer goes
+        Native.open(name, 2 | (if mac() { 4 } else { 0x800 }))?
+    }
+}
+
+/// What a terminal or pipe has to offer: .None at its end, nothing if there is nothing yet.
+pub fn read_some(fd: i32) -> Option<Vec<u8>> needs { Native } {
+    let buffer: [u8; 1024] = [0u8; 1024]
+    let got = try Native.read(fd, mut buffer)
+    match got {
+        .Ok(n) => if n > 0 { .Some(buffer[0..n.to_u64()].to_vec()) } else { .None },
+        .Err(e) => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { .Some([]) } else { .None },
+    }
+}

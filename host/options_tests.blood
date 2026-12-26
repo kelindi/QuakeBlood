@@ -1,0 +1,31 @@
+namespace host
+
+test "arguments are joined as in Sys_Main" {
+    assert command_line(["+set", "sv_hostname", "my server", "+map", "q3dm1"]) == "+set sv_hostname \"my server\" +map q3dm1 "
+    assert command_line(["+quit", "--uri", "quake3://connect/evil"]) == "+quit "
+}
+
+test "variables on the command line" {
+    let line = "+set fs_game one +set fs_basepath \"/a b/c+d\" +map x +set fs_game two "
+    assert startup_value(line, "fs_game") == .Some("two")
+    assert startup_value(line, "fs_basepath") == .Some("/a b/c+d")
+    assert startup_value(line, "map") is .None
+}
+
+test "default folders" {
+    let mac = Folders.choose("", Surroundings { home: "/Users/x", program: "/opt/q/quake-ded", mac: true })
+    assert mac.base == "/opt/q" && mac.config == "/Users/x/Library/Application Support/Quake3" && mac.state == mac.data
+    let linux = Folders.choose("+set com_homepath mygame ", Surroundings { home: "/home/x", xdg_state: "/st", program: "quake-ded" })
+    assert linux.base == "." && linux.config == "/home/x/.config/mygame" && linux.data == "/home/x/.local/share/mygame" && linux.state == "/st/mygame"
+    let old = Folders.choose("", Surroundings { home: "/home/x", program: "./quake-ded", legacy: true })
+    assert old.config == "/home/x/.q3a"
+    let set = Folders.choose("+set fs_homepath /h +set fs_homestatepath /s ", Surroundings { home: "/home/x", program: "./quake-ded" })
+    assert set.config == "/h" && set.data == "/h" && set.state == "/s"
+    let app = Folders.choose("", Surroundings { program: "/A/ioquake3.app/Contents/MacOS/quake-ded", mac: true })
+    assert app.base == "/A" && app.data == "/A"
+}
+
+test "paths that leave their folder are refused" {
+    for bad in ["", "/etc/passwd", "a//b", "a/../b", "..", "a/.", "a\\b", "a/"] { assert !is_safe_path(bad) }
+    assert is_safe_path("baseq3/games.log") && is_safe_path("baseq3/a..b/c.txt")
+}

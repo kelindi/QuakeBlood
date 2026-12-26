@@ -191,8 +191,11 @@ priv fn read_shelf(mut fs: assets.Vfs, path: str) -> Option<Vec<u8>> {
 }
 
 /// Lends the engine's file system to the library for one call.
-priv layer bot.Files.Shelf(move shelf: std.sync.Shared<std.sync.Mutex<assets.Vfs>>): bot.Files {
-    fn read(path: str) -> Option<Vec<u8>> { shelf.with_mutex { fs => read_shelf(mut fs, path) } }
+/// The file system is in a box, as a layer can't hold a borrowed one and a mutex can't be linked for wasm32.
+priv layer bot.Files.Shelf(shelf: u64): bot.Files {
+    fn read(path: str) -> Option<Vec<u8>> {
+        std.hot.with_box_mut<assets.Vfs, Option<Vec<u8>>>(shelf) { fs => read_shelf(mut fs, path) }
+    }
 }
 
 /// Runs a system call that may read files.
@@ -205,15 +208,9 @@ priv fn bot_file_syscall(mut s: Server, number: i32) -> i32 fails { q.ComError }
             .Err(_) => fail drop_error("no file system")
         }
     }
-    let shelf = std.sync.Shared.new_mutex(std.mem.replace(mut s.fs, move stand_in))
-    let answer = provide { bot.Files.Shelf(shelf.share()) } { try reading_syscall(mut s, number) }
-    match std.sync.Shared.try_unwrap_mutex(move shelf) {
-        .Ok(fs) => { s.bots.spare = .Some(std.mem.replace(mut s.fs, fs)) }
-        .Err(rest) => {
-            rest.release_mutex()
-            fail q.ComError { fatal: true, message: "the bot library kept the file system" }
-        }
-    }
+    let shelf = std.hot.box_new<assets.Vfs>(std.mem.replace(mut s.fs, move stand_in))
+    let answer = provide { bot.Files.Shelf(shelf) } { try reading_syscall(mut s, number) }
+    s.bots.spare = .Some(std.mem.replace(mut s.fs, std.hot.box_into_inner<assets.Vfs>(shelf)))
     answer?
 }
 

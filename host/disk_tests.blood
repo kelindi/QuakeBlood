@@ -1,0 +1,68 @@
+namespace host
+
+priv fn made(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+priv fn text_of(mut fs: assets.Vfs, name: str) -> str fails { assets.FsError, assets.BadPak } {
+    if fs.read_file(name)? is .Some(data) { q.text(data) } else { "(none)" }
+}
+
+test "home files hide installed ones, and changes go home only" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("quake-ded")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let (base, home) = ("$root/base", "$root/home/deep")
+        std.sys.Fs.make_dir_all("$base/game/maps")?
+        std.sys.Fs.make_dir_all("$home/game")?
+        std.sys.Fs.write("$base/game/default.cfg", made("base"))?
+        std.sys.Fs.write("$base/game/server.cfg", made("base"))?
+        std.sys.Fs.write("$base/game/broken.pk3", made("not a zip"))?
+        std.sys.Fs.write("$home/game/server.cfg", made("home"))?
+        let fs = assets.Vfs.new("game")?
+        let d = Disk.new(Folders { base: base.clone(), config: home.clone(), data: home.clone(), state: "$root/state" })
+        d.add_game(mut fs, "game")
+        assert text_of(mut fs, "default.cfg")? == "base" && text_of(mut fs, "server.cfg")? == "home"
+        assert d.log.contains("broken.pk3 is not a usable pk3")
+
+        // writing, then growing
+        assert fs.write_file("logs/games.log", "one\n")?
+        assert fs.write_file("serverbans.dat", "ban")?
+        d.save(mut fs, 1000, false)
+        assert std.sys.Fs.read_text("$home/game/logs/games.log")? == "one\n"
+        assert std.sys.Fs.read_text("$root/state/game/serverbans.dat")? == "ban"
+        assert !std.sys.Fs.exists("$base/game/logs")?
+        assert fs.write_file("logs/games.log", "one\ntwo\n")?
+        d.save(mut fs, 1100, false)
+        assert std.sys.Fs.read_text("$home/game/logs/games.log")? == "one\n"
+        d.save(mut fs, 1300, false)
+        assert std.sys.Fs.read_text("$home/game/logs/games.log")? == "one\ntwo\n"
+        assert fs.write_file("logs/games.log", "new")?
+        fs.remove("serverbans.dat")?
+        d.save(mut fs, 1301, true)
+        assert std.sys.Fs.read_text("$home/game/logs/games.log")? == "new"
+        assert !std.sys.Fs.exists("$root/state/game/serverbans.dat")?
+
+        // an administrator edits a file
+        std.sys.Fs.write("$home/game/server.cfg", made("edited"))?
+        std.sys.Fs.write("$base/game/maps/new.txt", made("map"))?
+        d.scan(mut fs, 1400, true)
+        assert text_of(mut fs, "server.cfg")? == "edited" && text_of(mut fs, "maps/new.txt")? == "map"
+        assert fs.take_changes().len() == 0
+    }
+}
+
+test "the pid file" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("quake-ded")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        let d = Disk.new(Folders { base: home.clone(), config: home.clone(), data: home.clone(), state: home.clone() })
+        let path = d.write_pid_file("game", "ioq3")
+        assert std.sys.Fs.read_text(path)? == "${std.sys.Process.pid()}"
+        remove_pid_file(path)
+        assert !std.sys.Fs.exists(path)?
+        std.sys.write_text(path, "1")?
+        remove_pid_file(path)
+        assert std.sys.Fs.exists(path)?
+    }
+}

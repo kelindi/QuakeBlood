@@ -1,0 +1,287 @@
+/// Browser players: WebSocket connections on a port of their own, each standing for one Quake address.
+///
+/// Settings: net_wsPort (0, the default, is off), net_wsIp (empty: the address of net_ip), net_wsOrigins (pages that
+/// may connect, see [[origin_allowed]]) and net_wsMaxPerAddress. Encryption (wss) is left to a proxy in front.
+///
+/// Nobody here counts as a player on this computer or its network, whatever address the connection has: a proxy
+/// makes everyone look local. See [[outside_address]]. All players behind one proxy share its address, so they
+/// share one ban and one connection limit.
+namespace host
+
+priv const MAX_CONNECTIONS: u64 = 256
+/// Time to send the whole request.
+priv const REQUEST_MSEC: i64 = 5000
+/// Time to send the first packet, and then the longest silence. Loading a map can take a while.
+priv const FIRST_PACKET_MSEC: i64 = 30000
+priv const SILENCE_MSEC: i64 = 240000
+/// Packets are dropped, not queued, for a connection that is this many bytes behind.
+priv const MAX_BEHIND: u64 = 65536
+/// Bytes taken from one connection before others get a turn.
+priv const READ_SIZE: u64 = 65536
+
+priv struct Peer {
+    fd: i32
+    /// Where the connection comes from, and the address the game knows it by.
+    real: q.NetAdr
+    adr: q.NetAdr
+    ready: bool = false
+    /// When to give up on it unless something arrives.
+    deadline: i64
+    input: Vec<u8> = []
+    output: std.bytes.Bytes = std.bytes.Bytes.new()
+    frames: FrameReader = FrameReader {}
+    closing: bool = false
+}
+
+pub struct WebSockets {
+    pub listener: i32 = -1
+    pub log: str = ""
+    priv origins: str = ""
+    priv per_address: u64 = 8
+    priv peers: Vec<Peer> = []
+}
+
+/// The address the game sees for a WebSocket connection. Addresses that would be trusted as local are moved into
+/// ranges no network uses: 127.x to 240.x, 10.x to 241.x, 172.16-31.x to 242.x, 192.168.x to 243.168.x, other
+/// local networks to 244.x, IPv6 loopback to 240.0.0.1, and local IPv6 networks to 100::/16.
+pub fn outside_address(a: q.NetAdr, local: [q.LocalAdr]) -> q.NetAdr {
+    if a is .Ip6 { ip, port, .. } && ip == [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] { return .Ip { ip: [240, 0, 0, 1], port } }
+    if !a.is_lan(local) { return a }
+    match a {
+        .Ip { ip, port } => {
+            let first: u8 = match ip[0] { 127 => 240, 10 => 241, 172 => 242, 192 => 243, _ => 244 }
+            .Ip { ip: [first, ip[1], ip[2], ip[3]], port }
+        },
+        .Ip6 { ip, port, .. } => {
+            let moved = ip
+            moved[0] = 1
+            moved[1] = 0
+            .Ip6 { ip: moved, port, scope: 0 }
+        },
+        _ => .Bad,
+    }
+}
+
+/// Whether an address was made up by [[outside_address]]. Nothing for one goes to the network, also after the
+/// connection has gone.
+pub fn is_outside(a: q.NetAdr) -> bool {
+    match a { .Ip { ip, .. } => ip[0] >= 240 && ip[0] <= 244, .Ip6 { ip, .. } => ip[0] == 1 && ip[1] == 0, _ => false }
+}
+
+/// Declares the settings.
+pub fn declare_web_settings(mut vars: q.Cvars) fails { q.ComError } {
+    let flags = q.CVAR_LATCH | q.CVAR_ARCHIVE
+    vars.get("net_wsPort", "0", flags)?
+    vars.get("net_wsIp", "", flags)?
+    vars.get("net_wsOrigins", "", flags)?
+    let _ = vars.get("net_wsMaxPerAddress", "8", flags)?
+}
+
+/// Starts listening if net_wsPort asks for it.
+pub fn WebSockets.open(mut w: WebSockets, mut net: q.Net, vars: q.Cvars) needs { std.sys.Net, std.sys.Dns } {
+    let port = vars.integer("net_wsPort")
+    if port <= 0 { return }
+    if port > 65535 {
+        w.log.push("WARNING: net_wsPort $port is not a port\n")
+        return
+    }
+    w.origins = q.text(vars.string("net_wsOrigins"))
+    w.per_address = std.num.clamp(vars.integer("net_wsMaxPerAddress"), 1, MAX_CONNECTIONS.to_i32()).to_u64()
+    let own = vars.string("net_wsIp")
+    let name = (if own.len() > 0 { own } else { vars.string("net_ip") }).to_vec()
+    let .Some(adr) = look_up(name, .Any, 3) else {
+        w.log.push("WARNING: net_wsIp: can't find the address ${q.text(name)}\n")
+        return
+    }
+    let .Some(at) = to_socket_address(adr.with_port(port.to_u16())) else { return }
+    let opened = try {
+        let fd = std.sys.Net.listen(at, std.sys.ListenOptions {})?
+        errdefer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.set_nonblocking(fd, true)?
+        std.os.into_raw(move fd)
+    }
+    match opened {
+        .Ok(fd) => {
+            w.listener = fd
+            w.log.push("Listening for browser players: ws://${adr.with_port(port.to_u16()).to_text_with_port()}/\n")
+            // the game drops packets for a family without a socket
+            net.open4 = true
+            net.open6 = true
+        },
+        .Err(e) => w.log.push("WARNING: can't listen for browser players on port $port: ${e.kind.message()}\n"),
+    }
+}
+
+pub fn WebSockets.close(mut w: WebSockets) needs { std.sys.Net } {
+    close_raw(mut w.listener)
+    for p in mut w.peers {
+        queue_frame(mut p, FRAME_CLOSE, [3, 233])
+        write_out(mut p)
+        close_raw(mut p.fd)
+    }
+    w.peers.clear()
+}
+
+pub fn WebSockets.count(w: WebSockets) -> u64 { w.peers.len() }
+
+pub fn WebSockets.watch(w: WebSockets, mut fds: Vec<Watch>) {
+    if w.listener >= 0 { fds.push(Watch { fd: w.listener, events: POLL_IN, revents: 0 }) }
+    for p in w.peers { fds.push(Watch { fd: p.fd, events: if p.output.len() > 0 { POLL_IN | POLL_OUT } else { POLL_IN }, revents: 0 }) }
+}
+
+/// Takes new connections. Those over a limit are closed at once.
+pub fn WebSockets.accept(mut w: WebSockets, local: [q.LocalAdr], now: i64) needs { std.sys.Net, Native } {
+    if w.listener < 0 { return }
+    for _ in 0..64 {
+        let listener = std.os.from_raw(w.listener)
+        let got = try std.sys.Net.accept_nonblocking(listener)
+        let _ = std.os.into_raw(move listener)
+        let fd = match move got {
+            .Ok(fd) => std.os.into_raw(move fd),
+            .Err(_) => { return },
+        }
+        let .Some(real) = peer_address(fd) else {
+            close_raw(mut fd)
+            continue
+        }
+        let same: u64 = 0
+        for p in w.peers { if p.real.same_host(real) { same += 1 } }
+        if w.peers.len() >= MAX_CONNECTIONS || same >= w.per_address {
+            close_raw(mut fd)
+            continue
+        }
+        w.peers.push(Peer { fd, real, adr: outside_address(real, local), deadline: now + REQUEST_MSEC })
+    }
+}
+
+priv fn queue_frame(mut p: Peer, opcode: u8, payload: [u8]) {
+    let frame: Vec<u8> = Vec.with_capacity(payload.len() + 10)
+    push_frame(mut frame, opcode, payload)
+    p.output.push_bytes(frame)
+}
+
+/// Writes what the socket takes. A connection that fails is marked.
+priv fn write_out(mut p: Peer) needs { std.sys.Net } {
+    if p.output.len() == 0 { return }
+    let fd = std.os.from_raw(p.fd)
+    let from: u64 = 0
+    while from < p.output.len() {
+        let sent = try std.sys.Net.send_from(fd, p.output, from)
+        match sent {
+            .Ok(n) => {
+                if n == 0 { break }
+                from += n
+            },
+            .Err(e) => {
+                if e.kind != .WouldBlock { p.closing = true }
+                break
+            },
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    if from == p.output.len() { p.output.clear() } else if from > 0 { p.output.consume(from) }
+}
+
+/// Reads from every connection and appends the packets found to `packets`.
+pub fn WebSockets.poll(mut w: WebSockets, now: i64, mut packets: Vec<(q.NetAdr, Vec<u8>)>) needs { std.sys.Net } {
+    let got = std.bytes.Bytes.new()
+    for p in mut w.peers {
+        got.clear()
+        let fd = std.os.from_raw(p.fd)
+        let read = try std.sys.Net.recv_upto(fd, mut got, READ_SIZE)
+        let _ = std.os.into_raw(move fd)
+        match read {
+            .Ok(n) => {
+                if n == 0 { p.closing = true } else { p.input.push_bytes(got.view_of()) }
+            },
+            .Err(e) => { if e.kind != .WouldBlock { p.closing = true } },
+        }
+        if !p.ready { greet(mut p, w.origins, now, mut w.log) }
+        if p.ready { take_frames(mut p, now, mut packets) }
+        if now > p.deadline { p.closing = true }
+        write_out(mut p)
+    }
+    let i: u64 = 0
+    while i < w.peers.len() {
+        if w.peers[i].closing {
+            close_raw(mut w.peers[i].fd)
+            let _ = try w.peers.swap_remove(i)
+        } else { i += 1 }
+    }
+}
+
+/// The request that opens the connection.
+priv fn greet(mut p: Peer, origins: str, now: i64, mut log: str) {
+    match read_request(p.input) {
+        .Incomplete => {},
+        .Refused(status) => {
+            p.output.push_bytes(refuse_response(status))
+            p.closing = true
+        },
+        .Accepted(r) => {
+            if !origin_allowed(origins, r.origin) {
+                p.output.push_bytes(refuse_response("403 Forbidden"))
+                p.closing = true
+                return
+            }
+            p.output.push_bytes(accept_response(r))
+            p.input.consume(r.size)
+            p.ready = true
+            p.deadline = now + FIRST_PACKET_MSEC
+            log.push("Browser connection from ${p.real.to_text_with_port()}, known as ${p.adr.to_text_with_port()}\n")
+        },
+    }
+}
+
+priv fn take_frames(mut p: Peer, now: i64, mut packets: Vec<(q.NetAdr, Vec<u8>)>) {
+    let at: u64 = 0
+    loop {
+        match p.frames.next(p.input, mut at) {
+            .Nothing => { break },
+            .Packet => {
+                packets.push((p.adr, p.frames.message.clone()))
+                p.deadline = now + SILENCE_MSEC
+            },
+            .Ping => { if p.output.len() < MAX_BEHIND { queue_frame(mut p, FRAME_PONG, p.frames.control.clone()) } },
+            .Pong => {},
+            .Close(code) => {
+                queue_frame(mut p, FRAME_CLOSE, [(code >> 8).to_u8(), (code & 255).to_u8()])
+                p.closing = true
+                break
+            },
+        }
+    }
+    p.input.consume(at)
+}
+
+/// Whether this address is a browser's: a UDP packet that claims to come from one is a forgery.
+pub fn WebSockets.owns(w: WebSockets, a: q.NetAdr) -> bool {
+    for p in w.peers { if p.ready && p.adr.same(a) { return true } }
+    false
+}
+
+/// Sends a packet if it is for a browser, and says whether it was. Packets for a proxy (net_socksEnabled) start with
+/// the real address, which is looked at too.
+pub fn WebSockets.send(mut w: WebSockets, relay: Option<q.NetAdr>, to: q.NetAdr, data: [u8]) -> bool needs { std.sys.Net } {
+    let (target, from) = (to, 0u64)
+    if relay is .Some(r) && r == to && data.len() >= 10 {
+        target = .Ip { ip: [data[4], data[5], data[6], data[7]], port: (data[8].to_u16() << 8) | data[9].to_u16() }
+        from = 10
+    }
+    for p in mut w.peers {
+        if !p.ready || !p.adr.same(target) { continue }
+        if !p.closing && p.output.len() < MAX_BEHIND {
+            queue_frame(mut p, FRAME_BINARY, data[from..])
+            write_out(mut p)
+        }
+        return true
+    }
+    is_outside(target)
+}
+
+/// The nearest time a connection has to be looked at, for the length of a wait.
+pub fn WebSockets.next_deadline(w: WebSockets) -> Option<i64> {
+    let out: Option<i64> = .None
+    for p in w.peers { out = .Some(std.num.min(out ?? p.deadline, p.deadline)) }
+    out
+}

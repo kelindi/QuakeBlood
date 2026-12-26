@@ -1,6 +1,410 @@
-/// The native dedicated server: files, clock, sockets and terminal around server.Server (sys_main.c, sys_unix.c, con_tty.c).
+/// quake-ded: files, clock, sockets and terminal around server.Server (sys_main.c, sys_unix.c, con_tty.c, net_ip.c).
 namespace host
 
+/// Q3_VERSION and PRODUCT_NAME
+pub const VERSION: str = "ioq3 1.36"
+pub const PRODUCT: str = "ioq3"
+priv const CMD_IN_RESTART: u32 = server.HOST_COMMANDS
+priv const CMD_WHICH: u32 = server.HOST_COMMANDS + 1
+/// How often the terminal's settings are checked, which another program may have changed while this one was stopped.
+priv const TERMINAL_CHECK_MSEC: i64 = 1000
+priv const STDIN: i32 = 0
+
+/// The whole program. Everything outside the game goes through here.
 pub struct Host {
-    pub quit: bool = false
+    pub s: server.Server
+    pub disk: Disk
+    pub sockets: Sockets = Sockets {}
+    pub web: WebSockets = WebSockets {}
+    pub term: Terminal = Terminal {}
+    pub crash_log: ConsoleLog = ConsoleLog {}
+    /// The process's exit code, once it should end.
+    pub ending: Option<u8> = .None
+    priv start: u64
+    /// The terminal's settings before the program changed them.
+    pub before: Option<Termios> = .None
+    priv lines: LineReader = LineReader {}
+    priv input_open: bool = true
+    priv next_terminal_check: i64 = 0i64
+    priv second: i64 = -1i64
+    priv packet: q.Packet = q.Packet.new()
+    priv packets: Vec<(q.NetAdr, Vec<u8>)> = []
+    priv watches: Vec<Watch> = []
+    priv questions: Vec<Lookup> = []
+    priv pid_file: str = ""
+    priv pipe: i32 = -1
+    priv pipe_path: str = ""
+}
+
+pub fn Host.new(move s: server.Server, move disk: Disk) -> Host needs { std.sys.Clock } {
+    Host { s: move s, disk: move disk, start: std.sys.Clock.now() }
+}
+
+/// Milliseconds since the start.
+pub fn Host.clock(h: Host) -> i64 needs { std.sys.Clock } { ((std.sys.Clock.now() - h.start) / 1_000_000).to_i64() }
+
+/// Sys_Milliseconds, which wraps after 24 days as in C.
+priv fn short_time(now: i64) -> i32 { (now & 0xffffffff).to_u32().to_i32() }
+
+// ---- the console ----
+
+/// CON_Init: raw input if a person is typing, whole lines otherwise.
+pub fn Host.start_terminal(mut h: Host) needs { Native, std.sys.Stdio, std.sys.Env } {
+    let kind = std.sys.Env.var("TERM") ?? ""
+    if !std.sys.Stdio.is_tty(STDIN) || kind == "raw" || kind == "dumb" {
+        h.print("tty console mode disabled\n")
+        return
+    }
+    ignore_terminal_stops()
+    let .Ok(mode) = try terminal_mode(STDIN) else { return }
+    h.before = .Some(mode)
+    h.term.erase = mode.erase_key()
+    if (try set_terminal_mode(STDIN, mode.for_editing())) is .Err(_) { return }
+    h.term.start()
+    h.flush()
+}
+
+/// Text of the host's own, on the console and in the log like any other.
+pub fn Host.print(mut h: Host, text: str) needs { std.sys.Stdio } {
+    if text.len() == 0 { return }
+    h.s.print(text)
+    h.show_console()
+}
+
+priv fn Host.flush(mut h: Host) needs { std.sys.Stdio } {
+    for o in h.term.take_output() {
+        // with nobody left to read it, console text is dropped
+        if o.to_error { let _ = try std.sys.Stdio.write_err_bytes(o.bytes) } else { let _ = try std.sys.Stdio.write_out(o.bytes) }
+    }
+}
+
+/// Sys_Print: what the server and the host have to say.
+pub fn Host.show_console(mut h: Host) needs { std.sys.Stdio } {
+    for log in [std.mem.take(mut h.disk.log), std.mem.take(mut h.sockets.log), std.mem.take(mut h.web.log)] { if log.len() > 0 { h.s.print(log) } }
+    let text = h.s.take_console()
+    if text.len() == 0 { return }
+    h.crash_log.write(text)
+    h.term.print(text, h.s.vars.integer("com_ansiColor") != 0)
+    h.flush()
+}
+
+/// Field_AutoComplete for the edited line.
+priv fn Host.complete(mut h: Host) needs { std.sys.Stdio } {
+    h.term.hide()
+    let line = std.mem.replace(mut h.term.line, q.Field {})
+    match h.s.commands.complete(mut line, h.s.vars) {
+        .Done => {},
+        .Files(query) => {
+            let names = if query.filter.len() > 0 { h.s.fs.list_matching(query.filter) } else { h.s.fs.list_files(query.dir, query.ext) }
+            let listed: Vec<Vec<u8>> = []
+            for x in names { listed.push(std.bytes.of_str(x)) }
+            h.s.commands.complete_files(mut line, query, listed)
+        },
+        .Keys => {},
+        .Players => {
+            let names = h.s.player_names()
+            h.s.commands.complete_player(mut line, names)
+        },
+    }
+    let matches = std.mem.take(mut h.s.commands.log)
+    if matches.len() > 0 { h.s.print(matches) }
+    h.show_console()
+    h.term.line = move line
+    h.term.show()
+    h.flush()
+}
+
+/// A line somebody typed. Files are looked at first, so that "exec" finds what was just saved in an editor.
+priv fn Host.enter(mut h: Host, line: [u8]) needs { std.sys.Fs, std.sys.Clock } {
+    h.disk.scan(mut h.s.fs, h.clock(), true)
+    h.s.console_input(line)
+}
+
+/// CON_Input
+priv fn Host.read_terminal(mut h: Host) needs { std.sys.Host, Native } {
+    let .Some(data) = read_some(STDIN) else {
+        // nobody is typing any more; the server goes on
+        h.input_open = false
+        if h.lines.finish() is .Some(line) { h.enter(line) }
+        return
+    }
+    if !h.term.on {
+        for line in h.lines.add(data) { h.enter(line) }
+        return
+    }
+    for c in data {
+        match h.term.key(c) {
+            .None => {},
+            .Line(line) => h.enter(line),
+            .Complete => h.complete(),
+        }
+    }
+    h.term.end_of_keys()
+    h.flush()
+}
+
+/// CON_SigCont's work: takes the terminal back after the shell, or another program, has had it.
+priv fn Host.check_terminal(mut h: Host, now: i64) needs { Native, std.sys.Stdio } {
+    if !h.term.on || now < h.next_terminal_check { return }
+    h.next_terminal_check = now + TERMINAL_CHECK_MSEC
+    let .Ok(mode) = try terminal_mode(STDIN) else { return }
+    if mode.for_editing() == mode { return }
+    if (try set_terminal_mode(STDIN, mode.for_editing())) is .Ok(_) {
+        h.term.hide()
+        h.term.show()
+        h.flush()
+    }
+}
+
+// ---- starting and changing folders ----
+
+/// The variables and commands that belong to the program and not to the game: Sys_Init and part of FS_Startup.
+pub fn Host.declare(mut h: Host) needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let fixed = q.CVAR_INIT | q.CVAR_PROTECTED
+    let f = h.disk.folders.clone()
+    let user = std.sys.Env.var("USER") ?? "player"
+    let system = if std.os.target() is .MacOs { "macosx" } else { "linux" }
+    // Blood has no word for the processor; the loader every x86-64 Linux has tells them apart
+    let intel = std.os.target() is .Linux && ((try std.sys.Fs.exists("/lib64/ld-linux-x86-64.so.2")).ok() ?? false)
+    let processor = if intel { "x86_64" } else { "arm64" }
+    let done = try {
+        for (name, value) in [("fs_basepath", f.base), ("fs_homeconfigpath", f.config), ("fs_homedatapath", f.data), ("fs_homestatepath", f.state)] {
+            h.s.vars.get(name, value, fixed)?
+        }
+        h.s.vars.get("com_ansiColor", "0", q.CVAR_ARCHIVE)?
+        h.s.vars.get("arch", "$system $processor", 0)?
+        h.s.vars.set("arch", "$system $processor")?
+        h.s.vars.get("username", user, 0)?
+        h.s.vars.set("username", user)?
+        declare_web_settings(mut h.s.vars)?
+    }
+    if done is .Err(e) { h.print("${e.message}\n") }
+}
+
+/// The commands sys_main.c and files.c add.
+pub fn Host.add_commands(mut h: Host) {
+    // IN_Restart does nothing in a dedicated server (null_input.c)
+    h.s.commands.add("in_restart", CMD_IN_RESTART)
+    h.s.commands.add("which", CMD_WHICH)
+}
+
+/// The end of Com_Init and Sys_Main's own start: the pid file and com_pipefile.
+pub fn Host.finish_start(mut h: Host) needs { std.sys.Host, Native } {
+    let game = q.text(h.s.vars.string("fs_game"))
+    if game.len() == 0 || !is_safe_path(game) { game = h.base_game() }
+    h.pid_file = h.disk.write_pid_file(game, PRODUCT)
+    let name = q.text(h.s.vars.string("com_pipefile"))
+    if name.len() > 0 { h.open_pipe_file(game, name) }
+    h.show_console()
+}
+
+priv fn Host.base_game(h: Host) -> str {
+    let name = q.text(h.s.vars.string("com_basegame"))
+    if name.len() > 0 && is_safe_path(name) { name } else { "baseq3" }
+}
+
+/// FS_FCreateOpenPipeFile
+priv fn Host.open_pipe_file(mut h: Host, game: str, name: str) needs { std.sys.Host, Native } {
+    let path = "${h.disk.folders.data}/$game/$name"
+    if !is_safe_path(name) {
+        h.print("WARNING: com_pipefile $name is not a file name\n")
+        return
+    }
+    // a pipe left by an earlier run is replaced, any other file is not
+    if (try std.sys.Fs.stat(path)) is .Ok(st) && st.kind == .Other { let _ = try std.sys.Fs.remove(path) }
+    let opened: Option<i32> = try {
+        create_folders(std.path.parent(path)?)?
+        open_pipe(path)?
+    }
+    if opened is .Some(fd) {
+        h.pipe = fd
+        h.pipe_path = path
+    } else { h.print("WARNING: Could not create new com_pipefile at $path. com_pipefile will not be used.\n") }
+}
+
+/// FS_Which_f
+priv fn Host.which(mut h: Host, line: [u8]) needs { std.sys.Fs, std.sys.Stdio } {
+    let args = q.Args.new()
+    args.tokenize(line)
+    let name = q.text(args.argv(1))
+    if name.starts_with("/") || name.starts_with("\\") { name = name[1..].clone() }
+    if name.len() == 0 {
+        h.print("Usage: which <file>\n")
+        return
+    }
+    if h.s.fs.pak_checksum_of(name) is .Some(sum) {
+        for p in h.s.fs.paks {
+            if p.checksum != sum { continue }
+            h.print("File \"$name\" found in \"${p.game}/${p.name}.pk3\"\n")
+            return
+        }
+    }
+    if h.s.fs.exists(name) { h.print("File \"$name\" found outside the pk3 files\n") } else { h.print("File not found: \"$name\"\n") }
+}
+
+// ---- the network ----
+
+/// NET_Config's work with sockets.
+priv fn Host.change_network(mut h: Host, change: q.NetChange) needs { std.sys.Host, Native, std.Unsafe, vm.Native } {
+    if change.stop {
+        h.sockets.close()
+        h.web.close()
+    }
+    if !change.start { return }
+    // NET_GetLocalAddress
+    h.s.net.local = []
+    for l in (try local_addresses()).ok() ?? [] { h.s.net.add_local(l.name, l.adr, l.mask) }
+    h.print(q.show_local_addresses(h.s.net.local))
+    let done = try {
+        h.sockets.open(mut h.s.net, mut h.s.vars)?
+        declare_web_settings(mut h.s.vars)?
+    }
+    if done is .Err(e) { h.print("${e.message}\n") }
+    h.web.open(mut h.s.net, h.s.vars)
+}
+
+/// Hands the server what has arrived. Packets that wait longer than this turn stay in the system's queue.
+priv fn Host.receive(mut h: Host, now: i64) needs { std.sys.Net, Native, vm.Native } {
+    for fd in [h.sockets.ip4, h.sockets.ip6, h.sockets.group] {
+        if fd < 0 { continue }
+        for _ in 0..PACKETS_PER_WAKE {
+            let .Some(from) = h.sockets.receive(fd) else { break }
+            if h.web.owns(from) { continue }
+            h.s.receive(from, h.sockets.data())
+        }
+    }
+    h.web.accept(h.s.net.local, now)
+    h.web.poll(now, mut h.packets)
+    for (from, data) in h.packets { h.s.receive(from, data) }
+    h.packets.clear()
+}
+
+/// Sends what the server wants sent.
+pub fn Host.send_all(mut h: Host) needs { std.sys.Net } {
+    while h.s.net.take_outgoing(mut h.packet) {
+        if h.web.send(h.s.net.relay, h.packet.to, h.packet.data) { continue }
+        h.sockets.send(h.s.net, h.packet.to, h.packet.data)
+    }
+}
+
+/// NET_JoinMulticast6 and NET_LeaveMulticast6: C calls them when a map starts and when the server shuts down.
+priv fn Host.follow_map(mut h: Host) needs { std.sys.Net, Native } {
+    let running = h.s.vars.integer("sv_running") != 0
+    if running && !h.sockets.is_joined() && h.sockets.ip6 >= 0 && (h.s.net.enabled & q.NET_DISABLEMCAST) == 0 {
+        let interface = h.s.vars.string("net_mcast6iface").to_vec()
+        h.sockets.join(h.s.net, interface)
+        // one try for each start of the network or a map is enough
+        if !h.sockets.is_joined() { h.s.net.enabled |= q.NET_DISABLEMCAST }
+    }
+    if !running && h.sockets.is_joined() { h.sockets.leave() }
+}
+
+// ---- the loop ----
+
+/// Answers what the server asks for, until it has nothing more to ask.
+pub fn Host.answer_notes(mut h: Host) needs { std.sys.Host, Native, std.Unsafe, vm.Native } {
+    for _ in 0..100 {
+        let notes = h.s.take_notes()
+        if notes.len() == 0 { return }
+        for note in notes { h.answer(note) }
+        h.show_console()
+    }
+}
+
+priv fn Host.answer(mut h: Host, note: server.Note) needs { std.sys.Host, Native, std.Unsafe, vm.Native } {
+    match note {
+        .Network(change) => h.change_network(change),
+        .Command { id, line } => { if id == CMD_WHICH { h.which(line) } },
+        .Resolve { name, family } => h.questions.push(Lookup { name: name.clone(), family, enabled: h.s.net.enabled }),
+        .NeedFile(path) => {
+            let bytes = h.disk.read_archive(h.s.fs, path)
+            h.s.provide_file(path, move bytes)
+        },
+        .GameChanged(game) => {
+            h.disk.add_game(mut h.s.fs, game)
+            h.show_console()
+            h.s.game_changed()
+            h.declare()
+        },
+        .Environment { name, value } => {
+            let key = q.text(name)
+            if value is .Some(v) { set_environment(key, q.text(v)) } else if std.sys.Env.var(key) is .Some(v) { h.print("$key=$v\n") } else { h.print("$key undefined\n") }
+        },
+        .Freeze { seconds } => pause((std.num.clamp(seconds, 0.0, 3600.0) * 1000.0).to_i32()),
+        .Quit => { h.ending = .Some(0) },
+        .Fatal(why) => {
+            h.ending = .Some(3)
+            h.crash(why)
+        },
+        // a dedicated server has no local client
+        .MapLoading | .GameLoaded { .. } | .Disconnect { .. } | .Unclaimed(_) | .Input(_) => {},
+    }
+}
+
+/// Sys_ErrorDialog: the message, and the last console text in crashlog.txt.
+priv fn Host.crash(mut h: Host, why: str) needs { std.sys.Fs, std.sys.Stdio } {
+    h.show_console()
+    h.term.print(std.bytes.of_str("$why\n"), false)
+    h.flush()
+    let game = q.text(h.s.vars.string("fs_game"))
+    let folder = if is_safe_path(game) { "${h.disk.folders.data}/$game" } else { h.disk.folders.data.clone() }
+    let text = h.crash_log.take()
+    text.push_str("$why\n")
+    let done = try {
+        create_folders(folder)?
+        std.sys.Fs.write("$folder/crashlog.txt", text)?
+    }
+    if done is .Err(_) { std.sys.Stdio.eprintln("ERROR: couldn't write $folder/crashlog.txt") }
+}
+
+/// One turn of the main loop: run what is due, say and send what came of it, then sleep until something arrives or
+/// the next frame is due (Com_Frame with NET_Sleep).
+pub fn Host.turn(mut h: Host, signal_fd: i32) needs { std.sys.Host, Native, std.Unsafe, vm.Native } {
+    let now = h.clock()
+    let second = std.sys.Clock.wall().ns / 1_000_000_000
+    if second != h.second {
+        h.second = second
+        h.s.real_time = local_time(second)
+    }
+    let wait = h.s.step(short_time(now))
+    h.show_console()
+    h.answer_notes()
+    h.follow_map()
+    h.send_all()
+    if h.ending.is_some() || h.s.com.stopped { return }
+    h.disk.save(mut h.s.fs, now, false)
+    h.disk.scan(mut h.s.fs, now, false)
+    h.check_terminal(now)
+
+    h.watches.clear()
+    h.watches.push(Watch { fd: signal_fd, events: POLL_IN, revents: 0 })
+    h.watches.push(Watch { fd: if h.input_open { STDIN } else { -1 }, events: POLL_IN, revents: 0 })
+    h.sockets.watch(mut h.watches)
+    h.web.watch(mut h.watches)
+    if (try wait_for(mut h.watches, std.num.clamp(wait, 0, 1000))) is .Err(_) { pause(1) }
+    let after = h.clock()
+    h.s.net.now = short_time(after)
+    if h.watches[1].revents != 0 { h.read_terminal() }
+    if h.pipe >= 0 && read_some(h.pipe) is .Some(data) && data.len() > 0 { h.s.pipe_input(data) }
+    h.receive(after)
+    h.send_all()
+}
+
+/// Names to look up since the last call.
+pub fn Host.take_questions(mut h: Host) -> Vec<Lookup> { std.mem.take(mut h.questions) }
+
+/// Sys_Exit: tells the players, saves everything and gives the terminal back.
+pub fn Host.finish(mut h: Host, code: u8) needs { std.sys.Host, Native } {
+    h.show_console()
+    h.s.net.flush_delayed()
+    h.send_all()
+    h.sockets.close()
+    h.web.close()
+    h.disk.save(mut h.s.fs, h.clock(), true)
+    h.show_console()
+    h.term.stop()
+    h.flush()
+    if h.before is .Some(mode) { let _ = try set_terminal_mode(STDIN, mode) }
+    if h.pipe >= 0 { let _ = try std.sys.Fs.remove(h.pipe_path) }
+    if code < 2 { remove_pid_file(h.pid_file) }
 }

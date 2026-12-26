@@ -1,0 +1,265 @@
+/// The disk side of the file system: finds the game's archives and loose files, and saves what the server writes,
+/// under the home folders only (the parts of files.c and sys_unix.c that touch the disk).
+///
+/// assets.Vfs holds everything in memory. Loose files are looked at again now and then, so that a settings file
+/// edited while the server runs is seen, as it is in C.
+namespace host
+
+/// A loose file larger than this is left out: no map, script or settings file comes near it.
+priv const MAX_LOOSE: u64 = 64 << 20
+/// MAX_FOUND_FILES times a few folders: a limit against folders that aren't a game at all.
+priv const MAX_FILES: u64 = 65536
+priv const MAX_DEPTH: u64 = 16
+/// The least time between two looks at what the server has written, and at what others have changed.
+priv const SAVE_MSEC: i64 = 250
+priv const SCAN_MSEC: i64 = 3000
+
+@derive(Copy, Eq)
+priv struct Stamp { size: u64, time: i64 }
+
+/// What a file had when it was last saved.
+@derive(Copy)
+priv struct Saved { size: u64, hash: u64 }
+
+priv struct Found { path: str, stamp: Stamp }
+
+/// A file waiting to be saved.
+priv struct Pending { path: str, removed: bool, due: i64 }
+
+pub struct Disk {
+    pub folders: Folders
+    /// Text for the console.
+    pub log: str = ""
+    /// Folders below base and home that are in use, such as "baseq3".
+    priv games: Vec<str> = []
+    /// Loose files on disk that the server knows, by full path.
+    priv known: Map<str, Stamp> = Map.new()
+    priv saved: Map<str, Saved> = Map.new()
+    priv pending: Vec<Pending> = []
+    priv failed: Set<str> = Set.new()
+    priv next_save: i64 = 0i64
+    priv next_scan: i64 = 0i64
+}
+
+pub fn Disk.new(move folders: Folders) -> Disk { Disk { folders: move folders } }
+
+/// The home folders without repeats.
+priv fn Disk.homes(d: Disk) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in [d.folders.config.clone(), d.folders.data.clone(), d.folders.state.clone()] { if !out.contains(f) { out.push(f.clone()) } }
+    out
+}
+
+/// Every plain file below a folder, with links followed. Folders named *.pk3dir are only entered when they are
+/// the start. Folders that can't be read count as empty, as in C.
+priv fn walk(root: str, below: str, depth: u64, mut out: Vec<Found>) needs { std.sys.Fs } {
+    if depth > MAX_DEPTH || out.len() >= MAX_FILES { return }
+    let folder = if below.len() == 0 { root.clone() } else { "$root/$below" }
+    let entries = (try std.sys.Fs.list(folder)).ok() ?? []
+    for e in entries {
+        if out.len() >= MAX_FILES { return }
+        if e.name == "." || e.name == ".." { continue }
+        let path = if below.len() == 0 { e.name.clone() } else { "$below/${e.name}" }
+        let .Ok(stat) = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("$root/$path")) else { continue }
+        if stat.kind == .Dir {
+            if !assets.has_extension(e.name, ".pk3dir") { walk(root, path, depth + 1, mut out) }
+        } else if stat.kind == .File {
+            out.push(Found { path, stamp: Stamp { size: stat.len, time: stat.modified.ns } })
+        }
+    }
+}
+
+/// Files that are of no use to the server: archives are mounted, programs are never loaded.
+priv fn is_ignored(path: str) -> bool {
+    for ext in [".pk3", ".dll", ".so", ".dylib", ".exe", ".pid"] { if assets.has_extension(path, ext) { return true } }
+    false
+}
+
+/// FS_AddGameDirectory for one game folder in every place. A folder is only added once.
+pub fn Disk.add_game(mut d: Disk, mut fs: assets.Vfs, game: str) needs { std.sys.Fs } {
+    if game.len() == 0 || !is_safe_path(game) || game.contains("/") { return }
+    for g in d.games { if assets.same_name(g, game) { return } }
+    d.games.push(game.clone())
+    // an archive at home hides one of the same name in the installed game
+    let places = d.homes()
+    if !places.contains(d.folders.base) { places.push(d.folders.base.clone()) }
+    for place in places {
+        let folder = "$place/$game"
+        let entries = (try std.sys.Fs.list(folder)).ok() ?? []
+        let names: Vec<str> = []
+        for e in entries { if assets.has_extension(e.name, ".pk3") { names.push(e.name.clone()) } }
+        names.sort()
+        for name in names {
+            let bytes: Vec<u8> = try { std.sys.Fs.read("$folder/$name")? } catch {
+                std.sys.IoError { kind, .. } => {
+                    d.log.push("WARNING: can't read $folder/$name: ${kind.message()}\n")
+                    continue
+                }
+            }
+            try { fs.mount_pak(game, name, move bytes)? } catch {
+                assets.BadPak { why, .. } => d.log.push("WARNING: $folder/$name is not a usable pk3: $why\n"),
+                assets.FsError.AlreadyMounted { .. } => d.log.push("$folder/$name is hidden by the file of that name in the home folder\n"),
+                _ => d.log.push("WARNING: can't use $folder/$name\n"),
+            }
+        }
+        d.log.push("$folder (${names.len()} pk3 files)\n")
+        // *.pk3dir folders stand for archives; loose files below replace theirs
+        let dirs: Vec<str> = []
+        for e in entries { if assets.has_extension(e.name, ".pk3dir") { dirs.push(e.name.clone()) } }
+        dirs.sort()
+        for dir in dirs { d.read_loose(mut fs, "$folder/$dir", game, false) }
+    }
+    for home in d.homes() { d.read_loose(mut fs, "$home/$game", game, true) }
+    if !d.homes().contains(d.folders.base) { d.read_loose(mut fs, "${d.folders.base}/$game", game, false) }
+}
+
+/// Reads the loose files of one folder that are new or have changed.
+priv fn Disk.read_loose(mut d: Disk, mut fs: assets.Vfs, folder: str, game: str, home: bool) needs { std.sys.Fs } {
+    let found: Vec<Found> = []
+    walk(folder, "", 0, mut found)
+    for f in found {
+        let full = "$folder/${f.path}"
+        if is_ignored(f.path) || d.known.lookup(full) == .Some(f.stamp) { continue }
+        let name = "$game/${f.path}"
+        if home && d.is_pending(name) { continue }
+        // the server is the one writing these
+        if d.known.contains(full) && assets.has_extension(f.path, ".log") { continue }
+        d.known.insert(full.clone(), f.stamp)
+        if f.stamp.size > MAX_LOOSE {
+            d.log.push("WARNING: $full is too large and is left out\n")
+            continue
+        }
+        let .Ok(bytes) = try std.sys.Fs.read(full) else { continue }
+        if home {
+            d.saved.insert(full, Saved { size: bytes.len(), hash: std.hash.xxh64(bytes, 0) })
+            fs.restore_written(name, move bytes)
+        } else {
+            fs.put_loose(name, move bytes)
+        }
+    }
+}
+
+priv fn Disk.is_pending(d: Disk, path: str) -> bool {
+    for p in d.pending { if p.path == path { return true } }
+    false
+}
+
+/// Looks for loose files that others have changed. Slow folders are looked at less often.
+pub fn Disk.scan(mut d: Disk, mut fs: assets.Vfs, now: i64, at_once: bool) needs { std.sys.Fs, std.sys.Clock } {
+    if !at_once && now < d.next_scan { return }
+    // what the server has written has to be known first, or it would be taken back
+    d.collect(mut fs, now)
+    let start = std.sys.Clock.now()
+    let games = d.games.clone()
+    for game in games {
+        for home in d.homes() { d.read_loose(mut fs, "$home/$game", game, true) }
+        if !d.homes().contains(d.folders.base) { d.read_loose(mut fs, "${d.folders.base}/$game", game, false) }
+    }
+    let took = (std.sys.Clock.now() - start) / 1_000_000
+    d.next_scan = now + std.num.max(SCAN_MSEC, took.to_i64() * 500)
+}
+
+/// Notes which files have changed in memory. Large files are saved less often, since all of one is checked.
+priv fn Disk.collect(mut d: Disk, mut fs: assets.Vfs, now: i64) {
+    for c in fs.take_changes() {
+        let known = false
+        for p in mut d.pending {
+            if p.path == c.path {
+                p.removed = c.removed
+                known = true
+            }
+        }
+        if known { continue }
+        let size = if d.saved.lookup(d.place(c.path)) is .Some(s) { s.size } else { 0 }
+        d.pending.push(Pending { path: c.path.clone(), removed: c.removed, due: now + (size / 20_000).to_i64() })
+    }
+}
+
+/// Where a written file is kept.
+priv fn Disk.place(d: Disk, path: str) -> str { "${d.folders.home_of(path)}/$path" }
+
+/// Writes what has changed to the home folders. At the end of the program, everything.
+pub fn Disk.save(mut d: Disk, mut fs: assets.Vfs, now: i64, all: bool) needs { std.sys.Fs } {
+    if !all && now < d.next_save { return }
+    d.next_save = now + SAVE_MSEC
+    d.collect(mut fs, now)
+    if d.pending.len() == 0 { return }
+    let later: Vec<Pending> = []
+    for p in std.mem.take(mut d.pending) {
+        if !all && p.due > now {
+            later.push(Pending { path: p.path.clone(), removed: p.removed, due: p.due })
+            continue
+        }
+        let done = try d.store(fs, p.path, p.removed)
+        if done is .Err(e) && d.failed.insert(p.path.clone()) { d.log.push("WARNING: couldn't write ${p.path}: ${e.kind.message()}\n") }
+    }
+    d.pending = move later
+}
+
+priv fn Disk.store(mut d: Disk, fs: assets.Vfs, path: str, removed: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !is_safe_path(path) { fail std.sys.io(.Invalid, path) }
+    let full = d.place(path)
+    if removed {
+        let _ = d.saved.remove(full)
+        let _ = d.known.remove(full)
+        if std.sys.Fs.exists(full)? { std.sys.Fs.remove(full)? }
+        return
+    }
+    let .Some(data) = fs.written_data(path) else { return }
+    let before = d.saved.lookup(full)
+    let hash = std.hash.xxh64(data, 0)
+    if before is .Some(b) && b.size == data.len() && b.hash == hash { return }
+    // a log has only grown: add the new part
+    let grown = before is .Some(b) && b.size > 0 && b.size < data.len() && std.hash.xxh64(data.view_of()[0..b.size], 0) == b.hash && std.sys.Fs.exists(full)?
+    if grown {
+        let from = (before ?? Saved { size: 0, hash: 0 }).size
+        let fd = std.sys.Fs.open(full, .Append)?
+        defer std.sys.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, data.view_of()[from..])?
+    } else {
+        create_folders(std.path.parent(full) ?? ".")?
+        std.sys.Fs.write(full, data.clone())?
+    }
+    d.saved.insert(full.clone(), Saved { size: data.len(), hash })
+    let stat = std.sys.Fs.stat(full)?
+    d.known.insert(full, Stamp { size: stat.len, time: stat.modified.ns })
+    let _ = d.failed.remove(path)
+}
+
+/// FS_CreatePath: folders that only the owner and group may enter.
+pub fn create_folders(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path.len() == 0 || std.sys.Fs.exists(path)? { return }
+    if (try std.path.parent(path)) is .Ok(up) && up != path { create_folders(up)? }
+    try { std.sys.Fs.create_dir_mode(path, 0x1e8)? } catch { std.sys.IoError { kind, .. } if kind == .Exists => {}, _ => ? }
+}
+
+/// The bytes of an archive a player downloads. Only archives that are mounted can be asked for.
+pub fn Disk.read_archive(d: Disk, fs: assets.Vfs, path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    for p in fs.paks {
+        if !assets.same_name("${p.game}/${p.name}.pk3", path) { continue }
+        let places = d.homes()
+        places.push(d.folders.base.clone())
+        for place in places { if (try std.sys.Fs.read("$place/${p.game}/${p.name}.pk3")) is .Ok(bytes) { return .Some(bytes) } }
+    }
+    .None
+}
+
+// ---- the pid file ----
+
+/// Sys_InitPIDFile. Returns the file's path, for remove_pid_file; a file left by a run that crashed is replaced.
+pub fn Disk.write_pid_file(mut d: Disk, game: str, product: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let path = "${d.folders.state}/$game/${product}_server.pid"
+    let done = try {
+        create_folders(std.path.parent(path) ?? ".")?
+        std.sys.write_text(path, "${std.sys.Process.pid()}")?
+    }
+    if done is .Err(_) { d.log.push("^3Couldn't write $path.\n") }
+    path
+}
+
+/// Sys_RemovePIDFile. Unlike C this leaves a file alone that another server has written since.
+pub fn remove_pid_file(path: str) needs { std.sys.Fs, std.sys.Process } {
+    if path.len() == 0 { return }
+    let text = (try std.sys.Fs.read_text(path)).ok() ?? ""
+    if text.trim() == "${std.sys.Process.pid()}" { let _ = try std.sys.Fs.remove(path) }
+}

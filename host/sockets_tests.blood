@@ -1,0 +1,55 @@
+namespace host
+
+priv const LOOPBACK: q.NetAdr = .Ip { ip: [127, 0, 0, 1], port: 0 }
+
+test "browser players are never local" {
+    let local = [q.LocalAdr { name: "en0", adr: .Ip { ip: [203, 0, 113, 5], port: 0 }, mask: .Ip { ip: [255, 255, 255, 0], port: 0 } }]
+    let at: Vec<[u8; 4]> = [[127, 0, 0, 1], [10, 1, 2, 3], [172, 20, 1, 1], [192, 168, 1, 7], [203, 0, 113, 9]]
+    for ip in at {
+        let real: q.NetAdr = .Ip { ip, port: 5000 }
+        let seen = outside_address(real, local)
+        assert is_outside(seen) && !is_outside(real)
+        assert real.is_lan(local) && !seen.is_lan(local) && seen.port() == 5000
+    }
+    let far: q.NetAdr = .Ip { ip: [198, 51, 100, 7], port: 9 }
+    assert outside_address(far, local) == far
+    let six: [u8; 16] = [0u8; 16]
+    six[15] = 1
+    assert outside_address(.Ip6 { ip: six, port: 7, scope: 0 }, local) == .Ip { ip: [240, 0, 0, 1], port: 7 }
+    six[0] = 0xfe
+    six[1] = 0x80
+    assert !outside_address(.Ip6 { ip: six, port: 7, scope: 3 }, local).is_lan(local)
+}
+
+test "a taken port moves on to the next, and packets arrive" {
+    provide { std.sys.Host, Native } {
+        let vars = q.Cvars.new()
+        let net = q.Net.new(mut vars, 0)?
+        for (name, value) in [("net_ip", "127.0.0.1"), ("net_ip6", "::1"), ("net_port", "0"), ("net_enabled", "9")] { vars.get(name, value, 0)? }
+        let _ = net.configure(mut vars, true, .Server)?
+        let a = Sockets {}
+        defer a.close()
+        a.open(mut net, mut vars)?
+        let first = vars.integer("net_port")
+        assert a.ip4 >= 0 && a.ip6 < 0 && net.open4 && first > 0
+        vars.set_value("net_port", first.to_f32())?
+        let b = Sockets {}
+        defer b.close()
+        b.open(mut net, mut vars)?
+        assert vars.integer("net_port") > first && b.log.contains("WARNING: NET_IPSocket: Address already in use")
+
+        b.send(net, LOOPBACK.with_port(first.to_u16()), "hello")
+        let fds: Vec<Watch> = []
+        a.watch(mut fds)
+        wait_for(mut fds, 2000)?
+        let from = a.receive(a.ip4)
+        assert from == .Some(LOOPBACK.with_port(vars.integer("net_port").to_u16()))
+        assert a.data().eq("hello")
+        assert a.receive(a.ip4) is .None
+        // as large as a datagram can be
+        let large: Vec<u8> = Vec.filled(9000, 1u8)
+        b.send(net, LOOPBACK.with_port(first.to_u16()), large)
+        wait_for(mut fds, 2000)?
+        assert a.receive(a.ip4).is_some() && a.data().len() == 9000
+    }
+}

@@ -1,0 +1,263 @@
+/// The sockets of net_ip.c: UDP over IPv4 and IPv6, the multicast group, and the connection to a SOCKS proxy.
+namespace host
+
+/// The longest datagram there can be. Net.accept complains about those too long for the engine.
+pub const MAX_DATAGRAM: u64 = 65535
+/// Packets read from one socket before the game gets a turn.
+pub const PACKETS_PER_WAKE: u64 = 1024
+priv const CLOSED: i32 = -1
+
+/// Descriptors are kept as numbers, CLOSED for none, and lent to std one call at a time.
+pub struct Sockets {
+    pub ip4: i32 = CLOSED
+    pub ip6: i32 = CLOSED
+    /// multicast6_socket: the group's own socket, if ip6 is bound to one address.
+    pub group: i32 = CLOSED
+    priv socks: i32 = CLOSED
+    /// The group joined and the interface (curgroup).
+    priv joined: Option<([u8; 16], u32)> = .None
+    priv bound6: Option<q.NetAdr> = .None
+    pub log: str = ""
+    priv buffer: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub fn to_socket_address(a: q.NetAdr) -> Option<std.sys.SocketAddr> {
+    match a {
+        .Ip { ip, port } => .Some(.V4 { ip: std.sys.Ipv4Addr.from_octets(ip), port }),
+        .Ip6 { ip, port, scope } => .Some(.V6 { ip: std.sys.Ipv6Addr.from_octets(ip), port, scope_id: scope }),
+        .Broadcast(port) => .Some(.V4 { ip: std.sys.Ipv4Addr.from_octets([255u8, 255, 255, 255]), port }),
+        _ => .None,
+    }
+}
+
+pub fn from_socket_address(a: std.sys.SocketAddr) -> q.NetAdr {
+    match a {
+        .V4 { ip, port } => .Ip { ip: ip.octets(), port },
+        .V6 { ip, port, scope_id } => .Ip6 { ip: ip.octets(), port, scope: scope_id },
+    }
+}
+
+pub fn close_raw(mut fd: i32) needs { std.sys.Net } {
+    if fd >= 0 { std.sys.Net.close_quiet(std.os.from_raw(fd)) }
+    fd = CLOSED
+}
+
+/// Sys_StringToAdr for a setting. A name is looked up at once, as C does; it is the server's own.
+pub fn look_up(name: [u8], family: q.NetFamily, enabled: i32) -> Option<q.NetAdr> needs { std.sys.Dns } {
+    match q.NetAdr.parse(name, family, enabled) {
+        .Found { adr, .. } => .Some(adr),
+        .Resolve { host, port } => {
+            let found = resolve_name(q.text(host), family, enabled) ?? return .None
+            .Some(if port is .Some(p) { found.with_port(p) } else { found })
+        },
+        .Bad => .None,
+    }
+}
+
+/// NET_IPSocket and NET_IP6Socket: a bound UDP socket.
+priv fn open_udp(at: q.NetAdr) -> i32 needs { std.sys.Net, Native } fails { std.sys.IoError } {
+    let six = at is .Ip6 { .. }
+    let fd = std.sys.Net.socket(if six { .V6 } else { .V4 }, .Datagram)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    let raw = fd.borrow().raw_fd()
+    // C goes on without these too, after a message
+    if six { let _ = try only_ipv6(raw) } else { let _ = try allow_broadcast(raw) }
+    if to_socket_address(at) is .Some(addr) { std.sys.Net.bind(fd, addr)? }
+    std.os.into_raw(move fd)
+}
+
+priv fn is_errno(e: std.sys.IoError, code: i32) -> bool { e.kind is .Other { code: c } && c == code }
+
+/// The port search of NET_OpenIP for one family: the port, or one of the nine after it.
+priv fn Sockets.open_family(mut s: Sockets, name: [u8], port: i32, six: bool, enabled: i32) -> Option<(i32, q.NetAdr)> needs { std.sys.Net, std.sys.Dns, Native } {
+    let any: q.NetAdr = if six { .Ip6 { ip: [0u8; 16], port: 0, scope: 0 } } else { .Ip { ip: [0u8; 4], port: 0 } }
+    let adr = any
+    if name.len() > 0 && !name.eq("localhost") || six && name.len() > 0 {
+        let .Some(found) = look_up(name, if six { .Ip6 } else { .Ip }, enabled | 3) else {
+            s.log.push("WARNING: ${if six { "NET_IP6Socket" } else { "NET_IPSocket" }}: can't find the address ${q.text(name)}\n")
+            return .None
+        }
+        adr = found
+    }
+    for i in 0i32..10 {
+        let wanted = port.saturating_add(i)
+        if wanted < 0 || wanted > 65535 { return .None }
+        let at = adr.with_port(wanted.to_u16())
+        if six { s.log.push("Opening IP6 socket: [${adr.to_text()}]:$wanted\n") } else { s.log.push("Opening IP socket: ${adr.to_text()}:$wanted\n") }
+        let opened = try open_udp(at)
+        match move opened {
+            .Ok(fd) => {
+                let real = if wanted == 0 { port_of(fd) } else { wanted.to_u16() }
+                return .Some((fd, adr.with_port(real)))
+            },
+            .Err(e) => {
+                s.log.push("WARNING: ${if six { "NET_IP6Socket" } else { "NET_IPSocket" }}: ${e.kind.message()}\n")
+                if is_errno(e, std.os.EAFNOSUPPORT) { return .None }
+            },
+        }
+    }
+    .None
+}
+
+priv fn port_of(raw: i32) -> u16 needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    let port = (try std.sys.Net.local_port(fd)).ok() ?? 0
+    let _ = std.os.into_raw(move fd)
+    port
+}
+
+/// NET_OpenIP and the SOCKS part of NET_Config. Says in net and vars what is open.
+pub fn Sockets.open(mut s: Sockets, mut net: q.Net, mut vars: q.Cvars) needs { std.sys.Net, std.sys.Dns, Native } fails { q.ComError } {
+    let want = q.NetSettings.read(vars)
+    if (net.enabled & q.NET_ENABLEV6) != 0 {
+        if s.open_family(want.ip6, want.port6, true, net.enabled) is .Some((fd, at)) {
+            s.ip6 = fd
+            s.bound6 = .Some(at)
+            net.open6 = true
+            vars.set_value("net_port6", at.port().to_f32())?
+        } else { s.log.push("WARNING: Couldn't bind to a v6 ip address.\n") }
+    }
+    if (net.enabled & q.NET_ENABLEV4) != 0 {
+        if s.open_family(want.ip, want.port, false, net.enabled) is .Some((fd, at)) {
+            s.ip4 = fd
+            net.open4 = true
+            vars.set_value("net_port", at.port().to_f32())?
+            if want.socks { net.relay = s.open_socks(want, at.port()) }
+        } else { s.log.push("WARNING: Couldn't bind to a v4 ip address.\n") }
+    }
+    if s.ip6 >= 0 && (net.enabled & q.NET_DISABLEMCAST) == 0 { net.set_multicast(mut vars)? }
+}
+
+/// NET_OpenSocks. Waits for the proxy, at most a few seconds for each answer.
+priv fn Sockets.open_socks(mut s: Sockets, want: q.NetSettings, port: u16) -> Option<q.NetAdr> needs { std.sys.Net, std.sys.Dns, Native } {
+    s.log.push("Opening connection to SOCKS server.\n")
+    let .Some(proxy) = look_up(want.socks_server, .Ip, q.NET_ENABLEV4) else {
+        s.log.push("WARNING: NET_OpenSocks: can't find the address ${q.text(want.socks_server)}\n")
+        return .None
+    }
+    let .Some(addr) = to_socket_address(proxy.with_port(std.num.clamp(want.socks_port, 0, 65535).to_u16())) else { return .None }
+    let fd = try { std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 5, nsec: 0 }))? } catch {
+        std.sys.IoError { kind, .. } => {
+            s.log.push("NET_OpenSocks: connect: ${kind.message()}\n")
+            return .None
+        }
+    }
+    let talk = Socks.new(want.socks_user, want.socks_password, port)
+    let relay: Option<q.NetAdr> = .None
+    let log: Vec<u8> = []
+    let done: Option<()> = try {
+        std.sys.Net.send(fd, talk.greeting())?
+        // the longest conversation has three answers
+        for _ in 0..4 {
+            let ready: Vec<Watch> = [Watch { fd: fd.borrow().raw_fd(), events: POLL_IN, revents: 0 }]
+            wait_for(mut ready, 5000)?
+            if ready[0].revents == 0 { fail std.sys.IoError { kind: .TimedOut, path: "" } }
+            let got = std.bytes.Bytes.new()
+            let _ = std.sys.Net.recv_upto(fd, mut got, 64)?
+            match talk.answer(got, mut log) {
+                .Send(bytes) => std.sys.Net.send(fd, bytes)?,
+                .Ready(adr) => {
+                    relay = .Some(adr)
+                    break
+                },
+                .Failed => { break },
+            }
+        }
+    }
+    s.log.push(q.text(log))
+    if done is .None { s.log.push("NET_OpenSocks: no answer from the proxy\n") }
+    // the proxy keeps relaying for as long as this connection is open
+    if relay.is_some() { s.socks = std.os.into_raw(move fd) } else { std.sys.Net.close_quiet(move fd) }
+    relay
+}
+
+/// The closing half of NET_Config.
+pub fn Sockets.close(mut s: Sockets) needs { std.sys.Net, Native } {
+    s.leave()
+    close_raw(mut s.ip4)
+    close_raw(mut s.ip6)
+    close_raw(mut s.socks)
+    s.bound6 = .None
+}
+
+/// NET_JoinMulticast6: when a map starts.
+pub fn Sockets.join(mut s: Sockets, net: q.Net, interface: [u8]) needs { std.sys.Net, Native } {
+    if s.ip6 < 0 || s.joined.is_some() || (net.enabled & q.NET_DISABLEMCAST) != 0 { return }
+    let .Ip6 { ip, .. } = net.multicast else { return }
+    let index = if interface.len() > 0 { interface_index(q.text(interface)) } else { 0 }
+    let own = s.bound6 is .Some(.Ip6 { ip: at, .. }) && at[0] != 0xff && at != [0u8; 16]
+    if own && s.bound6 is .Some(at) { s.group = (try open_udp(net.multicast.with_port(at.port()))).ok() ?? CLOSED }
+    let fd = if s.group >= 0 { s.group } else { s.ip6 }
+    if index != 0 && (try set_group_interface(fd, index)) is .Err(e) {
+        s.log.push("NET_JoinMulticast6: Couldn't set scope on multicast socket: ${e.message()}\n")
+        if s.group >= 0 {
+            close_raw(mut s.group)
+            return
+        }
+    }
+    if (try join_group(fd, ip, index)) is .Err(e) {
+        s.log.push("NET_JoinMulticast6: Couldn't join multicast group: ${e.message()}\n")
+        close_raw(mut s.group)
+        return
+    }
+    s.joined = .Some((ip, index))
+}
+
+/// NET_LeaveMulticast6
+pub fn Sockets.leave(mut s: Sockets) needs { std.sys.Net, Native } {
+    if s.joined is .Some((ip, index)) && s.group < 0 && s.ip6 >= 0 { let _ = try leave_group(s.ip6, ip, index) }
+    close_raw(mut s.group)
+    s.joined = .None
+}
+
+pub fn Sockets.is_joined(s: Sockets) -> bool { s.joined.is_some() }
+
+/// Sys_GetPacket for one socket: the next datagram, if there is one. Its bytes are in [[Sockets.data]].
+pub fn Sockets.receive(mut s: Sockets, raw: i32) -> Option<q.NetAdr> needs { std.sys.Net } {
+    if raw < 0 { return .None }
+    let fd = std.os.from_raw(raw)
+    s.buffer.clear()
+    let got = try std.sys.Net.recv_from(fd, mut s.buffer, MAX_DATAGRAM)
+    let _ = std.os.into_raw(move fd)
+    match got {
+        .Ok(info) => .Some(from_socket_address(info.addr)),
+        .Err(e) => {
+            if e.kind != .WouldBlock && !is_errno(e, std.os.ECONNRESET) && !is_errno(e, std.os.ECONNREFUSED) { s.log.push("NET_GetPacket: ${e.kind.message()}\n") }
+            .None
+        },
+    }
+}
+
+/// The datagram that receive found.
+pub fn Sockets.data(s: Sockets) -> [u8] { s.buffer.view_of() }
+
+/// Sys_SendPacket. A full socket drops the packet, as in C.
+pub fn Sockets.send(mut s: Sockets, net: q.Net, to: q.NetAdr, data: [u8]) needs { std.sys.Net } {
+    let target = to
+    let raw = s.ip6
+    match to {
+        .Multicast6(port) => {
+            target = net.multicast.with_port(port)
+            if s.joined is .Some((_, index)) && target is .Ip6 { ip, port: p, .. } { target = .Ip6 { ip, port: p, scope: index } }
+            if s.group >= 0 { raw = s.group }
+        },
+        .Ip { .. } => { raw = s.ip4 },
+        .Broadcast(_) => { raw = s.ip4 },
+        _ => {},
+    }
+    let .Some(addr) = to_socket_address(target) else { return }
+    if raw < 0 { return }
+    let fd = std.os.from_raw(raw)
+    let sent = try std.sys.Net.send_to(fd, addr, data)
+    let _ = std.os.into_raw(move fd)
+    if sent is .Err(e) {
+        if e.kind == .WouldBlock || (to is .Broadcast(_) && is_errno(e, std.os.EADDRNOTAVAIL)) { return }
+        s.log.push("Sys_SendPacket: ${e.kind.message()}\n")
+    }
+}
+
+/// What to wait on.
+pub fn Sockets.watch(s: Sockets, mut fds: Vec<Watch>) {
+    for fd in [s.ip4, s.ip6, s.group] { if fd >= 0 { fds.push(Watch { fd, events: POLL_IN, revents: 0 }) } }
+}

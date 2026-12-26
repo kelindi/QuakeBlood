@@ -1,0 +1,29 @@
+namespace host
+
+test "local addresses include the loopback with its mask" {
+    provide { Native, std.Unsafe } {
+        let found = false
+        for l in local_addresses()? {
+            if l.adr is .Ip { ip, .. } && ip == [127u8, 0, 0, 1] {
+                found = true
+                assert l.mask is .Ip { ip: m, .. } && m[0] == 255
+            }
+        }
+        assert found
+    }
+}
+
+test "waiting without descriptors ends in time" {
+    provide { Native } {
+        let none: Vec<Watch> = []
+        wait_for(mut none, 5)?
+        assert none.len() == 0
+    }
+}
+
+test "local time counts from 1970" {
+    provide { Native } {
+        let t = local_time(86400 * 200)
+        assert t.year == 70 && t.unix == 17280000 && t.mon == 6
+    }
+}

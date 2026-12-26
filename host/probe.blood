@@ -1,0 +1,420 @@
+/// A scripted player that joins a server over the network, by UDP or WebSocket, walks around, reads every snapshot
+/// and leaves. It checks servers from outside, this one or any other with protocol 71.
+///
+/// quake-ded --probe ADDRESS [--ws] [--seconds N] [--name NAME] [--players N] [--command TEXT] [--ask TEXT]
+///
+/// The server needs sv_pure 0, since the player has no game files to prove it holds.
+/// --ask sends one connectionless packet, such as "getstatus xyz", and prints the answers.
+namespace host
+
+@derive(Copy, Eq)
+pub enum ProbeStage { Asking, Connecting, Connected, Playing, Over }
+
+/// A snapshot as a client keeps it.
+priv struct Seen {
+    message: i32 = -1i32
+    server_time: i32 = 0i32
+    player: q.PlayerState = q.PlayerState {}
+    entities: Vec<q.EntityState> = []
+}
+
+pub struct Probe {
+    pub stage: ProbeStage = .Asking
+    pub name: str = "probe"
+    pub server: q.NetAdr
+    pub snapshots: u64 = 0u64
+    pub deltas: u64 = 0u64
+    pub travelled: f32 = 0.0f32
+    /// The most entities seen in one snapshot.
+    pub entities: u64 = 0u64
+    /// The first thing that made no sense.
+    pub fault: str = ""
+    /// Connectionless answers and what the server printed.
+    pub answers: Vec<str> = []
+    /// Command to send once playing.
+    pub say: str = ""
+    priv web: bool = false
+    priv fd: i32
+    priv input: Vec<u8> = []
+    priv output: Vec<u8> = []
+    priv upgraded: bool = false
+    priv sockets: Sockets = Sockets {}
+    priv net: q.Net
+    priv packet: q.Packet = q.Packet.new()
+    priv chan: Option<q.NetChan> = .None
+    priv qport: i32
+    priv challenge: i32 = 0i32
+    priv server_id: i32 = 0i32
+    priv feed: i32 = 0i32
+    priv sequence: i32 = 0i32
+    priv commands: i32 = 0i32
+    priv reliable: i32 = 0i32
+    priv acked: i32 = 0i32
+    priv frame: i32 = 0i32
+    priv fresh: bool = false
+    priv next_ask: i64 = 0i64
+    priv server_commands: Vec<Vec<u8>> = Vec.filled(64, [])
+    priv mine: Vec<Vec<u8>> = Vec.filled(64, [])
+    priv baselines: Vec<q.EntityState> = Vec.filled(1024, q.EntityState {})
+    priv seen: Vec<Seen> = Vec.filled(32, Seen {})
+    priv last: q.UserCmd = q.UserCmd {}
+}
+
+/// Opens the socket; [[Probe.turn]] does the rest.
+pub fn Probe.start(server: q.NetAdr, web: bool, qport: i32) -> Probe needs { std.sys.Net } fails { std.sys.IoError, q.ComError } {
+    let vars = q.Cvars.new()
+    let net = q.Net.new(mut vars, qport)?
+    net.open4 = true
+    net.open6 = true
+    let p = Probe { server, web, fd: -1, net: move net, qport }
+    let .Some(to) = to_socket_address(server) else { fail std.sys.IoError { kind: .Invalid, path: "address" } }
+    if web {
+        let fd = std.sys.Net.connect(to, .Some(std.os.Timespec { sec: 5, nsec: 0 }))?
+        errdefer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.set_nonblocking(fd, true)?
+        p.fd = std.os.into_raw(move fd)
+        p.output.push_str("GET / HTTP/1.1\r\nHost: quake\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: quake3\r\nOrigin: http://localhost\r\n\r\n")
+    } else {
+        let fd = std.sys.Net.socket(if server is .Ip6 { .. } { .V6 } else { .V4 }, .Datagram)?
+        errdefer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.set_nonblocking(fd, true)?
+        p.fd = std.os.into_raw(move fd)
+        if server is .Ip6 { .. } { p.sockets.ip6 = p.fd } else { p.sockets.ip4 = p.fd }
+    }
+    p
+}
+
+pub fn Probe.close(mut p: Probe) needs { std.sys.Net } { close_raw(mut p.fd) }
+
+pub fn Probe.ask(mut p: Probe, text: str) { p.net.out_of_band_print(.Client, p.server, text) }
+
+pub fn Probe.command(mut p: Probe, text: [u8]) {
+    p.reliable += 1
+    p.mine[(p.reliable & 63).to_u64()] = text.to_vec()
+}
+
+priv fn Probe.complain(mut p: Probe, what: str) { if p.fault.len() == 0 { p.fault = "frame ${p.frame}: $what" } }
+
+/// Sends whatever waits in net.
+pub fn Probe.flush(mut p: Probe) needs { std.sys.Net } {
+    while p.net.take_outgoing(mut p.packet) {
+        if !p.web {
+            p.sockets.send(p.net, p.server, p.packet.data)
+            continue
+        }
+        let n = p.packet.data.len()
+        p.output.push(0x82)
+        if n < 126 { p.output.push(0x80 | n.to_u8()) } else {
+            p.output.push(0xfe)
+            p.output.push_u16_be(n.to_u16())
+        }
+        let key: [u8; 4] = [7, 99, 200, (p.frame & 255).to_u8()]
+        p.output.push_bytes(key)
+        for i in 0..n { p.output.push(p.packet.data[i] ^ key[i & 3]) }
+    }
+    if !p.web || p.output.len() == 0 || p.fd < 0 { return }
+    // frames wait until the server has agreed to them
+    let limit = if p.upgraded { p.output.len() } else { p.output.view_of().find_byte(0, p.output.len(), 0x82) }
+    if limit == 0 { return }
+    let fd = std.os.from_raw(p.fd)
+    let sent = (try std.sys.Net.send_vectored2(fd, p.output.view_of()[0..limit], "")).ok() ?? 0
+    let _ = std.os.into_raw(move fd)
+    p.output.consume(sent)
+}
+
+/// The next whole message of a WebSocket server, which doesn't mask.
+priv fn Probe.next_message(mut p: Probe) -> Option<Vec<u8>> {
+    if !p.upgraded {
+        let text = q.text(p.input)
+        let end = text.find("\r\n\r\n") ?? return .None
+        if !text.starts_with("HTTP/1.1 101 ") || !text.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") {
+            p.answers.push(text[..end].clone())
+            p.stage = .Over
+            return .None
+        }
+        p.upgraded = true
+        p.input.consume(end + 4)
+    }
+    if p.input.len() < 2 { return .None }
+    let (head, size) = (2u64, p.input[1].to_u64())
+    if size == 126 {
+        if p.input.len() < 4 { return .None }
+        size = (p.input[2].to_u64() << 8) | p.input[3].to_u64()
+        head = 4
+    }
+    if p.input.len() < head + size { return .None }
+    let kind = p.input[0]
+    let out = p.input.slice(head, head + size)
+    p.input.consume(head + size)
+    if kind == 0x88 {
+        p.answers.push("closed")
+        p.stage = .Over
+        return .None
+    }
+    if kind != 0x82 { p.complain("WebSocket frame $kind") }
+    .Some(out)
+}
+
+/// Reads what has arrived, answers it, and sends one frame of movement.
+pub fn Probe.turn(mut p: Probe, now: i64) needs { std.sys.Net } fails { q.ComError } {
+    if p.web && p.fd >= 0 {
+        let got = std.bytes.Bytes.new()
+        let fd = std.os.from_raw(p.fd)
+        let read = try std.sys.Net.recv_upto(fd, mut got, 65536)
+        let _ = std.os.into_raw(move fd)
+        if read is .Ok(n) && n == 0 && p.input.len() == 0 { p.stage = .Over }
+        p.input.push_bytes(got.view_of())
+        while p.next_message() is .Some(data) { p.receive(data)? }
+    }
+    while !p.web && p.sockets.receive(p.fd) is .Some(_) {
+        let data = p.sockets.data().to_vec()
+        p.receive(data)?
+    }
+    if p.stage == .Asking && now >= p.next_ask {
+        p.next_ask = now + 1000
+        p.ask("getchallenge 0 Quake3Arena")
+    }
+    if p.stage == .Connecting && now >= p.next_ask {
+        p.next_ask = now + 1000
+        let guid = "0123456789ABCDEF0123456789ABCD${10 + p.qport % 90}"
+        let info = "\\name\\${p.name}\\rate\\25000\\snaps\\20\\model\\sarge\\cl_guid\\$guid\\protocol\\71\\qport\\${p.qport}\\challenge\\${p.challenge}"
+        p.net.out_of_band_data(.Client, p.server, "connect \"$info\"")
+    }
+    if p.stage == .Connected || p.stage == .Playing { p.act()? }
+    p.flush()
+}
+
+priv fn Probe.receive(mut p: Probe, data: [u8]) fails { q.ComError } {
+    if data.len() < 4 { return }
+    let m = q.Msg.new_oob(q.MAX_MSGLEN)
+    m.write_data(data)
+    if q.read_i32(data, 0) == -1 {
+        let text = q.text(data[4..])
+        let words = text.split(" ")
+        if words[0] == "challengeResponse" && p.stage == .Asking && words.len() > 1 {
+            p.challenge = q.atoi(words[1])
+            p.stage = .Connecting
+            p.next_ask = 0
+        } else if words[0].starts_with("connectResponse") && p.stage == .Connecting {
+            p.chan = .Some(q.NetChan.new(.Client, p.server, p.qport, p.challenge, false))
+            p.stage = .Connected
+        } else { p.answers.push(text) }
+        return
+    }
+    let .Some(chan) = p.chan.take() else { return }
+    let whole = chan.process(mut p.net, mut m)
+    p.chan = .Some(move chan)
+    if whole { p.read_message(mut m)? }
+}
+
+priv fn Probe.read_message(mut p: Probe, mut m: q.Msg) fails { q.ComError } {
+    p.sequence = q.read_i32(m.bytes(), 0)
+    m.bitstream()
+    p.acked = m.read_long()
+    p.fresh = false
+    loop {
+        let c = m.read_byte()
+        if c == q.SVC_SERVER_COMMAND {
+            let n = m.read_long()
+            let text = m.read_string()
+            if p.commands >= n { continue }
+            p.commands = n
+            if text.view_of().starts_with(b"disconnect") { p.stage = .Over }
+            if text.view_of().starts_with(b"print") { p.answers.push(q.text(text)) }
+            if text.view_of().starts_with(b"cs 1 ") { p.server_id = system_number(text, "sv_serverid") }
+            p.server_commands[(n & 63).to_u64()] = move text
+        } else if c == q.SVC_GAMESTATE {
+            p.read_gamestate(mut m)?
+        } else if c == q.SVC_SNAPSHOT {
+            p.read_snapshot(mut m)?
+        } else {
+            if c != q.SVC_EOF { p.complain("server message $c") }
+            break
+        }
+    }
+    if m.read_past_end() { p.complain("message ended early") }
+}
+
+/// A number from the systeminfo string.
+priv fn system_number(info: [u8], name: str) -> i32 {
+    let parts = q.text(info).split("\\")
+    for i in 0..parts.len() - 1 { if parts[i] == name { return q.atoi(parts[i + 1]) } }
+    0
+}
+
+priv fn Probe.read_gamestate(mut p: Probe, mut m: q.Msg) fails { q.ComError } {
+    p.commands = m.read_long()
+    for i in 0u64..1024 { p.baselines[i] = q.EntityState {} }
+    for i in 0u64..32 { p.seen[i].message = -1 }
+    loop {
+        let c = m.read_byte()
+        if c == q.SVC_EOF { break }
+        if c == q.SVC_CONFIGSTRING {
+            let i = m.read_short()
+            let text = m.read_big_string()
+            if i == 1 { p.server_id = system_number(text, "sv_serverid") }
+        } else if c == q.SVC_BASELINE {
+            let n = m.read_bits(10)
+            p.baselines[n.to_u64()] = m.read_delta_entity(q.EntityState {}, n)?
+        } else {
+            p.complain("gamestate message $c")
+            break
+        }
+    }
+    let _ = m.read_long()
+    p.feed = m.read_long()
+    if p.stage != .Playing && p.say.len() > 0 { p.command(p.say.clone()) }
+    p.stage = .Playing
+}
+
+/// CL_ParseSnapshot and CL_ParsePacketEntities
+priv fn Probe.read_snapshot(mut p: Probe, mut m: q.Msg) fails { q.ComError } {
+    let new = Seen { message: p.sequence, server_time: m.read_long() }
+    let back = m.read_byte()
+    let _ = m.read_byte()
+    let from = q.PlayerState {}
+    let old: Vec<q.EntityState> = []
+    if back != 0 {
+        let slot = ((p.sequence - back) & 31).to_u64()
+        if p.seen[slot].message != p.sequence - back { p.complain("delta from a snapshot never seen") }
+        from = p.seen[slot].player.clone()
+        old = p.seen[slot].entities.clone()
+        p.deltas += 1
+    }
+    let size = m.read_byte()
+    if size > 32 { p.complain("area mask $size") }
+    let _ = m.read_data(std.num.clamp(size, 0, 32).to_u64())
+    new.player = m.read_delta_player(from, q.Limits {})?
+    let at: u64 = 0
+    loop {
+        let n = m.read_bits(10)
+        if n == 1023 { break }
+        if m.read_past_end() {
+            p.complain("entities ran out")
+            return
+        }
+        while at < old.len() && old[at].number < n {
+            new.entities.push(old[at].clone())
+            at += 1
+        }
+        let base = p.baselines[n.to_u64()].clone()
+        if at < old.len() && old[at].number == n {
+            base = old[at].clone()
+            at += 1
+        }
+        let e = m.read_delta_entity(base, n)?
+        if e.number != 1023 { new.entities.push(e) }
+    }
+    while at < old.len() {
+        new.entities.push(old[at].clone())
+        at += 1
+    }
+    p.fresh = true
+    p.snapshots += 1
+    p.entities = std.num.max(p.entities, new.entities.len())
+    let slot = ((p.sequence - 1) & 31).to_u64()
+    let step = new.player.origin.distance(p.seen[slot].player.origin)
+    if p.seen[slot].message == p.sequence - 1 && step < 100.0 { p.travelled += step }
+    p.last.server_time = std.num.max(p.last.server_time, new.server_time)
+    p.seen[(p.sequence & 31).to_u64()] = move new
+}
+
+/// CL_WritePacket with two moves of a wandering, jumping and shooting player.
+priv fn Probe.act(mut p: Probe) fails { q.ComError } {
+    p.frame += 1
+    let m = q.Msg.new(q.MAX_MSGLEN)
+    m.bitstream()
+    m.write_long(p.server_id)
+    m.write_long(p.sequence)
+    m.write_long(p.commands)
+    for i in p.acked + 1..p.reliable + 1 {
+        m.write_byte(q.CLC_CLIENT_COMMAND)
+        m.write_long(i)
+        m.write_string(p.mine[(i & 63).to_u64()])
+    }
+    if p.stage == .Playing {
+        m.write_byte(if p.fresh { q.CLC_MOVE } else { q.CLC_MOVE_NO_DELTA })
+        m.write_byte(2)
+        let key = p.feed ^ p.sequence ^ q.msg_hash_key(p.server_commands[(p.commands & 63).to_u64()], 32)
+        for i in 0i32..2 {
+            let old = if i == 0 { q.UserCmd {} } else { p.last }
+            let n = p.frame * 2 + i
+            let c = q.UserCmd {
+                server_time: p.last.server_time + 16
+                angles: [0, (n * 137) & 65535, 0]
+                buttons: n / 30 % 2
+                weapon: 2
+                forward: if n / 40 % 3 != 2 { 127 } else { -127 }
+                right: ((n / 25 % 3 - 1) * 127).to_i8()
+                up: if n % 50 < 3 { 127 } else { 0 }
+            }
+            m.write_delta_usercmd(key, old, c)
+            p.last = c
+        }
+    }
+    m.write_byte(q.CLC_EOF)
+    let .Some(chan) = p.chan.take() else { return }
+    chan.transmit(mut p.net, m.bytes())?
+    while chan.unsent_fragments { chan.send_next_fragment(mut p.net) }
+    p.chan = .Some(move chan)
+}
+
+/// CL_Disconnect: the command three times, in case packets get lost.
+pub fn Probe.leave(mut p: Probe) needs { std.sys.Net } fails { q.ComError } {
+    if p.stage == .Connected || p.stage == .Playing {
+        p.command("disconnect")
+        for _ in 0..3 { p.act()? }
+        p.flush()
+    }
+    p.stage = .Over
+}
+
+pub fn Probe.report(p: Probe) -> str {
+    let stage = match p.stage { .Asking => "asking", .Connecting => "connecting", .Connected => "connected", .Playing => "playing", .Over => "over" }
+    let fault = if p.fault.len() == 0 { "none" } else { p.fault.clone() }
+    "${p.name}: $stage, ${p.snapshots} snapshots (${p.deltas} deltas), up to ${p.entities} entities, walked ${p.travelled.to_i32()} units, fault: $fault"
+}
+
+/// The program.
+pub fn run_probe(args: [str]) -> u8 needs { std.sys.Host, Native } fails { std.sys.IoError, q.ComError } {
+    let (web, seconds, count, name, say, question, address) = (false, 5i64, 1i32, "probe", "", "", "")
+    let i: u64 = 0
+    while i < args.len() {
+        let value = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
+        let key = args[i].clone()
+        if key == "--ws" { web = true } else if key == "--seconds" { seconds = q.atoi(value).to_i64() } else if key == "--players" { count = q.atoi(value) } else if key == "--name" { name = value } else if key == "--command" { say = value } else if key == "--ask" { question = value } else { address = key.clone() }
+        i += if key == "--ws" || !key.starts_with("--") { 1 } else { 2 }
+    }
+    let .Some(server) = look_up(address, .Any, 3) else {
+        std.sys.Stdio.eprintln("quake-ded --probe ADDRESS [--ws] [--seconds N] [--players N] [--name NAME] [--command TEXT] [--ask TEXT]")
+        return 2
+    }
+    let probes: Vec<Probe> = []
+    let port = 1000 + (std.sys.Process.pid() % 60000).to_i32()
+    for k in 0..count {
+        let p = Probe.start(server, web, port + k)?
+        p.name = if count == 1 { name.clone() } else { "$name$k" }
+        p.say = say.clone()
+        if question.len() > 0 {
+            p.stage = .Over
+            p.ask(question)
+        }
+        probes.push(move p)
+    }
+    let start = std.sys.Clock.now()
+    loop {
+        let now = ((std.sys.Clock.now() - start) / 1_000_000).to_i64() + 1
+        if now > seconds * 1000 { break }
+        for p in mut probes { p.turn(now)? }
+        pause(32)
+    }
+    for p in mut probes {
+        let line = p.report()
+        p.leave()?
+        let answers = std.mem.take(mut p.answers)
+        for a in answers { std.sys.Stdio.write_out("$a\n")? }
+        if question.len() == 0 { std.sys.Stdio.write_out("$line\n")? }
+        p.close()
+    }
+    0
+}

@@ -1,0 +1,91 @@
+namespace host
+
+/// What a screen of one line per '\n' shows after the output, with backspaces applied.
+priv fn screen(mut t: Terminal) -> str {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    for piece in t.take_output() {
+        for c in piece.bytes {
+            if c == 8 { at = at.saturating_sub(1) } else {
+                if c == '\n' { at = out.len() }
+                if at < out.len() { out[at] = c } else { out.push(c) }
+                at += 1
+            }
+        }
+    }
+    q.text(out).trim()
+}
+
+priv fn type_keys(mut t: Terminal, keys: [u8]) -> Vec<str> {
+    let lines: Vec<str> = []
+    for c in keys { if t.key(c) is .Line(line) { lines.push(q.text(line)) } }
+    t.end_of_keys()
+    lines
+}
+
+test "typing, erasing and entering lines" {
+    let t = Terminal {}
+    t.start()
+    assert type_keys(mut t, "statux\x7fs\n") == ["status"]
+    assert type_keys(mut t, "ab") == []
+    assert t.line.buffer.view_of().eq("ab")
+    assert screen(mut t).ends_with("]ab")
+}
+
+test "arrow keys walk through the history" {
+    let t = Terminal {}
+    t.start()
+    let _ = type_keys(mut t, "one\ntwo\n\n")
+    let _ = type_keys(mut t, "\x1b[A")
+    assert t.line.buffer.view_of().eq("two")
+    let _ = type_keys(mut t, "\x1bOA\x1b[A")
+    assert t.line.buffer.view_of().eq("one")
+    let _ = type_keys(mut t, "\x1b[B")
+    assert t.line.buffer.view_of().eq("two")
+    let _ = type_keys(mut t, "\x1b[B")
+    assert t.line.buffer.len() == 0
+    assert type_keys(mut t, "\x1b[A\x1b[C\x1b[3~!\n") == ["two!"]
+}
+
+test "text printed while typing goes above the edited line" {
+    let t = Terminal {}
+    t.start()
+    let _ = type_keys(mut t, "say hi")
+    t.print("hello\n", false)
+    assert screen(mut t) == "hello  \n]say hi"
+    t.print("half", false)
+    t.print(" done\n", false)
+    assert screen(mut t).ends_with("half done\n]say hi")
+}
+
+test "history keeps 32 lines and lines stay under 256 characters" {
+    let t = Terminal {}
+    t.start()
+    for i in 0u64..40 { let _ = type_keys(mut t, "line $i\n") }
+    for _ in 0u64..50 { let _ = type_keys(mut t, "\x1b[A") }
+    assert t.line.buffer.view_of().eq("line 8")
+    for _ in 0u64..400 { let _ = type_keys(mut t, "x") }
+    assert t.line.buffer.len() == 255
+}
+
+test "colours, and no control characters from players" {
+    assert q.text(ansi_colours("^1red^7\n")) == "\x1b[0m\x1b[31mred\x1b[0m\x1b[0m\x1b[0m\n"
+    assert q.text(printable("a\x1b]0;evil\x07b\n")) == "a]0;evilb\n"
+}
+
+test "piped input is cut into lines" {
+    let r = LineReader {}
+    assert r.add("sta").len() == 0
+    let lines = r.add("tus\nmap x\nqu")
+    assert lines.len() == 2 && lines[0].view_of().eq("status") && lines[1].view_of().eq("map x")
+    assert r.finish() is .Some(last) && last.view_of().eq("qu")
+    assert r.finish() is .None
+}
+
+test "the console log drops its oldest lines" {
+    let l = ConsoleLog {}
+    for i in 0u64..5000 { l.write("line number $i\n") }
+    let text = l.take()
+    assert text.len() < 32768 && text.len() > 32000
+    assert q.text(text).starts_with("line number ") && q.text(text).ends_with("line number 4999\n")
+}

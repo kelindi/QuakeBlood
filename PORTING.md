@@ -40,7 +40,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | cl_http_* | web | todo | browser: fetch |
 | libmumblelink | - | out | shares memory with a native Mumble app; a browser page cannot |
 | sdl_*, qal | web | todo | browser: canvas, keyboard, mouse, pointer lock, gamepad, touch, fullscreen, Web Audio |
-| sys_main, sys_unix, con_tty, con_log, null_* | host | todo | native dedicated server in Blood, needed for online play |
+| sys_main, sys_unix, con_tty, con_log, null_* | host | part | quake-ded plays bot matches over UDP and WebSocket; ioq3ded comparison, long run, hostile packets and terminal checks in progress; Linux build untested |
 | sys_win32, con_win32, sys_osx, sys_autoupdater, sys_loadlib, asm/* | - | out | platform glue with no counterpart; asm speedups are covered by ordinary code |
 | renderergl1 | render | todo | not a second renderer: any look or option only it offers becomes a setting |
 

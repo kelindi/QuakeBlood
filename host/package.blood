@@ -1,6 +1,14 @@
+/// quake-ded, the native dedicated server. Build it with: blood build host -o out/quake-ded
 Package {
     name: "host"
-    caps: [.Fs, .Env, .Stdio, .Clock]
-    test_caps: [.Fs, .Env, .Stdio, .Clock]
-    deps: [Dep { name: "q" }, Dep { name: "assets" }, Dep { name: "server" }]
+    entry: "host.main"
+    caps: [.Fs, .Env, .Stdio, .Clock, .Net, .Process, .Tty, .Random, .Scheduler]
+    test_caps: [.Fs, .Env, .Stdio, .Clock, .Net, .Process, .Tty, .Random, .Scheduler]
+    deps: [Dep { name: "q" }, Dep { name: "assets" }, Dep { name: "server" }, Dep { name: "vm" }]
+    ffi: Ffi {
+        symbols: [
+            "setsockopt", "if_nametoindex", "getifaddrs", "freeifaddrs", "tcgetattr", "tcsetattr", "poll", "signal",
+            "localtime_r", "getpeername", "setenv", "unsetenv", "mkfifo", "open", "read", "getrlimit", "setrlimit",
+        ]
+    }
 }
