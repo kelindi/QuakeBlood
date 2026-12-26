@@ -290,3 +290,48 @@ test "compressed music plays, and starts again at its end" {
         assert r.c.tracks.is_empty()
     }
 }
+
+/// Runs frames; how much sound came out of them.
+fn Both.mixed(mut b: Both, frames: i32) -> u64 needs { vm.Native, assets.PakSource } fails { q.ComError } {
+    let sum: u64 = 0
+    for _ in 0..frames {
+        b.frame(16)?
+        sum += b.c.sound.out_frames
+    }
+    sum
+}
+
+test "no sound with s_initsound 0" {
+    provide { std.sys.Host, Interpreted, assets.PakSource.None } {
+        let b = sample_both()?
+        assert b.mixed(30)? > 0
+        assert b.c.cmds.has("s_info")
+        b.c.output.clear()
+        b.c.cmds.add_text("set s_initsound 0;snd_restart\n")
+        b.frame(16)?
+        assert q.text(b.c.output).contains("------ Initializing Sound ------\nSound disabled.\n--------------------------------\n")
+        assert !b.c.cmds.has("play") && !b.c.cmds.has("s_info")
+        b.c.cmds.add_text("devmap oa_dm3\n")
+        assert b.mixed(100)? == 0
+        assert b.c.conn.state == CA_ACTIVE
+        // The game asked for its sounds and music, and got none.
+        assert b.c.sound.sfx.is_empty() && b.c.tracks.is_empty()
+        b.c.cmds.add_text("set s_initsound 1;snd_restart\n")
+        assert b.mixed(60)? > 0
+        assert b.c.cmds.has("play") && b.c.sound.sfx.len() > 50
+    }
+}
+
+test "sound settings from the settings file count at the start" {
+    provide { std.sys.Host, Interpreted } {
+        let fs = assets.Vfs.new("baseoa")?
+        for name in PAKS { mount_one(mut fs, name)? }
+        fs.put_loose("baseoa/autoexec.cfg", b"seta s_useOpenAL 0\n".to_vec())
+        let c = Client.new(sample_config(), move fs, 1000)?
+        assert !c.cmds.has("play")
+        c.run_config()
+        c.run_all_commands()?
+        c.start(b"0123456789abcdef")?
+        assert c.sound.backend == .Base && c.cmds.has("play")
+    }
+}

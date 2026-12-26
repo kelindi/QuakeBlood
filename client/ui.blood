@@ -176,7 +176,15 @@ fn Client.run_all_commands_now(mut c: Client) needs { vm.Native } fails { q.ComE
 }
 
 /// CL_UISystemCalls
+fn is_ui_sound(number: i32) -> bool {
+    match number {
+        UI_S_REGISTERSOUND | UI_S_STARTLOCALSOUND | UI_S_STARTBACKGROUNDTRACK | UI_S_STOPBACKGROUNDTRACK => true
+        _ => false
+    }
+}
+
 fn Client.ui_trap(mut c: Client, mut m: vm.Vm, number: i32) -> i32 needs { vm.Native } fails { q.ComError } {
+    if !c.sound_on && is_ui_sound(number) { return 0 }
     match number {
         UI_ERROR => fail drop_error(m.text(m.arg(1)))
         UI_PRINT => c.print_bytes(m.cstr(m.arg(1)))

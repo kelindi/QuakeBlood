@@ -178,6 +178,8 @@ pub struct Client {
     /// Where the host's output is: frames played since the start, and how many more to mix ahead. The host
     /// sets both before finish_frame.
     pub sound_played: i64 = 0i64
+    /// Whether sound started (s_initsound).
+    sound_on: bool = false
     pub sound_ahead: u32 = 4800u32
     tracks: Vec<Track> = []
     music: Vec<u8> = []
@@ -252,8 +254,7 @@ pub fn Client.beside(move config: Config, move vars: q.Cvars, move cmds: q.Comma
     }
     c.conn.state = CA_DISCONNECTED
     c.register_cvars()?
-    c.start_sound()?
-    for i in 0..COMMANDS.len() { c.cmds.add(COMMANDS[i], FIRST_COMMAND + i.to_u32()) }
+    for i in 0..COMMANDS.len() { if !is_sound_command(COMMANDS[i]) { c.cmds.add(COMMANDS[i], FIRST_COMMAND + i.to_u32()) } }
     for i in 0..BUTTON_NAMES.len() {
         c.cmds.add("+${BUTTON_NAMES[i]}", FIRST_BUTTON + i.to_u32() * 2)
         c.cmds.add("-${BUTTON_NAMES[i]}", FIRST_BUTTON + i.to_u32() * 2 + 1)
@@ -288,6 +289,7 @@ pub fn Client.start(mut c: Client, random: [u8]) needs { vm.Native } fails { q.C
     if change.stop || change.start { c.requests.push(.Network(change)) }
     c.start_renderer()?
     c.print("----- Client Initialization Complete -----\n")
+    c.start_sound()?
     let started = try c.start_users()
     c.settle(move started)?
 }
@@ -705,7 +707,7 @@ fn Client.flush_memory(mut c: Client) needs { vm.Native } fails { q.ComError } {
 fn Client.start_users(mut c: Client) needs { vm.Native } fails { q.ComError } {
     if !c.registered {
         c.registered = true
-        c.sound.begin_registration()
+        if c.sound_on { c.sound.begin_registration() }
     }
     if !c.ui_started {
         c.ui_started = true
@@ -713,15 +715,41 @@ fn Client.start_users(mut c: Client) needs { vm.Native } fails { q.ComError } {
     }
 }
 
-/// S_Init
+/// S_Init's commands: there are none while sound is off.
+fn is_sound_command(name: str) -> bool {
+    match name {
+        "play" | "music" | "stopmusic" | "s_list" | "s_stop" | "s_info" => true
+        _ => false
+    }
+}
+
+/// S_Shutdown and S_Init. With s_initsound 0 there is no sound at all until the next snd_restart: no sound file gets
+/// a handle and nothing is played.
 fn Client.start_sound(mut c: Client) fails { q.ComError } {
     c.take_latched()?
+    c.print("------ Initializing Sound ------\n")
+    c.sound_on = c.vars.integer(b"s_initsound") != 0
+    for i in 0..COMMANDS.len() {
+        if !is_sound_command(COMMANDS[i]) { continue }
+        c.cmds.remove(COMMANDS[i])
+        if c.sound_on { c.cmds.add(COMMANDS[i], FIRST_COMMAND + i.to_u32()) }
+    }
     let config = sound.config_from_cvars(c.vars, c.config.sound_rate)
     config.silent_missing = c.config.silent_missing
     c.sound = sound.System.new(config)
     c.tracks.clear()
     // The count starts again with the new system.
     c.sound_played = 0
+    if c.sound_on {
+        c.sound.sound_info()
+        c.take_sound_log()
+        c.print("Sound initialization successful.\n")
+    } else {
+        // The microphone stays off too.
+        c.sound.cvars.s_capture = false
+        c.print("Sound disabled.\n")
+    }
+    c.print("--------------------------------\n")
 }
 
 /// CL_Snd_Restart_f

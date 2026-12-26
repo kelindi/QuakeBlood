@@ -116,7 +116,7 @@ fn Client.run_cinematic(mut c: Client, handle: i32) -> i32 fails { q.ComError } 
         if after != before { c.videos.list[at].dirty = true }
         if c.videos.list[at].video[0].sound.len() > 0 {
             let pcm = std.mem.take(mut c.videos.list[at].video[0].sound)
-            c.sound.raw_samples(0, ROQ_SOUND_RATE.to_u32(), 2, 2, pcm, 1.0, -1)
+            if c.sound_on { c.sound.raw_samples(0, ROQ_SOUND_RATE.to_u32(), 2, 2, pcm, 1.0, -1) }
             pcm.clear()
             c.videos.list[at].video[0].sound = move pcm
         }

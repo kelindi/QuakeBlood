@@ -40,7 +40,7 @@ fn Client.decode_voice(mut c: Client, move v: sound.ToDecode) {
     c.voices.pcm.clear()
     for _ in 0..v.lost { c.voices.speakers[at].decoder.guess(LOST_SAMPLES, mut c.voices.pcm) }
     let _ = c.voices.speakers[at].decoder.decode(v.data, mut c.voices.pcm)
-    c.conn.voip.play(mut c.sound, v.sender, v.flags, c.voices.pcm)
+    if c.sound_on { c.conn.voip.play(mut c.sound, v.sender, v.flags, c.voices.pcm) }
 }
 
 /// CL_InitVoip: once for a game.

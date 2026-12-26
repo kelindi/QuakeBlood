@@ -6,6 +6,7 @@ struct Track { stream: u32, source: assets.SoundStream }
 
 /// S_Update, with the sounds and the music the frame asked for.
 fn Client.update_sound(mut c: Client) fails { q.ComError } {
+    if !c.sound_on { return }
     c.load_sounds()?
     c.stream_music()
     c.sound.recording_fps = if c.avi.open { c.vars.value("cl_aviFrameRate") } else { 0.0 }
