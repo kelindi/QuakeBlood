@@ -20,7 +20,11 @@ static double doppler_factor = 1, sound_speed = 343.3;
 static int out_rate, painted;
 
 ALenum alGetError(void) { return AL_NO_ERROR; }
-const ALchar *alGetString(ALenum p) { return ""; }
+const ALchar *alGetString(ALenum p) {
+	static char mixer[64];
+	sprintf(mixer, "built-in mixer, %d Hz", out_rate);
+	return p == AL_VENDOR ? "quake-blood" : p == AL_VERSION ? "1.1" : p == AL_RENDERER ? mixer : "";
+}
 const ALCchar *alcGetString(ALCdevice *d, ALCenum p) { return ""; }
 ALCboolean alcIsExtensionPresent(ALCdevice *d, const ALCchar *n) { return 0; }
 ALCdevice *alcOpenDevice(const ALCchar *n) { return (ALCdevice *)1; }
@@ -33,7 +37,8 @@ void QAL_Shutdown(void) {}
 void alDistanceModel(ALenum m) {}
 void alDopplerFactor(ALfloat v) { doppler_factor = v; }
 void alSpeedOfSound(ALfloat v) { sound_speed = v; }
-void alListenerf(ALenum p, ALfloat v) {}
+static float listener_gain = 1;
+void alListenerf(ALenum p, ALfloat v) { if (p == AL_GAIN) listener_gain = v; }
 void alListenerfv(ALenum p, const ALfloat *v) {
 	if (p == AL_POSITION) memcpy(lpos, v, 12);
 	if (p == AL_ORIENTATION) { memcpy(lfwd, v, 12); memcpy(lup, v + 3, 12); }
@@ -133,6 +138,7 @@ static double doppler(source_t *s) {
 	return sound_speed / (sound_speed - doppler_factor * vss);
 }
 
+#define ROUNDING 1e-6	// a buffer this close to its end has ended
 static double out[1 << 16][2];
 static void mix(int n) {
 	memset(out, 0, sizeof out);
@@ -146,9 +152,10 @@ static void mix(int n) {
 			buf_t *b = NULL;
 			while (s->processed < s->nq) {
 				b = &bufs[s->q[s->processed]];
-				if (s->offset < b->frames) break;
-				if (s->looping) { s->offset = fmod(s->offset, b->frames); break; }
-				s->offset -= b->frames; s->processed++;
+				if (s->offset < b->frames - ROUNDING) break;
+				s->offset = fmax(0, s->offset - b->frames);
+				if (s->looping) break;
+				s->processed++;
 				b = NULL;
 			}
 			if (!b) { s->state = AL_STOPPED; s->offset = 0; break; }
@@ -162,13 +169,13 @@ static void mix(int n) {
 			s->offset += (double)b->rate / out_rate * dop;
 		}
 		// a buffer that has just run out counts as played
-		while (s->state == AL_PLAYING && !s->looping && s->processed < s->nq && s->offset >= bufs[s->q[s->processed]].frames) {
-			s->offset -= bufs[s->q[s->processed++]].frames;
+		while (s->state == AL_PLAYING && !s->looping && s->processed < s->nq && s->offset >= bufs[s->q[s->processed]].frames - ROUNDING) {
+			s->offset = fmax(0, s->offset - bufs[s->q[s->processed++]].frames);
 			if (s->processed == s->nq) { s->state = AL_STOPPED; s->offset = 0; }
 		}
 		if (s->looping && s->nq) s->offset = fmod(s->offset, bufs[s->q[0]].frames);
 	}
-	for (int i = 0; i < n; i++) for (int c = 0; c < 2; c++) out[i][c] = fmax(-1, fmin(1, out[i][c]));
+	for (int i = 0; i < n; i++) for (int c = 0; c < 2; c++) out[i][c] = fmax(-1, fmin(1, out[i][c] * listener_gain));
 }
 
 static unsigned bits(float f) { unsigned u; if (f == 0) f = 0; memcpy(&u, &f, 4); return u; }
@@ -188,8 +195,9 @@ static void state(FILE *o, int offsets) {
 static void special(const char *c) {
 	if (!strcmp(c, "init")) {
 		out_rate = num();
-		S_AL_Init(&si); si.BeginRegistration();
+		S_AL_Init(&si); si.BeginRegistration(); started = 1;
 	} else if (!strcmp(c, "frame")) ;
+	else if (!strcmp(c, "gain")) alListenerf(AL_GAIN, flt());	// S_AL_MasterGain
 	else if (!strcmp(c, "update")) {
 		int to = num(); to += num();
 		si.Update();

@@ -1,8 +1,8 @@
 // node --test sound/js/audio.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Ring } from '../../web/js/audio-worklet.js';
-import { AudioPlayer, Pacer } from '../../web/js/audio.js';
+import { MicBlocks, Ring } from '../../web/js/audio-worklet.js';
+import { AudioPlayer, Pacer, Resampler } from '../../web/js/audio.js';
 
 const RATE = 48000;
 const wave = (t) => 0.8 * Math.sin(t * 2 * Math.PI * 440 / RATE);
@@ -184,4 +184,118 @@ test('is silent until a gesture, then starts at the next frame mixed', async () 
   assert.deepEqual(b.sent[3][0], { reset: later + 2440, epoch: 2 });
   await p.close();
   assert.deepEqual(b.listeners, {});
+});
+
+test('resampling keeps the tone, whatever the pieces', () => {
+  for (const rate of [44100, 96000, 16000]) {
+    const n = rate / 2, tone = Float32Array.from({ length: n }, (_, i) => Math.sin(i * 2 * Math.PI * 1000 / rate));
+    const r = new Resampler(rate, 48000), out = [];
+    for (let at = 0, k = 1; at < n; at += k, k = k % 700 + 37) out.push(...r.push(tone.subarray(at, at + k)));
+    assert.ok(Math.abs(out.length - 24000) < 60, `${rate}: ${out.length}`);
+    let worst = 0;
+    for (let i = 200; i < out.length; i++) worst = Math.max(worst, Math.abs(out[i] - Math.sin(i * 2 * Math.PI * 1000 / 48000)));
+    assert.ok(worst < 0.01, `${rate}: ${worst}`);
+  }
+  // what 48000 Hz cannot hold is gone rather than folded back
+  const r = new Resampler(96000, 48000);
+  const out = r.push(Float32Array.from({ length: 9600 }, (_, i) => Math.sin(i * 2 * Math.PI * 30000 / 96000)));
+  assert.ok(Math.max(...out.slice(100).map(Math.abs)) < 0.01);
+});
+
+test('microphone blocks are mono and whole', () => {
+  const got = [], m = new MicBlocks((b) => got.push(b), 300);
+  for (let k = 0; k < 5; k++) m.add([new Float32Array(128).fill(0.5), new Float32Array(128).fill(-0.25)], 128);
+  m.add([], 128);
+  assert.deepEqual(got.map((b) => b.length), [300, 300]);
+  assert.ok(got.flatMap((b) => [...b]).every((v) => v === 0.125));
+});
+
+function withMicrophone() {
+  const b = browser(), asked = [], tracks = [], heard = {};
+  b.context.createMediaStreamSource = () => ({ connect() {}, disconnect() {} });
+  b.context.setSinkId = async (id) => { if (id === 'gone') throw new Error('NotFoundError'); b.sink = id; };
+  const nodes = [];
+  globalThis.AudioWorkletNode = class {
+    constructor(_, name) { this.name = name; this.port = { postMessage() {} }; nodes.push(this); }
+    connect() {} disconnect() {}
+  };
+  b.list = [{ kind: 'audiooutput', deviceId: 'usb', label: 'Headset' }, { kind: 'audioinput', deviceId: 'm1', label: 'Mic' }, { kind: 'videoinput', deviceId: 'v', label: '' }];
+  b.answer = null;
+  const media = {
+    getUserMedia: async (c) => {
+      asked.push(c.audio);
+      if (b.answer) await b.answer;
+      const t = { enabled: true, stopped: false, stop() { this.stopped = true; }, addEventListener(_, f) { this.ended = f; } };
+      tracks.push(t);
+      return { getTracks: () => [t] };
+    },
+    enumerateDevices: async () => b.list,
+    addEventListener: (n, f) => { heard[n] = f; }, removeEventListener: (n) => { delete heard[n]; },
+  };
+  return { ...b, b, asked, tracks, heard, nodes, media };
+}
+
+test('the microphone is asked for only by startCapture, and let go', async () => {
+  const w = withMicrophone();
+  const p = new AudioPlayer({ context: w.context, page: w.page, media: w.media });
+  await p.ready;
+  w.listeners.pointerdown();
+  assert.equal(w.asked.length, 0);
+  await p.startCapture({ deviceId: 'm1' });
+  assert.deepEqual(w.asked[0].deviceId, { exact: 'm1' });
+  const mic = w.nodes.find((n) => n.name === 'quake-mic');
+  mic.port.onmessage({ data: Float32Array.of(0, 0.5, -1, 1.5) });
+  assert.deepEqual([...p.takeCapture()], [0, 16384, -32768, 32767]);
+  assert.equal(p.takeCapture().length, 0);
+  // push-to-talk
+  p.stopCapture({ keep: true });
+  assert.equal(w.tracks[0].enabled, false);
+  mic.port.onmessage({ data: Float32Array.of(0.5) });
+  assert.equal(p.takeCapture().length, 0);
+  await p.startCapture({ deviceId: 'm1' });
+  assert.equal(w.asked.length, 1);
+  assert.equal(w.tracks[0].enabled, true);
+  // left alone it keeps one second
+  for (let i = 0; i < 100; i++) mic.port.onmessage({ data: new Float32Array(512) });
+  assert.equal(p.takeCapture().length, 48000);
+  p.stopCapture();
+  assert.equal(w.tracks[0].stopped, true);
+  // stopped before the player has answered
+  let allow;
+  w.b.answer = new Promise((r) => { allow = r; });
+  const pending = p.startCapture();
+  p.stopCapture();
+  allow();
+  await pending;
+  assert.equal(p.capturing, false);
+  assert.equal(w.tracks[1].stopped, true);
+  // unplugged
+  let ended = 0;
+  p.onCaptureEnd = () => ended++;
+  await p.startCapture();
+  w.tracks[2].ended();
+  assert.equal(ended, 1);
+  assert.equal(p.capturing, false);
+  await p.close();
+  assert.deepEqual(w.heard, {});
+  const none = new AudioPlayer({ context: browser().context, page: w.page, media: undefined });
+  await assert.rejects(none.startCapture(), /https/);
+});
+
+test('output devices', async () => {
+  const w = withMicrophone();
+  const p = new AudioPlayer({ context: w.context, page: w.page, media: w.media });
+  assert.deepEqual(await p.devices(), { outputs: [{ id: 'usb', label: 'Headset' }], inputs: [{ id: 'm1', label: 'Mic' }] });
+  await p.setOutput('usb');
+  await assert.rejects(p.setOutput('gone'));
+  assert.equal(p.output, 'usb');
+  let seen;
+  p.onDevices = (l) => { seen = l; };
+  w.b.list = [];
+  await w.heard.devicechange();
+  assert.equal(w.b.sink, ''); // unplugged: back to the system's choice
+  assert.deepEqual(seen, { outputs: [], inputs: [] });
+  delete w.context.setSinkId;
+  assert.equal(p.canSetOutput, false);
+  await assert.rejects(p.setOutput('usb'), /cannot choose/);
 });

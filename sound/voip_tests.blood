@@ -1,0 +1,207 @@
+/// Runs sound/oracle/voip.txt, voice chat between a client and a server, and compares with what
+/// ioquake3's own code printed for it. See sound/oracle/README.md.
+namespace sound
+
+struct VoipRig {
+    v: q.Cvars
+    s: System
+    p: Voip
+    server: VoipServer
+    /// packets the made-up encoder has made since its last reset
+    encoder: u32 = 0
+}
+
+@overflow(wrap)
+priv fn hash_samples(pcm: [i16]) -> u32 {
+    let h: u32 = 2166136261
+    for x in pcm { h = fnv(h, [x.to_u8(), (x >> 8).to_u8()]) }
+    h
+}
+
+/// The codec of voip_oracle.c.
+@overflow(wrap)
+priv fn fake_encode(mut r: VoipRig, e: ToEncode) -> Vec<u8> {
+    if e.reset { r.encoder = 0 }
+    let h = hash_samples(e.pcm)
+    let out: Vec<u8> = []
+    for i in 0..30 + h % 200 { out.push(((h >> (i % 4 * 8)) + i + r.encoder).to_u8()) }
+    r.encoder += 1
+    out
+}
+
+priv fn sum_of(m: q.Msg) -> str { "${m.cur_size} ${hex8(fnv(2166136261, m.bytes()))}" }
+
+priv fn show_client(r: VoipRig) -> str {
+    let targets: str = ""
+    for i in 0..TARGET_BYTES { targets.push(std.text.fmt_hex_u64(if r.p.targets.len() > i { r.p.targets[i].to_u64() } else { 0 }, 2)) }
+    let protocol = std.text.from_utf8_lossy(r.v.string("cl_voipProtocol"))
+    let gain = std.text.fmt_f64_fixed_ties_even(r.s.gain.to_f64(), 2)
+    let frames = if r.p.out_data.len() > 0 { r.p.out_frames } else { 0 }
+    "c ${r.v.integer("cl_voipSend")} ${r.v.integer("cl_voip")} $protocol ${six_places(r.p.power)} ${r.p.out_data.len()} $frames ${r.p.out_sequence} ${r.p.out_generation} ${r.s.available_capture_samples()} ${flag(r.s.is_capturing())} $gain ${r.p.flags} $targets\n"
+}
+
+/// Lines of a log as the C program prints them.
+priv fn said(mut text: Vec<u8>) -> str {
+    let o: str = ""
+    let taken = std.mem.take(mut text)
+    let all = std.text.from_utf8_lossy(taken)
+    for s in all.lines() { if s.len() > 0 { o.push(if s.starts_with("       ") { "$s\n" } else { "p $s\n" }) } }
+    o
+}
+
+priv fn show_queues(mut r: VoipRig) -> str {
+    let o = said(mut r.server.log)
+    o.push("q")
+    for c in r.server.clients { o.push(" ${c.queue.len()}") }
+    o.push("\n")
+    o
+}
+
+priv fn capture_step(mut r: VoipRig) fails { q.ComError } {
+    if r.p.capture(mut r.s, mut r.v)? is .Some(e) {
+        let d = fake_encode(mut r, e)
+        r.p.encoded(d)
+    }
+}
+
+/// One line of the scenario; gives what it prints apart from the logs.
+@overflow(wrap)
+priv fn voip_step(mut r: VoipRig, line: str) -> str fails { q.ComError } {
+    let words = q.Commands.new()
+    words.args.tokenize(line)
+    let a = words.args
+    let c = a.argv(0)
+    let x = q.atoi(a.argv(1))
+    let y = q.atoi(a.argv(2))
+    if is_word(c, "set") {
+        r.v.set(a.argv(1), a.args_from(2))?
+    } else if is_word(c, "state") {
+        r.p.active = x != 0
+        r.p.enabled = y != 0
+        r.p.demo_playing = q.atoi(a.argv(3)) != 0
+    } else if is_word(c, "asks") {
+        r.p.last_attacker = x
+        r.p.crosshair_player = y
+    } else if is_word(c, "start") {
+        r.p.start(mut r.v)?
+        return show_client(r)
+    } else if is_word(c, "disconnect") {
+        if r.p.disconnect(mut r.s, mut r.v)? is .Some(e) {
+            let d = fake_encode(mut r, e)
+            r.p.encoded(d)
+        }
+        return show_client(r)
+    } else if is_word(c, "wipe") {
+        r.p.wipe()
+        r.p.client_num = 3
+        return show_client(r)
+    } else if is_word(c, "mic") {
+        let seed = q.atoi(a.argv(3)).to_u32()
+        let d: Vec<i16> = []
+        for _ in 0..x {
+            seed = seed * 1103515245 + 12345
+            d.push((((seed >> 16) & 0xffff).to_i32() % (2 * y + 1) - y).to_i16())
+        }
+        r.s.push_capture(d)
+    } else if is_word(c, "capture") {
+        capture_step(mut r)?
+        return show_client(r)
+    } else if is_word(c, "meter") {
+        if r.p.meter(r.v) is .Some(t) { return "meter ${320 - t.len() * 4} 10 $t\n" }
+    } else if is_word(c, "voip") {
+        assert r.p.command(mut r.v, a)?
+    } else if is_word(c, "write") {
+        let m = q.Msg.new(131072)
+        let demo = q.Msg.new(16384)
+        demo.write_long(0)
+        let o: str = ""
+        if r.p.write_packet(mut m, mut demo) && x != 0 {
+            demo.write_byte(q.SVC_EOF)
+            o = "demo ${sum_of(demo)}\n"
+        }
+        o.push("w ${sum_of(m)}\n")
+        o.push(show_client(r))
+        if m.cur_size > 0 {
+            m.begin_reading()
+            assert m.read_byte() == q.CLC_VOIP_OPUS
+            r.server.user_voip(3, mut m, r.v, false)
+        }
+        o.push(show_queues(mut r))
+        return o
+    } else if is_word(c, "talk") {
+        let m = q.Msg.new(131072)
+        let size = q.atoi(a.argv(5))
+        let flags = q.atoi(a.argv(6))
+        m.write_byte(y)
+        m.write_long(q.atoi(a.argv(3)))
+        m.write_byte(q.atoi(a.argv(4)))
+        m.write_byte(q.atoi(a.argv(7)))
+        for _ in 0..7 { m.write_byte(0) }
+        m.write_byte(flags & 3)
+        m.write_short(size)
+        for i in 0..size { m.write_byte((i * 7 + y) & 255) }
+        m.begin_reading()
+        r.server.user_voip(x.to_u64(), mut m, r.v, flags > 3)
+        return show_queues(mut r)
+    } else if is_word(c, "join") {
+        r.server.reset_client(x.to_u64())
+        r.server.clients[x.to_u64()].active = true
+        r.server.set_protocol(x.to_u64(), if y != 0 { "OPUS" } else { "" }, false)
+    } else if is_word(c, "load") {
+        r.server.clients[x.to_u64()].downloading = y != 0
+    } else if is_word(c, "server") {
+        let text = bytes_of("voip ")
+        text.push_bytes(a.args_from(2))
+        let of_client = q.Commands.new()
+        of_client.args.tokenize(text)
+        r.server.command(x.to_u64(), of_client.args)
+    } else if is_word(c, "snap") {
+        let m = q.Msg.new(y.to_u64())
+        r.server.write_to_client(x.to_u64(), mut m)
+        let o = "s ${sum_of(m)}\n${show_queues(mut r)}"
+        let size = m.cur_size
+        m.begin_reading()
+        while x == 3 && m.read_count < size && m.read_byte() == q.SVC_VOIP_OPUS {
+            let .Some(d) = r.p.parse(mut m, r.v, false) else { continue }
+            // what the made-up decoder prints, and S_RawSamples
+            if d.reset { o.push("reset ${d.sender}\n") }
+            for _ in 0..d.lost { o.push("lost ${d.sender}\n") }
+            o.push("decode ${d.sender} ${d.data.len()} ${hex8(fnv(2166136261, d.data))}\n")
+            let n = d.lost * 2880 + 960
+            if d.flags & VOIP_DIRECT != 0 { o.push("raw ${d.sender + 1} $n ${six_places(r.p.gains[d.sender.to_u64()])} -1\n") }
+            if d.flags & VOIP_SPATIAL != 0 { o.push("raw ${d.sender + 65} $n 1.000000 ${d.sender}\n") }
+        }
+        return o
+    } else {
+        assert line == "a command"
+    }
+    ""
+}
+
+test "voice chat equals C" {
+    provide { std.sys.Host } {
+        let want = std.sys.Fs.read_text("${ORACLE}/voip.out")?.lines()
+        let r = VoipRig { v: q.Cvars.new(), s: System.new(Config {}), p: Voip { client_num: 3 }, server: VoipServer.new(8) }
+        register_voip_cvars(mut r.v)?
+        register_voip_server_cvars(mut r.v)?
+        // the scenario changes it at once
+        r.v.vars[(r.v.find("sv_voip") ?? 0).to_u64()].flags = 0
+        let _ = r.v.get("rate", "25000", 0)?
+        let at: u64 = 0
+        for l in std.sys.Fs.read_text("${ORACLE}/voip.txt")?.lines() {
+            if l.len() == 0 { continue }
+            let out = voip_step(mut r, l)?
+            let all = said(mut r.p.log)
+            all.push(out)
+            let commands = std.mem.take(mut r.p.commands)
+            for c in commands { all.push("reliable ${std.text.from_utf8_lossy(c)}\n") }
+            for got in all.lines() {
+                if got.len() == 0 { continue }
+                assert "$l => $got" == "$l => ${if at < want.len() { want[at] } else { "end" }}"
+                at += 1
+            }
+        }
+        assert at == want.len() || (at + 1 == want.len() && want[at].len() == 0)
+        assert at > 5000
+    }
+}

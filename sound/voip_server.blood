@@ -1,0 +1,120 @@
+/// Voice chat, the server's side (the USE_VOIP parts of sv_client.c and sv_snapshot.c): who hears whom,
+/// and the packets waiting for each client.
+namespace sound
+
+/// VOIP_QUEUE_LENGTH
+const VOIP_QUEUE: u64 = 64
+
+/// voipServerPacket_t
+struct VoipPacket {
+    sender: i32
+    generation: i32
+    sequence: i32
+    frames: i32
+    flags: u32
+    data: Vec<u8>
+}
+
+/// The voice part of client_t.
+pub struct VoipClient {
+    /// state == CS_ACTIVE; kept up to date by the server
+    pub active: bool = false
+    /// *downloadName is not 0; kept up to date by the server
+    pub downloading: bool = false
+    /// hasVoip: see `set_protocol`
+    pub has_voip: bool = false
+    priv mute_all: bool = false
+    /// ignoreVoipFromClient, one bit for each
+    priv ignored: u64 = 0
+    priv queue: Vec<VoipPacket> = []
+}
+
+pub struct VoipServer {
+    pub clients: Vec<VoipClient> = []
+    /// Console output. The host prints and clears it.
+    pub log: Vec<u8> = []
+}
+
+/// The cvars of SV_Init that have to do with voice.
+pub fn register_voip_server_cvars(mut v: q.Cvars) fails { q.ComError } {
+    let on = v.get("sv_voip", "1", q.CVAR_LATCH)?
+    v.check_range(on, 0.0, 1.0, true)?
+    let _ = v.get("sv_voipProtocol", if v.integer("sv_voip") != 0 { "opus" } else { "" }, q.CVAR_SYSTEMINFO | q.CVAR_ROM)?
+}
+
+pub fn VoipServer.new(max_clients: u64) -> VoipServer {
+    let s = VoipServer {}
+    for _ in 0..std.num.min(max_clients, q.MAX_CLIENTS) { s.clients.push(VoipClient {}) }
+    s
+}
+
+/// A new client has the slot, or the old one has gone (SV_FreeClient).
+pub fn VoipServer.reset_client(mut s: VoipServer, client: u64) { s.clients[client] = VoipClient {} }
+
+/// The voice part of SV_UserinfoChanged: `protocol` is cl_voipProtocol from the client's userinfo,
+/// `legacy` whether the client speaks the old network protocol.
+pub fn VoipServer.set_protocol(mut s: VoipServer, client: u64, protocol: [u8], legacy: bool) {
+    s.clients[client].has_voip = !legacy && q.same_name(protocol, "opus")
+}
+
+/// SV_Voip_f, the client command voip.
+pub fn VoipServer.command(mut s: VoipServer, client: u64, a: q.Args) {
+    let c = a.argv(1)
+    if is_word(c, "muteall") { s.clients[client].mute_all = true }
+    if is_word(c, "unmuteall") { s.clients[client].mute_all = false }
+    if !is_word(c, "ignore") && !is_word(c, "unignore") { return }
+    // SV_UpdateVoipIgnore
+    let id = player_id(a.argv(2))
+    if id < 0 { return }
+    let bit = 1u64 << id.to_u32()
+    if is_word(c, "ignore") { s.clients[client].ignored |= bit } else { s.clients[client].ignored &= ~bit }
+}
+
+/// SV_UserVoip: reads the rest of a CLC_VOIP_OPUS message, or of a CLC_VOIP_SPEEX one with
+/// `ignore_data` set, and queues it for everyone it is meant for.
+pub fn VoipServer.user_voip(mut s: VoipServer, sender: u64, mut m: q.Msg, v: q.Cvars, ignore_data: bool) {
+    let generation = m.read_byte()
+    let sequence = m.read_long()
+    let frames = m.read_byte()
+    let targets = m.read_data(TARGET_BYTES)
+    let flags = m.read_byte().to_u32()
+    let size = m.read_short()
+    // C would read for ever for a negative size
+    if m.read_past_end() || size < 0 { return }
+    let data = m.read_data(size.to_u64())
+    if size.to_u64() > VOIP_MAX_PACKET || ignore_data { return }
+    // SV_ShouldIgnoreVoipSender
+    if v.integer("sv_voip") == 0 || !s.clients[sender].has_voip { return }
+    // C asks whether the sender is downloading, not the receiver
+    if s.clients[sender].downloading { return }
+    for i in 0..s.clients.len() {
+        if !s.clients[i].active || i == sender || !s.clients[i].has_voip || s.clients[i].mute_all { continue }
+        if s.clients[i].ignored & (1u64 << sender.to_u32()) != 0 { continue }
+        if is_voip_target(targets, i.to_i32()) { flags |= VOIP_DIRECT } else { flags &= ~VOIP_DIRECT }
+        if flags & (VOIP_SPATIAL | VOIP_DIRECT) == 0 { continue }
+        if s.clients[i].queue.len() >= VOIP_QUEUE {
+            s.log.push_str("Too many VoIP packets queued for client #$i\n")
+            continue
+        }
+        s.clients[i].queue.push(VoipPacket { sender: sender.to_i32(), generation, sequence, frames, flags, data: data.clone() })
+    }
+}
+
+/// SV_WriteVoipToClient: adds as many waiting packets to a snapshot message as fit into half of what
+/// is left of it.
+pub fn VoipServer.write_to_client(mut s: VoipServer, client: u64, mut m: q.Msg) {
+    let total: u64 = 0
+    let done: u64 = 0
+    while done < s.clients[client].queue.len() {
+        // while downloading they are thrown away
+        if !s.clients[client].downloading {
+            let k = s.clients[client].queue[done].data.len()
+            total += k
+            if total > (m.max_size - m.cur_size) / 2 { break }
+            let c = s.clients[client].queue[done]
+            write_voice(mut m, c.sender, c.generation, c.sequence, c.frames, c.flags, c.data)
+        }
+        done += 1
+    }
+    for _ in 0..done { let _ = s.clients[client].queue.try_remove(0) }
+}

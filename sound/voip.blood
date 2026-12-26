@@ -1,0 +1,493 @@
+/// Voice chat, the client's side (the USE_VOIP parts of cl_main.c, cl_parse.c, cl_input.c, cl_cgame.c
+/// and cl_scrn.c).
+///
+/// The Opus codec is the host's: `capture` gives PCM to encode, whose result goes to `encoded`, and
+/// `parse` gives data to decode, whose result goes to `play`. All PCM is 48000 Hz mono.
+namespace sound
+
+/// q_shared.h: from where the talker stands
+pub const VOIP_SPATIAL: u32 = 1
+/// q_shared.h: the same everywhere
+pub const VOIP_DIRECT: u32 = 2
+/// VOIP_FLAGCNT
+const VOIP_FLAG_BITS: i32 = 2
+/// VOIP_MAX_FRAME_SAMPLES, 20 ms
+pub const VOIP_FRAME_SAMPLES: u64 = 960
+/// VOIP_MAX_PACKET_SAMPLES
+pub const VOIP_PACKET_SAMPLES: u64 = 2880
+/// sizeof(clc.voipOutgoingData): what `encoded` takes at most
+pub const VOIP_MAX_ENCODED: u64 = 1024
+/// The largest packet either side accepts.
+const VOIP_MAX_PACKET: u64 = 4000
+const TARGET_BYTES: u64 = 8
+
+/// The voice chat part of clientConnection_t.
+pub struct Voip {
+    // Kept up to date by the client.
+    /// clc.state == CA_ACTIVE
+    pub active: bool = false
+    /// clc.demoplaying
+    pub demo_playing: bool = false
+    /// clc.clientNum
+    pub client_num: i32 = 0
+    /// clc.voipEnabled: the server's sv_voipProtocol is "opus", and it speaks the current protocol.
+    pub enabled: bool = false
+    /// What cgame answers to CG_LAST_ATTACKER and CG_CROSSHAIR_PLAYER, for cl_voipSendTarget; needed
+    /// when `wants_targets` says so.
+    pub last_attacker: i32 = -1
+    pub crosshair_player: i32 = -1
+
+    /// Console output. The host prints and clears it.
+    pub log: Vec<u8> = []
+    /// Reliable commands for the server (CL_AddReliableCommand). The host takes them.
+    pub commands: Vec<Vec<u8>> = []
+    /// voipPower: how loud the microphone was, for the meter
+    pub power: f32 = 0.0
+
+    /// voipCodecInitialized
+    priv ready: bool = false
+    priv generations: Vec<u8> = []
+    priv sequences: Vec<i32> = []
+    priv gains: Vec<f32> = []
+    priv ignored: Vec<bool> = []
+    priv mute_all: bool = false
+    priv targets: Vec<u8> = []
+    priv flags: u32 = 0
+    priv encoder_reset: bool = true
+    priv encoding: bool = false
+    priv out_data: Vec<u8> = []
+    priv out_frames: i32 = 0
+    priv out_sequence: i32 = 0
+    priv out_generation: u8 = 0
+}
+
+/// A recording for the host to encode as one Opus packet, with OPUS_APPLICATION_VOIP.
+pub struct ToEncode {
+    /// Reset the encoder first (OPUS_RESET_STATE).
+    pub reset: bool
+    /// 960, 1920 or 2880 samples
+    pub pcm: Vec<i16>
+}
+
+/// A voice packet for the host to decode with the sender's own decoder.
+pub struct ToDecode {
+    pub sender: i32
+    /// Reset the decoder first.
+    pub reset: bool
+    /// How many packets before this one were lost. Ask the decoder to conceal each of them, 2880
+    /// samples at a time, and play what it gives together with what follows.
+    pub lost: u32
+    pub data: Vec<u8>
+    /// for `play`
+    pub flags: u32
+}
+
+/// The cvars of CL_Init that have to do with voice.
+pub fn register_voip_cvars(mut v: q.Cvars) fails { q.ComError } {
+    let _ = v.get("cl_voipSend", "0", 0)?
+    let _ = v.get("cl_voipSendTarget", "spatial", 0)?
+    let _ = v.get("cl_voipGainDuringCapture", "0.2", q.CVAR_ARCHIVE)?
+    let _ = v.get("cl_voipCaptureMult", "2.0", q.CVAR_ARCHIVE)?
+    let _ = v.get("cl_voipUseVAD", "0", q.CVAR_ARCHIVE)?
+    let _ = v.get("cl_voipVADThreshold", "0.25", q.CVAR_ARCHIVE)?
+    let _ = v.get("cl_voipShowMeter", "1", q.CVAR_ARCHIVE)?
+    let on = v.get("cl_voip", "1", q.CVAR_ARCHIVE)?
+    v.check_range(on, 0.0, 1.0, true)?
+    let _ = v.get("cl_voipProtocol", if v.integer("cl_voip") != 0 { "opus" } else { "" }, q.CVAR_USERINFO | q.CVAR_ROM)?
+}
+
+priv fn take_modified(mut v: q.Cvars, name: str) -> bool {
+    let .Some(h) = v.find(name) else { return false }
+    v.take_modified(h)
+}
+
+/// Once per game, when the host has its encoder and decoders ready (the end of CL_InitCGame). Does
+/// nothing the second time.
+pub fn Voip.start(mut p: Voip, mut v: q.Cvars) fails { q.ComError } {
+    if p.ready { return }
+    if p.generations.len() == 0 {
+        p.generations = Vec.filled(q.MAX_CLIENTS, 0u8)
+        p.sequences = Vec.filled(q.MAX_CLIENTS, 0i32)
+    }
+    p.gains = Vec.filled(q.MAX_CLIENTS, 1.0f32)
+    p.ignored = Vec.filled(q.MAX_CLIENTS, false)
+    p.targets = Vec.filled(TARGET_BYTES, 0xffu8)
+    p.mute_all = false
+    p.ready = true
+    v.set("cl_voipSendTarget", "spatial")?
+}
+
+/// The voice part of CL_Disconnect. Call it while `active` still tells how things were. As with
+/// `capture` there may be a last recording to encode, for the packets that say goodbye; after those
+/// call `wipe`.
+pub fn Voip.disconnect(mut p: Voip, mut s: System, mut v: q.Cvars) -> Option<ToEncode> fails { q.ComError } {
+    let last: Option<ToEncode> = .None
+    if v.integer("cl_voipSend") != 0 {
+        // dump any pending transmission
+        p.out_data.clear()
+        p.encoding = false
+        v.set("cl_voipSend", "0")?
+        // cleans up; with voice activation off for the moment
+        last = record(mut p, mut s, mut v, false)?
+    }
+    p.ready = false
+    last
+}
+
+/// Forgets the connection, as CL_Disconnect does with all of clientConnection_t.
+pub fn Voip.wipe(mut p: Voip) {
+    let log = std.mem.take(mut p.log)
+    p = Voip { log: move log }
+}
+
+/// CL_VoipNewGeneration
+priv fn Voip.new_generation(mut p: Voip) {
+    // zero is for clients that have not said anything
+    p.out_generation = if p.out_generation == 255 { 1 } else { p.out_generation + 1 }
+    p.power = 0.0
+    p.out_sequence = 0
+    p.encoder_reset = true
+}
+
+/// Whether the next `capture` starts a recording and so looks at `last_attacker` and
+/// `crosshair_player`.
+pub fn Voip.wants_targets(p: Voip, v: q.Cvars) -> bool {
+    let .Some(h) = v.find("cl_voipSend") else { return false }
+    p.ready && (v.vars[h.to_u64()].modified || v.integer("cl_voipUseVAD") != 0)
+}
+
+priv fn starts_with(s: [u8], word: str) -> bool { q.stricmpn(s, word, word.len()) == 0 }
+
+/// CL_VoipParseTargets
+priv fn Voip.parse_targets(mut p: Voip, list: [u8]) {
+    for i in 0..TARGET_BYTES { p.targets[i] = 0 }
+    p.flags &= ~VOIP_SPATIAL
+    let i: u64 = 0
+    loop {
+        while i < list.len() && (list[i] == ',' || list[i] == ' ') { i += 1 }
+        if i >= list.len() { return }
+        let rest = list[i..]
+        let val: i64 = 0
+        if rest[0] >= '0' && rest[0] <= '9' {
+            while i < list.len() && list[i] >= '0' && list[i] <= '9' {
+                // strtol
+                val = val.saturating_mul(10).saturating_add((list[i] - '0').to_i64())
+                i += 1
+            }
+        } else if starts_with(rest, "all") {
+            for k in 0..TARGET_BYTES { p.targets[k] = 0xff }
+            return
+        } else if starts_with(rest, "spatial") {
+            p.flags |= VOIP_SPATIAL
+            i += 7
+            continue
+        } else {
+            if starts_with(rest, "attacker") {
+                val = p.last_attacker.to_i64()
+                i += 8
+            } else if starts_with(rest, "crosshair") {
+                val = p.crosshair_player.to_i64()
+                i += 9
+            } else {
+                while i < list.len() && list[i] != ',' && list[i] != ' ' { i += 1 }
+                continue
+            }
+            if val < 0 { continue }
+        }
+        val = val.to_i32().to_i64()
+        if val < 0 || val >= q.MAX_CLIENTS.to_i64() {
+            p.log.push_str("^3WARNING: VoIP target $val is not a valid client number\n")
+            continue
+        }
+        p.targets[val.to_u64() / 8] |= 1u8 << (val % 8).to_u8()
+    }
+}
+
+/// CL_CaptureVoip, once a frame after `update`. Turns the game down and starts recording when
+/// cl_voipSend or voice activation says so. Pass what it gives to the encoder and the encoder's
+/// packet to `encoded`.
+pub fn Voip.capture(mut p: Voip, mut s: System, mut v: q.Cvars) -> Option<ToEncode> fails { q.ComError } {
+    record(mut p, mut s, mut v, v.integer("cl_voipUseVAD") != 0)?
+}
+
+priv fn record(mut p: Voip, mut s: System, mut v: q.Cvars, use_vad: bool) -> Option<ToEncode> fails { q.ComError } {
+    let mult = v.value("cl_voipCaptureMult")
+    let voip_modified = take_modified(mut v, "cl_voip")
+    let rate_modified = take_modified(mut v, "rate")
+    if voip_modified || rate_modified {
+        if v.integer("cl_voip") != 0 && v.integer("rate") < 25000 {
+            p.log.push_str("^3Your network rate is too slow for VoIP.\n")
+            p.log.push_str("Set 'Data Rate' to 'LAN/Cable/xDSL' in 'Setup/System/Network'.\n")
+            p.log.push_str("Until then, VoIP is disabled.\n")
+            v.set("cl_voip", "0")?
+        }
+        v.set("cl_voipProtocol", if v.integer("cl_voip") != 0 { "opus" } else { "" })?
+        let _ = take_modified(mut v, "cl_voip")
+        let _ = take_modified(mut v, "rate")
+    }
+    // the last packet is still on its way out
+    if !p.ready || p.encoding || p.out_data.len() > 0 { return .None }
+    if take_modified(mut v, "cl_voipUseVAD") { v.set("cl_voipSend", if use_vad { "1" } else { "0" })? }
+    // lots of things reset this
+    if use_vad && v.integer("cl_voipSend") == 0 { v.set("cl_voipSend", "1")? }
+    let first = false
+    let final_frame = false
+    if take_modified(mut v, "cl_voipSend") {
+        if !p.active || !p.enabled || p.demo_playing || v.integer("cl_voip") == 0 || mult == 0.0 {
+            v.set("cl_voipSend", "0")?
+            return .None
+        }
+        first = v.integer("cl_voipSend") != 0
+        final_frame = !first
+    }
+    if first {
+        s.master_gain(std.f32.min(std.f32.max(v.value("cl_voipGainDuringCapture"), 0.0), 1.0))
+        s.start_capture()
+        p.new_generation()
+        p.parse_targets(v.string("cl_voipSendTarget"))
+    }
+    let out: Option<ToEncode> = .None
+    let need = if final_frame { VOIP_FRAME_SAMPLES } else { VOIP_PACKET_SAMPLES }
+    if (v.integer("cl_voipSend") != 0 || final_frame) && s.available_capture_samples() >= need {
+        let count = std.num.min(s.available_capture_samples(), VOIP_PACKET_SAMPLES) / VOIP_FRAME_SAMPLES * VOIP_FRAME_SAMPLES
+        let pcm: Vec<i16> = []
+        s.capture(count, mut pcm)
+        let power: f32 = 0.0
+        for i in 0..count {
+            let x = pcm[i].to_f32()
+            power = power + x * x
+            pcm[i] = (x * mult).to_i32().to_i16()
+        }
+        p.power = (power / (32768.0 * 32768.0 * count.to_f32())) * 100.0
+        if use_vad && p.power < v.value("cl_voipVADThreshold") {
+            // no talk in this packet
+            p.new_generation()
+        } else {
+            out = .Some(ToEncode { reset: p.encoder_reset, pcm: move pcm })
+            p.encoder_reset = false
+            p.encoding = true
+            p.out_frames = (count / VOIP_FRAME_SAMPLES).to_i32()
+        }
+    }
+    if final_frame {
+        s.stop_capture()
+        s.master_gain(1.0)
+        p.power = 0.0
+    }
+    out
+}
+
+/// The encoder's packet for what `capture` gave last; empty if it failed. More than
+/// VOIP_MAX_ENCODED bytes count as a failure.
+pub fn Voip.encoded(mut p: Voip, data: [u8]) {
+    if !p.encoding { return }
+    p.encoding = false
+    p.out_data.clear()
+    if data.len() <= VOIP_MAX_ENCODED { p.out_data.push_bytes(data) }
+}
+
+/// Com_IsVoipTarget; with a negative client, whether there is any target.
+pub fn is_voip_target(targets: [u8], client: i32) -> bool {
+    if client < 0 {
+        for t in targets { if t != 0 { return true } }
+        return false
+    }
+    let i = client.to_u64() / 8
+    i < targets.len() && targets[i] & (1u8 << (client % 8).to_u8()) != 0
+}
+
+/// The voice part of CL_WritePacket: adds the waiting voice data, if any, to the client's message.
+/// When a demo is being recorded, pass a second message, empty but for the acknowledge number: if the
+/// answer is true, end it with SVC_EOF and write it to the demo, for the server does not send one's
+/// own voice back.
+pub fn Voip.write_packet(mut p: Voip, mut m: q.Msg, mut demo: q.Msg) -> bool {
+    if p.out_data.len() == 0 { return false }
+    let any = p.flags & VOIP_SPATIAL != 0 || is_voip_target(p.targets, -1)
+    if any {
+        m.write_byte(q.CLC_VOIP_OPUS)
+        m.write_byte(p.out_generation.to_i32())
+        m.write_long(p.out_sequence)
+        m.write_byte(p.out_frames)
+        m.write_data(p.targets)
+        m.write_byte(p.flags.to_i32())
+        m.write_short(p.out_data.len().to_i32())
+        m.write_data(p.out_data)
+        write_voice(mut demo, p.client_num, p.out_generation.to_i32(), p.out_sequence, p.out_frames, p.flags, p.out_data)
+        p.out_sequence = p.out_sequence.wrapping_add(p.out_frames)
+    }
+    // with no targets it is silently discarded
+    p.out_data.clear()
+    p.out_frames = 0
+    any
+}
+
+/// svc_voipOpus, as servers and demos have it.
+priv fn write_voice(mut m: q.Msg, sender: i32, generation: i32, sequence: i32, frames: i32, flags: u32, data: [u8]) {
+    m.write_byte(q.SVC_VOIP_OPUS)
+    m.write_short(sender)
+    m.write_byte(generation)
+    m.write_long(sequence)
+    m.write_byte(frames)
+    m.write_short(data.len().to_i32())
+    m.write_bits(flags.to_i32(), VOIP_FLAG_BITS)
+    m.write_data(data)
+}
+
+/// CL_ShouldIgnoreVoipSender
+priv fn Voip.ignores(p: Voip, v: q.Cvars, sender: i32) -> bool {
+    let i = sender.to_u64()
+    v.integer("cl_voip") == 0 || (sender == p.client_num && !p.demo_playing) || p.mute_all || p.ignored[i] || p.gains[i] == 0.0
+}
+
+/// CL_ParseVoip: reads the rest of an SVC_VOIP_OPUS message, or of an SVC_VOIP_SPEEX one with
+/// `ignore_data` set. Decode what it gives and hand the samples to `play`.
+pub fn Voip.parse(mut p: Voip, mut m: q.Msg, v: q.Cvars, ignore_data: bool) -> Option<ToDecode> {
+    let sender = m.read_short()
+    let generation = m.read_byte()
+    let sequence = m.read_long()
+    let frames = m.read_byte()
+    let size = m.read_short()
+    let flags = m.read_bits(VOIP_FLAG_BITS).to_u32()
+    if sender < 0 || generation < 0 || sequence < 0 || frames < 0 || size < 0 { return .None }
+    let data = m.read_data(size.to_u64())
+    if size.to_u64() > VOIP_MAX_PACKET || ignore_data || !p.enabled || !p.ready { return .None }
+    if sender.to_u64() >= q.MAX_CLIENTS || p.ignores(v, sender) { return .None }
+    let i = sender.to_u64()
+    let lost = sequence.to_i64() - p.sequences[i].to_i64()
+    let reset = false
+    if generation != p.generations[i].to_i32() {
+        // a new recording
+        p.generations[i] = generation.to_u8()
+        reset = true
+    } else if lost < 0 || lost >= 4 {
+        // out of order, or more missing than C has room for
+        reset = true
+    }
+    p.sequences[i] = sequence.wrapping_add(frames)
+    .Some(ToDecode { sender, reset, lost: if reset { 0 } else { lost.to_u32() }, data: move data, flags })
+}
+
+/// CL_PlayVoip: what the decoder made of a packet.
+pub fn Voip.play(p: Voip, mut s: System, sender: i32, flags: u32, pcm: [i16]) {
+    if !p.ready || sender < 0 || sender.to_u64() >= q.MAX_CLIENTS || pcm.len() == 0 { return }
+    let d: Vec<u8> = Vec.with_capacity(pcm.len() * 2)
+    for x in pcm {
+        d.push(x.to_u8())
+        d.push((x >> 8).to_u8())
+    }
+    if flags & VOIP_DIRECT != 0 { s.raw_samples(sender + 1, 48000, 2, 1, d, p.gains[sender.to_u64()], -1) }
+    if flags & VOIP_SPATIAL != 0 { s.raw_samples(sender + q.MAX_CLIENTS.to_i32() + 1, 48000, 2, 1, d, 1.0, sender) }
+}
+
+/// SCR_DrawVoipMeter: the text to draw in white at (320 - 4 * its length, 10), 8 high. None when
+/// there is nothing to show.
+pub fn Voip.meter(p: Voip, v: q.Cvars) -> Option<str> {
+    if v.integer("cl_voipShowMeter") == 0 || v.integer("cl_voipSend") == 0 { return .None }
+    if !p.active || !p.enabled || p.demo_playing || v.integer("cl_voip") == 0 { return .None }
+    let limit = std.num.min((p.power * 10.0).to_i32(), 10)
+    let t: str = "VoIP: ["
+    for i in 0i32..10 { t.push(if i < limit { "*" } else { " " }) }
+    t.push("]")
+    .Some(t)
+}
+
+/// Runs voip, +voiprecord or -voiprecord; false for any other command.
+pub fn Voip.command(mut p: Voip, mut v: q.Cvars, a: q.Args) -> bool fails { q.ComError } {
+    if q.same_name(a.argv(0), "+voiprecord") {
+        v.set("cl_voipSend", "1")?
+    } else if q.same_name(a.argv(0), "-voiprecord") {
+        v.set("cl_voipSend", "0")?
+    } else if q.same_name(a.argv(0), "voip") {
+        p.voip_command(v, a)
+    } else {
+        return false
+    }
+    true
+}
+
+/// CL_Voip_f
+priv fn Voip.voip_command(mut p: Voip, v: q.Cvars, a: q.Args) {
+    let reason = ""
+    if !p.active { reason = "Not connected to a server" }
+    else if !p.ready { reason = "Voip codec not initialized" }
+    else if !p.enabled { reason = "Server doesn't support VoIP" }
+    else if !p.demo_playing && (v.value("g_gametype") == 2.0 || v.value("ui_singlePlayerActive") != 0.0) { reason = "running in single-player mode" }
+    if reason.len() > 0 {
+        p.log.push_str("VoIP: command ignored: $reason\n")
+        return
+    }
+    let c = a.argv(1)
+    if is_word(c, "ignore") {
+        p.update_ignore(a.argv(2), true)
+    } else if is_word(c, "unignore") {
+        p.update_ignore(a.argv(2), false)
+    } else if is_word(c, "gain") {
+        if a.argc() > 3 {
+            p.update_gain(a.argv(2), q.atof(a.argv(3)).to_f32())
+        } else if q.is_number(a.argv(2)) {
+            let id = q.atoi(a.argv(2))
+            if id >= 0 && id.to_u64() < q.MAX_CLIENTS {
+                p.log.push_str("VoIP: current gain for player #$id is ${six_places(p.gains[id.to_u64()])}\n")
+            } else {
+                p.log.push_str("VoIP: invalid player ID#\n")
+            }
+        } else {
+            p.log.push_str("usage: voip gain <playerID#> [value]\n")
+        }
+    } else if is_word(c, "muteall") {
+        p.log.push_str("VoIP: muting incoming voice\n")
+        p.commands.push(bytes_of("voip muteall"))
+        p.mute_all = true
+    } else if is_word(c, "unmuteall") {
+        p.log.push_str("VoIP: unmuting incoming voice\n")
+        p.commands.push(bytes_of("voip unmuteall"))
+        p.mute_all = false
+    } else {
+        p.log.push_str("usage: voip [un]ignore <playerID#>\n       voip [un]muteall\n       voip gain <playerID#> [value]\n")
+    }
+}
+
+/// strcmp(a, b) == 0
+priv fn is_word(a: [u8], b: str) -> bool { a.len() == b.len() && same_bytes(a, b) }
+
+priv fn same_bytes(a: [u8], b: [u8]) -> bool {
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+priv fn bytes_of(s: str) -> Vec<u8> {
+    let v: Vec<u8> = []
+    v.push_str(s)
+    v
+}
+
+/// %f
+priv fn six_places(x: f32) -> str { std.text.fmt_f64_fixed_ties_even(x.to_f64(), 6) }
+
+/// atoi of a player number that starts with a digit; -1 if it does not, or is out of range.
+priv fn player_id(s: [u8]) -> i32 {
+    if s.len() == 0 || s[0] < '0' || s[0] > '9' { return -1 }
+    let id = q.atoi(s)
+    if id >= 0 && id.to_u64() < q.MAX_CLIENTS { id } else { -1 }
+}
+
+/// CL_UpdateVoipIgnore
+priv fn Voip.update_ignore(mut p: Voip, who: [u8], ignore: bool) {
+    let id = player_id(who)
+    if id < 0 {
+        p.log.push_str("VoIP: invalid player ID#\n")
+        return
+    }
+    p.ignored[id.to_u64()] = ignore
+    p.commands.push(bytes_of("voip ${if ignore { "ignore" } else { "unignore" }} $id"))
+    p.log.push_str("VoIP: ${if ignore { "Now" } else { "No longer" }} ignoring player #$id\n")
+}
+
+/// CL_UpdateVoipGain
+priv fn Voip.update_gain(mut p: Voip, who: [u8], gain: f32) {
+    let id = player_id(who)
+    if id < 0 { return }
+    let g: f32 = if gain < 0.0 { 0.0 } else { gain }
+    p.gains[id.to_u64()] = g
+    p.log.push_str("VoIP: player #$id gain now set to ${six_places(g)}\n")
+}

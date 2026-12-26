@@ -16,7 +16,25 @@ struct TestFile {
 struct Rig {
     s: System
     files: Map<str, TestFile>
-    painted: i64 = 0
+    pak: assets.Pak
+    /// open music streams
+    streams: Map<u32, Stream> = Map.new()
+    /// for the next `init`
+    megs: i32 = 8
+    compression: Compression = .Off
+}
+
+/// A file that music is read from.
+struct Stream {
+    name: str
+    at: u64 = 0
+}
+
+/// Where the sample sounds are.
+const PAK: str = "${q.OPENARENA}/baseoa/pak0.pk3"
+
+priv fn new_rig() -> Rig needs { std.sys.Fs } fails { std.sys.IoError, assets.BadPak } {
+    Rig { s: System.new(Config {}), files: Map.new(), pak: assets.Pak.open("baseoa", "pak0.pk3", std.sys.Fs.read(PAK)?, 0)? }
 }
 
 @overflow(wrap)
@@ -37,7 +55,7 @@ priv fn fnv(h: u32, d: [u8]) -> u32 {
     x
 }
 
-/// Just enough of a WAV reader for the game's files.
+/// Just enough of a WAV reader for the sample files.
 priv fn read_wav(d: Vec<u8>) -> TestFile {
     let f = TestFile {}
     let at: u64 = 12
@@ -57,25 +75,52 @@ priv fn read_wav(d: Vec<u8>) -> TestFile {
     f
 }
 
-/// Does the host's part: loads what the engine asks for.
-priv fn answer_wanted(mut r: Rig) needs { std.sys.Fs } {
+/// Makes sure a file is in `files`; false if there is none.
+priv fn load(mut r: Rig, name: str) -> bool fails { assets.BadPak } {
+    if r.files.contains(name) { return true }
+    let .Some(i) = r.pak.find(name) else { return false }
+    r.files.insert(name.clone(), read_wav(r.pak.read(i)?))
+    true
+}
+
+/// Does the host's part: loads what the engine asks for, and feeds the music in pieces of `piece`
+/// bytes at most.
+priv fn answer(mut r: Rig, piece: u64) fails { BadPcm, NoDefaultSound, assets.BadPak } {
     while r.s.next_wanted() is .Some(h) {
         let name = r.s.name_of(h).to_owned()
-        if !r.files.contains(name) {
-            let d = std.sys.Fs.read("${q.GAME_DATA}/$name") catch { std.sys.IoError { .. } => {
-                r.s.supply_missing(h)
-                continue
-            } }
-            r.files.insert(name.clone(), read_wav(d))
+        if !load(mut r, name)? {
+            r.s.supply_missing(h)?
+            continue
         }
         let .Some(f) = r.files.get_view(name) else { continue }
-        r.s.supply(h, f.rate, f.width, f.channels, f.data) catch { BadPcm { .. } => r.s.supply_missing(h) }
+        r.s.supply(h, f.rate, f.width, f.channels, f.data)?
+    }
+    while r.s.next_stream_request() is .Some(req) {
+        match req {
+            .Open { stream, name } => {
+                if load(mut r, name)? {
+                    if r.files.get_view(name) is .Some(f) { r.s.stream_opened(stream, f.rate, f.width, f.channels)? }
+                    r.streams.insert(stream, Stream { name: name.clone() })
+                } else {
+                    r.s.stream_failed(stream)
+                }
+            }
+            .Read { stream, bytes } => {
+                let .Some(t) = r.streams.remove(stream) else { continue }
+                let .Some(f) = r.files.get_view(t.name) else { continue }
+                let end = std.num.min(t.at + std.num.min(bytes.to_u64(), piece), f.data.len())
+                r.s.stream_data(stream, f.data[t.at..end], end == f.data.len())
+                t.at = end
+                r.streams.insert(stream, move t)
+            }
+            .Close { stream } => { let _ = r.streams.remove(stream) }
+        }
     }
 }
 
-priv fn reg(mut r: Rig, name: str) -> i32 needs { std.sys.Fs } {
-    let h = r.s.register(name)
-    answer_wanted(mut r)
+priv fn reg(mut r: Rig, name: str) -> i32 fails { BadPcm, NoDefaultSound, assets.BadPak } {
+    let h = r.s.register_compressed(name)
+    answer(mut r, 5000)?
     r.s.resolve(h)
 }
 
@@ -100,6 +145,8 @@ priv fn opt(w: str) -> str { if w == "-" { "" } else { w.clone() } }
 priv fn set_cvar(mut s: System, name: str, v: str) {
     if name == "s_volume" { s.cvars.s_volume = flt(v) }
     else if name == "s_doppler" { s.cvars.s_doppler = flt(v) != 0.0 }
+    else if name == "s_show" { s.cvars.s_show = int(v) }
+    else if name == "s_musicvolume" { s.cvars.s_musicvolume = flt(v) }
     else if name == "s_muted" {
         s.cvars.s_mute_when_minimized = true
         s.minimized = flt(v) != 0.0
@@ -127,7 +174,7 @@ priv fn flag(b: bool) -> str { if b { "1" } else { "0" } }
 /// The sources in use, as al_oracle.c prints them.
 priv fn al_state(s: System, offsets: bool) -> str {
     let o: str = ""
-    for i in 0..SOURCES {
+    for i in 0..s.al.srcs.len() {
         let c = s.al.srcs[i]
         if !c.active { continue }
         let stream = c.stream || c.locked
@@ -183,7 +230,7 @@ priv fn al_report(r: Rig) -> str {
 }
 
 /// One command of a scenario; gives what it prints.
-priv fn step(mut r: Rig, w: Vec<str>, al: bool) -> str needs { std.sys.Fs } fails { BadEntity } {
+priv fn step(mut r: Rig, w: Vec<str>, al: bool) -> str fails { BadEntity, EmptySound, BadPcm, NoDefaultSound, assets.BadPak } {
     let c = w[0].clone()
     if c == "synth" {
         let width = int(w[3]).to_u32()
@@ -191,18 +238,22 @@ priv fn step(mut r: Rig, w: Vec<str>, al: bool) -> str needs { std.sys.Fs } fail
         let count = int(w[5]).to_u64() * (width * channels).to_u64()
         r.files.insert(w[1].clone(), TestFile { rate: int(w[2]).to_u32(), width, channels, data: noise(count, int(w[6]).to_u32()) })
     } else if c == "init" {
+        let show = r.s.cvars.s_show
         if al {
             r.s = System.new(Config { rate: int(w[1]).to_u32() })
             // C has no ramps
             r.s.al.ramp = 0
         } else {
-            r.s = System.new(Config { backend: .Base, rate: int(w[1]).to_u32(), submission_chunk: int(w[2]), full_samples: int(w[3]), format: if w[4] == "1" { .F32 } else { .I16 } })
+            r.s = System.new(Config { backend: .Base, sound_megs: r.megs, compression: r.compression, rate: int(w[1]).to_u32(), submission_chunk: int(w[2]), full_samples: int(w[3]), format: if w[4] == "1" { .F32 } else { .I16 } })
         }
         r.s.frame = 1
+        r.s.wavelet_blocks = 16
+        r.s.cvars.s_show = show
         r.s.begin_registration()
-        answer_wanted(mut r)
+        answer(mut r, 5000)?
+        r.s.log.clear()
     } else if c == "reg" {
-        let h = reg(mut r, w[1])
+        let h = reg(mut r, w[1])?
         return "reg ${w[1]} ${flag(h != 0)}\n"
     } else if c == "time" { r.s.now = int(w[1]) }
     else if c == "frame" { r.s.frame += 1 }
@@ -210,26 +261,42 @@ priv fn step(mut r: Rig, w: Vec<str>, al: bool) -> str needs { std.sys.Fs } fail
     else if c == "ent" { r.s.update_entity_position(int(w[1]), vec_at(w, 2))? }
     else if c == "listen" { r.s.respatialize(int(w[1]), vec_at(w, 2), vec_at(w, 5), vec_at(w, 8), vec_at(w, 11)) }
     else if c == "start" {
-        let h = reg(mut r, w[3])
+        let h = reg(mut r, w[3])?
         r.s.start(.None, int(w[1]), int(w[2]), h)?
     } else if c == "startat" {
-        let h = reg(mut r, w[3])
+        let h = reg(mut r, w[3])?
         r.s.start(.Some(vec_at(w, 4)), int(w[1]), int(w[2]), h)?
     } else if c == "local" {
-        let h = reg(mut r, w[2])
+        let h = reg(mut r, w[2])?
         r.s.start_local(h, int(w[1]))
     } else if c == "loop" {
-        let h = reg(mut r, w[2])
+        let h = reg(mut r, w[2])?
         r.s.add_looping_sound(int(w[1]), vec_at(w, 3), vec_at(w, 6), h)?
     } else if c == "real" {
-        let h = reg(mut r, w[2])
+        let h = reg(mut r, w[2])?
         r.s.add_real_looping_sound(int(w[1]), vec_at(w, 3), vec_at(w, 6), h)?
     } else if c == "stoploop" { r.s.stop_looping_sound(int(w[1]))? }
     else if c == "clear" { r.s.clear_looping_sounds(int(w[1]) != 0) }
     else if c == "music" {
         r.s.start_background_track(opt(w[1]), opt(w[2]))
-        answer_wanted(mut r)
+        answer(mut r, 5000)?
     } else if c == "stopmusic" { r.s.stop_background_track() }
+    else if c == "again" {
+        // by handle, as game code does after the sound has been dropped
+        let h = find_name(mut r.s, w[3]) ?? 0
+        r.s.start(.None, int(w[1]), int(w[2]), h.to_i32())?
+        answer(mut r, 5000)?
+    } else if c == "badhandle" {
+        r.s.start(.None, 5, 0, 9999)?
+        r.s.start_local(-1, 0)
+        r.s.add_looping_sound(5, q.Vec3.ZERO, q.Vec3.ZERO, 9999)?
+        r.s.add_real_looping_sound(5, q.Vec3.ZERO, q.Vec3.ZERO, 9999)?
+    } else if c == "megs" { r.megs = int(w[1]) }
+    else if c == "compress" { r.compression = if w[1] == "adpcm" { .Adpcm } else if w[1] == "mulaw" { .MuLaw } else { .Wavelet } }
+    else if c == "list" { r.s.sound_list() }
+    else if c == "info" { r.s.sound_info() }
+    else if c == "gain" { r.s.master_gain(flt(w[1])) }
+    else if c == "video" { r.s.recording_fps = flt(w[1]) }
     else if c == "stopall" { r.s.stop_all_sounds() }
     else if c == "disable" { r.s.disable_sounds() }
     else if c == "begin" { r.s.begin_registration() }
@@ -239,6 +306,7 @@ priv fn step(mut r: Rig, w: Vec<str>, al: bool) -> str needs { std.sys.Fs } fail
         let d = noise(int(w[2]).to_u64() * (width * channels).to_u64(), int(w[8]).to_u32())
         r.s.raw_samples(int(w[1]), int(w[3]).to_u32(), width, channels, d, flt(w[6]), int(w[7]))
     } else if c == "update" {
+        answer(mut r, 5000)?
         if al {
             r.s.update(int(w[1]).to_i64(), int(w[2]).to_u32())
             return al_report(r)
@@ -273,16 +341,25 @@ priv fn same_line(a: str, b: str, slack: f64) -> bool {
 }
 
 /// Runs `name`.txt; gives the first line that differs from `name`.out, or nothing.
-priv fn run_scenario(name: str, al: bool, slack: f64) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadEntity } {
+priv fn run_scenario(name: str, al: bool, slack: f64) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, assets.BadPak, BadEntity, EmptySound, BadPcm, NoDefaultSound } {
     let script = std.sys.Fs.read_text("${ORACLE}/$name.txt")?
     let want = std.sys.Fs.read_text("${ORACLE}/$name.out")?.lines()
-    let r = Rig { s: System.new(Config {}), files: Map.new() }
+    let r = new_rig()?
+    r.s.log.clear()
     let at: u64 = 0
     let line: u64 = 0
     for l in script.lines() {
         line += 1
         if l.len() == 0 { continue }
         let out = step(mut r, l.split(" "), al)?
+        // what C prints on the console comes first
+        let raw = std.mem.take(mut r.s.log)
+        let said = std.text.from_utf8_lossy(raw)
+        if said.len() > 0 {
+            let lines = said.replace("\n", "\np ")
+            // the last line break gave one "p " too many
+            out = "p ${lines[0..lines.len() - 2]}$out"
+        }
         for got in out.lines() {
             if got.len() == 0 { continue }
             if at >= want.len() || !same_line(got, want[at], slack) {
@@ -305,6 +382,26 @@ test "base: every channel busy equals C" {
 
 test "base: float output equals C" {
     provide { std.sys.Host } { assert run_scenario("base_float", false, 0.0)? == "" }
+}
+
+test "base: dropping and reloading sounds equals C" {
+    provide { std.sys.Host } { assert run_scenario("base_memory", false, 0.0)? == "" }
+}
+
+test "base: ADPCM equals C" {
+    provide { std.sys.Host } { assert run_scenario("base_adpcm", false, 0.0)? == "" }
+}
+
+test "base: wavelets equal C" {
+    provide { std.sys.Host } { assert run_scenario("base_wavelet", false, 0.0)? == "" }
+}
+
+test "base: mu-law equals C" {
+    provide { std.sys.Host } { assert run_scenario("base_mulaw", false, 0.0)? == "" }
+}
+
+test "base: recording a video equals C" {
+    provide { std.sys.Host } { assert run_scenario("base_video", false, 0.0)? == "" }
 }
 
 test "openal: calm scenario equals C" {

@@ -8,20 +8,23 @@ const MAX_RAW_SAMPLES: i32 = 16384
 /// One stream of s_rawsamples; storage is made when it is first used.
 struct RawRing { samples: Vec<i32> = [] }
 
-/// S_PaintChannelFrom16, without Doppler. `left` and `right` are volumes up to 255 * 255.
+/// S_PaintChannelFrom16, without Doppler: one sample, or pair of samples, for each pair in `out`.
+/// `left` and `right` are volumes up to 255 * 255.
 @overflow(wrap)
-priv fn paint_from16(mut paint: [i32], at: u64, pcm: [i16], from: u64, count: u64, stereo: bool, left: i32, right: i32) {
-    let out = at * 2
+priv fn paint_from16(mut out: [i32], pcm: [i16], stereo: bool, left: i32, right: i32) {
+    let count = out.len() / 2
     if stereo {
+        let src = pcm[0..count * 2]
         for i in 0..count {
-            paint[out + i * 2] += (pcm[from + i * 2].to_i32() * left) >> 8
-            paint[out + i * 2 + 1] += (pcm[from + i * 2 + 1].to_i32() * right) >> 8
+            out[i * 2] += (src[i * 2].to_i32() * left) >> 8
+            out[i * 2 + 1] += (src[i * 2 + 1].to_i32() * right) >> 8
         }
     } else {
+        let src = pcm[0..count]
         for i in 0..count {
-            let d = pcm[from + i].to_i32()
-            paint[out + i * 2] += (d * left) >> 8
-            paint[out + i * 2 + 1] += (d * right) >> 8
+            let d = src[i].to_i32()
+            out[i * 2] += (d * left) >> 8
+            out[i * 2 + 1] += (d * right) >> 8
         }
     }
 }
@@ -58,15 +61,64 @@ priv fn paint_doppler(mut paint: [i32], at: u64, pcm: [i16], from: u64, count: u
     }
 }
 
+/// S_PaintChannelFromMuLaw, without Doppler.
+@overflow(wrap)
+priv fn paint_mulaw(mut paint: [i32], at: u64, table: [i16], data: [u8], from: u64, count: u64, left: i32, right: i32) {
+    for i in 0..count {
+        let d = table[data[from + i].to_u64()].to_i32()
+        paint[(at + i) * 2] += (d * left) >> 8
+        paint[(at + i) * 2 + 1] += (d * right) >> 8
+    }
+}
+
+/// S_PaintChannelFromMuLaw with Doppler: skips samples, and starts each block at its first one.
+@overflow(wrap)
+priv fn paint_mulaw_doppler(mut paint: [i32], at: u64, table: [i16], data: [u8], from: u64, count: u64, scale: f32, left: i32, right: i32) {
+    let block = from / BLOCK_BYTES * BLOCK_BYTES
+    let pos: f32 = (from - block).to_f32()
+    for i in 0..count {
+        let d = table[data[block + pos.to_i32().to_u64()].to_u64()].to_i32()
+        pos = pos + scale
+        paint[(at + i) * 2] += (d * left) >> 8
+        paint[(at + i) * 2 + 1] += (d * right) >> 8
+        if pos >= 2048.0 {
+            block += BLOCK_BYTES
+            if block >= data.len() { block = 0 }
+            pos = 0.0
+        }
+    }
+}
+
 /// Picks the routine for one stretch of one channel.
-priv fn paint_channel(mut paint: Vec<i32>, sfx: Sfx, c: Channel, volume: i32, at: u64, offset: i32, count: u64) {
+priv fn paint_channel(mut paint: Vec<i32>, mut scratch: Scratch, sfx: Sfx, c: Channel, volume: i32, at: u64, offset: i32, count: u64) {
     let from: u64 = offset.to_u64()
-    if c.doppler { from = (offset.to_f32() * c.old_doppler_scale).to_i32().to_u64() }
+    if c.doppler && sfx.method != .MuLaw && sfx.method != .Wavelet { from = (offset.to_f32() * c.old_doppler_scale).to_i32().to_u64() }
+    if sfx.method == .MuLaw && c.doppler {
+        paint_mulaw_doppler(mut paint, at, scratch.mulaw, sfx.packed, from, count, c.doppler_scale, c.left * volume, c.right * volume)
+        return
+    }
+    if sfx.method == .MuLaw {
+        paint_mulaw(mut paint, at, scratch.mulaw, sfx.packed, from, count, c.left * volume, c.right * volume)
+        return
+    }
+    if sfx.method != .Pcm {
+        // S_PaintChannelFromADPCM, S_PaintChannelFromWavelet: no Doppler
+        let per = sfx.method.samples_per_block()
+        let done: u64 = 0
+        while done < count {
+            let k = (from + done) % per
+            let n = std.num.min(count - done, per - k)
+            scratch.unpack(sfx, c.sfx, (from + done) / per)
+            paint_from16(mut paint[(at + done) * 2..(at + done + n) * 2], scratch.pcm[k..], false, c.left * volume, c.right * volume)
+            done += n
+        }
+        return
+    }
     from = from * sfx.channels.to_u64() % sfx.resampled.len()
     if c.doppler && c.doppler_scale != 1.0 {
         paint_doppler(mut paint, at, sfx.resampled, from, count, sfx.channels.to_i32(), c.doppler_scale, c.left * volume, c.right * volume)
     } else {
-        paint_from16(mut paint, at, sfx.resampled, from, count, sfx.channels == 2, c.left * volume, c.right * volume)
+        paint_from16(mut paint[at * 2..(at + count) * 2], sfx.resampled[from..], sfx.channels == 2, c.left * volume, c.right * volume)
     }
 }
 
@@ -87,21 +139,23 @@ priv fn paint_channels(mut s: System, end_time: i32) {
             if c.sfx < 0 || (c.left <= 0 && c.right <= 0) { continue }
             let h = c.sfx.to_u64()
             let length = s.sfx[h].length
-            if length == 0 { continue }
-            let offset = start - c.start_sample
-            let n = std.num.min(end - start, length - offset)
-            if n > 0 { paint_channel(mut s.base.paint, s.sfx[h], c, volume, 0, offset, n.to_u64()) }
+            if length == 0 || s.sfx[h].state != .Loaded { continue }
+            // time goes back when a video ends; C then reads what is in front of the samples
+            let from = std.num.max(start, c.start_sample)
+            let offset = from - c.start_sample
+            let n = std.num.min(end - from, length - offset)
+            if n > 0 { paint_channel(mut s.base.paint, mut s.base.scratch, s.sfx[h], c, volume, (from - start).to_u64(), offset, n.to_u64()) }
         }
         for i in 0..s.base.loop_channels.len() {
             let c = s.base.loop_channels[i]
             let h = c.sfx.to_u64()
             let length = s.sfx[h].length
-            if length == 0 { continue }
+            if length == 0 || s.sfx[h].state != .Loaded { continue }
             let t = start
             while t < end {
                 let offset = t % length
                 let n = std.num.min(end - t, length - offset)
-                paint_channel(mut s.base.paint, s.sfx[h], c, volume, (t - start).to_u64(), offset, n.to_u64())
+                paint_channel(mut s.base.paint, mut s.base.scratch, s.sfx[h], c, volume, (t - start).to_u64(), offset, n.to_u64())
                 t += n
             }
         }
@@ -129,12 +183,21 @@ priv fn add_raw(mut paint: [i32], ring: [i32], start: i32, stop: i32) {
 
 /// S_TransferPaintBuffer: 24.8 fixed point to clipped output samples.
 priv fn transfer(mut s: System, count: u64) {
+    let from = s.out_frames * 2
     s.out_frames += count
     if s.format == .I16 {
         for i in 0..count * 2 { s.out_i16.push(std.num.clamp(s.base.paint[i] >> 8, -32768, 32767).to_i16()) }
     } else {
         // clamp to one less than max to make division max out at -1.0f
         for i in 0..count * 2 { s.out_f32.push(std.num.clamp(s.base.paint[i] >> 8, -32767, 32767).to_f32() / 32767.0) }
+    }
+    // as sdl_snd.c does on the way out
+    let gain = s.gain
+    if gain == 1.0 { return }
+    if s.format == .I16 {
+        for i in from..s.out_i16.len() { s.out_i16[i] = (s.out_i16[i].to_f32() * gain).to_i16() }
+    } else {
+        for i in from..s.out_f32.len() { s.out_f32[i] = s.out_f32[i] * gain }
     }
 }
 
@@ -184,78 +247,87 @@ priv fn raw_sample(data: [u8], width: u32, channels: u32, at: u64) -> i32 {
 
 /// S_Base_StopBackgroundTrack
 priv fn base_stop_music(mut s: System) {
-    if s.base.music < 0 { return }
-    s.base.music = -1
+    if !s.base.music_on { return }
+    s.music.close_all()
+    s.base.music_on = false
     s.base.raw_end[0] = 0
 }
 
-/// S_Base_StartBackgroundTrack
+/// S_Base_StartBackgroundTrack. What is still buffered of the old track is played.
 priv fn base_start_music(mut s: System, intro: str, loop_track: str) {
     if intro.len() == 0 {
         base_stop_music(mut s)
         return
     }
-    let first = find_name(mut s, intro)
-    let again = if loop_track.len() == 0 { first } else { find_name(mut s, loop_track) }
-    s.base.music_loop = if again is .Some(h) { h.to_i32() } else { -1 }
-    s.base.music = if first is .Some(h) { h.to_i32() } else { -1 }
-    s.base.music_at = 0
+    s.music.loop_name = cut_name(if loop_track.len() == 0 { intro } else { loop_track })
+    s.music.close_all()
+    s.music.open(intro, true)
+    s.base.music_on = true
+}
+
+/// Q_strncpyz into s_backgroundLoop
+priv fn cut_name(name: str) -> str {
+    if name.len() < 64 { return name.clone() }
+    let b = std.bytes.Bytes.new()
+    b.push_str_range(name, 0, 63)
+    b.into_str_lossy()
+}
+
+/// The complaints of S_OpenBackgroundStream. False when the track could not be opened.
+priv fn announce_track(mut s: System) -> bool {
+    let name = s.music.tracks[0].name.clone()
+    if s.music.tracks[0].state == .Failed {
+        s.log.push_str("^3WARNING: couldn't open music file $name\n")
+        return false
+    }
+    if s.music.tracks[0].announced || s.music.tracks[0].state != .Open { return true }
+    s.music.tracks[0].announced = true
+    if s.music.tracks[0].channels != 2 || s.music.tracks[0].rate != 22050 {
+        s.log.push_str("^3WARNING: music file $name is not 22k stereo\n")
+    }
+    true
 }
 
 /// S_UpdateBackgroundTrack: keeps the raw stream 0 full.
 priv fn update_background_track(mut s: System) {
-    if s.base.music < 0 || s.cvars.s_musicvolume <= 0.0 { return }
-    if s.base.raw_end[0] < s.base.sound_time { s.base.raw_end[0] = s.base.sound_time }
-    let empty: i32 = 0
-    while s.base.raw_end[0] < s.base.sound_time + MAX_RAW_SAMPLES {
-        if s.base.music < 0 { return }
-        let h = s.base.music.to_u64()
-        if s.sfx[h].state == .Wanted { return }
-        if s.sfx[h].state == .Missing {
-            s.base.music = -1
-            return
-        }
-        let rate = s.sfx[h].rate
-        let width = s.sfx[h].width
-        let channels = s.sfx[h].channels
-        let frame_bytes = (width * channels).to_i32()
-        let space = MAX_RAW_SAMPLES - (s.base.raw_end[0] - s.base.sound_time)
-        let frames = space * rate.to_i32() / s.rate.to_i32()
-        if frames == 0 { return }
-        // C reads into a 30000-byte buffer
-        let bytes = std.num.min(frames * frame_bytes, 30000)
-        let left = (s.sfx[h].pcm.len() * width.to_u64() - s.base.music_at).to_i32()
-        bytes = std.num.min(bytes, left)
-        if bytes > 0 {
-            let buf = std.mem.take(mut s.base.music_bytes)
-            encode_pcm(mut buf, s.sfx[h], s.base.music_at, bytes.to_u64())
-            s.base.music_at += bytes.to_u64()
-            let volume = s.cvars.s_musicvolume
-            base_raw_samples(mut s, 0, rate, width, channels, buf, volume, -1)
-            s.base.music_bytes = move buf
-            empty = 0
-        } else {
-            // C would spin for ever on a track without samples
-            empty += 1
-            if empty > 1 {
-                s.base.music = -1
-                return
-            }
-            s.base.music = s.base.music_loop
-            s.base.music_at = 0
-        }
-    }
-}
-
-/// The bytes a file had at `at`, from its 16-bit samples.
-priv fn encode_pcm(mut out: Vec<u8>, sfx: Sfx, at: u64, count: u64) {
-    out.clear()
-    if sfx.width == 1 {
-        for i in at..at + count { out.push(((sfx.pcm[i].to_i32() >> 8) + 128).to_u8()) }
+    if !s.base.music_on { return }
+    if !announce_track(mut s) {
+        s.music.close_all()
+        s.base.music_on = false
         return
     }
-    for i in at..at + count {
-        let v = sfx.pcm[i / 2].to_u16().to_u32()
-        out.push(if i % 2 == 0 { v.to_u8() } else { (v >> 8).to_u8() })
+    if s.cvars.s_musicvolume <= 0.0 { return }
+    if s.base.raw_end[0] < s.base.sound_time { s.base.raw_end[0] = s.base.sound_time }
+    while s.base.raw_end[0] < s.base.sound_time + MAX_RAW_SAMPLES {
+        if s.music.tracks[0].state != .Open { return }
+        let rate = s.music.tracks[0].rate
+        let width = s.music.tracks[0].width
+        let channels = s.music.tracks[0].channels
+        let space = MAX_RAW_SAMPLES - (s.base.raw_end[0] - s.base.sound_time)
+        let frames = space.to_i64() * rate.to_i64() / s.rate.to_i64()
+        if frames == 0 { return }
+        // C reads into a 30000-byte buffer
+        let bytes = std.num.min(frames.to_u64() * (width * channels).to_u64(), 30000)
+        let buf = std.mem.take(mut s.base.music_bytes)
+        let got = s.music.read(bytes, mut buf)
+        if got == .Data {
+            let volume = s.cvars.s_musicvolume
+            base_raw_samples(mut s, 0, rate, width, channels, buf, volume, -1)
+        }
+        s.base.music_bytes = move buf
+        if got == .Data { continue }
+        if got != .End { return }
+        if !s.music.tracks[0].intro && s.music.tracks[0].total == 0 {
+            // C would spin for ever on a track without samples
+            s.music.close_all()
+            s.base.music_on = false
+            return
+        }
+        s.music.advance()
+        if !announce_track(mut s) {
+            s.music.close_all()
+            s.base.music_on = false
+            return
+        }
     }
 }

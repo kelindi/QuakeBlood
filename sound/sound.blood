@@ -1,17 +1,18 @@
-/// Sound: registration, channels, looping sounds, music and mixing.
+/// Sound: registration, channels, looping sounds, music, voice and mixing.
 ///
-/// The port has both of ioquake3's back ends behind one interface, as in C (soundInterface_t):
+/// Both of ioquake3's back ends are here behind one interface, as in C (soundInterface_t):
 ///
-/// - `.OpenAl`, the default, follows snd_openal.c. The browser build of Eliminate runs that on
+/// - `.OpenAl`, the default as in C (s_useOpenAL), follows snd_openal.c. In a browser that runs on
 ///   Emscripten's OpenAL, which plays through Web Audio, so this back end also does what those
 ///   nodes do: equal-power panning, inverse distance (full volume inside 120 units, silent beyond
-///   1536), linear resampling, clipping at the end. It is what players hear today.
-/// - `.Base` follows snd_dma.c and snd_mix.c sample for sample.
+///   1536), linear resampling, clipping at the end.
+/// - `.Base` follows snd_dma.c, snd_mix.c and snd_mem.c sample for sample.
 ///
 /// Each frame the host calls, in this order: `begin_frame`, whatever the game asks for
-/// (`update_entity_position`, `start`, `add_looping_sound`, ...), `respatialize`, `update`; then it
-/// plays `out_f32` (or `out_i16`) from frame `out_start` on. `web/js/audio.js` does the last step.
-/// Until `begin_registration` has been called there are no sounds.
+/// (`update_entity_position`, `start`, `add_looping_sound`, ...), `respatialize`; then it answers
+/// `next_wanted` and `next_stream_request` with whatever it has; then `update`; then it plays
+/// `out_f32` (or `out_i16`) from frame `out_start` on. `web/js/audio.js` does the last step. Until
+/// `begin_registration` has been called there are no sounds. `log` collects what C would print.
 namespace sound
 
 /// MAX_GENTITIES
@@ -33,6 +34,10 @@ pub enum Format { F32, I16 }
 @derive(Copy)
 pub struct BadEntity { pub entity: i32 }
 
+/// A looping sound has no samples; C drops to the menu with ERR_DROP. Base back end only.
+@derive(Copy)
+pub struct EmptySound { pub sfx: i32 }
+
 @derive(Copy)
 pub struct Config {
     pub backend: Backend = .OpenAl
@@ -43,6 +48,29 @@ pub struct Config {
     pub submission_chunk: i32 = 128
     /// Base only: dma.fullsamples, the most that is ever mixed ahead.
     pub full_samples: i32 = 16384
+    /// Base only: com_soundMegs, the memory for samples. The least recently used sounds are dropped
+    /// to stay inside it, and asked for again when needed.
+    pub sound_megs: i32 = 8
+    pub compression: Compression = .Off
+    /// OpenAL only: s_alSources, 16 to 128.
+    pub sources: i32 = 96
+    /// Not in C. Quake 3 plays the default sound, sound/feedback/hit.wav, for every sound whose
+    /// file is missing, and stops with an error when that one is missing too. With this set such
+    /// sounds are silent instead, and so is handle 0.
+    pub silent_missing: bool = false
+}
+
+/// How sounds are kept in memory by the base back end. Only mono sounds are compressed.
+@derive(Copy, Eq)
+pub enum Compression {
+    /// 16 bits, always: S_Base_RegisterSound ignores what the game asks for.
+    Off
+    /// ADPCM for sounds registered with `register_compressed`, as S_LoadSound would do it.
+    Adpcm
+    /// Mu-law for 16-bit sounds over 16384 frames; compiled out of S_LoadSound.
+    MuLaw
+    /// Wavelets and mu-law for 16-bit sounds over 6553600 frames; compiled out of S_LoadSound.
+    Wavelet
 }
 
 /// Console variables, with the C defaults.
@@ -53,7 +81,11 @@ pub struct Cvars {
     pub s_doppler: bool = true
     pub s_mute_when_minimized: bool = false
     pub s_mute_when_unfocused: bool = false
+    /// s_alCapture or s_sdlCapture: whether `start_capture` does anything.
+    pub s_capture: bool = true
     // OpenAL
+    /// Off: samples are loaded when first played, not when registered.
+    pub s_al_precache: bool = true
     pub s_al_gain: f32 = 1.0
     pub s_al_doppler_factor: f32 = 1.0
     pub s_al_doppler_speed: f32 = 9000.0
@@ -65,6 +97,8 @@ pub struct Cvars {
     pub s_mixahead: f32 = 0.2
     pub s_mix_pre_step: f32 = 0.05
     pub s_testsound: bool = false
+    /// 1 logs every sound started, 2 every channel in every frame.
+    pub s_show: i32 = 0
 }
 
 pub struct System {
@@ -73,6 +107,15 @@ pub struct System {
     /// The page is hidden / has lost the focus (com_minimized, com_unfocused).
     pub minimized: bool = false
     pub unfocused: bool = false
+    /// Above 0 while a video is being recorded at this many frames a second (cl_aviFrameRate). The
+    /// base back end then ignores the device's clock: each `update` mixes on from where the last one
+    /// stopped, and moves by one video frame. The OpenAL back end records no sound, as in C.
+    pub recording_fps: f32 = 0.0
+
+    /// What C would have printed on the console. The host shows and clears it.
+    pub log: Vec<u8> = []
+    /// What `s_info` says about the devices.
+    pub devices: Devices = Devices {}
 
     /// The block the last `update` mixed: `out_frames` interleaved stereo frames, the first of which
     /// is number `out_start` since the start. Only the vector for the chosen format is filled.
@@ -95,15 +138,38 @@ pub struct System {
     priv sfx_names: Map<str, u64> = Map.new()
     priv wanted: Vec<i32> = []
     priv wanted_next: u64 = 0
+    /// where registration puts the default sound
+    priv default_sfx: i32 = 0
+    priv silent_missing: bool = false
+    /// sounds the `play` command waits for
+    priv play_later: Vec<i32> = []
+    priv compression: Compression = .Off
+    /// shortest sound for `.Wavelet`, in blocks
+    priv wavelet_blocks: u64 = 6400
+    /// inUse and totalInUse, the first in blocks
+    priv free_blocks: i64 = 0
+    priv total_used: i32 = 0
+    priv music: TrackQueue = TrackQueue {}
+    priv mic: Capture = Capture {}
+    /// S_MasterGain: wanted, and at the end of the last block
+    priv gain: f32 = 1.0
+    priv last_gain: f32 = 1.0
     priv al: Al = Al {}
     priv base: Base = Base {}
 }
 
 /// S_Init
 pub fn System.new(config: Config) -> System {
-    let s = System { backend: config.backend, format: config.format, rate: std.num.max(config.rate, 1) }
+    let s = System {
+        backend: config.backend
+        format: config.format
+        rate: std.num.max(config.rate, 1)
+        silent_missing: config.silent_missing
+        compression: config.compression
+        free_blocks: std.num.max(config.sound_megs, 1).to_i64() * 1536
+    }
     match config.backend {
-        .OpenAl => al_init(mut s)
+        .OpenAl => al_init(mut s, std.num.clamp(config.sources, 16, 128).to_u64())
         .Base => base_init(mut s, config)
     }
     s
@@ -127,18 +193,24 @@ priv fn check_entity(entity: i32) -> u64 fails { BadEntity } {
 pub fn System.begin_registration(mut s: System) {
     s.base.sound_muted = false
     if s.sfx.len() > 0 { return }
-    if s.backend == .OpenAl {
-        // handle 0 means "no sound", so that a missing file is silent
-        s.sfx.push(Sfx { name: "*none", state: .Missing, master: 0 })
+    if s.backend == .Base { s.log.push_str("Sound memory manager started\n") }
+    if s.silent_missing {
+        // handle 0 is what the game gets for missing sounds
+        s.sfx.push(Sfx { name: "*none", state: .Missing })
+        s.default_sfx = 1
     }
-    let _ = s.register("sound/weapons/noammo.wav")
+    let _ = find_name(mut s, "sound/feedback/hit.wav")
 }
 
 /// S_StartSound. Without an origin the sound follows the entity.
 pub fn System.start(mut s: System, origin: Option<q.Vec3>, entity: i32, channel: i32, sfx: i32) fails { BadEntity } {
     match s.backend {
-        .OpenAl => al_start(mut s, origin, entity, channel, sfx)?
+        .OpenAl => {
+            if origin is .None { check_entity(entity)? }
+            al_start(mut s, origin, entity, channel, sfx)
+        }
         .Base => {
+            if s.base.sound_muted { return }
             if origin is .None { check_entity(entity)? }
             base_start(mut s, origin, entity, channel, sfx, false)
         }
@@ -162,21 +234,21 @@ pub fn System.clear_looping_sounds(mut s: System, kill_all: bool) {
 }
 
 /// S_AddLoopingSound: plays for as long as it is added every frame.
-pub fn System.add_looping_sound(mut s: System, entity: i32, origin: q.Vec3, velocity: q.Vec3, sfx: i32) fails { BadEntity } {
+pub fn System.add_looping_sound(mut s: System, entity: i32, origin: q.Vec3, velocity: q.Vec3, sfx: i32) fails { BadEntity, EmptySound } {
     let e = check_entity(entity)?
     match s.backend {
         .OpenAl => al_loop(mut s, PRI_ENTITY, sfx, origin, velocity, e)
-        .Base => base_add_loop(mut s, e, origin, velocity, sfx, false)
+        .Base => base_add_loop(mut s, e, origin, velocity, sfx, false)?
     }
 }
 
 /// S_AddRealLoopingSound: ambient speakers. All that play the same sound stay in step, and it goes
 /// on (unheard) while they are not added. In the base back end one lasts until it is stopped.
-pub fn System.add_real_looping_sound(mut s: System, entity: i32, origin: q.Vec3, velocity: q.Vec3, sfx: i32) fails { BadEntity } {
+pub fn System.add_real_looping_sound(mut s: System, entity: i32, origin: q.Vec3, velocity: q.Vec3, sfx: i32) fails { BadEntity, EmptySound } {
     let e = check_entity(entity)?
     match s.backend {
         .OpenAl => al_loop(mut s, PRI_AMBIENT, sfx, origin, velocity, e)
-        .Base => base_add_loop(mut s, e, origin, velocity, sfx, true)
+        .Base => base_add_loop(mut s, e, origin, velocity, sfx, true)?
     }
 }
 
@@ -206,8 +278,9 @@ pub fn System.respatialize(mut s: System, entity: i32, origin: q.Vec3, forward: 
     }
 }
 
-/// S_StartBackgroundTrack: plays `intro` once and then `loop_track` for ever. With only one name
-/// given that one loops; with none the music stops. Both names go on the wanted queue.
+/// S_StartBackgroundTrack: plays `intro` once and then `loop_track` for ever. With only `intro`
+/// given that one loops; with none the music stops. The files are read through
+/// `next_stream_request`.
 pub fn System.start_background_track(mut s: System, intro: str, loop_track: str) {
     match s.backend {
         .OpenAl => al_start_music(mut s, intro, loop_track)
@@ -263,6 +336,7 @@ pub fn System.update(mut s: System, played: i64, ahead: u32) {
     s.out_f32.clear()
     s.out_i16.clear()
     s.out_frames = 0
+    for t in mut s.music.tracks { t.dry = false }
     match s.backend {
         .OpenAl => al_update(mut s, was != s.muted, played, ahead)
         .Base => base_update(mut s, played)

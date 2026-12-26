@@ -1,0 +1,55 @@
+/// Recording from the microphone, and turning the game down meanwhile (S_StartCapture and friends).
+///
+/// The host records: while `is_capturing`, it passes 48000 Hz mono samples to `push_capture`.
+namespace sound
+
+/// Samples kept at most, as in the OpenAL capture device: VOIP_MAX_PACKET_SAMPLES * 4, 240 ms.
+const MAX_CAPTURE: u64 = 11520
+
+struct Capture {
+    on: bool = false
+    samples: Vec<i16> = []
+}
+
+/// S_StartCapture
+pub fn System.start_capture(mut s: System) {
+    if !s.cvars.s_capture { return }
+    s.mic.on = true
+    s.mic.samples.clear()
+}
+
+/// S_StopCapture. What has been recorded can still be read.
+pub fn System.stop_capture(mut s: System) { s.mic.on = false }
+
+/// Whether the host should be recording.
+pub fn System.is_capturing(s: System) -> bool { s.mic.on }
+
+/// More samples from the microphone. The oldest are lost when nobody reads them.
+pub fn System.push_capture(mut s: System, samples: [i16]) {
+    if !s.mic.on { return }
+    let from = if samples.len() > MAX_CAPTURE { samples.len() - MAX_CAPTURE } else { 0 }
+    let fresh = samples.len() - from
+    let old = s.mic.samples.len()
+    if old + fresh > MAX_CAPTURE { drop_front(mut s.mic.samples, old + fresh - MAX_CAPTURE) }
+    for i in from..samples.len() { s.mic.samples.push(samples[i]) }
+}
+
+priv fn drop_front(mut v: Vec<i16>, n: u64) {
+    let keep = v.len() - n
+    v.copy_within(0, n, keep)
+    v.truncate(keep)
+}
+
+/// S_AvailableCaptureSamples
+pub fn System.available_capture_samples(s: System) -> u64 { s.mic.samples.len() }
+
+/// S_Capture: replaces `out` with the next `count` samples; silence stands for any there are not.
+pub fn System.capture(mut s: System, count: u64, mut out: Vec<i16>) {
+    out.clear()
+    let have = std.num.min(count, s.mic.samples.len())
+    for i in 0..count { out.push(if i < have { s.mic.samples[i] } else { 0 }) }
+    drop_front(mut s.mic.samples, have)
+}
+
+/// S_MasterGain: the volume of everything, 1 being normal.
+pub fn System.master_gain(mut s: System, gain: f32) { s.gain = gain }

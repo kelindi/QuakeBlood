@@ -1,7 +1,7 @@
 namespace sound
 
-/// A system with sounds 1..n (OpenAL numbering), each `frames` long at 22050 Hz.
-priv fn loaded(config: Config, names: u64, frames: u64) -> System {
+/// A system with the default sound and `names` others, handles 1 and up, each `frames` long at 22050 Hz.
+priv fn loaded(config: Config, names: u64, frames: u64) -> System fails { BadPcm } {
     let s = System.new(config)
     s.begin_registration()
     for i in 0..names { let _ = s.register("t/$i") }
@@ -12,7 +12,7 @@ priv fn loaded(config: Config, names: u64, frames: u64) -> System {
             d.push(0)
             d.push(if k / 25 % 2 == 0 { 32 } else { 224 })
         }
-        s.supply(h, 22050, 2, 1, d) catch { BadPcm { .. } => s.supply_missing(h) }
+        s.supply(h, 22050, 2, 1, d)?
     }
     s
 }
@@ -43,16 +43,16 @@ test "registration: wanted queue, equal names and missing files" {
     s.begin_registration()
     let a = s.register("sound/A.wav")
     assert s.register("sound/a.WAV") == a
-    assert a == 2
+    assert a == 1
     // refused as in C
     assert s.register("") == 0
     assert s.register("*jump1.wav") == 0
     assert s.register("sound/0123456789012345678901234567890123456789012345678901234567890.wav") == 0
+    assert s.next_wanted() == .Some(0)
+    assert s.name_of(0) == "sound/feedback/hit.wav"
     assert s.next_wanted() == .Some(1)
-    assert s.name_of(1) == "sound/weapons/noammo.wav"
-    assert s.next_wanted() == .Some(2)
     assert s.next_wanted() is .None
-    s.supply_missing(a)
+    s.supply_missing(a)?
     assert s.resolve(a) == 0
     assert s.register("sound/a.wav") == 0
     assert s.next_wanted() is .None
@@ -61,6 +61,7 @@ test "registration: wanted queue, equal names and missing files" {
 test "supply refuses formats it cannot play" {
     let s = System.new(Config {})
     s.begin_registration()
+    let _ = s.register("a")
     let d: Vec<u8> = [1, 2, 3, 4]
     let bad = try { s.supply(1, 22050, 3, 1, d)?; false } catch { BadPcm { .. } => true }
     assert bad
@@ -70,8 +71,8 @@ test "supply refuses formats it cannot play" {
 }
 
 test "bad entity numbers are reported" {
-    let s = loaded(Config {}, 1, 100)
-    assert (try { s.start(.None, 1024, 0, 2)?; 0 } catch { BadEntity { entity } => entity }) == 1024
+    let s = loaded(Config {}, 1, 100)?
+    assert (try { s.start(.None, 1024, 0, 1)?; 0 } catch { BadEntity { entity } => entity }) == 1024
     assert (try { s.update_entity_position(-1, q.Vec3.ZERO)?; 0 } catch { BadEntity { entity } => entity }) == -1
 }
 
@@ -92,11 +93,11 @@ test "openal: volume by distance and side" {
         (0.0, 1536.0, 0.0, 0.0)
     ]
     for c in cases {
-        let s = loaded(Config {}, 1, 4000)
+        let s = loaded(Config {}, 1, 4000)?
         s.cvars.s_volume = 1.0
         s.begin_frame(1000)
         listen(mut s)
-        s.start(at(c.0, c.1), 5, 0, 2)?
+        s.start(at(c.0, c.1), 5, 0, 1)?
         s.update(0, 1000)
         let (l, r) = peak(s)
         assert near(l, c.2 * 0.25) && near(r, c.3 * 0.25)
@@ -104,68 +105,68 @@ test "openal: volume by distance and side" {
 }
 
 test "openal: one's own sounds are local until seen from outside" {
-    let s = loaded(Config {}, 1, 4000)
+    let s = loaded(Config {}, 1, 4000)?
     s.cvars.s_volume = 1.0
     s.begin_frame(1000)
     listen(mut s)
     s.update_entity_position(0, q.Vec3.new(0.0, 0.0, -26.0))?
-    s.start(.None, 0, 0, 2)?
+    s.start(.None, 0, 0, 1)?
     assert s.al.srcs[0].local && s.al.srcs[0].priority == PRI_LOCAL
     s.update_entity_position(0, q.Vec3.new(0.0, 100.0, 0.0))?
-    s.start(.None, 0, 0, 2)?
+    s.start(.None, 0, 0, 1)?
     assert !s.al.srcs[1].local && s.al.srcs[1].tracking
 }
 
 test "openal: which source is taken when all are busy" {
-    let s = loaded(Config {}, 3, 200000)
+    let s = loaded(Config {}, 3, 200000)?
     s.begin_frame(1000)
     listen(mut s)
-    for i in 0..SOURCES {
+    for i in 0..96 {
         s.now = 1000 + i.to_i32()
-        s.start(at(200.0, 0.0), 5, 0, 2)?
+        s.start(at(200.0, 0.0), 5, 0, 1)?
     }
     assert s.al.active_count == 96
     // one-shots do not displace each other
     s.now = 2000
-    s.start(at(0.0, 0.0), 6, 0, 3)?
-    for c in s.al.srcs { assert c.sfx == 2 }
+    s.start(at(0.0, 0.0), 6, 0, 2)?
+    for c in s.al.srcs { assert c.sfx == 1 }
     // a local sound displaces the oldest of equally loud ones
-    s.start_local(3, 0)
-    assert s.al.srcs[0].sfx == 3 && s.al.srcs[0].priority == PRI_LOCAL
+    s.start_local(2, 0)
+    assert s.al.srcs[0].sfx == 2 && s.al.srcs[0].priority == PRI_LOCAL
     // loops have lower priority than one-shots and get nothing
-    s.add_looping_sound(9, q.Vec3.ZERO, q.Vec3.ZERO, 4)?
+    s.add_looping_sound(9, q.Vec3.ZERO, q.Vec3.ZERO, 3)?
     assert !s.al.entities[9].allocated
     // the music takes a source, and no other sound can have it
     s.start_background_track("t/2", "")
-    let m = s.al.music.src
+    let m = s.al.streams[MUSIC_QUEUE].src
     assert m >= 0 && s.al.srcs[m.to_u64()].locked
-    for _ in 0..200 { s.start_local(3, 0) }
+    for _ in 0..200 { s.start_local(2, 0) }
     assert s.al.srcs[m.to_u64()].locked
 }
 
 test "openal: a one-shot displaces a loop" {
-    let s = loaded(Config {}, 2, 2000)
+    let s = loaded(Config {}, 2, 2000)?
     s.begin_frame(1000)
     listen(mut s)
-    for e in 0..SOURCES { s.add_looping_sound(100 + e.to_i32(), q.Vec3.new(50.0, 0.0, 0.0), q.Vec3.ZERO, 2)? }
+    for e in 0..96 { s.add_looping_sound(100 + e.to_i32(), q.Vec3.new(50.0, 0.0, 0.0), q.Vec3.ZERO, 1)? }
     s.update(0, 480)
     s.begin_frame(1010)
-    s.start(at(50.0, 0.0), 5, 0, 3)?
+    s.start(at(50.0, 0.0), 5, 0, 2)?
     let shots: u64 = 0
     for c in s.al.srcs { if c.priority == PRI_ONESHOT { shots += 1 } }
-    assert shots == 1 && s.sfx[2].loop_count == 95
+    assert shots == 1 && s.sfx[1].loop_count == 95
 }
 
 test "openal: loops stop when not added, ambient ones keep their time" {
-    let s = loaded(Config {}, 2, 22050)
+    let s = loaded(Config {}, 2, 22050)?
     s.cvars.s_volume = 1.0
     let played: i64 = 0
     for f in 0i32..30 {
         s.begin_frame(1000 + f * 10)
         listen(mut s)
         s.clear_looping_sounds(false)
-        if f < 10 || f >= 20 { s.add_real_looping_sound(7, q.Vec3.new(50.0, 0.0, 0.0), q.Vec3.ZERO, 2)? }
-        if f < 10 { s.add_looping_sound(8, q.Vec3.new(50.0, 0.0, 0.0), q.Vec3.ZERO, 3)? }
+        if f < 10 || f >= 20 { s.add_real_looping_sound(7, q.Vec3.new(50.0, 0.0, 0.0), q.Vec3.ZERO, 1)? }
+        if f < 10 { s.add_looping_sound(8, q.Vec3.new(50.0, 0.0, 0.0), q.Vec3.ZERO, 2)? }
         s.update(played, 480)
         played += 480
         let (l, _) = peak(s)
@@ -178,7 +179,7 @@ test "openal: loops stop when not added, ambient ones keep their time" {
 }
 
 test "openal: volume changes glide" {
-    let s = loaded(Config {}, 1, 100)
+    let s = loaded(Config {}, 1, 100)?
     let d: Vec<u8> = []
     for _ in 0..20000 {
         d.push(0)
@@ -206,11 +207,11 @@ test "openal: volume changes glide" {
 }
 
 test "muting while hidden" {
-    let s = loaded(Config {}, 1, 20000)
+    let s = loaded(Config {}, 1, 20000)?
     s.cvars.s_mute_when_minimized = true
     s.begin_frame(1000)
     listen(mut s)
-    s.start_local(2, 0)
+    s.start_local(1, 0)
     s.update(0, 480)
     s.minimized = true
     s.update(480, 480)
@@ -224,41 +225,11 @@ test "muting while hidden" {
     assert l2 > 0.1
 }
 
-test "openal: music plays the intro once and waits for files" {
-    let s = System.new(Config { rate: 1000 })
-    s.begin_registration()
-    s.supply_missing(1)
-    s.cvars.s_musicvolume = 1.0
-    s.start_background_track("intro", "loop")
-    s.update(0, 100)
-    let (l, _) = peak(s)
-    assert l == 0.0
-    let a: Vec<u8> = []
-    let b: Vec<u8> = []
-    for _ in 0..150 {
-        a.push(0)
-        a.push(64)
-        a.push(0)
-        a.push(64)
-    }
-    for _ in 0..70 {
-        b.push(0)
-        b.push(224)
-        b.push(0)
-        b.push(224)
-    }
-    assert s.name_of(3) == "intro" && s.name_of(2) == "loop"
-    s.supply(3, 1000, 2, 2, a)?
-    s.supply(2, 1000, 2, 2, b)?
-    s.update(100, 400)
-    assert s.out_f32[298] == 0.5 && s.out_f32[300] == -0.25 && s.out_f32[798] == -0.25
-}
-
 test "16-bit output is the float output, rounded down" {
-    let a = loaded(Config {}, 1, 4000)
-    let b = loaded(Config { format: .I16 }, 1, 4000)
-    a.start_local(2, 0)
-    b.start_local(2, 0)
+    let a = loaded(Config {}, 1, 4000)?
+    let b = loaded(Config { format: .I16 }, 1, 4000)?
+    a.start_local(1, 0)
+    b.start_local(1, 0)
     a.update(0, 1000)
     b.update(0, 1000)
     assert b.out_f32.len() == 0 && b.out_i16.len() == 2000
@@ -266,7 +237,7 @@ test "16-bit output is the float output, rounded down" {
 }
 
 test "base: volume by distance" {
-    let s = loaded(Config { backend: .Base }, 1, 4000)
+    let s = loaded(Config { backend: .Base }, 1, 4000)?
     listen(mut s)
     // full volume to 80 units, then 0.08% less for each
     assert spatialize_origin(s.base, q.Vec3.new(80.0, 0.0, 0.0), 127) == (63, 63)
@@ -276,7 +247,7 @@ test "base: volume by distance" {
 }
 
 test "base: which channel is cut off when all are busy" {
-    let s = loaded(Config { backend: .Base }, 30, 200000)
+    let s = loaded(Config { backend: .Base }, 30, 200000)?
     listen(mut s)
     let far = at(100.0, 0.0)
     // 95 channels of entities 1..19, five sounds each, and an announcer on the oldest
@@ -314,7 +285,7 @@ test "base: which channel is cut off when all are busy" {
 }
 
 test "base: the same sound twice within 50 ms, or too often, is dropped" {
-    let s = loaded(Config { backend: .Base }, 2, 200000)
+    let s = loaded(Config { backend: .Base }, 2, 200000)?
     listen(mut s)
     for i in 0i32..20 {
         s.now = 1000 + i * 25
@@ -331,7 +302,7 @@ test "base: the same sound twice within 50 ms, or too often, is dropped" {
 }
 
 test "base: time starts again before 32 bits run out" {
-    let s = loaded(Config { backend: .Base, rate: 22050 }, 1, 4000)
+    let s = loaded(Config { backend: .Base, rate: 22050 }, 1, 4000)?
     s.update(0x4000_0000, 0)
     s.update(0x4000_0400, 0)
     s.start_local(1, 0)
@@ -345,7 +316,7 @@ test "base: time starts again before 32 bits run out" {
 
 test "mixing does not allocate" {
     for backend in [Backend.OpenAl, Backend.Base] {
-        let s = loaded(Config { backend }, 8, 50000)
+        let s = loaded(Config { backend }, 8, 50000)?
         let warm: u64 = 0
         for f in 0i32..60 {
             s.begin_frame(1000 + f * 16)

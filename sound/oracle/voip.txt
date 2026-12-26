@@ -1,0 +1,8958 @@
+set cl_voipSend 1
+capture
+voip muteall
+state 1 1 0
+voip muteall
+start
+capture
+join 0 1
+join 1 1
+join 2 1
+join 3 1
+join 4 1
+join 5 0
+join 6 1
+join 7 1
+mic 480 3000 0
+capture
+write 0
+snap 5 1400
+mic 1000 100 1
+capture
+talk 6 1 0 1 200 1 230
+snap 3 1400
+mic 700 900 2
+capture
+talk 5 2 0 2 40 2 83
+snap 3 4000
+mic 700 900 3
+capture
+write 0
+talk 5 2 2 3 40 1 118
+snap 3 4000
+mic 13000 3000 4
+capture
+write 0
+talk 7 1 0 2 0 1 181
+snap 3 16384
+mic 800 900 5
+capture
+meter
+write 1
+talk 6 1 1 3 0 0 155
+mic 700 20000 6
+capture
+write 1
+talk 5 2 5 2 0 0 55
+snap 3 4000
+mic 800 900 7
+capture
+talk 6 1 3 2 40 2 182
+snap 3 16384
+state 1 1 0
+mic 3000 100 8
+capture
+write 1
+talk 1 1 0 1 90 0 161
+snap 4 4000
+mic 1000 20000 9
+capture
+meter
+write 1
+talk 2 2 0 3 700 4 12
+snap 4 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 3000 10
+capture
+write 0
+talk 0 1 0 3 0 1 122
+snap 3 1400
+set cl_voip 1
+voip gain 2 1.3
+mic 700 100 11
+capture
+write 0
+snap 0 1400
+mic 700 20000 12
+capture
+write 0
+talk 0 1 0 3 700 1 232
+snap 3 16384
+mic 3000 900 13
+capture
+write 1
+snap 3 1400
+mic 800 900 14
+capture
+write 0
+talk 2 2 2 2 40 1 189
+snap 3 4000
+mic 800 20000 15
+capture
+meter
+talk 6 1 5 2 200 0 236
+snap 3 16384
+mic 1000 100 16
+capture
+meter
+write 1
+talk 4 1 0 1 700 3 255
+snap 7 4000
+mic 700 3000 17
+capture
+snap 3 16384
+mic 480 100 18
+capture
+meter
+write 1
+talk 0 1 3 2 90 3 209
+snap 3 1400
+mic 480 3000 19
+capture
+meter
+talk 7 1 2 1 90 2 214
+mic 700 3000 20
+capture
+write 0
+talk 7 1 0 2 40 1 199
+snap 3 4000
+mic 480 900 21
+capture
+write 0
+talk 4 1 1 1 90 1 78
+snap 3 16384
+mic 800 100 22
+capture
+meter
+write 1
+talk 5 3 0 2 0 0 63
+snap 3 4000
+mic 480 100 23
+capture
+write 1
+talk 6 1 7 1 0 3 65
+mic 800 900 24
+capture
+meter
+snap 1 1400
+set cl_voipSend 1
+mic 800 3000 25
+capture
+write 1
+snap 6 1400
+mic 1000 900 26
+capture
+talk 2 2 4 2 40 3 80
+mic 3000 20000 27
+capture
+write 0
+snap 0 1400
+mic 480 100 28
+capture
+write 1
+talk 0 1 5 2 40 3 116
+snap 3 1400
+mic 700 20000 29
+capture
+write 1
+talk 0 1 7 3 0 2 161
+snap 4 1400
+state 1 1 0
+mic 700 900 30
+capture
+write 0
+mic 700 3000 31
+capture
+write 1
+mic 480 20000 32
+capture
+write 1
+talk 6 1 8 1 90 0 111
+snap 3 1400
+mic 480 3000 33
+capture
+write 1
+talk 5 3 2 2 0 2 93
+mic 1000 20000 34
+capture
+write 1
+talk 0 1 10 3 200 0 202
+snap 2 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 900 35
+capture
+meter
+talk 1 1 1 3 700 0 118
+snap 3 1400
+mic 480 900 36
+capture
+write 1
+state 1 1 0
+load 0 65
+mic 480 3000 37
+capture
+talk 2 2 6 1 700 0 81
+snap 3 16384
+voip unmuteall
+mic 800 20000 38
+capture
+write 1
+talk 5 3 4 3 0 0 182
+mic 700 20000 39
+capture
+write 0
+talk 5 3 7 1 40 1 35
+snap 3 4000
+set cl_voipSend 1
+set cl_voipSendTarget ALL
+mic 700 3000 40
+capture
+talk 4 1 2 3 90 1 194
+snap 3 4000
+mic 480 3000 41
+capture
+write 0
+talk 7 1 2 1 200 3 130
+mic 480 900 42
+capture
+meter
+write 1
+talk 7 1 11 1 0 1 80
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 3000 43
+capture
+meter
+talk 2 2 7 1 90 1 158
+set cl_voipSend 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 20000 44
+capture
+meter
+write 1
+talk 7 1 12 2 200 1 138
+snap 3 4000
+set cl_voipSendTarget nobody 4
+mic 800 20000 45
+capture
+meter
+write 1
+snap 3 1400
+mic 800 3000 46
+capture
+meter
+write 0
+talk 1 1 4 1 90 0 245
+snap 6 1400
+mic 480 100 47
+capture
+write 0
+talk 2 2 8 3 40 1 174
+mic 800 100 48
+capture
+write 1
+talk 2 2 11 1 90 2 109
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 20000 49
+capture
+snap 5 1400
+server 7 unignore 5
+mic 1000 900 50
+capture
+write 0
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+load 6 65
+mic 1000 3000 51
+capture
+meter
+mic 800 900 52
+capture
+meter
+talk 1 1 5 3 40 2 7
+mic 700 900 53
+capture
+write 1
+talk 5 3 8 1 700 2 185
+snap 4 4000
+mic 3000 3000 54
+capture
+write 0
+talk 7 1 14 2 200 0 140
+snap 3 16384
+mic 1000 100 55
+capture
+meter
+write 1
+talk 7 1 16 1 700 2 51
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 20000 56
+capture
+meter
+write 0
+talk 7 2 0 2 90 3 24
+snap 3 16384
+mic 800 100 57
+capture
+voip gain 2 1.3
+mic 1000 100 58
+capture
+talk 0 1 13 1 40 2 255
+server 3 ignore 7
+mic 3000 3000 59
+capture
+meter
+write 1
+talk 2 2 12 3 0 1 207
+snap 3 16384
+mic 3000 20000 60
+capture
+write 0
+talk 1 1 8 1 40 3 151
+snap 3 4000
+mic 480 900 61
+capture
+write 1
+talk 1 1 9 3 700 0 145
+snap 3 16384
+set cl_voipCaptureMult 0
+mic 480 900 62
+capture
+write 1
+mic 13000 20000 63
+capture
+write 0
+talk 0 1 14 2 40 2 89
+snap 1 16384
+set cl_voipSend 1
+server 5 muteall
+mic 800 3000 64
+capture
+write 0
+talk 5 3 9 1 40 0 44
+snap 5 1400
+mic 700 900 65
+capture
+write 1
+mic 480 100 66
+capture
+write 0
+snap 3 4000
+mic 1000 3000 67
+capture
+write 1
+talk 4 1 5 2 700 1 100
+snap 3 4000
+mic 1000 100 68
+capture
+talk 7 2 2 1 40 2 64
+snap 3 1400
+state 1 1 0
+mic 480 100 69
+capture
+meter
+write 0
+snap 3 16384
+mic 800 3000 70
+capture
+write 1
+talk 4 1 7 3 200 0 189
+snap 3 4000
+mic 1000 900 71
+capture
+write 1
+talk 1 1 12 3 700 1 74
+mic 1000 3000 72
+capture
+snap 3 4000
+mic 800 900 73
+capture
+write 1
+talk 5 3 10 1 700 1 246
+snap 3 4000
+mic 800 20000 74
+capture
+write 0
+talk 5 3 11 2 90 0 12
+snap 3 1400
+mic 700 900 75
+capture
+write 0
+talk 4 1 47 1 0 3 226
+snap 6 1400
+mic 800 3000 76
+capture
+talk 6 1 9 3 90 2 0
+snap 3 4000
+mic 3000 100 77
+capture
+write 0
+talk 1 1 21 2 700 1 48
+snap 4 4000
+set cl_voipSendTarget spatial
+mic 3000 3000 78
+capture
+write 0
+talk 4 2 0 3 0 1 0
+snap 3 1400
+mic 1000 100 79
+capture
+write 0
+talk 1 1 23 2 90 0 188
+snap 3 4000
+mic 700 900 80
+capture
+write 0
+talk 7 2 3 3 90 2 216
+voip gain 77
+mic 480 20000 81
+capture
+meter
+write 0
+talk 6 1 12 3 90 1 115
+snap 3 16384
+set cl_voipSend 0
+mic 480 100 82
+capture
+write 0
+talk 6 1 15 1 90 2 131
+snap 3 16384
+mic 1000 20000 83
+capture
+write 1
+mic 1000 900 84
+capture
+write 1
+snap 1 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 3000 85
+capture
+talk 7 2 6 3 700 1 30
+snap 3 16384
+mic 800 3000 86
+capture
+meter
+write 1
+talk 5 3 13 2 0 0 2
+snap 3 16384
+set rate 25000
+mic 700 3000 87
+capture
+meter
+mic 800 100 88
+capture
+meter
+write 1
+snap 3 16384
+mic 3000 900 89
+capture
+talk 4 2 3 2 0 3 93
+mic 3000 3000 90
+capture
+meter
+talk 1 1 25 3 700 1 84
+set cl_voipSendTarget spatial
+server 4 unmuteall
+mic 3000 900 91
+capture
+meter
+write 0
+talk 0 1 16 2 200 1 101
+mic 1000 20000 92
+capture
+talk 7 2 9 2 90 3 40
+snap 3 16384
+server 4 muteall
+mic 800 20000 93
+capture
+write 0
+snap 3 16384
+mic 1000 900 94
+capture
+meter
+talk 6 1 24 1 90 1 126
+mic 3000 20000 95
+capture
+meter
+write 0
+mic 480 20000 96
+capture
+write 0
+snap 2 1400
+mic 3000 20000 97
+capture
+state 0 1 0
+mic 700 20000 98
+capture
+meter
+write 1
+snap 3 16384
+mic 480 100 99
+capture
+write 0
+snap 3 16384
+mic 3000 900 100
+capture
+talk 1 1 28 3 40 0 82
+snap 3 1400
+mic 3000 3000 101
+capture
+meter
+write 0
+talk 4 2 5 1 200 3 181
+set cl_voipSend 1
+mic 700 20000 102
+capture
+write 0
+talk 6 1 33 2 0 3 98
+snap 3 4000
+mic 700 20000 103
+capture
+write 1
+talk 5 3 15 2 700 0 37
+snap 3 16384
+mic 480 20000 104
+capture
+mic 800 100 105
+capture
+write 1
+talk 2 2 15 2 0 4 197
+mic 3000 900 106
+capture
+meter
+write 0
+talk 6 1 35 1 0 2 33
+snap 3 16384
+voip unmuteall
+mic 480 3000 107
+capture
+meter
+write 1
+talk 7 2 11 3 700 0 200
+voip gain 4 0.75
+server 6 ignore 5
+mic 480 100 108
+capture
+write 1
+snap 3 1400
+mic 3000 3000 109
+capture
+meter
+write 0
+talk 2 2 17 1 0 1 156
+snap 3 16384
+mic 3000 20000 110
+capture
+write 1
+talk 1 1 31 3 40 1 16
+snap 3 4000
+mic 1000 3000 111
+capture
+snap 1 4000
+mic 1000 3000 112
+capture
+meter
+talk 7 2 14 3 0 0 89
+mic 700 3000 113
+capture
+write 1
+snap 3 1400
+asks -2 11
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 114
+capture
+write 0
+talk 7 2 17 3 700 3 224
+snap 3 1400
+set rate 25000
+set cl_voip 1
+server 1 unmuteall
+mic 3000 100 115
+capture
+write 0
+talk 6 1 36 3 700 2 223
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 20000 116
+capture
+talk 2 2 57 2 200 3 18
+set cl_voipUseVAD 0
+state 1 1 0
+mic 480 20000 117
+capture
+write 0
+talk 7 2 20 3 90 0 81
+snap 3 16384
+mic 1000 900 118
+capture
+talk 4 2 6 3 40 2 56
+mic 3000 3000 119
+capture
+meter
+write 0
+talk 1 2 0 1 40 0 137
+snap 3 16384
+mic 3000 3000 120
+capture
+meter
+write 0
+talk 1 2 5 1 40 0 179
+set cl_voipSend 1
+mic 1000 20000 121
+capture
+meter
+write 0
+talk 5 3 17 1 700 3 72
+snap 3 4000
+mic 3000 900 122
+capture
+write 0
+talk 6 2 0 3 700 2 4
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 900 123
+capture
+write 0
+snap 3 16384
+mic 700 20000 124
+capture
+talk 1 3 0 3 200 0 218
+mic 800 900 125
+capture
+write 1
+talk 7 2 23 3 5000 3 109
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 900 126
+capture
+meter
+write 1
+talk 7 2 28 1 200 1 161
+set cl_voipSend 0
+mic 3000 20000 127
+capture
+meter
+write 1
+snap 7 16384
+mic 480 900 128
+capture
+meter
+write 0
+mic 3000 100 129
+capture
+meter
+write 0
+talk 4 3 0 2 700 0 55
+snap 6 4000
+mic 700 100 130
+capture
+write 0
+set cl_voipSendTarget spatial
+mic 700 20000 131
+capture
+meter
+write 0
+talk 7 2 29 3 90 0 225
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 900 132
+capture
+talk 0 1 18 1 700 0 1
+snap 3 4000
+mic 700 3000 133
+capture
+write 0
+talk 5 3 18 2 90 1 123
+snap 3 16384
+set cl_voipSend 1
+voip gain x 2
+mic 1000 20000 134
+capture
+meter
+write 1
+talk 4 3 2 2 700 0 55
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 13000 100 135
+capture
+write 1
+talk 4 3 4 2 90 1 179
+mic 800 20000 136
+capture
+meter
+set cl_voipSendTarget all
+mic 700 100 137
+capture
+write 0
+snap 3 16384
+mic 1000 20000 138
+capture
+meter
+write 0
+talk 0 1 58 3 0 2 140
+mic 800 900 139
+capture
+write 0
+talk 6 3 0 2 200 3 129
+snap 3 1400
+mic 700 100 140
+capture
+meter
+write 0
+talk 5 3 20 1 40 1 27
+snap 3 4000
+mic 1000 20000 141
+capture
+server 6 unmuteall
+mic 700 20000 142
+capture
+talk 1 3 3 1 90 2 8
+snap 3 16384
+set cl_voipSendTarget all
+mic 1000 20000 143
+capture
+write 1
+snap 2 16384
+mic 480 3000 144
+capture
+snap 4 16384
+set cl_voipSend 0
+mic 800 100 145
+capture
+write 0
+talk 6 3 2 1 700 3 141
+snap 3 16384
+mic 800 900 146
+capture
+write 0
+talk 2 2 66 1 200 1 120
+snap 3 1400
+mic 480 3000 147
+capture
+write 1
+snap 3 4000
+mic 3000 3000 148
+capture
+meter
+talk 0 2 0 2 200 3 36
+snap 3 4000
+set cl_voipSendTarget nobody 4
+mic 480 3000 149
+capture
+meter
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 20000 150
+capture
+meter
+write 1
+talk 5 3 21 3 90 3 1
+mic 1000 3000 151
+capture
+talk 6 3 3 1 700 3 89
+set cl_voipSendTarget 1 2 63 64
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 3000 152
+capture
+meter
+write 0
+talk 5 3 24 2 40 3 20
+server 6 ignore 80
+mic 800 3000 153
+capture
+write 1
+talk 5 4 0 3 200 0 241
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 3000 154
+capture
+meter
+write 1
+talk 2 2 67 1 40 3 141
+mic 800 3000 155
+capture
+meter
+write 0
+talk 6 3 4 3 0 3 58
+snap 3 4000
+mic 1000 20000 156
+capture
+write 0
+mic 700 20000 157
+capture
+meter
+talk 5 4 3 3 700 1 91
+snap 2 4000
+mic 480 3000 158
+capture
+write 1
+talk 4 3 13 2 90 0 44
+snap 3 4000
+set cl_voipSend 1
+mic 800 20000 159
+capture
+write 0
+talk 2 2 68 3 700 4 62
+snap 3 1400
+set cl_voipSend 0
+mic 1000 20000 160
+capture
+snap 2 16384
+set cl_voipUseVAD 0
+mic 1000 3000 161
+capture
+write 1
+snap 3 16384
+set cl_voip 1
+mic 800 20000 162
+capture
+meter
+write 0
+snap 3 4000
+set cl_voipSend 1
+asks -1 17
+mic 480 900 163
+capture
+write 0
+talk 1 3 4 3 700 3 154
+snap 3 16384
+set cl_voipSend 0
+load 6 65
+mic 480 100 164
+capture
+write 0
+snap 3 16384
+mic 3000 900 165
+capture
+meter
+talk 7 2 32 2 200 0 171
+snap 3 4000
+voip gain 77
+mic 800 3000 166
+capture
+write 0
+mic 700 900 167
+capture
+meter
+write 0
+talk 0 2 2 2 700 1 69
+snap 3 16384
+voip muteall
+mic 800 100 168
+capture
+write 0
+snap 4 16384
+set sv_voip 1
+mic 3000 20000 169
+capture
+write 0
+talk 1 3 7 1 90 1 82
+snap 3 1400
+mic 3000 3000 170
+capture
+talk 0 2 4 2 0 2 197
+mic 3000 900 171
+capture
+meter
+write 0
+talk 1 4 0 1 700 1 197
+snap 1 4000
+state 1 1 0
+mic 480 3000 172
+capture
+write 0
+talk 4 3 15 3 200 1 142
+snap 3 4000
+mic 480 900 173
+capture
+write 1
+talk 6 4 0 2 90 1 236
+mic 3000 100 174
+capture
+write 0
+talk 0 2 13 3 90 0 161
+snap 4 1400
+server 1 unignore 2
+mic 480 900 175
+capture
+write 1
+talk 0 2 16 1 40 1 157
+snap 3 4000
+mic 700 100 176
+capture
+talk 6 5 0 2 90 1 200
+snap 3 1400
+mic 800 3000 177
+capture
+meter
+write 1
+talk 4 3 18 1 700 1 169
+mic 480 100 178
+capture
+meter
+write 0
+talk 0 2 17 2 700 2 219
+snap 3 1400
+mic 700 20000 179
+capture
+talk 7 2 29 1 40 3 125
+snap 3 4000
+mic 800 3000 180
+capture
+write 0
+snap 3 1400
+mic 1000 900 181
+capture
+mic 3000 100 182
+capture
+write 0
+talk 2 2 71 1 700 0 255
+mic 800 20000 183
+capture
+meter
+write 0
+talk 7 2 34 2 700 1 243
+snap 6 4000
+mic 700 20000 184
+capture
+write 1
+talk 1 4 1 3 700 1 5
+mic 1000 900 185
+capture
+write 0
+talk 4 3 19 2 40 3 198
+snap 3 1400
+set cl_voip 1
+state 1 1 0
+mic 3000 100 186
+capture
+meter
+write 1
+mic 800 900 187
+capture
+snap 3 4000
+set cl_voipSend 1
+mic 800 900 188
+capture
+write 0
+snap 3 1400
+mic 480 100 189
+capture
+write 0
+talk 1 4 4 2 0 3 75
+snap 3 4000
+mic 3000 100 190
+capture
+meter
+write 1
+talk 1 5 0 2 40 2 241
+snap 3 4000
+mic 800 100 191
+capture
+write 1
+talk 6 5 2 2 40 3 138
+snap 3 16384
+mic 3000 3000 192
+capture
+write 0
+server 0 ignore 7
+mic 3000 900 193
+capture
+write 0
+talk 0 2 19 2 0 0 147
+snap 3 16384
+mic 480 20000 194
+capture
+write 0
+talk 1 5 2 2 90 0 27
+snap 3 4000
+set cl_voipUseVAD 1
+mic 800 100 195
+capture
+meter
+write 0
+talk 5 4 6 1 40 0 171
+snap 3 16384
+mic 700 3000 196
+capture
+talk 2 2 72 3 40 0 219
+snap 3 16384
+mic 1000 20000 197
+capture
+write 0
+snap 0 1400
+set cl_voipSend 0
+server 6 muteall
+mic 1000 20000 198
+capture
+write 0
+talk 6 5 4 3 0 3 53
+mic 1000 100 199
+capture
+write 1
+set cl_voipSendTarget crosshair, spatial
+mic 700 3000 200
+capture
+write 0
+talk 0 2 21 1 90 3 66
+mic 800 900 201
+capture
+talk 1 5 4 3 40 0 58
+snap 3 16384
+mic 700 20000 202
+capture
+write 0
+mic 3000 3000 203
+capture
+meter
+write 1
+snap 3 1400
+set cl_voipSend 1
+voip gain 3
+mic 700 900 204
+capture
+meter
+write 1
+voip unignore bob
+mic 800 3000 205
+capture
+meter
+write 0
+talk 2 2 75 3 700 3 232
+snap 3 16384
+mic 480 3000 206
+capture
+meter
+write 0
+talk 7 2 36 1 200 3 149
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 100 207
+capture
+write 0
+snap 4 16384
+mic 700 900 208
+capture
+meter
+talk 5 4 7 2 40 3 17
+snap 4 1400
+mic 480 20000 209
+capture
+write 0
+snap 4 1400
+mic 480 100 210
+capture
+write 1
+snap 3 1400
+asks 2 19
+mic 480 100 211
+capture
+meter
+write 0
+talk 0 2 22 1 40 4 185
+snap 3 4000
+mic 800 100 212
+capture
+write 0
+talk 7 2 37 3 700 0 114
+snap 5 16384
+mic 3000 3000 213
+capture
+meter
+write 0
+set cl_voipCaptureMult 3.7
+mic 3000 3000 214
+capture
+write 0
+snap 3 16384
+mic 800 100 215
+capture
+snap 5 4000
+mic 480 100 216
+capture
+meter
+write 0
+talk 0 2 23 2 0 0 210
+mic 1000 3000 217
+capture
+meter
+write 1
+talk 2 2 78 1 40 0 175
+snap 3 1400
+mic 3000 3000 218
+capture
+write 0
+talk 4 3 21 3 0 0 40
+snap 3 4000
+set cl_voipSend 0
+mic 3000 3000 219
+capture
+snap 3 4000
+asks -2 9
+voip gain
+load 1 0
+mic 700 900 220
+capture
+write 0
+mic 700 100 221
+capture
+meter
+write 0
+talk 4 3 24 2 90 0 234
+snap 3 16384
+mic 800 20000 222
+capture
+write 0
+talk 2 2 79 1 200 0 125
+snap 3 1400
+voip unmuteall
+mic 800 20000 223
+capture
+write 0
+talk 0 3 0 3 0 1 64
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 20000 224
+capture
+write 1
+snap 3 1400
+mic 1000 100 225
+capture
+write 0
+snap 3 1400
+set cl_voipSendTarget crosshair, spatial
+set cl_voipUseVAD 0
+mic 480 3000 226
+capture
+talk 0 3 3 3 0 0 74
+snap 3 16384
+mic 480 3000 227
+capture
+write 0
+mic 800 3000 228
+capture
+write 1
+talk 5 4 9 2 5000 1 191
+snap 3 16384
+mic 13000 3000 229
+capture
+meter
+talk 6 5 7 3 40 4 69
+mic 3000 100 230
+capture
+talk 5 4 11 3 700 2 136
+snap 3 16384
+mic 480 900 231
+capture
+write 1
+snap 3 4000
+mic 700 3000 232
+capture
+write 0
+talk 6 5 10 3 700 3 118
+snap 3 4000
+mic 480 20000 233
+capture
+write 1
+talk 4 3 26 1 700 0 8
+snap 3 4000
+mic 480 20000 234
+capture
+write 0
+talk 7 2 40 3 0 0 17
+snap 3 1400
+set cl_voipSendTarget 1 2 63 64
+mic 480 20000 235
+capture
+write 0
+snap 6 4000
+voip gain 4 -2
+mic 3000 3000 236
+capture
+write 1
+talk 1 5 7 1 700 0 208
+snap 1 16384
+set cl_voipSendTarget ALL
+mic 480 100 237
+capture
+meter
+write 0
+talk 2 2 80 1 0 3 72
+snap 3 1400
+mic 1000 900 238
+capture
+meter
+write 0
+talk 1 5 8 2 700 1 9
+snap 3 16384
+mic 480 900 239
+capture
+write 1
+asks 1 71
+mic 1000 900 240
+capture
+meter
+write 0
+talk 4 3 27 1 200 3 130
+mic 1000 3000 241
+capture
+talk 5 4 13 3 700 2 246
+snap 3 16384
+mic 1000 100 242
+capture
+write 1
+talk 2 2 120 3 200 1 175
+snap 3 4000
+mic 480 100 243
+capture
+write 1
+talk 1 5 10 1 0 0 41
+snap 3 4000
+mic 800 3000 244
+capture
+write 0
+talk 0 4 0 2 700 3 253
+snap 3 16384
+state 1 1 0
+mic 3000 20000 245
+capture
+write 0
+talk 4 3 28 1 40 3 142
+snap 3 4000
+set cl_voipSend 1
+mic 1000 900 246
+capture
+write 1
+talk 7 2 43 1 0 2 4
+snap 6 4000
+server 7 unignore 7
+mic 800 20000 247
+capture
+meter
+talk 6 5 13 3 700 2 153
+snap 7 4000
+voip gain
+mic 800 20000 248
+capture
+meter
+snap 3 4000
+mic 3000 900 249
+capture
+meter
+write 0
+talk 4 3 29 3 40 0 118
+set cl_voipSend 0
+mic 800 3000 250
+capture
+write 0
+talk 2 2 117 3 40 3 69
+snap 3 16384
+mic 800 20000 251
+capture
+snap 3 4000
+mic 700 900 252
+capture
+write 1
+talk 0 5 0 2 700 3 61
+mic 3000 20000 253
+capture
+meter
+write 1
+snap 2 16384
+mic 800 900 254
+capture
+write 0
+mic 3000 100 255
+capture
+write 1
+snap 6 16384
+voip gain 4 0.75
+mic 700 3000 256
+capture
+write 0
+talk 0 5 2 1 200 1 99
+snap 3 4000
+set cl_voipSend 1
+mic 700 900 257
+capture
+talk 2 2 120 2 0 2 73
+set cl_voipSend 0
+mic 3000 3000 258
+capture
+write 1
+talk 7 2 44 3 200 4 150
+snap 2 4000
+mic 480 900 259
+capture
+write 0
+snap 3 1400
+mic 800 900 260
+capture
+write 1
+snap 3 16384
+set cl_voipSend 0
+mic 3000 20000 261
+capture
+meter
+write 1
+mic 3000 900 262
+capture
+write 0
+talk 5 4 16 2 200 0 75
+mic 1000 3000 263
+capture
+write 0
+snap 3 4000
+mic 3000 3000 264
+capture
+talk 0 5 3 3 40 3 87
+snap 3 1400
+mic 700 20000 265
+capture
+write 1
+talk 5 4 18 1 200 2 74
+snap 3 16384
+mic 800 3000 266
+capture
+meter
+write 0
+talk 4 3 32 1 700 3 228
+mic 3000 3000 267
+capture
+write 1
+talk 6 5 16 2 0 3 201
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 900 268
+capture
+write 0
+server 3 ignore 80
+mic 3000 3000 269
+capture
+talk 0 5 6 2 700 0 145
+mic 700 100 270
+capture
+write 1
+talk 0 5 8 1 0 1 184
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 20000 271
+capture
+write 0
+talk 1 5 11 1 700 3 185
+snap 3 1400
+mic 480 3000 272
+capture
+meter
+write 0
+snap 4 4000
+mic 480 20000 273
+capture
+meter
+talk 7 2 47 2 0 0 149
+snap 6 16384
+set sv_voip 0
+mic 800 3000 274
+capture
+write 1
+talk 6 6 0 1 200 1 121
+state 1 1 0
+mic 3000 100 275
+capture
+write 0
+snap 1 16384
+set cl_voipSend 0
+mic 480 100 276
+capture
+meter
+write 0
+talk 5 4 19 3 40 0 77
+snap 3 16384
+mic 800 900 277
+capture
+meter
+write 1
+talk 2 2 129 3 200 3 182
+mic 480 100 278
+capture
+talk 2 2 132 1 40 3 26
+snap 4 1400
+mic 700 20000 279
+capture
+write 0
+talk 4 3 33 2 0 0 189
+snap 3 16384
+mic 800 20000 280
+capture
+write 0
+mic 1000 20000 281
+capture
+write 0
+asks 4 22
+mic 800 100 282
+capture
+write 1
+talk 1 5 20 2 40 0 10
+snap 3 4000
+mic 480 20000 283
+capture
+write 0
+snap 7 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 900 284
+capture
+meter
+write 0
+talk 1 5 22 3 700 0 7
+set cl_voipSendTarget none
+load 1 0
+mic 480 100 285
+capture
+write 1
+talk 6 6 1 3 700 0 113
+snap 7 1400
+set cl_voip 1
+mic 3000 100 286
+capture
+meter
+write 0
+talk 1 5 25 2 700 3 168
+snap 2 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 900 287
+capture
+write 0
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 3000 288
+capture
+talk 1 5 27 1 90 1 188
+mic 1000 100 289
+capture
+write 0
+talk 4 4 0 2 40 1 139
+snap 3 16384
+mic 3000 100 290
+capture
+write 0
+talk 5 4 16 2 0 4 68
+snap 0 1400
+set cl_voipUseVAD 0
+mic 480 100 291
+capture
+write 0
+talk 1 6 0 3 90 2 230
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 20000 292
+capture
+talk 4 4 2 1 90 0 164
+mic 480 20000 293
+capture
+write 0
+talk 2 2 133 3 700 2 173
+snap 3 16384
+mic 480 20000 294
+capture
+talk 2 2 136 1 200 0 162
+mic 1000 3000 295
+capture
+write 0
+talk 0 5 9 2 40 2 199
+snap 3 4000
+state 1 1 0
+mic 1000 900 296
+capture
+meter
+write 0
+state 1 0 0
+mic 700 100 297
+capture
+meter
+write 0
+talk 5 4 18 1 40 3 116
+mic 3000 20000 298
+capture
+meter
+talk 4 5 0 2 40 2 227
+snap 3 16384
+load 5 0
+mic 700 100 299
+capture
+write 0
+talk 7 2 49 3 0 0 120
+server 0 hello
+mic 1000 100 300
+capture
+write 0
+talk 4 5 2 2 90 1 92
+voip gain 4 0.75
+mic 480 900 301
+capture
+write 0
+mic 480 900 302
+capture
+write 0
+talk 4 5 4 1 90 0 123
+snap 3 16384
+mic 3000 100 303
+capture
+snap 2 16384
+mic 480 100 304
+capture
+write 0
+talk 1 6 3 3 0 2 119
+snap 1 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 3000 305
+capture
+meter
+talk 7 2 52 3 700 2 4
+mic 700 20000 306
+capture
+meter
+write 0
+talk 4 5 5 2 40 3 213
+snap 3 16384
+mic 480 20000 307
+capture
+talk 4 6 0 3 40 2 81
+snap 3 4000
+mic 700 3000 308
+capture
+meter
+write 0
+snap 3 1400
+mic 3000 900 309
+capture
+snap 6 1400
+voip unmuteall
+mic 800 3000 310
+capture
+write 0
+talk 2 2 137 1 200 2 180
+mic 700 900 311
+capture
+write 0
+talk 2 2 138 3 200 1 193
+snap 3 4000
+mic 800 20000 312
+capture
+talk 1 6 6 1 40 1 120
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 100 313
+capture
+write 0
+talk 2 3 0 2 0 2 204
+mic 700 100 314
+capture
+write 0
+snap 4 16384
+mic 1000 20000 315
+capture
+meter
+write 1
+snap 3 4000
+mic 800 100 316
+capture
+write 0
+snap 3 1400
+mic 480 900 317
+capture
+meter
+write 1
+talk 0 5 11 3 90 2 95
+mic 480 20000 318
+capture
+write 0
+talk 1 6 7 3 0 3 37
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 3000 319
+capture
+set cl_voipSend 1
+mic 1000 100 320
+capture
+talk 7 2 55 3 700 2 11
+mic 800 20000 321
+capture
+meter
+server 5 unmuteall
+mic 480 3000 322
+capture
+meter
+write 0
+talk 7 2 58 1 40 2 69
+mic 700 900 323
+capture
+meter
+write 0
+talk 6 6 4 1 700 0 232
+mic 1000 20000 324
+capture
+meter
+write 0
+snap 3 1400
+set rate 8000
+mic 3000 3000 325
+capture
+meter
+write 0
+talk 1 6 10 1 40 0 64
+mic 3000 3000 326
+capture
+talk 5 4 19 2 90 0 25
+snap 3 4000
+set cl_voipSend 1
+mic 1000 100 327
+capture
+talk 1 6 11 3 0 3 101
+snap 7 4000
+mic 3000 100 328
+capture
+write 0
+snap 3 4000
+mic 480 900 329
+capture
+meter
+write 1
+talk 1 7 0 2 90 1 207
+snap 1 1400
+mic 3000 20000 330
+capture
+talk 2 3 2 2 700 1 89
+snap 3 16384
+mic 480 100 331
+capture
+meter
+write 1
+talk 2 4 0 2 40 1 121
+snap 3 4000
+set cl_voipSend 0
+mic 480 100 332
+capture
+write 0
+talk 6 6 5 3 40 2 28
+set cl_voipSend 1
+mic 480 3000 333
+capture
+write 1
+talk 1 7 2 3 700 0 125
+snap 4 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 100 334
+capture
+meter
+write 0
+talk 4 6 3 3 200 1 174
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 335
+capture
+talk 0 6 0 1 0 2 214
+snap 3 4000
+mic 480 20000 336
+capture
+meter
+write 1
+snap 3 16384
+mic 1000 100 337
+capture
+meter
+write 1
+talk 2 4 2 1 0 3 189
+snap 5 4000
+set cl_voip 1
+mic 700 3000 338
+capture
+write 0
+snap 3 1400
+mic 480 3000 339
+capture
+meter
+talk 0 6 1 2 90 4 124
+snap 3 1400
+mic 1000 3000 340
+capture
+meter
+write 1
+talk 2 4 3 3 90 3 56
+mic 3000 3000 341
+capture
+meter
+write 0
+talk 6 6 8 3 700 0 27
+snap 3 1400
+state 1 1 0
+voip gain 2 1.3
+mic 700 20000 342
+capture
+meter
+write 0
+talk 6 6 11 3 90 0 83
+snap 3 1400
+set cl_voip 1
+state 1 1 0
+mic 1000 900 343
+capture
+write 1
+talk 7 2 59 1 200 1 219
+server 5 hello
+mic 480 100 344
+capture
+write 0
+talk 7 2 60 2 700 1 79
+mic 13000 20000 345
+capture
+meter
+write 1
+talk 1 7 5 1 90 3 9
+snap 3 16384
+mic 1000 20000 346
+capture
+write 1
+talk 1 7 6 3 40 3 194
+snap 3 1400
+mic 480 900 347
+capture
+write 1
+talk 6 6 16 2 200 0 212
+snap 3 16384
+mic 1000 3000 348
+capture
+meter
+snap 3 16384
+mic 700 100 349
+capture
+write 0
+talk 7 2 62 3 700 1 219
+mic 700 20000 350
+capture
+write 1
+talk 1 7 9 2 200 0 143
+snap 0 16384
+mic 480 3000 351
+capture
+talk 2 4 6 2 700 0 54
+mic 1000 3000 352
+capture
+meter
+write 0
+talk 7 2 65 1 40 3 17
+mic 3000 100 353
+capture
+write 0
+talk 4 6 6 3 200 0 129
+snap 3 16384
+mic 1000 3000 354
+capture
+meter
+talk 0 6 3 2 90 0 188
+snap 3 4000
+mic 800 3000 355
+capture
+meter
+mic 480 20000 356
+capture
+write 0
+snap 3 4000
+mic 3000 3000 357
+capture
+write 0
+snap 3 16384
+mic 3000 20000 358
+capture
+write 0
+talk 4 6 9 1 90 0 85
+snap 3 1400
+server 2 unmuteall
+mic 700 3000 359
+capture
+meter
+snap 3 16384
+set cl_voipSend 0
+voip unignore 99
+mic 3000 100 360
+capture
+meter
+write 1
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 3000 361
+capture
+write 1
+talk 4 6 10 3 40 0 46
+snap 3 4000
+mic 480 900 362
+capture
+talk 2 4 8 1 0 3 58
+snap 3 1400
+set cl_voipSendTarget spatial
+mic 1000 20000 363
+capture
+meter
+write 0
+talk 4 6 13 2 40 3 88
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 20000 364
+capture
+write 0
+talk 4 6 15 2 90 1 153
+snap 1 1400
+mic 800 900 365
+capture
+write 0
+snap 3 4000
+mic 3000 20000 366
+capture
+talk 1 7 11 3 0 3 129
+set cl_voipSend 0
+set cl_voipCaptureMult 2.0
+mic 1000 100 367
+capture
+write 0
+talk 7 2 66 2 0 3 237
+snap 3 16384
+mic 1000 3000 368
+capture
+meter
+talk 4 6 17 3 90 1 198
+mic 700 100 369
+capture
+write 0
+talk 0 6 5 3 0 1 178
+snap 7 4000
+set cl_voipSend 1
+mic 480 900 370
+capture
+write 0
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 3000 371
+capture
+write 1
+talk 2 4 9 3 40 0 152
+snap 3 16384
+mic 700 3000 372
+capture
+meter
+write 0
+talk 4 6 20 2 200 3 138
+mic 800 20000 373
+capture
+set cl_voip 1
+mic 800 20000 374
+capture
+write 0
+talk 0 6 8 3 90 4 213
+state 1 1 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 3000 375
+capture
+meter
+write 1
+talk 4 6 22 2 40 2 170
+snap 3 1400
+mic 480 900 376
+capture
+snap 1 4000
+set cl_voipSend 0
+mic 3000 100 377
+capture
+meter
+write 0
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 3000 378
+capture
+write 1
+talk 6 6 18 1 700 3 163
+snap 3 1400
+mic 800 100 379
+capture
+meter
+write 0
+talk 1 7 14 3 40 2 106
+set cl_voipSendTarget attacker
+mic 700 3000 380
+capture
+meter
+talk 7 2 68 3 0 2 236
+mic 1000 100 381
+capture
+write 0
+talk 1 7 17 1 40 3 129
+snap 3 4000
+mic 1000 900 382
+capture
+meter
+write 1
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 20000 383
+capture
+write 0
+talk 6 6 20 1 90 0 44
+snap 2 1400
+mic 1000 3000 384
+capture
+write 0
+snap 3 4000
+mic 700 3000 385
+capture
+meter
+write 0
+talk 1 7 18 1 700 1 251
+snap 3 1400
+mic 700 100 386
+capture
+write 1
+talk 4 6 19 2 200 3 41
+snap 3 1400
+mic 1000 100 387
+capture
+meter
+write 1
+talk 0 7 0 3 90 2 127
+snap 3 1400
+set sv_voip 0
+mic 480 3000 388
+capture
+write 0
+talk 6 6 21 2 200 2 234
+snap 3 16384
+mic 700 900 389
+capture
+write 0
+snap 3 16384
+mic 3000 100 390
+capture
+meter
+snap 3 4000
+mic 3000 100 391
+capture
+write 1
+talk 2 4 12 1 0 1 62
+snap 3 1400
+mic 1000 3000 392
+capture
+talk 4 6 21 1 40 3 249
+snap 3 4000
+mic 480 100 393
+capture
+set cl_voipSendTarget spatial all
+mic 800 100 394
+capture
+meter
+write 0
+snap 3 1400
+set cl_voip 1
+mic 800 100 395
+capture
+write 0
+talk 5 5 0 1 200 4 91
+snap 3 1400
+mic 480 20000 396
+capture
+meter
+write 0
+talk 7 2 71 2 200 0 191
+snap 6 16384
+mic 700 3000 397
+capture
+write 0
+talk 0 7 3 3 90 0 14
+snap 3 4000
+mic 1000 100 398
+capture
+write 1
+talk 1 7 19 1 90 2 87
+set cl_voipSendTarget ALL
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 100 399
+capture
+write 0
+talk 4 6 30 2 700 3 7
+voip gain 4 0.75
+mic 1000 900 400
+capture
+write 0
+snap 2 1400
+mic 3000 3000 401
+capture
+talk 0 7 6 1 40 3 145
+load 6 0
+mic 800 100 402
+capture
+meter
+talk 7 3 0 3 90 3 211
+snap 3 1400
+mic 1000 900 403
+capture
+talk 2 4 13 3 90 2 90
+snap 5 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+voip gain
+mic 3000 20000 404
+capture
+write 1
+talk 4 6 32 3 0 3 156
+mic 800 20000 405
+capture
+snap 3 16384
+mic 1000 900 406
+capture
+meter
+write 1
+talk 7 3 3 2 200 3 152
+mic 480 20000 407
+capture
+meter
+write 0
+talk 2 4 53 2 700 3 167
+mic 1000 100 408
+capture
+meter
+write 1
+talk 1 7 20 2 40 1 191
+snap 3 1400
+mic 13000 3000 409
+capture
+meter
+talk 1 7 22 3 700 2 102
+snap 3 4000
+mic 800 100 410
+capture
+write 0
+mic 3000 100 411
+capture
+meter
+write 0
+snap 3 16384
+mic 800 20000 412
+capture
+meter
+talk 0 7 7 3 0 0 14
+snap 3 1400
+mic 700 20000 413
+capture
+meter
+write 1
+talk 5 5 1 1 40 0 55
+mic 1000 20000 414
+capture
+write 0
+snap 3 1400
+mic 480 3000 415
+capture
+meter
+write 0
+talk 5 5 10 2 0 4 2
+snap 3 16384
+mic 1000 100 416
+capture
+talk 2 4 55 1 90 0 146
+snap 3 1400
+mic 1000 900 417
+capture
+meter
+write 0
+snap 3 16384
+mic 3000 20000 418
+capture
+talk 0 8 0 2 200 0 150
+load 0 65
+mic 480 20000 419
+capture
+meter
+write 1
+mic 800 100 420
+capture
+meter
+write 0
+talk 4 7 0 3 5000 2 81
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 900 421
+capture
+meter
+write 0
+talk 6 6 61 1 0 3 223
+snap 0 4000
+mic 1000 3000 422
+capture
+write 1
+talk 7 3 5 3 700 1 214
+load 2 0
+mic 800 900 423
+capture
+meter
+write 1
+talk 6 6 62 1 200 2 169
+snap 3 16384
+set cl_voipSend 1
+state 1 1 0
+mic 800 20000 424
+capture
+mic 3000 20000 425
+capture
+write 0
+talk 6 6 63 3 700 1 21
+set sv_voip 1
+voip unmuteall
+mic 480 900 426
+capture
+write 1
+talk 4 7 3 3 90 0 126
+mic 700 20000 427
+capture
+meter
+write 0
+talk 6 6 68 2 0 1 62
+snap 3 1400
+mic 3000 100 428
+capture
+talk 4 7 6 2 200 2 23
+state 1 0 0
+voip unmuteall
+mic 480 3000 429
+capture
+talk 5 5 50 1 90 0 96
+snap 3 1400
+server 7 unignore 6
+mic 800 900 430
+capture
+write 0
+talk 6 7 0 1 200 1 102
+mic 1000 900 431
+capture
+meter
+write 0
+mic 1000 100 432
+capture
+snap 3 4000
+mic 800 900 433
+capture
+talk 6 7 1 3 40 3 214
+set cl_voipSend 1
+state 1 1 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 20000 434
+capture
+write 1
+snap 3 4000
+mic 480 100 435
+capture
+write 1
+talk 4 7 8 2 700 3 143
+snap 6 16384
+mic 1000 20000 436
+capture
+meter
+write 0
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 20000 437
+capture
+meter
+write 0
+snap 3 4000
+mic 3000 900 438
+capture
+meter
+write 0
+talk 6 7 6 3 200 2 68
+snap 3 1400
+mic 1000 900 439
+capture
+meter
+write 0
+talk 6 7 9 3 0 1 62
+snap 3 4000
+server 6 ignore 6
+mic 1000 900 440
+capture
+meter
+write 0
+talk 6 7 12 2 90 0 199
+snap 1 4000
+mic 700 900 441
+capture
+meter
+write 1
+talk 5 6 0 3 40 0 238
+snap 7 1400
+mic 1000 20000 442
+capture
+meter
+write 0
+talk 5 6 3 3 700 0 19
+snap 3 16384
+mic 700 100 443
+capture
+meter
+talk 0 9 0 3 0 0 189
+snap 0 4000
+mic 800 900 444
+capture
+write 1
+talk 5 6 6 3 0 1 64
+snap 3 1400
+set cl_voipSendTarget spatial
+mic 800 100 445
+capture
+write 0
+talk 5 7 0 2 90 3 184
+set cl_voipUseVAD 0
+mic 1000 900 446
+capture
+write 0
+talk 6 7 14 3 90 3 136
+mic 700 20000 447
+capture
+write 1
+talk 7 3 8 2 0 2 227
+mic 480 3000 448
+capture
+meter
+write 0
+talk 1 7 19 2 40 2 55
+mic 3000 3000 449
+capture
+meter
+write 0
+talk 5 8 0 2 700 0 74
+mic 700 3000 450
+capture
+snap 3 16384
+mic 1000 100 451
+capture
+snap 3 4000
+mic 480 3000 452
+capture
+write 0
+talk 7 3 48 2 0 1 2
+snap 3 4000
+mic 1000 3000 453
+capture
+snap 3 1400
+set cl_voipSendTarget ALL
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 900 454
+capture
+snap 3 4000
+set cl_voipSend 1
+mic 800 3000 455
+capture
+meter
+write 0
+talk 5 8 2 3 40 2 116
+set cl_voipSend 1
+mic 480 100 456
+capture
+snap 3 4000
+mic 700 100 457
+capture
+write 0
+talk 1 8 0 2 700 3 67
+set cl_voipSendTarget 7,99999999999
+mic 1000 3000 458
+capture
+write 1
+talk 4 7 10 3 0 3 147
+snap 4 1400
+mic 3000 20000 459
+capture
+write 0
+talk 5 8 5 3 40 1 127
+snap 2 4000
+set cl_voipSend 0
+mic 1000 100 460
+capture
+write 0
+talk 1 8 2 3 40 3 245
+mic 800 100 461
+capture
+write 0
+snap 3 4000
+mic 480 900 462
+capture
+meter
+talk 4 8 0 2 40 1 191
+snap 3 4000
+set cl_voipSend 1
+mic 480 20000 463
+capture
+talk 7 3 50 3 700 2 198
+mic 3000 900 464
+capture
+meter
+talk 2 4 56 1 200 2 163
+mic 480 100 465
+capture
+snap 3 4000
+set cl_voipSend 1
+mic 800 20000 466
+capture
+talk 7 3 53 2 700 0 2
+snap 3 4000
+mic 700 20000 467
+capture
+meter
+write 1
+snap 3 1400
+set cl_voipSend 0
+state 1 1 0
+mic 480 20000 468
+capture
+write 0
+talk 0 9 3 2 700 0 118
+snap 3 16384
+mic 480 100 469
+capture
+meter
+talk 6 8 0 2 0 3 83
+snap 3 16384
+mic 800 3000 470
+capture
+meter
+write 0
+talk 7 3 55 3 200 0 243
+snap 3 16384
+mic 3000 3000 471
+capture
+write 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 3000 472
+capture
+write 0
+talk 0 10 0 2 40 3 170
+mic 700 900 473
+capture
+write 0
+talk 7 3 58 2 700 0 73
+mic 700 20000 474
+capture
+meter
+write 1
+snap 3 1400
+mic 1000 20000 475
+capture
+write 0
+talk 6 8 2 3 200 0 147
+snap 1 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 3000 476
+capture
+meter
+write 1
+talk 1 8 5 3 0 0 175
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 900 477
+capture
+write 0
+load 3 0
+mic 1000 100 478
+capture
+write 0
+talk 6 8 5 1 200 3 243
+state 1 1 0
+mic 700 20000 479
+capture
+write 0
+talk 6 8 6 3 40 3 56
+snap 4 16384
+server 7 ignore 4
+mic 1000 100 480
+capture
+write 1
+snap 3 1400
+mic 1000 900 481
+capture
+meter
+talk 1 8 8 2 700 1 201
+snap 3 16384
+mic 700 20000 482
+capture
+meter
+talk 0 10 2 2 700 2 29
+snap 3 1400
+mic 700 3000 483
+capture
+meter
+talk 6 8 9 1 700 0 67
+snap 3 4000
+set cl_voipSend 0
+set cl_voipSendTarget 7,99999999999
+mic 480 3000 484
+capture
+talk 5 8 8 3 40 1 39
+snap 3 4000
+mic 480 20000 485
+capture
+meter
+write 0
+talk 0 10 4 2 0 0 203
+snap 4 4000
+server 6 muteall
+mic 3000 900 486
+capture
+meter
+write 0
+talk 1 8 10 1 200 2 245
+snap 3 16384
+mic 800 3000 487
+capture
+write 0
+talk 7 3 60 2 0 1 160
+snap 0 4000
+mic 480 3000 488
+capture
+write 0
+snap 3 4000
+set cl_voipSend 0
+mic 1000 100 489
+capture
+meter
+talk 2 4 57 3 700 0 64
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 3000 490
+capture
+write 0
+talk 4 8 2 1 700 0 144
+snap 3 16384
+mic 1000 100 491
+capture
+meter
+talk 6 9 0 1 40 1 162
+snap 3 4000
+mic 1000 100 492
+capture
+meter
+talk 2 4 60 2 0 0 9
+mic 3000 900 493
+capture
+talk 2 4 62 1 90 3 9
+snap 3 1400
+mic 1000 20000 494
+capture
+meter
+write 0
+mic 480 20000 495
+capture
+write 0
+talk 0 10 6 1 40 3 0
+snap 3 4000
+mic 1000 20000 496
+capture
+write 0
+talk 7 3 100 2 90 3 155
+snap 3 16384
+load 1 0
+mic 700 20000 497
+capture
+meter
+snap 3 16384
+mic 800 900 498
+capture
+write 0
+snap 4 16384
+mic 800 3000 499
+capture
+write 0
+talk 1 8 11 1 0 4 165
+snap 3 1400
+voip gain 2 1.3
+mic 3000 20000 500
+capture
+talk 2 4 63 1 90 2 58
+mic 1000 3000 501
+capture
+write 0
+snap 7 16384
+mic 700 3000 502
+capture
+write 0
+talk 5 8 11 2 90 2 217
+snap 3 4000
+disconnect
+write 0
+wipe
+voip gain 1
+start
+state 1 1 0
+mic 1000 3000 503
+capture
+write 1
+talk 7 3 102 1 0 2 73
+snap 3 16384
+mic 700 20000 504
+capture
+write 0
+talk 6 9 1 3 40 0 201
+set cl_voipSend 0
+mic 1000 900 505
+capture
+meter
+write 0
+talk 1 8 12 2 90 1 17
+snap 2 4000
+set cl_voipSend 1
+voip unignore bob
+mic 800 3000 506
+capture
+write 1
+talk 2 4 64 2 0 3 216
+snap 3 4000
+mic 700 3000 507
+capture
+meter
+write 0
+talk 5 8 13 1 40 3 91
+snap 3 4000
+server 3 hello
+mic 3000 20000 508
+capture
+write 0
+talk 0 10 7 3 90 2 254
+snap 3 1400
+mic 1000 100 509
+capture
+write 0
+talk 6 9 4 1 200 2 124
+snap 3 1400
+mic 13000 3000 510
+capture
+write 1
+talk 7 3 103 2 40 3 165
+snap 3 1400
+set rate 25000
+mic 3000 3000 511
+capture
+meter
+write 0
+talk 5 8 14 1 40 1 254
+snap 3 1400
+state 1 1 0
+mic 3000 100 512
+capture
+write 1
+talk 6 9 5 3 90 0 255
+snap 2 16384
+mic 480 20000 513
+capture
+write 1
+talk 7 3 112 1 90 1 52
+mic 480 100 514
+capture
+write 0
+talk 4 8 3 3 0 0 222
+snap 3 4000
+mic 800 20000 515
+capture
+write 0
+snap 4 16384
+mic 1000 3000 516
+capture
+write 1
+snap 3 4000
+mic 480 100 517
+capture
+talk 1 8 14 3 0 0 16
+snap 3 4000
+mic 700 900 518
+capture
+meter
+write 0
+talk 4 9 0 1 0 2 222
+snap 3 4000
+set cl_voipSend 1
+mic 3000 3000 519
+capture
+write 0
+talk 5 8 15 3 200 0 30
+snap 3 1400
+set cl_voipSend 1
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 3000 520
+capture
+write 1
+snap 3 1400
+mic 480 900 521
+capture
+meter
+write 0
+mic 480 100 522
+capture
+write 1
+talk 1 8 17 1 0 0 164
+snap 3 16384
+load 3 0
+mic 700 900 523
+capture
+meter
+write 0
+talk 5 8 18 3 700 1 92
+snap 3 4000
+mic 1000 900 524
+capture
+meter
+write 0
+talk 2 4 66 1 700 3 50
+voip gain 4 0.75
+server 7 unignore 6
+mic 480 3000 525
+capture
+meter
+write 0
+talk 2 4 67 2 700 1 160
+mic 1000 3000 526
+capture
+write 0
+talk 7 3 113 1 40 0 107
+snap 3 4000
+mic 480 100 527
+capture
+write 0
+set cl_voipSend 1
+mic 3000 100 528
+capture
+write 0
+mic 800 900 529
+capture
+talk 1 9 0 2 40 2 185
+snap 3 16384
+mic 700 3000 530
+capture
+write 0
+set cl_voipSend 1
+mic 700 3000 531
+capture
+meter
+write 1
+talk 4 9 1 1 700 0 18
+snap 6 1400
+state 1 1 0
+server 4 muteall
+mic 3000 20000 532
+capture
+write 1
+talk 5 9 0 3 40 0 20
+snap 7 4000
+voip unmuteall
+mic 800 100 533
+capture
+talk 5 10 0 1 700 1 18
+mic 3000 900 534
+capture
+meter
+write 0
+snap 3 4000
+set cl_voipSend 1
+mic 700 900 535
+capture
+meter
+write 0
+talk 0 10 10 3 200 1 79
+mic 480 100 536
+capture
+write 1
+talk 6 9 8 1 700 4 33
+mic 700 900 537
+capture
+write 1
+state 1 1 0
+mic 480 100 538
+capture
+write 1
+talk 2 5 0 1 90 1 103
+snap 3 16384
+mic 700 100 539
+capture
+write 0
+talk 1 9 2 2 700 1 72
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 100 540
+capture
+write 0
+talk 1 9 4 3 0 0 241
+snap 3 4000
+mic 700 20000 541
+capture
+write 1
+snap 3 4000
+mic 3000 100 542
+capture
+talk 1 9 7 2 0 0 72
+snap 3 16384
+mic 480 100 543
+capture
+meter
+snap 3 16384
+mic 800 100 544
+capture
+write 1
+talk 6 9 9 3 700 2 203
+snap 3 16384
+mic 1000 900 545
+capture
+write 1
+talk 7 3 114 1 200 2 160
+snap 7 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 546
+capture
+write 0
+talk 2 5 1 3 40 1 6
+mic 800 900 547
+capture
+talk 0 10 13 3 40 3 116
+snap 3 4000
+mic 700 900 548
+capture
+write 1
+snap 3 16384
+mic 1000 900 549
+capture
+write 1
+snap 5 4000
+mic 3000 100 550
+capture
+meter
+write 1
+mic 700 3000 551
+capture
+meter
+write 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+voip ignore bob
+mic 800 900 552
+capture
+talk 4 9 2 1 700 1 140
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 900 553
+capture
+meter
+write 0
+snap 3 16384
+mic 700 900 554
+capture
+write 0
+talk 6 9 12 2 0 1 128
+set cl_voipSend 0
+mic 1000 20000 555
+capture
+write 1
+snap 3 1400
+mic 3000 900 556
+capture
+write 0
+talk 5 10 40 3 700 1 114
+mic 1000 3000 557
+capture
+meter
+talk 7 3 115 3 0 2 221
+snap 3 4000
+mic 1000 3000 558
+capture
+write 1
+talk 1 9 9 3 200 2 1
+snap 3 16384
+set cl_voipSend 0
+mic 700 900 559
+capture
+meter
+write 0
+snap 3 1400
+set cl_voipSend 0
+mic 700 900 560
+capture
+mic 800 900 561
+capture
+write 1
+talk 7 3 118 3 700 1 157
+snap 3 4000
+set cl_voipSendTarget spatial all
+mic 480 900 562
+capture
+write 0
+set cl_voipSend 0
+join 6 1
+mic 800 20000 563
+capture
+write 0
+talk 5 10 43 1 90 1 240
+snap 3 16384
+server 3 muteall
+mic 1000 3000 564
+capture
+write 0
+set cl_voipSend 1
+mic 480 100 565
+capture
+write 0
+talk 7 3 121 3 0 2 137
+snap 3 16384
+mic 1000 100 566
+capture
+write 0
+talk 1 9 12 3 5000 0 77
+mic 3000 20000 567
+capture
+write 0
+mic 3000 900 568
+capture
+write 1
+talk 0 10 16 3 90 0 230
+snap 3 16384
+mic 1000 3000 569
+capture
+write 0
+talk 7 4 0 1 200 2 105
+set cl_voipSendTarget nobody 4
+mic 800 3000 570
+capture
+write 0
+talk 1 9 15 3 0 1 167
+snap 3 16384
+server 2 muteall
+mic 800 3000 571
+capture
+write 0
+talk 0 10 19 3 200 1 173
+mic 1000 20000 572
+capture
+meter
+write 0
+talk 1 10 0 3 200 3 97
+snap 3 16384
+mic 800 3000 573
+capture
+meter
+write 0
+snap 3 4000
+mic 3000 100 574
+capture
+write 1
+snap 5 1400
+mic 3000 20000 575
+capture
+talk 6 9 14 3 90 3 182
+mic 800 900 576
+capture
+write 1
+talk 7 4 1 2 700 3 26
+voip gain 2 1.3
+mic 480 100 577
+capture
+meter
+write 1
+snap 3 16384
+mic 800 20000 578
+capture
+meter
+write 1
+talk 6 9 17 3 0 0 87
+snap 7 1400
+mic 1000 20000 579
+capture
+meter
+write 0
+talk 7 4 3 2 0 1 177
+state 1 1 0
+mic 480 900 580
+capture
+meter
+write 1
+talk 4 9 3 1 90 0 14
+snap 3 4000
+mic 3000 900 581
+capture
+talk 6 10 0 2 200 3 125
+set cl_voipSend 0
+mic 800 100 582
+capture
+write 0
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 3000 583
+capture
+write 1
+snap 6 1400
+mic 1000 900 584
+capture
+write 1
+snap 3 1400
+mic 3000 100 585
+capture
+snap 1 4000
+set cl_voipSendTarget crosshair, spatial
+voip unmuteall
+mic 3000 100 586
+capture
+write 0
+snap 3 1400
+mic 800 900 587
+capture
+meter
+write 1
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 588
+capture
+meter
+write 0
+snap 0 16384
+mic 3000 900 589
+capture
+meter
+talk 5 10 44 3 700 2 175
+mic 3000 20000 590
+capture
+write 0
+mic 800 100 591
+capture
+write 0
+talk 7 4 5 3 200 3 245
+snap 3 4000
+mic 700 900 592
+capture
+snap 4 16384
+mic 1000 3000 593
+capture
+meter
+write 0
+talk 1 10 3 2 200 0 156
+snap 3 4000
+voip gain 77
+mic 700 3000 594
+capture
+meter
+write 1
+talk 7 4 8 1 700 3 211
+mic 700 20000 595
+capture
+snap 3 1400
+server 4 hello
+mic 700 900 596
+capture
+meter
+write 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 20000 597
+capture
+write 1
+talk 6 10 2 1 90 2 106
+mic 1000 900 598
+capture
+write 0
+talk 6 10 3 1 0 1 226
+mic 1000 3000 599
+capture
+write 1
+talk 0 10 22 1 0 1 92
+snap 3 16384
+mic 700 3000 600
+capture
+talk 4 10 0 2 200 1 9
+snap 3 4000
+set cl_voipSendTarget all
+mic 480 100 601
+capture
+write 0
+talk 0 11 0 2 700 0 98
+snap 6 4000
+mic 700 3000 602
+capture
+meter
+write 0
+talk 4 10 2 2 40 1 245
+mic 480 900 603
+capture
+meter
+write 0
+snap 0 4000
+mic 800 900 604
+capture
+write 1
+talk 7 4 9 1 200 0 222
+snap 3 16384
+mic 700 20000 605
+capture
+meter
+talk 2 5 4 1 200 0 50
+snap 3 1400
+mic 800 100 606
+capture
+write 1
+talk 7 4 10 1 40 0 139
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+server 3 unignore 6
+mic 1000 900 607
+capture
+mic 1000 20000 608
+capture
+meter
+write 0
+snap 3 16384
+server 4 unignore 80
+mic 480 20000 609
+capture
+meter
+write 0
+mic 480 3000 610
+capture
+meter
+write 0
+set cl_voipSend 1
+mic 800 20000 611
+capture
+snap 3 16384
+mic 800 100 612
+capture
+meter
+talk 7 4 12 2 40 2 183
+snap 3 4000
+mic 1000 20000 613
+capture
+write 1
+snap 7 16384
+mic 700 900 614
+capture
+meter
+write 0
+snap 3 1400
+mic 3000 900 615
+capture
+meter
+write 0
+talk 2 5 5 1 700 2 213
+snap 3 1400
+set cl_voipSend 0
+mic 800 3000 616
+capture
+write 1
+talk 7 4 14 3 90 3 25
+snap 3 4000
+mic 13000 100 617
+capture
+write 0
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 900 618
+capture
+write 1
+talk 4 10 4 1 40 3 241
+snap 3 1400
+mic 3000 3000 619
+capture
+write 1
+talk 6 10 4 2 0 2 131
+mic 13000 900 620
+capture
+write 1
+talk 4 10 5 2 0 1 209
+snap 2 16384
+mic 1000 20000 621
+capture
+meter
+write 1
+talk 1 10 5 1 40 1 189
+mic 480 3000 622
+capture
+meter
+write 0
+mic 480 900 623
+capture
+write 0
+talk 6 10 6 1 700 0 20
+set cl_voipSend 0
+mic 1000 900 624
+capture
+meter
+write 0
+talk 2 5 2 2 700 2 139
+mic 1000 900 625
+capture
+write 0
+mic 480 20000 626
+capture
+meter
+talk 1 10 6 1 200 1 55
+snap 3 1400
+mic 1000 3000 627
+capture
+write 0
+talk 0 11 2 3 90 3 39
+snap 3 16384
+mic 800 20000 628
+capture
+write 1
+talk 7 4 17 3 90 2 13
+snap 3 4000
+mic 480 100 629
+capture
+write 0
+talk 7 4 20 1 0 3 163
+mic 480 3000 630
+capture
+meter
+write 0
+snap 3 4000
+set cl_voipSend 1
+mic 700 900 631
+capture
+talk 5 10 47 3 0 1 141
+snap 3 4000
+mic 800 3000 632
+capture
+write 0
+set cl_voipSend 0
+mic 800 900 633
+capture
+meter
+write 0
+snap 3 16384
+mic 800 20000 634
+capture
+write 1
+mic 3000 20000 635
+capture
+meter
+write 0
+talk 1 10 7 3 700 0 42
+mic 3000 900 636
+capture
+write 0
+talk 0 11 5 2 200 1 177
+snap 3 16384
+mic 800 900 637
+capture
+talk 6 11 0 1 200 3 0
+snap 3 4000
+mic 700 20000 638
+capture
+meter
+write 1
+talk 5 10 50 1 0 1 63
+snap 3 4000
+mic 480 3000 639
+capture
+meter
+write 0
+talk 2 5 4 3 40 3 245
+set cl_voip 1
+server 4 ignore 80
+mic 1000 20000 640
+capture
+write 0
+talk 4 10 7 1 700 2 59
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 100 641
+capture
+write 1
+talk 0 12 0 3 0 3 52
+mic 800 3000 642
+capture
+write 0
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 20000 643
+capture
+meter
+write 1
+snap 3 4000
+set cl_voipSend 0
+mic 480 20000 644
+capture
+meter
+write 0
+set cl_voipSend 1
+mic 800 100 645
+capture
+write 0
+snap 3 1400
+mic 1000 100 646
+capture
+meter
+write 1
+snap 3 1400
+mic 3000 3000 647
+capture
+set cl_voipSend 0
+mic 700 20000 648
+capture
+talk 2 6 0 2 200 2 173
+snap 3 1400
+server 1 unmuteall
+mic 800 900 649
+capture
+write 0
+snap 3 1400
+mic 480 20000 650
+capture
+write 1
+snap 5 16384
+mic 1000 100 651
+capture
+meter
+write 0
+talk 2 6 2 1 700 0 74
+mic 800 3000 652
+capture
+write 1
+snap 3 1400
+state 1 1 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+server 6 unmuteall
+mic 3000 100 653
+capture
+meter
+talk 5 10 59 3 0 0 116
+snap 3 16384
+disconnect
+write 0
+wipe
+voip gain 1
+start
+state 1 1 0
+mic 3000 100 654
+capture
+write 0
+talk 5 10 62 1 700 0 29
+snap 3 4000
+mic 3000 3000 655
+capture
+meter
+write 0
+talk 4 10 8 2 0 0 79
+snap 3 16384
+mic 800 100 656
+capture
+write 0
+snap 3 4000
+mic 800 100 657
+capture
+meter
+write 1
+snap 0 1400
+set cl_voip 1
+server 4 unmuteall
+mic 700 900 658
+capture
+write 0
+snap 3 4000
+mic 480 100 659
+capture
+snap 1 4000
+server 2 unmuteall
+mic 800 100 660
+capture
+meter
+write 0
+talk 1 10 10 3 200 3 50
+snap 3 1400
+mic 1000 900 661
+capture
+meter
+write 0
+talk 1 10 13 2 90 3 159
+mic 3000 900 662
+capture
+meter
+write 0
+talk 6 11 0 1 700 1 206
+snap 3 16384
+mic 800 100 663
+capture
+meter
+write 0
+talk 0 12 3 3 40 0 95
+snap 3 4000
+mic 800 3000 664
+capture
+write 0
+snap 3 4000
+mic 480 900 665
+capture
+write 0
+talk 4 10 10 1 40 3 42
+mic 800 20000 666
+capture
+write 0
+talk 1 10 15 1 40 3 108
+snap 3 16384
+mic 480 3000 667
+capture
+write 0
+snap 3 1400
+mic 3000 20000 668
+capture
+meter
+write 1
+snap 3 1400
+voip muteall
+mic 3000 100 669
+capture
+write 0
+talk 7 4 21 3 90 2 88
+snap 4 4000
+mic 480 3000 670
+capture
+write 0
+talk 5 10 63 1 700 4 192
+mic 1000 3000 671
+capture
+write 1
+snap 3 16384
+mic 800 900 672
+capture
+write 1
+talk 4 10 50 3 200 0 50
+snap 0 1400
+mic 1000 3000 673
+capture
+write 1
+talk 1 10 16 2 700 3 12
+mic 800 20000 674
+capture
+meter
+write 0
+talk 6 11 1 1 200 1 218
+mic 1000 3000 675
+capture
+write 0
+mic 1000 100 676
+capture
+meter
+write 1
+mic 480 100 677
+capture
+meter
+write 0
+talk 4 11 0 1 40 3 97
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+voip unmuteall
+mic 700 3000 678
+capture
+meter
+snap 6 16384
+load 2 0
+mic 700 900 679
+capture
+talk 0 12 6 1 0 0 70
+snap 3 1400
+set cl_voipSend 1
+mic 480 100 680
+capture
+write 0
+snap 3 4000
+set cl_voipSend 1
+mic 700 20000 681
+capture
+talk 6 11 2 2 700 3 176
+snap 3 4000
+mic 1000 20000 682
+capture
+write 0
+voip gain 1.5
+mic 3000 900 683
+capture
+talk 2 7 0 3 700 2 145
+snap 3 16384
+set cl_voipSend 1
+mic 800 3000 684
+capture
+meter
+write 0
+server 7 hello
+mic 1000 3000 685
+capture
+write 1
+snap 3 4000
+mic 800 3000 686
+capture
+write 0
+talk 6 11 4 1 0 1 223
+snap 3 4000
+set cl_voipUseVAD 0
+mic 480 900 687
+capture
+talk 2 7 3 2 90 1 3
+snap 3 1400
+set cl_voipSend 1
+mic 700 100 688
+capture
+write 0
+set cl_voipSendTarget spatial,1,2
+state 1 1 0
+server 3 hello
+mic 700 100 689
+capture
+write 1
+talk 5 10 64 2 0 1 220
+snap 4 1400
+mic 800 900 690
+capture
+write 0
+talk 6 11 5 1 0 4 128
+snap 3 16384
+mic 1000 20000 691
+capture
+meter
+write 1
+talk 1 10 18 1 90 3 167
+snap 3 4000
+mic 1000 100 692
+capture
+write 0
+talk 7 4 18 1 0 2 174
+snap 3 4000
+mic 480 20000 693
+capture
+meter
+write 0
+talk 6 11 6 1 90 1 151
+snap 4 16384
+mic 700 900 694
+capture
+write 1
+talk 5 10 66 2 200 0 213
+snap 6 1400
+mic 700 100 695
+capture
+meter
+write 0
+talk 4 11 40 3 40 3 163
+mic 700 100 696
+capture
+write 0
+talk 6 11 7 2 700 1 126
+snap 7 16384
+mic 480 100 697
+capture
+write 1
+talk 4 11 43 2 90 3 237
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+voip unmuteall
+mic 3000 20000 698
+capture
+meter
+write 0
+state 1 1 1
+mic 3000 900 699
+capture
+meter
+write 0
+talk 4 11 45 3 200 1 62
+snap 4 1400
+mic 1000 900 700
+capture
+talk 5 10 68 3 0 0 139
+snap 3 4000
+mic 3000 900 701
+capture
+meter
+talk 5 10 71 2 90 2 174
+snap 2 16384
+mic 700 20000 702
+capture
+meter
+write 0
+talk 5 10 73 2 200 2 73
+set cl_voipSendTarget all
+mic 3000 20000 703
+capture
+write 1
+mic 480 100 704
+capture
+write 1
+talk 6 11 9 2 0 3 239
+mic 700 20000 705
+capture
+meter
+talk 7 5 0 2 40 2 113
+snap 5 16384
+mic 800 100 706
+capture
+write 0
+snap 3 1400
+mic 480 3000 707
+capture
+meter
+write 0
+talk 0 13 0 1 200 0 156
+mic 3000 100 708
+capture
+write 0
+voip muteall
+server 3 unignore 80
+mic 800 3000 709
+capture
+write 0
+talk 7 5 2 1 90 2 173
+mic 700 900 710
+capture
+write 0
+talk 0 13 1 2 90 1 157
+set cl_voipSend 0
+mic 700 900 711
+capture
+meter
+write 0
+talk 1 10 19 1 0 4 150
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 100 712
+capture
+write 0
+snap 3 4000
+set cl_voipSendTarget nobody 4
+mic 480 900 713
+capture
+write 0
+talk 0 13 3 2 90 3 242
+mic 1000 900 714
+capture
+talk 7 5 3 3 700 0 88
+snap 3 4000
+mic 480 100 715
+capture
+write 0
+talk 4 11 48 1 90 1 243
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 3000 716
+capture
+meter
+write 1
+talk 6 11 11 2 0 1 74
+snap 5 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 20000 717
+capture
+write 1
+talk 6 12 0 1 40 1 8
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 718
+capture
+write 0
+talk 7 5 6 1 200 3 123
+snap 3 4000
+set cl_voipSend 1
+mic 3000 100 719
+capture
+write 1
+talk 0 14 0 3 40 3 235
+mic 800 100 720
+capture
+write 0
+talk 0 14 3 1 200 1 219
+snap 3 16384
+set cl_voipSend 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 900 721
+capture
+write 0
+talk 2 7 5 2 200 2 164
+snap 3 1400
+set cl_voipSend 1
+voip unmuteall
+mic 13000 3000 722
+capture
+write 1
+talk 0 14 4 1 200 1 154
+snap 3 1400
+mic 1000 3000 723
+capture
+write 1
+talk 7 5 7 3 40 3 84
+snap 2 4000
+mic 700 900 724
+capture
+write 0
+talk 5 10 75 1 90 2 118
+mic 3000 100 725
+capture
+write 1
+talk 6 12 1 1 40 0 40
+snap 3 4000
+mic 3000 900 726
+capture
+write 0
+talk 4 11 49 3 700 1 200
+snap 3 4000
+set rate 8000
+mic 3000 900 727
+capture
+meter
+talk 0 14 13 2 40 1 64
+mic 700 100 728
+capture
+write 1
+set cl_voipSend 1
+state 1 1 0
+mic 700 100 729
+capture
+snap 3 1400
+mic 800 3000 730
+capture
+meter
+talk 7 5 10 3 40 1 110
+mic 800 20000 731
+capture
+write 0
+talk 5 10 76 2 90 2 14
+snap 3 4000
+server 5 unignore 7
+mic 700 900 732
+capture
+meter
+write 0
+talk 7 6 0 1 200 3 140
+mic 1000 100 733
+capture
+meter
+talk 6 12 10 2 0 3 248
+set cl_voipCaptureMult 3.7
+mic 800 20000 734
+capture
+write 1
+snap 5 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 20000 735
+capture
+talk 7 6 1 2 0 2 55
+snap 0 16384
+server 4 unmuteall
+mic 700 3000 736
+capture
+write 1
+talk 5 10 78 3 700 0 165
+snap 3 4000
+mic 3000 100 737
+capture
+meter
+write 0
+talk 1 10 20 3 200 2 145
+snap 0 4000
+mic 3000 20000 738
+capture
+write 1
+mic 800 900 739
+capture
+meter
+snap 3 4000
+voip ignore 99
+mic 3000 900 740
+capture
+write 1
+talk 2 7 7 2 40 0 163
+snap 0 4000
+mic 800 20000 741
+capture
+snap 3 1400
+mic 3000 900 742
+capture
+write 0
+talk 6 12 12 3 90 1 214
+snap 3 4000
+mic 700 20000 743
+capture
+meter
+write 1
+load 1 65
+mic 700 20000 744
+capture
+meter
+write 1
+talk 5 10 81 3 200 3 171
+mic 480 900 745
+capture
+write 1
+talk 7 6 3 1 700 0 252
+load 7 65
+mic 1000 20000 746
+capture
+meter
+write 1
+talk 6 12 15 2 40 3 206
+mic 1000 100 747
+capture
+write 1
+talk 0 14 15 2 90 0 221
+snap 2 1400
+server 6 ignore 5
+mic 1000 900 748
+capture
+meter
+write 1
+talk 1 10 23 2 0 0 169
+set cl_voipSendTarget 1 2 63 64
+mic 800 20000 749
+capture
+write 0
+talk 1 11 0 1 40 0 252
+snap 3 16384
+load 2 65
+mic 800 100 750
+capture
+meter
+write 0
+talk 1 11 1 1 700 1 187
+mic 480 3000 751
+capture
+write 0
+mic 480 900 752
+capture
+write 0
+talk 1 11 2 2 200 3 155
+snap 0 4000
+load 3 0
+mic 480 20000 753
+capture
+snap 3 1400
+mic 700 900 754
+capture
+meter
+talk 1 12 0 2 0 2 85
+snap 3 1400
+mic 3000 100 755
+capture
+meter
+talk 6 12 17 1 0 2 253
+snap 3 1400
+server 4 hello
+mic 800 900 756
+capture
+set cl_voipSendTarget 1 2 63 64
+mic 1000 900 757
+capture
+meter
+talk 2 7 12 2 200 0 196
+snap 3 1400
+mic 480 20000 758
+capture
+meter
+write 0
+talk 2 7 14 1 90 2 20
+snap 3 16384
+mic 3000 3000 759
+capture
+write 0
+snap 3 4000
+mic 1000 100 760
+capture
+write 0
+talk 4 11 52 3 200 0 76
+snap 3 1400
+mic 480 20000 761
+capture
+write 0
+talk 1 12 2 3 40 1 17
+snap 7 4000
+set cl_voipSend 0
+mic 700 20000 762
+capture
+write 0
+talk 2 7 15 1 0 3 97
+snap 3 1400
+voip gain 4 -2
+mic 700 20000 763
+capture
+write 0
+talk 7 6 4 2 0 0 172
+snap 0 4000
+mic 800 100 764
+capture
+meter
+write 0
+talk 4 11 55 3 700 0 211
+snap 3 16384
+mic 800 3000 765
+capture
+meter
+write 0
+talk 6 12 19 3 90 3 116
+mic 700 20000 766
+capture
+write 0
+talk 6 12 22 1 40 3 151
+snap 3 16384
+mic 1000 3000 767
+capture
+write 1
+talk 1 12 5 2 90 2 39
+snap 3 16384
+voip gain 4 0
+server 2 unmuteall
+mic 480 3000 768
+capture
+meter
+write 0
+talk 4 11 58 1 700 1 193
+mic 480 900 769
+capture
+write 0
+talk 5 10 90 1 0 1 255
+mic 480 20000 770
+capture
+write 0
+talk 6 12 27 1 40 0 168
+mic 3000 100 771
+capture
+write 0
+talk 6 12 28 2 40 3 30
+snap 3 4000
+mic 480 900 772
+capture
+write 0
+talk 0 14 17 3 40 2 167
+snap 3 4000
+mic 1000 3000 773
+capture
+meter
+write 0
+snap 3 16384
+mic 1000 900 774
+capture
+write 0
+snap 3 1400
+mic 480 20000 775
+capture
+meter
+write 1
+talk 5 10 91 1 700 3 140
+snap 5 1400
+mic 800 900 776
+capture
+write 0
+snap 3 4000
+mic 3000 100 777
+capture
+write 0
+talk 1 12 7 1 40 1 1
+snap 3 16384
+mic 3000 100 778
+capture
+set rate 25000
+mic 700 900 779
+capture
+write 0
+disconnect
+write 0
+wipe
+voip gain 1
+start
+state 1 1 0
+mic 700 3000 780
+capture
+write 1
+talk 1 12 8 1 0 0 59
+snap 3 1400
+set cl_voipSend 0
+mic 800 900 781
+capture
+write 0
+talk 6 12 30 1 90 0 214
+snap 3 4000
+set cl_voipSendTarget spatial all
+set cl_voipUseVAD 1
+state 1 1 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 20000 782
+capture
+write 0
+snap 3 4000
+mic 1000 20000 783
+capture
+meter
+write 0
+talk 1 12 9 3 40 0 167
+mic 1000 3000 784
+capture
+set cl_voipSendTarget crosshair, spatial
+mic 800 100 785
+capture
+meter
+write 1
+set cl_voipSendTarget spatial all
+mic 3000 3000 786
+capture
+state 1 1 0
+server 7 unmuteall
+mic 1000 100 787
+capture
+write 0
+talk 7 6 6 3 200 0 249
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 3000 788
+capture
+meter
+write 0
+snap 3 16384
+mic 800 100 789
+capture
+write 0
+talk 4 11 59 1 40 0 50
+snap 3 4000
+server 1 muteall
+mic 480 100 790
+capture
+meter
+talk 2 7 16 2 0 3 198
+snap 1 16384
+mic 700 20000 791
+capture
+talk 2 7 18 2 700 3 53
+snap 2 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 900 792
+capture
+write 1
+server 2 unmuteall
+mic 1000 900 793
+capture
+meter
+write 1
+set cl_voipUseVAD 0
+voip ignore 99
+mic 800 100 794
+capture
+write 0
+snap 3 4000
+mic 480 100 795
+capture
+meter
+write 0
+talk 0 14 20 3 40 1 23
+snap 5 16384
+state 1 1 0
+voip unignore 3
+mic 700 900 796
+capture
+write 0
+talk 5 10 92 3 40 2 226
+snap 3 16384
+mic 3000 900 797
+capture
+meter
+write 0
+talk 4 11 60 1 700 1 7
+mic 700 900 798
+capture
+write 0
+talk 7 6 9 3 0 1 206
+set cl_voipSend 1
+voip gain 2 1.3
+mic 800 3000 799
+capture
+meter
+write 0
+snap 6 16384
+set cl_voip 1
+mic 3000 3000 800
+capture
+write 1
+snap 6 1400
+mic 700 20000 801
+capture
+meter
+write 0
+mic 1000 100 802
+capture
+write 1
+talk 2 7 20 1 0 0 181
+server 4 unmuteall
+mic 3000 3000 803
+capture
+write 0
+talk 7 6 12 2 90 3 10
+snap 6 4000
+mic 800 900 804
+capture
+meter
+talk 6 12 31 1 90 2 170
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 900 805
+capture
+talk 4 11 57 2 90 2 240
+snap 3 1400
+server 5 unmuteall
+load 1 0
+mic 700 3000 806
+capture
+talk 1 12 12 1 200 0 148
+snap 3 4000
+load 5 0
+mic 1000 900 807
+capture
+meter
+write 0
+talk 6 12 32 1 200 3 26
+mic 800 900 808
+capture
+write 0
+talk 6 12 33 3 700 3 92
+mic 480 20000 809
+capture
+meter
+write 0
+talk 7 6 14 3 90 3 215
+mic 3000 3000 810
+capture
+meter
+write 0
+talk 4 11 59 2 40 0 14
+mic 700 20000 811
+capture
+write 1
+snap 7 16384
+mic 3000 100 812
+capture
+write 0
+talk 5 10 95 3 700 2 194
+snap 7 4000
+mic 800 20000 813
+capture
+write 1
+mic 700 3000 814
+capture
+meter
+write 0
+talk 2 8 0 2 0 3 179
+mic 1000 3000 815
+capture
+meter
+write 0
+talk 4 11 61 3 0 0 2
+mic 700 900 816
+capture
+write 0
+talk 1 12 13 1 0 1 38
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 100 817
+capture
+write 0
+talk 0 14 23 3 90 0 130
+snap 3 16384
+mic 700 900 818
+capture
+write 0
+talk 6 13 0 1 700 2 254
+snap 1 1400
+voip gain
+mic 800 3000 819
+capture
+write 1
+talk 5 10 98 2 200 0 30
+snap 2 16384
+server 1 muteall
+mic 480 900 820
+capture
+meter
+write 0
+talk 2 8 2 3 700 3 230
+server 4 hello
+mic 1000 100 821
+capture
+write 1
+talk 2 8 5 3 0 3 90
+snap 3 4000
+voip ignore 1
+mic 3000 900 822
+capture
+talk 6 13 0 1 90 1 0
+snap 3 1400
+mic 800 900 823
+capture
+write 1
+talk 1 12 14 3 0 2 43
+snap 3 4000
+set cl_voipSend 1
+asks 3 50
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 20000 824
+capture
+talk 6 13 9 3 700 2 162
+server 6 unmuteall
+mic 800 100 825
+capture
+meter
+write 1
+state 1 1 0
+mic 800 100 826
+capture
+talk 4 11 64 3 200 1 159
+state 1 1 0
+mic 1000 100 827
+capture
+write 0
+talk 4 11 67 3 200 0 161
+snap 4 16384
+mic 800 20000 828
+capture
+meter
+write 0
+talk 4 11 70 1 40 3 197
+snap 3 4000
+mic 700 100 829
+capture
+meter
+write 1
+talk 1 12 17 3 700 3 11
+mic 700 100 830
+capture
+snap 3 16384
+server 6 muteall
+mic 700 100 831
+capture
+snap 5 16384
+mic 3000 100 832
+capture
+write 0
+talk 0 14 26 3 700 1 240
+snap 3 1400
+mic 700 3000 833
+capture
+write 0
+talk 6 13 12 2 90 3 127
+snap 5 4000
+set cl_voipCaptureMult 3.7
+voip gain 3
+mic 3000 100 834
+capture
+write 1
+talk 7 6 17 1 200 3 83
+snap 3 16384
+mic 700 900 835
+capture
+write 0
+talk 0 14 29 2 700 3 251
+mic 3000 3000 836
+capture
+write 0
+talk 7 6 18 1 200 1 95
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+load 0 0
+mic 3000 100 837
+capture
+meter
+write 0
+talk 1 13 0 2 700 4 29
+snap 3 1400
+set cl_voipSend 0
+mic 3000 900 838
+capture
+write 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 839
+capture
+talk 5 10 100 2 90 2 58
+mic 1000 100 840
+capture
+write 0
+snap 3 1400
+mic 3000 3000 841
+capture
+meter
+snap 3 16384
+mic 3000 100 842
+capture
+write 1
+voip ignore bob
+mic 3000 20000 843
+capture
+write 0
+mic 800 3000 844
+capture
+talk 1 13 2 2 700 3 254
+state 1 1 0
+mic 1000 100 845
+capture
+meter
+talk 1 13 4 1 700 2 27
+snap 3 4000
+mic 480 900 846
+capture
+talk 6 13 14 1 700 1 185
+mic 1000 900 847
+capture
+talk 2 8 8 2 0 4 152
+snap 2 1400
+mic 1000 3000 848
+capture
+snap 3 16384
+mic 700 900 849
+capture
+talk 5 10 102 1 40 2 149
+snap 3 4000
+set cl_voipSendTarget spatial all
+mic 480 20000 850
+capture
+write 1
+talk 1 13 5 3 40 2 239
+load 7 0
+mic 3000 900 851
+capture
+write 1
+talk 0 14 31 1 0 1 206
+snap 3 4000
+mic 3000 100 852
+capture
+write 0
+talk 0 14 32 3 200 3 150
+snap 6 4000
+mic 1000 100 853
+capture
+write 0
+talk 6 13 15 1 40 1 207
+snap 5 1400
+set cl_voipSendTarget spatial,1,2
+mic 480 20000 854
+capture
+write 0
+snap 3 16384
+set sv_voip 1
+mic 480 900 855
+capture
+write 0
+snap 3 1400
+set cl_voipSendTarget ALL
+mic 480 900 856
+capture
+talk 4 12 0 1 0 3 78
+snap 3 16384
+mic 1000 900 857
+capture
+meter
+talk 1 13 8 1 700 0 58
+snap 3 16384
+mic 3000 3000 858
+capture
+meter
+write 0
+mic 480 3000 859
+capture
+write 0
+talk 1 13 9 2 90 3 219
+snap 3 1400
+set cl_voipSend 1
+state 1 1 1
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 100 860
+capture
+snap 3 1400
+mic 700 3000 861
+capture
+write 0
+talk 6 13 16 3 200 1 25
+snap 3 1400
+mic 480 20000 862
+capture
+meter
+write 1
+talk 0 14 35 2 200 2 251
+snap 3 16384
+mic 3000 3000 863
+capture
+meter
+write 0
+snap 3 16384
+server 1 hello
+mic 3000 20000 864
+capture
+meter
+talk 5 10 103 2 90 3 48
+snap 3 1400
+asks 0 70
+mic 1000 900 865
+capture
+meter
+write 0
+talk 2 8 10 3 200 0 11
+snap 3 1400
+server 6 muteall
+mic 480 100 866
+capture
+meter
+talk 1 13 11 1 700 0 32
+asks 4 45
+mic 1000 900 867
+capture
+write 0
+set cl_voipSend 0
+mic 3000 20000 868
+capture
+talk 0 14 37 3 0 1 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 100 869
+capture
+meter
+write 0
+mic 1000 20000 870
+capture
+write 0
+talk 6 14 0 1 90 1 210
+mic 3000 20000 871
+capture
+write 0
+snap 3 1400
+asks 6 66
+mic 800 3000 872
+capture
+meter
+write 0
+talk 4 12 1 2 0 1 161
+snap 3 16384
+mic 1000 20000 873
+capture
+write 0
+talk 7 6 19 3 40 1 233
+snap 3 1400
+server 3 unmuteall
+mic 1000 3000 874
+capture
+talk 2 8 13 2 90 2 209
+mic 480 100 875
+capture
+meter
+snap 3 4000
+mic 700 20000 876
+capture
+snap 3 4000
+set cl_voipSend 0
+mic 3000 100 877
+capture
+meter
+write 1
+talk 4 12 3 3 200 0 210
+snap 3 4000
+mic 3000 900 878
+capture
+write 0
+talk 7 6 22 3 700 0 96
+set cl_voipSendTarget nobody 4
+mic 800 900 879
+capture
+snap 3 16384
+set cl_voipSend 1
+set cl_voipSendTarget 1 2 63 64
+server 6 hello
+mic 3000 100 880
+capture
+write 0
+mic 700 20000 881
+capture
+write 0
+talk 6 14 1 3 40 0 82
+snap 1 1400
+mic 1000 3000 882
+capture
+write 0
+talk 7 6 24 2 90 0 200
+snap 3 16384
+state 1 1 0
+mic 480 100 883
+capture
+write 0
+talk 1 13 12 3 0 1 46
+snap 3 4000
+server 3 unmuteall
+mic 700 900 884
+capture
+meter
+write 1
+talk 4 12 6 3 200 1 81
+snap 3 1400
+mic 480 900 885
+capture
+write 0
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 886
+capture
+talk 7 6 26 2 200 0 115
+voip 
+mic 800 3000 887
+capture
+write 0
+talk 6 14 4 1 0 0 56
+snap 3 4000
+mic 480 3000 888
+capture
+write 0
+talk 6 14 5 1 90 1 166
+load 7 0
+mic 700 100 889
+capture
+meter
+write 0
+talk 0 15 0 2 90 3 231
+snap 3 16384
+state 1 1 0
+mic 1000 3000 890
+capture
+meter
+talk 7 7 0 2 200 1 45
+snap 3 16384
+mic 3000 900 891
+capture
+write 1
+talk 6 15 0 2 200 2 5
+snap 3 16384
+mic 480 100 892
+capture
+write 0
+talk 6 15 2 3 0 3 163
+snap 5 16384
+mic 1000 100 893
+capture
+write 0
+mic 480 3000 894
+capture
+talk 4 12 11 1 700 0 20
+snap 3 4000
+mic 13000 100 895
+capture
+write 0
+talk 5 10 105 1 700 1 120
+set cl_voipSend 0
+mic 800 20000 896
+capture
+write 0
+talk 1 13 15 2 200 3 85
+snap 3 1400
+mic 700 900 897
+capture
+write 1
+talk 4 12 12 3 0 2 79
+snap 3 16384
+state 1 1 0
+mic 700 100 898
+capture
+meter
+talk 2 8 15 3 700 1 130
+snap 3 1400
+server 2 unignore 0
+mic 800 3000 899
+capture
+write 0
+talk 0 15 2 1 40 0 224
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 3000 900
+capture
+meter
+write 0
+snap 3 1400
+mic 700 3000 901
+capture
+meter
+write 1
+server 1 unmuteall
+mic 800 20000 902
+capture
+write 0
+talk 1 14 0 1 0 0 218
+snap 3 16384
+mic 3000 100 903
+capture
+meter
+write 0
+talk 0 15 3 1 200 0 9
+mic 700 900 904
+capture
+meter
+write 0
+talk 0 16 0 1 200 2 180
+snap 3 1400
+mic 1000 3000 905
+capture
+write 0
+voip unignore bob
+mic 700 900 906
+capture
+meter
+snap 3 1400
+server 2 ignore 7
+mic 1000 900 907
+capture
+meter
+write 0
+talk 2 8 18 3 90 2 59
+snap 3 16384
+mic 3000 20000 908
+capture
+talk 2 8 21 3 700 0 66
+snap 7 16384
+set cl_voip 1
+mic 1000 3000 909
+capture
+meter
+write 0
+talk 5 10 106 1 90 0 74
+snap 7 16384
+set cl_voipSend 0
+mic 800 20000 910
+capture
+write 0
+talk 4 12 15 3 90 2 120
+snap 4 4000
+mic 3000 900 911
+capture
+meter
+write 1
+talk 1 14 1 1 40 0 250
+snap 1 4000
+mic 1000 3000 912
+capture
+write 0
+talk 1 14 2 3 40 3 22
+snap 3 16384
+mic 1000 20000 913
+capture
+write 1
+talk 4 12 18 3 0 4 155
+snap 3 16384
+mic 3000 100 914
+capture
+meter
+talk 7 7 2 2 90 2 149
+mic 1000 20000 915
+capture
+meter
+write 0
+talk 1 14 5 1 90 0 165
+mic 480 3000 916
+capture
+write 0
+snap 0 16384
+mic 480 100 917
+capture
+write 0
+load 2 0
+mic 800 100 918
+capture
+meter
+write 1
+talk 5 11 0 1 40 3 75
+snap 3 1400
+mic 13000 900 919
+capture
+talk 0 16 1 3 700 3 10
+mic 800 100 920
+capture
+meter
+write 0
+talk 6 15 5 1 0 0 141
+snap 3 1400
+mic 3000 3000 921
+capture
+write 0
+snap 3 1400
+mic 3000 3000 922
+capture
+talk 6 15 6 3 0 3 161
+snap 3 4000
+mic 1000 3000 923
+capture
+snap 1 1400
+mic 480 3000 924
+capture
+meter
+write 0
+talk 5 11 9 3 700 3 84
+snap 3 16384
+mic 480 3000 925
+capture
+write 0
+snap 3 4000
+mic 700 20000 926
+capture
+write 0
+talk 6 15 46 3 0 1 229
+snap 2 16384
+server 2 unignore 80
+mic 800 3000 927
+capture
+write 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 900 928
+capture
+meter
+write 0
+talk 6 16 0 2 700 2 209
+snap 3 1400
+mic 480 100 929
+capture
+meter
+write 0
+talk 0 17 0 1 0 1 187
+voip unmuteall
+mic 1000 3000 930
+capture
+meter
+write 0
+talk 0 17 1 3 700 3 93
+snap 3 4000
+mic 1000 20000 931
+capture
+write 0
+talk 4 12 21 1 700 4 129
+snap 3 4000
+set cl_voipSendTarget attacker
+mic 13000 100 932
+capture
+write 1
+talk 1 14 6 3 40 0 147
+mic 3000 100 933
+capture
+meter
+write 0
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 934
+capture
+write 0
+snap 3 1400
+mic 700 100 935
+capture
+meter
+write 0
+snap 3 1400
+mic 480 3000 936
+capture
+write 0
+talk 4 12 22 1 700 3 91
+snap 3 1400
+mic 700 20000 937
+capture
+meter
+talk 4 12 23 3 700 3 139
+mic 1000 3000 938
+capture
+write 0
+snap 3 16384
+set cl_voipSendTarget attacker
+mic 800 3000 939
+capture
+write 1
+talk 4 12 26 3 40 0 78
+snap 3 16384
+mic 3000 3000 940
+capture
+snap 3 1400
+mic 800 900 941
+capture
+mic 1000 100 942
+capture
+write 0
+talk 0 17 4 3 90 3 146
+voip gain 2 1.3
+mic 800 20000 943
+capture
+meter
+talk 2 8 24 1 90 0 230
+snap 3 4000
+mic 800 900 944
+capture
+write 0
+snap 1 1400
+set cl_voip 1
+voip ignore 4
+mic 3000 900 945
+capture
+write 1
+talk 6 16 2 3 0 2 91
+snap 3 4000
+mic 3000 100 946
+capture
+meter
+talk 0 17 7 2 200 0 177
+snap 5 1400
+set cl_voipSend 0
+mic 800 100 947
+capture
+write 1
+talk 4 12 29 3 40 1 210
+snap 3 16384
+set cl_voipSendTarget spatial all
+mic 800 20000 948
+capture
+meter
+write 0
+talk 1 14 9 2 90 3 162
+snap 3 1400
+mic 800 3000 949
+capture
+meter
+write 0
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 3000 950
+capture
+write 0
+snap 3 4000
+mic 700 20000 951
+capture
+write 1
+talk 6 16 5 3 0 0 232
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 3000 952
+capture
+meter
+write 0
+talk 5 12 0 1 0 0 99
+snap 3 4000
+mic 3000 3000 953
+capture
+set cl_voipSend 1
+mic 480 3000 954
+capture
+meter
+talk 1 14 11 1 700 3 170
+snap 3 4000
+mic 800 3000 955
+capture
+write 0
+snap 3 16384
+mic 800 100 956
+capture
+write 0
+talk 5 13 0 1 90 0 26
+snap 3 1400
+mic 3000 20000 957
+capture
+write 1
+snap 4 16384
+set cl_voip 1
+mic 800 900 958
+capture
+write 0
+mic 700 3000 959
+capture
+write 0
+talk 1 14 12 2 40 2 155
+snap 0 4000
+mic 700 100 960
+capture
+write 0
+talk 6 16 8 3 0 0 244
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 3000 961
+capture
+meter
+write 1
+talk 4 12 32 3 700 3 55
+mic 700 100 962
+capture
+write 0
+mic 1000 20000 963
+capture
+write 0
+state 1 1 0
+mic 3000 20000 964
+capture
+snap 3 1400
+mic 3000 900 965
+capture
+talk 4 12 35 1 40 2 79
+mic 480 100 966
+capture
+write 1
+talk 6 16 11 3 90 2 113
+snap 4 1400
+mic 700 100 967
+capture
+write 1
+talk 2 8 25 1 0 2 54
+snap 3 16384
+mic 1000 900 968
+capture
+meter
+talk 2 8 26 3 90 1 53
+snap 3 16384
+mic 480 3000 969
+capture
+write 0
+talk 7 7 4 3 0 3 123
+mic 480 900 970
+capture
+talk 0 17 9 2 40 3 71
+snap 3 4000
+state 1 1 0
+mic 480 900 971
+capture
+write 0
+snap 4 4000
+mic 1000 900 972
+capture
+write 1
+talk 7 7 7 1 90 1 29
+snap 3 1400
+mic 700 100 973
+capture
+talk 6 16 14 2 90 0 108
+snap 3 16384
+mic 1000 3000 974
+capture
+write 1
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 3000 975
+capture
+meter
+write 1
+talk 1 14 14 3 700 1 216
+mic 480 100 976
+capture
+snap 3 1400
+mic 800 900 977
+capture
+write 1
+snap 3 1400
+mic 1000 3000 978
+capture
+write 0
+mic 3000 900 979
+capture
+write 0
+talk 2 8 29 2 40 3 41
+snap 3 1400
+mic 700 100 980
+capture
+meter
+write 0
+talk 4 12 44 3 40 0 247
+snap 3 1400
+set cl_voip 1
+mic 3000 100 981
+capture
+meter
+write 0
+talk 5 13 1 3 40 1 47
+snap 3 1400
+server 0 unignore 80
+mic 700 900 982
+capture
+write 0
+snap 3 16384
+mic 700 900 983
+capture
+write 0
+talk 0 17 11 2 90 3 150
+snap 3 1400
+load 5 65
+mic 1000 100 984
+capture
+talk 5 13 4 3 90 3 93
+snap 4 1400
+voip ignore 99
+mic 3000 3000 985
+capture
+meter
+write 0
+talk 1 14 17 3 0 3 100
+snap 3 16384
+load 1 0
+mic 480 20000 986
+capture
+meter
+write 0
+talk 7 7 47 2 200 0 152
+mic 1000 100 987
+capture
+meter
+write 0
+set cl_voipSend 1
+state 1 1 0
+mic 800 20000 988
+capture
+write 0
+talk 1 14 20 2 90 0 38
+snap 3 4000
+mic 800 100 989
+capture
+write 1
+talk 4 12 47 3 40 3 97
+mic 1000 3000 990
+capture
+meter
+write 1
+talk 2 8 31 3 200 1 112
+snap 0 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+server 1 unignore 1
+mic 3000 20000 991
+capture
+write 0
+talk 7 7 49 1 90 1 50
+mic 800 3000 992
+capture
+write 1
+talk 4 12 50 3 700 1 172
+snap 3 1400
+asks -2 39
+mic 1000 100 993
+capture
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 100 994
+capture
+snap 3 16384
+mic 1000 900 995
+capture
+meter
+write 0
+talk 1 14 22 2 0 3 189
+mic 480 20000 996
+capture
+talk 7 7 50 2 0 1 110
+set cl_voipSend 1
+mic 800 100 997
+capture
+meter
+write 1
+talk 4 12 53 1 0 2 94
+mic 3000 3000 998
+capture
+write 0
+talk 2 9 0 3 90 1 197
+snap 3 4000
+set cl_voipSend 0
+voip unmuteall
+mic 1000 20000 999
+capture
+write 0
+talk 7 7 52 1 700 0 156
+snap 3 1400
+mic 3000 900 1000
+capture
+write 0
+talk 5 13 9 3 700 3 251
+snap 3 16384
+set cl_voipSend 1
+mic 1000 900 1001
+capture
+write 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 3000 1002
+capture
+write 0
+talk 0 17 13 1 200 0 159
+snap 3 16384
+load 2 65
+mic 480 20000 1003
+capture
+meter
+write 0
+snap 6 4000
+mic 1000 900 1004
+capture
+write 0
+talk 6 16 16 2 700 1 173
+mic 480 3000 1005
+capture
+meter
+mic 800 100 1006
+capture
+meter
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 20000 1007
+capture
+meter
+write 0
+talk 7 7 53 1 90 1 246
+mic 3000 900 1008
+capture
+snap 3 16384
+mic 1000 900 1009
+capture
+talk 2 9 2 1 0 1 189
+snap 6 16384
+mic 800 3000 1010
+capture
+write 0
+snap 3 4000
+mic 3000 900 1011
+capture
+write 0
+snap 3 16384
+set cl_voipSend 1
+voip gain 77
+mic 480 100 1012
+capture
+mic 13000 100 1013
+capture
+write 1
+snap 3 1400
+set cl_voipSend 1
+load 2 0
+mic 480 100 1014
+capture
+write 0
+talk 0 17 14 3 90 2 224
+snap 3 16384
+set cl_voipSendTarget 1 2 63 64
+disconnect
+write 0
+wipe
+voip gain 1
+start
+state 1 1 0
+mic 800 20000 1015
+capture
+meter
+write 0
+talk 4 12 54 3 200 0 139
+mic 480 100 1016
+capture
+meter
+write 0
+snap 5 1400
+mic 800 100 1017
+capture
+meter
+write 0
+talk 4 12 57 1 0 1 218
+snap 5 4000
+mic 3000 100 1018
+capture
+meter
+write 1
+snap 3 4000
+voip gain 3
+server 5 unmuteall
+mic 1000 3000 1019
+capture
+write 0
+talk 0 17 17 3 40 2 97
+snap 3 16384
+mic 800 100 1020
+capture
+write 1
+talk 5 13 12 1 90 2 172
+snap 5 1400
+voip gain 2 1.3
+mic 3000 100 1021
+capture
+write 1
+snap 3 1400
+voip gain 3
+mic 800 20000 1022
+capture
+write 1
+talk 6 16 18 2 0 0 148
+snap 3 4000
+mic 13000 900 1023
+capture
+write 0
+talk 5 13 13 2 90 3 239
+snap 3 4000
+set cl_voipSend 0
+mic 480 900 1024
+capture
+snap 3 16384
+set cl_voipSend 0
+mic 1000 900 1025
+capture
+meter
+write 1
+talk 7 7 54 3 700 1 231
+snap 3 4000
+mic 3000 3000 1026
+capture
+talk 5 13 15 1 700 0 209
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+voip unmuteall
+mic 1000 900 1027
+capture
+meter
+set cl_voipSendTarget ALL
+mic 1000 100 1028
+capture
+write 0
+talk 5 13 16 1 700 2 109
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+load 3 0
+mic 3000 100 1029
+capture
+meter
+write 1
+snap 5 1400
+server 3 muteall
+mic 3000 3000 1030
+capture
+meter
+talk 6 17 0 3 0 2 61
+snap 5 1400
+state 1 1 0
+mic 480 20000 1031
+capture
+meter
+write 1
+talk 1 14 24 2 90 2 79
+snap 4 4000
+mic 480 3000 1032
+capture
+meter
+write 1
+set cl_voipSendTarget spatial all
+asks -1 55
+mic 3000 900 1033
+capture
+write 1
+snap 5 1400
+set cl_voipSend 0
+mic 700 100 1034
+capture
+write 0
+talk 0 17 20 3 90 1 19
+snap 7 16384
+set cl_voipSend 1
+mic 700 20000 1035
+capture
+write 0
+talk 7 7 57 2 40 3 167
+voip ignore 5
+mic 480 900 1036
+capture
+write 0
+talk 4 12 58 2 40 3 18
+snap 3 1400
+set cl_voipSendTarget crosshair, spatial
+server 5 muteall
+mic 800 100 1037
+capture
+write 0
+talk 1 14 26 1 200 3 65
+mic 800 100 1038
+capture
+write 0
+talk 4 12 60 1 700 2 150
+snap 1 16384
+mic 700 3000 1039
+capture
+meter
+talk 1 14 27 1 200 1 181
+snap 3 1400
+mic 1000 100 1040
+capture
+write 0
+snap 3 1400
+set cl_voipSend 1
+mic 700 100 1041
+capture
+write 1
+talk 2 9 3 1 40 2 101
+mic 3000 900 1042
+capture
+write 1
+talk 1 14 28 1 90 1 196
+mic 480 100 1043
+capture
+write 0
+talk 4 12 61 3 90 3 46
+snap 3 1400
+mic 480 100 1044
+capture
+meter
+write 0
+talk 4 12 64 2 700 0 235
+set cl_voipUseVAD 1
+mic 480 100 1045
+capture
+write 1
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+disconnect
+write 0
+wipe
+voip gain 1
+start
+state 1 1 0
+load 3 0
+mic 1000 900 1046
+capture
+meter
+write 1
+snap 3 4000
+mic 700 3000 1047
+capture
+meter
+write 1
+talk 7 7 59 1 0 3 75
+snap 2 4000
+mic 1000 3000 1048
+capture
+write 0
+talk 0 17 23 2 200 2 204
+snap 3 1400
+mic 3000 3000 1049
+capture
+write 0
+talk 2 9 4 2 90 4 173
+snap 3 4000
+mic 480 100 1050
+capture
+write 0
+talk 5 13 17 1 40 2 166
+snap 3 16384
+mic 800 900 1051
+capture
+meter
+mic 800 100 1052
+capture
+meter
+talk 1 14 33 2 40 0 157
+snap 3 16384
+set cl_voipSend 1
+mic 800 900 1053
+capture
+talk 2 9 9 1 40 0 139
+snap 3 1400
+load 0 65
+mic 700 100 1054
+capture
+write 1
+talk 2 9 10 1 40 0 197
+snap 3 1400
+mic 1000 20000 1055
+capture
+meter
+write 0
+talk 6 17 3 3 0 3 100
+snap 3 4000
+set cl_voipSend 1
+mic 1000 100 1056
+capture
+meter
+write 1
+talk 1 14 35 2 40 3 145
+snap 3 1400
+set cl_voipSend 1
+load 5 65
+mic 480 3000 1057
+capture
+meter
+write 0
+talk 2 9 11 2 40 1 242
+mic 1000 100 1058
+capture
+meter
+write 0
+talk 0 18 0 2 700 0 187
+snap 3 4000
+asks 6 44
+state 1 1 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 3000 1059
+capture
+write 0
+talk 4 13 0 1 200 3 189
+mic 480 100 1060
+capture
+meter
+write 0
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 20000 1061
+capture
+write 0
+talk 0 18 2 3 40 3 52
+snap 7 1400
+mic 800 100 1062
+capture
+meter
+write 0
+talk 4 13 1 2 40 2 121
+snap 3 16384
+set cl_voipSend 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+server 7 hello
+mic 700 900 1063
+capture
+talk 7 7 60 1 90 2 175
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 20000 1064
+capture
+meter
+write 1
+talk 7 7 57 3 40 0 148
+snap 6 4000
+voip gain
+mic 800 20000 1065
+capture
+meter
+write 0
+talk 2 9 13 1 200 3 185
+snap 3 16384
+mic 3000 900 1066
+capture
+talk 4 13 3 1 90 2 248
+snap 1 4000
+mic 480 3000 1067
+capture
+talk 1 15 0 3 40 0 88
+snap 4 4000
+mic 1000 900 1068
+capture
+write 1
+snap 3 1400
+set cl_voipSendTarget spatial,1,2
+mic 3000 3000 1069
+capture
+meter
+write 1
+talk 2 9 53 1 700 1 157
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 3000 1070
+capture
+write 0
+talk 0 18 5 3 90 2 152
+snap 7 1400
+set cl_voipSend 0
+mic 3000 20000 1071
+capture
+meter
+write 1
+set cl_voipSend 0
+mic 3000 100 1072
+capture
+write 0
+talk 6 17 6 2 700 2 167
+snap 3 16384
+mic 700 3000 1073
+capture
+meter
+write 0
+talk 7 7 60 2 40 2 44
+snap 3 16384
+set cl_voipSendTarget ALL
+mic 700 100 1074
+capture
+write 0
+talk 4 13 8 3 200 0 90
+snap 3 4000
+mic 700 3000 1075
+capture
+write 1
+snap 3 16384
+set cl_voipSendTarget crosshair, spatial
+mic 700 20000 1076
+capture
+write 0
+talk 6 17 46 3 700 1 253
+snap 3 4000
+mic 800 900 1077
+capture
+write 0
+talk 5 13 18 1 200 1 170
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 3000 1078
+capture
+meter
+snap 3 16384
+mic 480 20000 1079
+capture
+write 1
+talk 1 15 3 3 200 3 130
+asks -2 64
+mic 3000 900 1080
+capture
+talk 5 13 19 2 40 1 81
+mic 700 20000 1081
+capture
+write 0
+talk 1 15 6 1 200 1 233
+voip unmuteall
+server 3 unignore 80
+mic 700 900 1082
+capture
+snap 3 1400
+mic 800 100 1083
+capture
+talk 1 15 7 3 40 1 103
+snap 3 16384
+mic 700 900 1084
+capture
+meter
+talk 6 18 0 2 0 3 54
+snap 3 16384
+set cl_voipSend 1
+mic 3000 100 1085
+capture
+talk 4 13 11 1 40 3 242
+snap 0 4000
+mic 480 20000 1086
+capture
+write 0
+talk 1 15 10 3 200 3 43
+snap 4 4000
+mic 480 100 1087
+capture
+meter
+write 0
+talk 2 9 54 2 200 0 89
+snap 3 16384
+mic 480 3000 1088
+capture
+meter
+write 1
+mic 800 3000 1089
+capture
+meter
+write 0
+talk 5 13 21 1 0 0 231
+snap 3 1400
+mic 1000 3000 1090
+capture
+write 0
+talk 4 13 16 3 200 2 168
+snap 3 4000
+load 1 0
+mic 1000 3000 1091
+capture
+write 1
+talk 5 13 22 1 0 3 91
+snap 4 16384
+set cl_voipSend 0
+voip unmuteall
+mic 480 900 1092
+capture
+write 0
+talk 2 9 56 1 90 0 197
+mic 480 20000 1093
+capture
+talk 5 13 23 2 0 3 112
+mic 1000 3000 1094
+capture
+write 1
+talk 7 7 62 1 0 0 83
+snap 3 1400
+mic 1000 3000 1095
+capture
+write 0
+snap 3 4000
+mic 800 3000 1096
+capture
+write 0
+talk 7 7 63 3 40 3 170
+snap 3 16384
+set cl_voipSend 1
+mic 480 100 1097
+capture
+write 1
+talk 6 18 2 1 200 1 230
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 900 1098
+capture
+write 0
+snap 3 16384
+mic 800 3000 1099
+capture
+write 1
+talk 2 9 57 1 700 2 203
+snap 3 4000
+server 2 ignore 80
+mic 1000 3000 1100
+capture
+talk 2 9 58 3 90 0 123
+snap 3 4000
+mic 480 3000 1101
+capture
+write 0
+talk 7 7 66 3 0 1 222
+snap 3 4000
+state 1 1 0
+mic 800 900 1102
+capture
+meter
+write 0
+talk 5 13 25 2 0 1 225
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 900 1103
+capture
+write 0
+snap 3 1400
+mic 800 900 1104
+capture
+write 0
+talk 4 13 19 1 90 1 120
+snap 3 1400
+mic 800 3000 1105
+capture
+write 0
+talk 4 13 20 2 40 2 53
+snap 3 16384
+state 1 1 0
+mic 800 3000 1106
+capture
+write 1
+set rate 25000
+mic 800 3000 1107
+capture
+write 0
+talk 1 15 13 1 0 0 151
+mic 800 900 1108
+capture
+talk 0 18 8 3 0 0 55
+snap 3 4000
+mic 700 3000 1109
+capture
+meter
+write 0
+talk 6 18 3 3 90 0 50
+mic 800 20000 1110
+capture
+talk 6 18 6 1 40 2 205
+state 0 1 0
+mic 800 20000 1111
+capture
+meter
+write 1
+talk 1 15 14 1 700 3 116
+mic 3000 900 1112
+capture
+meter
+write 0
+talk 1 15 15 2 90 2 114
+snap 3 1400
+set cl_voipSendTarget spatial all
+mic 3000 100 1113
+capture
+talk 2 10 0 3 0 4 122
+snap 3 4000
+mic 1000 100 1114
+capture
+meter
+write 0
+talk 1 16 0 2 40 0 201
+snap 3 1400
+set cl_voipSend 1
+mic 480 20000 1115
+capture
+snap 3 4000
+mic 1000 20000 1116
+capture
+write 0
+talk 2 10 3 2 40 1 143
+snap 3 1400
+asks 3 43
+mic 1000 900 1117
+capture
+meter
+write 0
+talk 0 18 13 2 90 2 50
+snap 3 16384
+mic 1000 20000 1118
+capture
+write 1
+snap 3 16384
+mic 800 100 1119
+capture
+meter
+write 1
+talk 0 18 53 2 700 3 64
+snap 3 4000
+mic 480 3000 1120
+capture
+write 0
+talk 5 13 27 1 40 2 157
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 3000 1121
+capture
+write 1
+talk 6 18 7 2 0 2 0
+mic 1000 20000 1122
+capture
+write 1
+talk 4 13 22 1 40 0 198
+snap 3 1400
+mic 3000 3000 1123
+capture
+write 1
+snap 3 4000
+voip gain 4 0.75
+mic 800 900 1124
+capture
+meter
+write 0
+talk 4 14 0 1 700 2 242
+mic 700 100 1125
+capture
+meter
+write 0
+talk 4 14 1 2 200 0 8
+mic 700 20000 1126
+capture
+write 1
+talk 6 18 9 1 40 3 149
+snap 3 1400
+mic 700 900 1127
+capture
+meter
+write 1
+talk 5 13 28 1 200 1 130
+mic 800 3000 1128
+capture
+talk 4 14 3 1 40 4 210
+mic 1000 20000 1129
+capture
+write 0
+mic 800 20000 1130
+capture
+write 0
+snap 3 4000
+mic 800 100 1131
+capture
+meter
+talk 5 13 29 3 40 1 250
+snap 5 4000
+mic 700 900 1132
+capture
+meter
+write 0
+talk 7 7 69 3 200 1 177
+snap 3 16384
+mic 700 3000 1133
+capture
+write 0
+talk 6 18 10 3 90 0 229
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 100 1134
+capture
+write 1
+snap 3 16384
+set cl_voipUseVAD 1
+mic 800 900 1135
+capture
+write 1
+talk 6 18 13 1 700 3 147
+voip gain 3
+mic 3000 100 1136
+capture
+write 0
+talk 7 7 72 3 700 2 52
+snap 3 1400
+mic 3000 20000 1137
+capture
+write 0
+talk 1 16 9 2 90 2 226
+mic 700 100 1138
+capture
+meter
+write 0
+talk 4 14 4 1 200 3 77
+mic 480 900 1139
+capture
+snap 1 4000
+mic 800 900 1140
+capture
+meter
+write 0
+talk 4 14 5 2 0 2 251
+snap 3 1400
+mic 480 3000 1141
+capture
+snap 3 16384
+mic 700 100 1142
+capture
+snap 3 4000
+mic 480 20000 1143
+capture
+meter
+write 0
+snap 2 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 3000 1144
+capture
+meter
+write 0
+talk 4 14 7 1 200 2 220
+snap 2 16384
+mic 480 3000 1145
+capture
+write 0
+snap 3 16384
+join 5 1
+mic 800 900 1146
+capture
+write 0
+talk 5 13 32 3 40 2 230
+mic 1000 20000 1147
+capture
+meter
+write 0
+voip unmuteall
+mic 800 20000 1148
+capture
+write 1
+talk 6 18 14 1 0 1 51
+snap 3 4000
+mic 700 900 1149
+capture
+meter
+write 1
+snap 3 16384
+mic 1000 3000 1150
+capture
+talk 7 7 75 3 40 3 107
+voip gain
+join 1 1
+mic 1000 3000 1151
+capture
+write 1
+talk 5 13 35 3 0 1 131
+snap 3 1400
+mic 800 3000 1152
+capture
+meter
+write 0
+snap 3 4000
+mic 3000 100 1153
+capture
+write 0
+talk 0 18 55 1 700 0 205
+snap 3 16384
+set rate 8000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 20000 1154
+capture
+write 0
+snap 3 16384
+set cl_voipSendTarget nobody 4
+mic 800 20000 1155
+capture
+write 0
+snap 3 1400
+set sv_voip 0
+mic 480 20000 1156
+capture
+write 0
+talk 6 18 15 3 200 0 12
+mic 1000 900 1157
+capture
+set cl_voipSend 0
+mic 3000 100 1158
+capture
+snap 5 4000
+set cl_voipCaptureMult 2.0
+mic 1000 3000 1159
+capture
+meter
+write 1
+snap 3 16384
+set cl_voipSend 1
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 1160
+capture
+write 0
+talk 7 7 78 2 200 1 41
+snap 3 16384
+mic 3000 100 1161
+capture
+talk 7 7 80 3 90 3 119
+snap 4 16384
+mic 3000 900 1162
+capture
+meter
+write 0
+talk 2 10 8 3 200 3 165
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 900 1163
+capture
+talk 7 7 77 1 700 0 6
+snap 2 16384
+mic 700 3000 1164
+capture
+write 0
+talk 4 14 8 3 200 3 214
+set cl_voipSend 1
+server 5 unignore 0
+mic 1000 100 1165
+capture
+talk 2 10 17 2 40 2 212
+mic 800 20000 1166
+capture
+write 0
+talk 1 17 0 1 90 0 21
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 3000 1167
+capture
+write 0
+snap 3 1400
+load 3 0
+mic 3000 3000 1168
+capture
+meter
+write 0
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 20000 1169
+capture
+meter
+server 1 hello
+mic 480 100 1170
+capture
+meter
+write 0
+snap 3 1400
+mic 1000 20000 1171
+capture
+meter
+write 1
+snap 3 1400
+state 1 1 0
+mic 480 20000 1172
+capture
+write 0
+talk 6 18 12 1 700 0 116
+snap 4 1400
+mic 480 900 1173
+capture
+meter
+write 0
+talk 1 17 1 3 700 0 86
+snap 3 16384
+mic 480 100 1174
+capture
+meter
+write 0
+snap 6 4000
+voip gain 2 1.3
+mic 1000 900 1175
+capture
+write 0
+talk 2 10 19 3 40 1 143
+state 1 1 0
+mic 3000 20000 1176
+capture
+meter
+write 0
+snap 3 1400
+mic 3000 900 1177
+capture
+snap 2 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 1178
+capture
+write 1
+talk 2 10 22 2 40 4 232
+mic 3000 3000 1179
+capture
+write 0
+snap 3 1400
+voip unmuteall
+load 4 0
+mic 1000 100 1180
+capture
+snap 1 1400
+set cl_voipSendTarget 1 2 63 64
+mic 1000 100 1181
+capture
+meter
+write 0
+mic 3000 20000 1182
+capture
+write 0
+talk 1 17 4 2 90 0 78
+mic 480 900 1183
+capture
+write 1
+set cl_voipSend 0
+set cl_voipSendTarget 1 2 63 64
+mic 3000 100 1184
+capture
+write 0
+talk 7 7 78 2 90 2 221
+mic 800 3000 1185
+capture
+write 0
+snap 3 1400
+voip unignore 99
+mic 1000 3000 1186
+capture
+write 0
+talk 2 11 0 2 90 0 104
+snap 3 16384
+mic 700 900 1187
+capture
+write 1
+talk 1 17 6 2 0 2 29
+set cl_voipSend 0
+mic 700 100 1188
+capture
+meter
+write 1
+talk 1 17 8 3 700 1 132
+voip unmuteall
+mic 800 100 1189
+capture
+write 0
+talk 4 14 11 2 0 0 179
+snap 3 16384
+mic 480 900 1190
+capture
+write 0
+talk 5 13 38 1 200 3 74
+snap 3 4000
+voip gain 2 1.3
+mic 3000 900 1191
+capture
+meter
+write 0
+snap 3 4000
+voip gain 3
+load 3 65
+mic 800 100 1192
+capture
+meter
+write 1
+talk 2 11 2 1 200 3 197
+snap 3 4000
+server 4 ignore 80
+mic 480 100 1193
+capture
+talk 2 11 3 2 90 0 107
+snap 3 16384
+mic 3000 900 1194
+capture
+write 1
+talk 6 18 13 3 200 1 228
+snap 3 16384
+mic 700 20000 1195
+capture
+meter
+write 1
+talk 6 18 16 2 40 3 188
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 100 1196
+capture
+write 0
+mic 3000 100 1197
+capture
+write 1
+talk 7 7 83 3 0 0 94
+snap 3 16384
+mic 800 100 1198
+capture
+meter
+write 1
+snap 3 4000
+mic 480 20000 1199
+capture
+talk 0 18 60 2 700 1 237
+snap 1 16384
+mic 700 100 1200
+capture
+write 0
+talk 2 11 5 3 200 2 188
+snap 3 4000
+set cl_voipSend 0
+mic 800 100 1201
+capture
+meter
+write 1
+talk 6 18 21 3 200 1 249
+snap 3 4000
+voip gain 4 0
+mic 700 3000 1202
+capture
+write 0
+talk 0 18 62 2 40 3 20
+mic 3000 3000 1203
+capture
+meter
+write 1
+snap 3 1400
+mic 700 100 1204
+capture
+write 0
+talk 2 11 8 3 700 0 235
+set cl_voipSend 0
+mic 480 900 1205
+capture
+talk 1 17 11 1 200 2 223
+snap 3 4000
+mic 3000 20000 1206
+capture
+meter
+write 0
+snap 3 4000
+server 1 muteall
+mic 800 900 1207
+capture
+talk 1 17 12 2 700 1 125
+snap 3 16384
+mic 1000 900 1208
+capture
+meter
+write 0
+talk 1 17 14 3 200 0 56
+mic 700 900 1209
+capture
+write 0
+talk 0 18 64 1 90 1 164
+snap 3 1400
+mic 700 3000 1210
+capture
+write 1
+talk 5 13 39 1 90 2 212
+snap 3 16384
+mic 1000 3000 1211
+capture
+meter
+write 0
+talk 4 14 13 1 90 2 147
+snap 0 1400
+mic 700 3000 1212
+capture
+write 1
+talk 1 17 17 1 40 0 12
+mic 480 900 1213
+capture
+meter
+write 0
+talk 2 11 11 2 90 1 243
+snap 2 16384
+mic 700 100 1214
+capture
+snap 3 16384
+mic 700 3000 1215
+capture
+write 1
+snap 3 16384
+set cl_voipSendTarget none
+mic 800 900 1216
+capture
+write 0
+talk 4 14 14 3 40 1 170
+snap 3 1400
+set cl_voipSendTarget all
+server 3 unmuteall
+mic 1000 3000 1217
+capture
+write 1
+talk 1 17 18 2 40 1 124
+snap 3 4000
+mic 480 20000 1218
+capture
+meter
+write 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 900 1219
+capture
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 100 1220
+capture
+meter
+write 0
+talk 1 17 20 3 40 2 138
+snap 3 16384
+mic 1000 100 1221
+capture
+write 0
+talk 7 8 0 2 0 3 163
+snap 4 1400
+mic 480 100 1222
+capture
+mic 3000 3000 1223
+capture
+set cl_voipSendTarget ALL
+mic 3000 100 1224
+capture
+meter
+write 1
+talk 1 17 23 2 200 2 79
+mic 700 3000 1225
+capture
+meter
+write 0
+snap 3 16384
+mic 1000 3000 1226
+capture
+write 0
+snap 1 16384
+load 1 65
+mic 3000 20000 1227
+capture
+write 0
+talk 0 18 65 1 40 0 229
+snap 3 16384
+mic 700 3000 1228
+capture
+write 0
+talk 6 18 24 3 0 0 156
+snap 3 1400
+mic 1000 900 1229
+capture
+meter
+write 1
+mic 480 900 1230
+capture
+write 0
+talk 5 13 40 1 200 1 34
+snap 3 4000
+set cl_voipSend 1
+mic 3000 20000 1231
+capture
+write 0
+talk 7 8 2 1 200 2 215
+snap 3 16384
+voip unmuteall
+mic 700 3000 1232
+capture
+meter
+write 1
+talk 4 14 17 1 200 3 46
+snap 0 16384
+set cl_voipSendTarget ALL
+mic 1000 900 1233
+capture
+meter
+write 0
+talk 0 18 66 2 0 1 144
+snap 3 16384
+mic 3000 20000 1234
+capture
+talk 0 18 63 3 40 2 241
+snap 0 16384
+set cl_voipSend 0
+mic 800 20000 1235
+capture
+write 1
+talk 4 15 0 3 40 3 77
+snap 3 4000
+mic 480 100 1236
+capture
+write 0
+snap 3 1400
+mic 480 3000 1237
+capture
+write 1
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 1238
+capture
+talk 4 15 3 2 40 0 79
+snap 3 1400
+mic 13000 100 1239
+capture
+write 0
+talk 1 18 0 2 90 2 243
+snap 5 4000
+mic 700 20000 1240
+capture
+write 0
+talk 5 13 80 3 40 3 236
+snap 3 16384
+server 1 muteall
+mic 480 20000 1241
+capture
+talk 1 18 2 1 200 1 88
+snap 3 16384
+voip unmuteall
+mic 1000 900 1242
+capture
+write 0
+snap 5 4000
+voip gain 4 0
+mic 700 900 1243
+capture
+write 0
+snap 3 1400
+set cl_voipSend 1
+load 7 0
+mic 700 900 1244
+capture
+write 0
+talk 0 18 66 2 0 2 231
+snap 3 16384
+mic 480 3000 1245
+capture
+meter
+write 0
+talk 6 18 27 3 40 1 58
+mic 800 20000 1246
+capture
+meter
+write 0
+mic 700 900 1247
+capture
+meter
+talk 6 18 30 3 700 1 178
+snap 3 4000
+mic 800 3000 1248
+capture
+meter
+write 0
+talk 0 19 0 1 0 1 82
+snap 0 4000
+mic 3000 20000 1249
+capture
+talk 7 8 3 3 700 3 76
+set cl_voipSendTarget all
+mic 700 100 1250
+capture
+meter
+talk 0 19 1 2 200 2 206
+snap 3 4000
+mic 1000 20000 1251
+capture
+write 1
+talk 0 19 3 3 200 0 214
+snap 3 4000
+mic 1000 3000 1252
+capture
+write 1
+talk 2 11 13 3 90 3 84
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 3000 1253
+capture
+meter
+write 0
+talk 0 19 6 3 90 4 13
+snap 3 4000
+set cl_voipSend 1
+server 7 hello
+mic 1000 20000 1254
+capture
+write 0
+set cl_voipSend 1
+mic 700 100 1255
+capture
+write 1
+talk 5 13 83 3 5000 3 68
+snap 3 1400
+load 0 0
+mic 3000 3000 1256
+capture
+meter
+write 1
+talk 6 18 33 2 40 2 107
+snap 5 1400
+server 0 ignore 80
+mic 3000 900 1257
+capture
+write 0
+talk 6 18 35 3 90 2 26
+snap 1 16384
+server 1 hello
+mic 480 100 1258
+capture
+write 1
+snap 5 16384
+mic 480 20000 1259
+capture
+write 0
+talk 2 12 0 3 0 2 117
+mic 1000 900 1260
+capture
+talk 5 13 86 1 700 4 35
+mic 480 3000 1261
+capture
+talk 0 19 9 2 40 1 49
+state 1 1 0
+voip ignore bob
+mic 800 3000 1262
+capture
+meter
+write 1
+snap 3 16384
+voip unmuteall
+mic 480 100 1263
+capture
+write 0
+talk 2 12 3 3 700 2 87
+snap 3 16384
+mic 800 20000 1264
+capture
+meter
+write 0
+talk 7 8 6 3 200 1 204
+snap 7 1400
+mic 13000 900 1265
+capture
+talk 0 19 11 2 0 1 32
+snap 3 1400
+set cl_voipSend 0
+voip gain 4 0
+mic 480 3000 1266
+capture
+meter
+write 0
+talk 5 13 87 2 0 2 107
+snap 3 4000
+set cl_voipSend 1
+voip unmuteall
+mic 480 3000 1267
+capture
+write 0
+snap 3 16384
+server 2 muteall
+mic 800 20000 1268
+capture
+meter
+write 1
+talk 5 14 0 1 700 0 1
+snap 3 1400
+set cl_voipSendTarget attacker
+mic 1000 3000 1269
+capture
+talk 6 18 38 2 0 2 249
+snap 3 4000
+mic 800 900 1270
+capture
+snap 3 4000
+mic 480 100 1271
+capture
+write 0
+mic 1000 100 1272
+capture
+write 0
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 100 1273
+capture
+write 1
+talk 4 15 5 2 40 1 136
+snap 0 1400
+set cl_voipSendTarget crosshair, spatial
+mic 3000 900 1274
+capture
+talk 0 19 13 3 90 3 80
+snap 1 1400
+mic 480 20000 1275
+capture
+write 0
+talk 7 8 9 2 40 2 43
+snap 3 16384
+mic 3000 100 1276
+capture
+write 0
+talk 7 8 11 3 700 1 193
+mic 700 3000 1277
+capture
+meter
+write 0
+talk 6 18 40 3 700 4 104
+snap 3 16384
+mic 800 100 1278
+capture
+write 1
+talk 7 8 14 2 200 0 210
+snap 1 16384
+mic 1000 900 1279
+capture
+write 1
+talk 2 12 6 3 0 2 33
+mic 800 20000 1280
+capture
+snap 0 16384
+state 1 1 0
+mic 1000 3000 1281
+capture
+write 1
+talk 7 8 16 1 200 3 217
+snap 1 16384
+mic 480 20000 1282
+capture
+talk 0 20 0 1 90 1 237
+snap 3 16384
+set cl_voipSendTarget crosshair, spatial
+mic 480 20000 1283
+capture
+write 0
+talk 6 18 43 2 0 0 196
+snap 3 4000
+mic 3000 900 1284
+capture
+meter
+talk 0 20 1 3 700 3 196
+snap 3 4000
+mic 800 900 1285
+capture
+write 0
+server 7 unmuteall
+mic 480 3000 1286
+capture
+write 0
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 1287
+capture
+write 0
+talk 4 15 7 1 90 3 168
+mic 3000 20000 1288
+capture
+talk 6 18 45 1 700 2 140
+snap 3 4000
+voip gain 3
+mic 480 100 1289
+capture
+talk 4 15 8 3 40 0 188
+mic 480 900 1290
+capture
+write 0
+mic 3000 900 1291
+capture
+snap 3 1400
+mic 800 3000 1292
+capture
+meter
+write 0
+talk 5 14 9 3 0 0 14
+mic 800 3000 1293
+capture
+write 0
+talk 5 15 0 1 700 2 7
+voip gain 1.5
+mic 480 100 1294
+capture
+meter
+write 1
+talk 5 15 1 1 40 0 30
+snap 3 4000
+voip gain 4 0.75
+server 3 unignore 1
+mic 3000 20000 1295
+capture
+talk 7 8 17 3 90 2 118
+snap 3 16384
+server 5 unmuteall
+mic 480 100 1296
+capture
+write 0
+talk 4 15 11 1 700 2 3
+set cl_voipSend 0
+mic 480 20000 1297
+capture
+write 1
+snap 3 16384
+set cl_voipSend 0
+mic 3000 3000 1298
+capture
+write 0
+snap 5 4000
+mic 700 100 1299
+capture
+write 0
+talk 5 15 2 1 0 0 40
+load 4 65
+mic 800 900 1300
+capture
+write 0
+talk 0 20 4 2 700 2 34
+snap 3 16384
+server 6 ignore 3
+mic 480 20000 1301
+capture
+talk 7 8 20 2 90 0 50
+snap 3 16384
+disconnect
+write 0
+wipe
+voip gain 1
+start
+state 1 1 0
+mic 700 3000 1302
+capture
+talk 7 8 22 2 40 2 44
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+voip gain 77
+mic 480 20000 1303
+capture
+talk 4 15 12 3 90 2 124
+mic 1000 3000 1304
+capture
+talk 4 15 15 2 90 3 235
+asks 1 62
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 700 100 1305
+capture
+meter
+write 0
+talk 5 15 3 2 700 1 215
+snap 3 1400
+mic 1000 20000 1306
+capture
+write 0
+talk 0 20 6 2 90 1 152
+mic 1000 100 1307
+capture
+meter
+talk 5 15 5 1 200 0 6
+snap 3 4000
+mic 1000 3000 1308
+capture
+write 1
+talk 4 15 17 2 200 1 180
+set cl_voipSend 1
+mic 480 900 1309
+capture
+meter
+talk 1 18 3 3 700 2 222
+mic 1000 3000 1310
+capture
+write 1
+snap 3 16384
+mic 3000 20000 1311
+capture
+meter
+write 0
+snap 2 4000
+mic 480 20000 1312
+capture
+meter
+write 1
+talk 1 18 6 2 200 3 170
+snap 3 16384
+set cl_voipSendTarget none
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 3000 1313
+capture
+write 0
+talk 5 15 6 3 200 1 198
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 20000 1314
+capture
+write 0
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 100 1315
+capture
+meter
+talk 7 8 24 3 200 1 27
+mic 480 100 1316
+capture
+write 0
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 100 1317
+capture
+meter
+write 0
+snap 3 16384
+mic 480 20000 1318
+capture
+write 0
+talk 4 15 19 3 90 1 64
+mic 3000 3000 1319
+capture
+meter
+write 0
+talk 4 15 22 1 0 3 129
+snap 2 4000
+mic 700 900 1320
+capture
+meter
+write 0
+talk 2 12 9 2 200 1 202
+snap 3 1400
+mic 1000 100 1321
+capture
+write 1
+talk 4 15 23 3 0 2 37
+snap 3 1400
+mic 1000 900 1322
+capture
+meter
+write 0
+snap 3 1400
+mic 3000 20000 1323
+capture
+meter
+write 1
+talk 5 15 9 3 90 2 108
+snap 3 1400
+mic 700 3000 1324
+capture
+meter
+talk 6 18 46 2 700 0 178
+snap 7 16384
+mic 1000 3000 1325
+capture
+meter
+write 0
+snap 3 1400
+server 5 unmuteall
+mic 800 3000 1326
+capture
+meter
+write 1
+talk 7 8 27 3 200 0 76
+mic 700 3000 1327
+capture
+meter
+talk 4 15 26 1 0 2 5
+snap 3 1400
+mic 800 900 1328
+capture
+talk 6 18 48 2 90 3 214
+mic 480 900 1329
+capture
+talk 4 15 66 3 200 2 115
+snap 3 16384
+mic 3000 3000 1330
+capture
+meter
+talk 5 15 12 2 0 1 45
+snap 3 4000
+mic 3000 20000 1331
+capture
+write 0
+talk 4 15 69 3 40 2 94
+snap 3 16384
+set cl_voipCaptureMult 0
+mic 1000 3000 1332
+capture
+write 0
+talk 6 18 50 2 90 1 207
+snap 3 16384
+server 5 unmuteall
+mic 700 20000 1333
+capture
+meter
+write 1
+talk 0 21 0 1 200 2 229
+snap 3 4000
+set cl_voipSendTarget 7,99999999999
+mic 1000 900 1334
+capture
+write 0
+snap 6 4000
+mic 700 3000 1335
+capture
+write 1
+talk 4 16 0 2 40 2 201
+snap 3 1400
+mic 800 900 1336
+capture
+write 0
+snap 5 4000
+mic 1000 20000 1337
+capture
+meter
+write 0
+talk 5 15 14 2 200 2 1
+snap 4 16384
+mic 480 100 1338
+capture
+write 0
+talk 5 15 16 3 40 3 190
+snap 3 16384
+server 5 muteall
+mic 3000 100 1339
+capture
+meter
+write 0
+talk 1 18 8 2 90 2 70
+mic 3000 100 1340
+capture
+meter
+write 0
+talk 1 18 10 3 200 3 174
+snap 1 4000
+mic 800 100 1341
+capture
+write 0
+talk 1 18 13 3 40 0 87
+server 5 unmuteall
+mic 3000 100 1342
+capture
+write 1
+snap 3 16384
+mic 480 20000 1343
+capture
+meter
+write 0
+snap 3 1400
+mic 800 3000 1344
+capture
+meter
+write 0
+mic 800 100 1345
+capture
+write 0
+mic 800 3000 1346
+capture
+write 0
+talk 5 15 19 2 200 0 157
+snap 3 4000
+mic 700 900 1347
+capture
+write 1
+talk 1 19 0 3 700 3 71
+mic 3000 100 1348
+capture
+meter
+write 0
+snap 3 1400
+voip unignore 4
+mic 1000 100 1349
+capture
+write 1
+snap 3 4000
+mic 1000 100 1350
+capture
+meter
+talk 0 21 1 3 200 2 107
+set cl_voip 1
+mic 480 900 1351
+capture
+meter
+write 0
+talk 0 21 4 1 90 0 61
+snap 4 1400
+set cl_voipSend 1
+voip gain 3
+mic 1000 3000 1352
+capture
+meter
+write 1
+talk 4 16 40 3 90 3 120
+snap 3 4000
+mic 800 900 1353
+capture
+write 0
+mic 3000 3000 1354
+capture
+meter
+talk 6 18 52 3 40 0 152
+snap 3 1400
+mic 480 3000 1355
+capture
+talk 5 15 21 1 90 2 87
+snap 6 16384
+mic 700 20000 1356
+capture
+write 0
+snap 3 16384
+mic 480 900 1357
+capture
+meter
+talk 7 8 30 3 90 0 122
+set cl_voip 1
+mic 1000 900 1358
+capture
+write 0
+snap 3 1400
+mic 1000 900 1359
+capture
+write 1
+snap 4 1400
+mic 3000 3000 1360
+capture
+meter
+talk 6 18 55 3 200 2 133
+snap 0 16384
+mic 480 100 1361
+capture
+talk 6 18 58 2 90 1 71
+server 3 ignore 80
+mic 480 3000 1362
+capture
+write 0
+talk 5 15 22 2 0 2 128
+snap 3 16384
+mic 700 3000 1363
+capture
+write 0
+talk 2 12 11 3 200 0 186
+snap 3 4000
+mic 3000 3000 1364
+capture
+meter
+write 0
+talk 7 8 27 2 0 2 88
+snap 6 4000
+mic 1000 20000 1365
+capture
+meter
+write 0
+snap 3 1400
+mic 1000 3000 1366
+capture
+meter
+write 0
+talk 5 15 62 2 200 3 209
+snap 3 4000
+server 4 unmuteall
+mic 800 100 1367
+capture
+meter
+talk 4 16 43 3 90 1 114
+snap 4 1400
+voip unignore 5
+mic 800 3000 1368
+capture
+meter
+write 0
+talk 4 17 0 3 0 2 162
+snap 3 1400
+mic 800 20000 1369
+capture
+write 0
+talk 0 21 5 2 200 3 105
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 3000 1370
+capture
+write 0
+snap 3 16384
+mic 700 20000 1371
+capture
+snap 3 16384
+mic 700 900 1372
+capture
+write 0
+server 5 unignore 0
+mic 3000 900 1373
+capture
+meter
+write 0
+talk 4 17 3 2 0 1 225
+set cl_voipSendTarget 7,99999999999
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 1000 3000 1374
+capture
+meter
+write 0
+talk 0 21 2 3 0 2 158
+snap 3 4000
+mic 800 3000 1375
+capture
+meter
+write 0
+talk 2 12 14 1 700 0 31
+snap 3 4000
+state 1 1 0
+server 7 hello
+mic 3000 20000 1376
+capture
+write 0
+talk 2 13 0 2 90 2 209
+snap 3 16384
+mic 1000 20000 1377
+capture
+write 0
+talk 4 17 5 2 90 0 34
+snap 2 4000
+set cl_voipSend 1
+load 2 0
+mic 700 900 1378
+capture
+meter
+write 0
+talk 1 19 3 2 90 3 37
+snap 3 16384
+mic 1000 900 1379
+capture
+meter
+write 0
+talk 4 17 7 2 700 2 67
+server 0 unmuteall
+mic 800 100 1380
+capture
+write 1
+talk 0 21 5 2 90 1 79
+mic 700 900 1381
+capture
+meter
+talk 2 13 2 2 90 3 27
+snap 4 4000
+mic 800 100 1382
+capture
+write 0
+snap 3 16384
+mic 1000 3000 1383
+capture
+meter
+talk 6 18 98 2 200 0 180
+mic 480 20000 1384
+capture
+meter
+write 0
+talk 2 13 4 2 90 2 45
+snap 3 16384
+mic 3000 20000 1385
+capture
+meter
+write 1
+talk 5 15 64 1 0 0 9
+voip gain 77
+mic 800 20000 1386
+capture
+write 0
+snap 3 4000
+set cl_voipSendTarget spatial,1,2
+mic 800 900 1387
+capture
+mic 700 900 1388
+capture
+write 0
+talk 2 13 6 2 200 1 125
+snap 0 4000
+voip gain x 2
+mic 3000 100 1389
+capture
+talk 6 18 100 1 200 1 163
+snap 2 16384
+mic 480 900 1390
+capture
+write 1
+talk 6 18 101 3 700 2 203
+snap 3 16384
+mic 700 3000 1391
+capture
+write 1
+mic 700 900 1392
+capture
+write 0
+talk 7 8 29 2 0 4 21
+voip unmuteall
+mic 700 20000 1393
+capture
+write 1
+talk 4 17 9 2 200 3 17
+set cl_voipSendTarget crosshair, spatial
+mic 1000 900 1394
+capture
+meter
+write 1
+talk 5 15 65 1 700 2 227
+snap 5 1400
+mic 700 3000 1395
+capture
+write 1
+snap 3 4000
+mic 3000 20000 1396
+capture
+write 0
+snap 4 1400
+set cl_voipSendTarget spatial all
+mic 800 20000 1397
+capture
+write 0
+talk 4 17 11 2 0 3 172
+snap 7 16384
+mic 3000 3000 1398
+capture
+meter
+snap 3 16384
+mic 3000 100 1399
+capture
+meter
+snap 3 4000
+mic 3000 100 1400
+capture
+meter
+write 1
+talk 1 19 5 2 700 2 33
+snap 3 1400
+mic 700 900 1401
+capture
+snap 1 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 100 1402
+capture
+write 1
+talk 0 21 7 1 40 0 198
+state 1 1 0
+mic 700 3000 1403
+capture
+talk 4 17 13 3 0 3 42
+snap 3 16384
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 3
+voip gain 3 1.25
+server 3 unmuteall
+server 3 unignore 3
+load 3 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 3000 1404
+capture
+meter
+talk 1 19 7 2 700 2 161
+snap 3 1400
+set cl_voipSend 0
+mic 480 100 1405
+capture
+write 0
+talk 6 19 0 3 0 2 146
+voip muteall
+mic 480 100 1406
+capture
+write 1
+talk 5 15 66 3 0 1 250
+snap 3 4000
+mic 700 3000 1407
+capture
+meter
+write 0
+talk 0 21 8 2 40 2 189
+snap 2 16384
+mic 480 900 1408
+capture
+write 0
+talk 5 15 71 1 200 2 49
+snap 3 16384
+mic 480 900 1409
+capture
+meter
+write 1
+talk 0 21 10 1 40 3 85
+load 1 65
+mic 480 100 1410
+capture
+talk 2 13 8 1 0 3 71
+snap 3 1400
+mic 3000 3000 1411
+capture
+talk 5 15 72 1 0 0 87
+snap 3 1400
+voip muteall
+mic 800 20000 1412
+capture
+write 0
+snap 3 4000
+mic 800 20000 1413
+capture
+meter
+talk 0 21 11 2 40 2 185
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 3000 1414
+capture
+meter
+write 0
+talk 5 15 73 1 0 3 113
+snap 7 1400
+set cl_voipSendTarget 7,99999999999
+mic 1000 20000 1415
+capture
+talk 5 15 74 3 40 0 56
+mic 13000 20000 1416
+capture
+write 0
+snap 3 4000
+set cl_voipSendTarget none
+mic 800 900 1417
+capture
+meter
+talk 2 13 5 2 0 2 167
+mic 480 100 1418
+capture
+meter
+write 1
+talk 1 20 0 1 700 1 91
+snap 3 4000
+mic 1000 900 1419
+capture
+write 0
+talk 5 15 77 3 90 2 187
+snap 3 16384
+server 0 unignore 3
+mic 1000 100 1420
+capture
+meter
+write 0
+talk 6 19 3 2 700 2 125
+snap 3 1400
+mic 700 3000 1421
+capture
+write 0
+snap 3 4000
+state 1 1 0
+mic 3000 3000 1422
+capture
+write 1
+talk 6 19 5 1 200 0 112
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 1
+voip gain 1 1.25
+server 3 unmuteall
+server 3 unignore 1
+load 1 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 100 1423
+capture
+meter
+write 0
+talk 2 13 7 1 200 2 33
+mic 1000 3000 1424
+capture
+write 0
+talk 4 17 16 3 90 2 156
+snap 6 4000
+voip 
+mic 480 900 1425
+capture
+write 1
+snap 3 4000
+state 1 1 0
+mic 480 100 1426
+capture
+write 0
+talk 2 13 8 3 90 4 16
+snap 3 4000
+mic 3000 900 1427
+capture
+snap 3 16384
+asks 0 13
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 900 1428
+capture
+meter
+write 0
+talk 5 15 80 1 90 3 201
+snap 0 1400
+set cl_voipSendTarget 1 2 63 64
+mic 3000 900 1429
+capture
+meter
+snap 4 4000
+server 0 unmuteall
+mic 1000 900 1430
+capture
+write 0
+talk 7 8 31 2 40 0 144
+snap 1 4000
+mic 3000 900 1431
+capture
+write 1
+talk 5 15 81 1 40 2 87
+snap 3 16384
+mic 800 20000 1432
+capture
+snap 3 1400
+set cl_voipSend 1
+set cl_voipSendTarget attacker
+mic 700 20000 1433
+capture
+write 0
+talk 7 8 33 3 40 3 230
+snap 3 4000
+mic 1000 100 1434
+capture
+meter
+write 0
+talk 1 21 0 3 0 0 69
+snap 3 16384
+mic 1000 100 1435
+capture
+mic 700 20000 1436
+capture
+talk 7 8 36 3 700 0 154
+snap 3 1400
+set rate 8000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 5
+voip gain 5 1.25
+server 3 unmuteall
+server 3 unignore 5
+load 5 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 480 3000 1437
+capture
+write 1
+talk 1 21 3 3 200 0 213
+mic 1000 20000 1438
+capture
+meter
+write 1
+talk 1 21 6 1 0 1 117
+snap 3 1400
+mic 3000 900 1439
+capture
+write 1
+talk 1 21 7 1 0 0 35
+snap 3 4000
+mic 480 20000 1440
+capture
+write 0
+talk 6 19 45 3 200 1 193
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 2
+voip gain 2 1.25
+server 3 unmuteall
+server 3 unignore 2
+load 2 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 800 900 1441
+capture
+write 0
+talk 0 21 13 1 200 2 213
+snap 4 4000
+mic 480 20000 1442
+capture
+write 0
+talk 5 15 82 1 200 1 208
+snap 3 1400
+mic 3000 3000 1443
+capture
+meter
+write 0
+snap 6 16384
+server 1 unignore 3
+mic 800 20000 1444
+capture
+meter
+write 1
+talk 5 15 83 2 90 2 6
+snap 3 1400
+set cl_voipUseVAD 0
+mic 1000 100 1445
+capture
+write 0
+talk 1 21 8 1 90 3 229
+voip muteall
+mic 1000 3000 1446
+capture
+meter
+talk 4 17 19 2 90 0 27
+mic 800 20000 1447
+capture
+meter
+talk 0 21 14 1 0 3 174
+mic 700 20000 1448
+capture
+write 1
+talk 2 13 5 2 90 0 124
+mic 3000 3000 1449
+capture
+meter
+write 0
+snap 3 1400
+state 1 1 0
+mic 700 3000 1450
+capture
+write 1
+snap 3 4000
+voip gain x 2
+mic 480 20000 1451
+capture
+write 0
+talk 6 20 0 1 700 1 215
+snap 3 16384
+mic 1000 100 1452
+capture
+write 1
+talk 5 15 85 2 90 0 193
+snap 5 4000
+mic 480 900 1453
+capture
+write 0
+snap 3 4000
+mic 800 100 1454
+capture
+write 0
+load 3 0
+mic 800 900 1455
+capture
+meter
+talk 5 16 0 2 40 0 225
+mic 480 20000 1456
+capture
+meter
+write 1
+talk 5 16 2 3 40 1 215
+snap 3 1400
+mic 480 900 1457
+capture
+write 0
+talk 5 17 0 1 90 2 45
+snap 3 1400
+mic 800 100 1458
+capture
+meter
+write 0
+talk 4 17 28 2 90 0 94
+snap 3 4000
+mic 480 900 1459
+capture
+write 0
+snap 3 16384
+voip unmuteall
+mic 3000 900 1460
+capture
+talk 6 20 9 2 0 1 220
+snap 3 1400
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 7
+voip gain 7 1.25
+server 3 unmuteall
+server 3 unignore 7
+load 7 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 3000 1461
+capture
+meter
+write 1
+snap 7 4000
+set cl_voipSendTarget spatial all
+mic 480 3000 1462
+capture
+meter
+snap 3 16384
+voip gain 4 0.75
+mic 1000 900 1463
+capture
+write 0
+talk 5 17 1 2 40 3 126
+snap 6 4000
+set cl_voipSend 1
+mic 800 3000 1464
+capture
+meter
+write 0
+talk 4 17 30 3 700 0 39
+mic 700 900 1465
+capture
+meter
+write 1
+talk 0 21 15 1 200 0 111
+snap 3 16384
+mic 1000 3000 1466
+capture
+write 0
+talk 6 20 49 3 40 1 144
+snap 3 1400
+mic 480 3000 1467
+capture
+write 0
+talk 2 13 7 1 0 0 60
+snap 3 16384
+asks 7 72
+mic 13000 3000 1468
+capture
+talk 5 18 0 3 0 0 185
+snap 3 1400
+mic 480 100 1469
+capture
+write 1
+talk 1 22 0 2 40 1 82
+snap 3 1400
+disconnect
+write 0
+wipe
+voip gain 1
+start
+state 1 1 0
+mic 3000 20000 1470
+capture
+write 1
+talk 2 13 8 3 90 2 118
+mic 800 100 1471
+capture
+write 0
+talk 1 23 0 1 40 3 83
+load 4 0
+mic 800 20000 1472
+capture
+talk 1 23 9 2 200 1 2
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 0
+voip gain 0 1.25
+server 3 unmuteall
+server 3 unignore 0
+load 0 0
+load 3 0
+set cl_voipCaptureMult 2.0
+mic 3000 20000 1473
+capture
+write 1
+mic 1000 100 1474
+capture
+meter
+talk 4 17 33 3 40 4 132
+mic 800 900 1475
+capture
+write 0
+snap 3 16384
+load 0 0
+mic 800 20000 1476
+capture
+meter
+talk 5 18 3 2 700 3 3
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 4
+voip gain 4 1.25
+server 3 unmuteall
+server 3 unignore 4
+load 4 0
+load 3 0
+set cl_voipCaptureMult 2.0
+voip unignore 0
+mic 800 900 1477
+capture
+write 1
+snap 0 4000
+mic 800 3000 1478
+capture
+write 0
+talk 5 18 5 2 0 0 120
+snap 3 4000
+set cl_voipSend 0
+voip gain 4 0.75
+mic 480 900 1479
+capture
+write 0
+talk 1 23 6 1 90 0 196
+mic 700 900 1480
+capture
+write 1
+talk 0 21 16 2 0 4 107
+snap 3 16384
+mic 480 3000 1481
+capture
+meter
+write 0
+talk 7 8 33 1 200 3 47
+snap 3 4000
+mic 480 900 1482
+capture
+meter
+write 1
+snap 3 16384
+mic 800 100 1483
+capture
+write 1
+talk 5 18 7 3 90 1 3
+snap 3 16384
+set cl_voipSendTarget spatial
+mic 3000 3000 1484
+capture
+write 0
+talk 0 21 18 2 90 0 210
+snap 3 1400
+mic 3000 20000 1485
+capture
+write 0
+talk 6 20 52 2 40 1 66
+snap 3 4000
+mic 800 900 1486
+capture
+write 0
+snap 3 1400
+mic 800 3000 1487
+capture
+meter
+write 1
+talk 0 21 58 2 40 4 161
+snap 3 1400
+mic 700 3000 1488
+capture
+write 0
+talk 0 21 60 3 700 0 94
+snap 3 4000
+server 3 hello
+mic 700 900 1489
+capture
+write 0
+talk 0 21 69 3 200 0 233
+mic 700 900 1490
+capture
+meter
+talk 4 17 42 2 40 2 139
+snap 3 1400
+mic 1000 20000 1491
+capture
+meter
+write 0
+talk 2 13 11 3 0 3 147
+mic 1000 100 1492
+capture
+write 0
+talk 6 20 54 2 200 3 3
+snap 3 4000
+state 1 1 0
+set cl_voip 1
+set sv_voip 1
+set rate 25000
+voip unmuteall
+voip unignore 6
+voip gain 6 1.25
+server 3 unmuteall
+server 3 unignore 6
+load 6 0
+load 3 0
+set cl_voipCaptureMult 2.0
+server 3 muteall
+mic 1000 900 1493
+capture
+write 0
+talk 0 21 72 2 40 0 9
+snap 3 4000
+mic 1000 20000 1494
+capture
+write 1
+talk 4 17 44 3 0 2 192
+snap 3 16384
+set cl_voipSendTarget 1 2 63 64
+state 1 1 0
+mic 700 3000 1495
+capture
+write 0
+mic 1000 900 1496
+capture
+write 0
+snap 3 4000
+voip gain 3
+mic 480 3000 1497
+capture
+write 0
+snap 3 16384
+mic 700 100 1498
+capture
+mic 1000 100 1499
+capture
+meter
+snap 6 4000

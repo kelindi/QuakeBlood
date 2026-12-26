@@ -32,7 +32,18 @@ void Cvar_Set(const char *name, const char *value) {
 	c->string = strdup(value); c->value = atof(value); c->integer = atoi(value);
 }
 int Cvar_VariableIntegerValue(const char *name) { return 0; }
-void QDECL Com_Printf(const char *f, ...) {}
+// Console output counts from the end of init on; lines start with "p ".
+static int started;
+void QDECL Com_Printf(const char *f, ...) {
+	static char line[4096]; static int n;
+	if (!started || !strncmp(f, "%p", 2)) return;	// an address
+	va_list a; va_start(a, f); n += vsnprintf(line + n, sizeof line - n, f, a); va_end(a);
+	for (char *e; (e = strchr(line, '\n')); ) {
+		*e = 0; printf("p %s\n", line);
+		n -= e + 1 - line; memmove(line, e + 1, n + 1);
+	}
+}
+int snd_mode;	// soundCompressionMethod to use where S_LoadSound could; build.sh patches it in
 void QDECL Com_DPrintf(const char *f, ...) {}
 void QDECL Com_Error(int code, const char *f, ...) {
 	va_list a; va_start(a, f); vfprintf(stderr, f, a); va_end(a); fputc('\n', stderr); exit(1);
@@ -40,7 +51,8 @@ void QDECL Com_Error(int code, const char *f, ...) {
 int Com_Milliseconds(void) { return now_ms; }
 int Sys_Milliseconds(void) { return now_ms; }
 void Cmd_RemoveCommand(const char *n) {}
-qboolean CL_VideoRecording(void) { return qfalse; }
+static int recording;
+qboolean CL_VideoRecording(void) { return recording; }
 void CL_WriteAVIAudioFrame(const byte *b, int n) {}
 // zeroed, so that reads past the end of a sound are repeatable
 void *Hunk_AllocateTempMemory(int n) { return calloc(1, n + 64); }
@@ -135,7 +147,19 @@ static const char *opt(void) { char *w = word(); return strcmp(w, "-") ? w : "";
 
 static soundInterface_t si;
 static void special(const char *cmd);	// init, update and dump
-static sfxHandle_t reg(const char *name) { return si.RegisterSound(name, qfalse); }
+static struct { char name[64]; sfxHandle_t h; } seen[1024];
+static int num_seen;
+static sfxHandle_t reg(const char *name) {
+	sfxHandle_t h = si.RegisterSound(name, qtrue);
+	int i = 0;
+	while (i < num_seen && strcmp(seen[i].name, name)) i++;
+	if (i == num_seen) { strcpy(seen[num_seen++].name, name); seen[i].h = h; }
+	return h;
+}
+static sfxHandle_t handle(const char *name) {
+	for (int i = 0; i < num_seen; i++) if (!strcmp(seen[i].name, name)) return seen[i].h;
+	return 0;
+}
 
 int main(int argc, char **argv) {
 	static char line[4096];
@@ -144,6 +168,7 @@ int main(int argc, char **argv) {
 	s_musicVolume = Cvar_Get("s_musicvolume", "0.25", 0);
 	s_muted = Cvar_Get("s_muted", "0", 0);
 	s_doppler = Cvar_Get("s_doppler", "1", 0);
+	cl_aviFrameRate = Cvar_Get("cl_aviFrameRate", "25", 0);
 	while (fgets(line, sizeof line, stdin)) {
 		char *c = strtok(line, " \n");
 		if (!c || *c == '#') continue;
@@ -154,6 +179,16 @@ int main(int argc, char **argv) {
 		} else if (!strcmp(c, "reg")) { char *n = word(); printf("reg %s %d\n", n, reg(n) != 0); }
 		else if (!strcmp(c, "time")) now_ms = num();
 		else if (!strcmp(c, "cvar")) { char n[64]; strcpy(n, word()); Cvar_Set(n, word()); }
+		else if (!strcmp(c, "megs")) Cvar_Set("com_soundMegs", word());
+		else if (!strcmp(c, "compress")) { char *w = word(); snd_mode = *w == 'a' ? 1 : *w == 'w' ? 2 : 3; }
+		else if (!strcmp(c, "again")) { int e = num(), ch = num(); si.StartSound(NULL, e, ch, handle(word())); }
+		else if (!strcmp(c, "badhandle")) {
+			vec3_t z = { 0, 0, 0 };
+			si.StartSound(NULL, 5, 0, 9999); si.StartLocalSound(-1, 0);
+			si.AddLoopingSound(5, z, z, 9999); si.AddRealLoopingSound(5, z, z, 9999);
+		} else if (!strcmp(c, "list")) si.SoundList();
+		else if (!strcmp(c, "info")) si.SoundInfo();
+		else if (!strcmp(c, "video")) { char *w = word(); recording = atof(w) > 0; Cvar_Set("cl_aviFrameRate", w); }
 		else if (!strcmp(c, "ent")) { int e = num(); vec3_t v; vec(v); si.UpdateEntityPosition(e, v); }
 		else if (!strcmp(c, "listen")) {
 			int e = num(); vec3_t v, a[3]; vec(v); vec(a[0]); vec(a[1]); vec(a[2]);

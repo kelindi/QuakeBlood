@@ -55,6 +55,8 @@ struct Base {
     loops: Vec<Loop> = []
     /// entities with an active loop, rebuilt by add_loop_sounds
     active: Vec<u64> = []
+    /// those it got to
+    used: Vec<u64> = []
     loop_frame: i32 = 0
     listener: i32 = 0
     listener_origin: q.Vec3 = q.Vec3.ZERO
@@ -69,9 +71,11 @@ struct Base {
     raw_end: Vec<i32> = []
     /// paintbuffer: left, right, left, ...
     paint: Vec<i32> = []
-    music: i32 = -1
-    music_loop: i32 = -1
-    music_at: u64 = 0
+    scratch: Scratch = Scratch {}
+    /// clc.aviSoundFrameRemainder
+    video_remainder: f32 = 0.0
+    /// s_backgroundStream is not NULL
+    music_on: bool = false
     music_bytes: Vec<u8> = []
 }
 
@@ -82,6 +86,7 @@ priv fn base_init(mut s: System, config: Config) {
     s.base.raw_end = Vec.filled(MAX_RAW_STREAMS, 0)
     for _ in 0..MAX_RAW_STREAMS { s.base.raw.push(RawRing {}) }
     s.base.paint = Vec.filled(PAINTBUFFER_SIZE * 2, 0)
+    s.base.scratch = Scratch.new()
     channel_setup(mut s)
 }
 
@@ -155,9 +160,12 @@ priv fn steal_channel(b: Base, entity: i32, now: i32) -> Option<u64> {
 }
 
 /// S_Base_StartSoundEx
-priv fn base_start(mut s: System, origin: Option<q.Vec3>, entity: i32, channel: i32, sfx: i32, local: bool) {
+priv fn base_start(mut s: System, origin: Option<q.Vec3>, entity: i32, channel: i32, handle: i32, local: bool) {
     if s.base.sound_muted { return }
-    if sfx < 0 || sfx.to_u64() >= s.sfx.len() { return }
+    let .Some(sfx) = playable(mut s, handle, if local { "^3S_StartLocalSound:" } else { "^3S_StartSound:" }) else { return }
+    let h = sfx.to_u64()
+    if !s.sfx[h].in_memory { want(mut s, h) }
+    if s.cvars.s_show == 1 { s.log.push_str("${s.base.painted} : ${s.sfx[h].name}\n") }
     let now = s.now
     let allowed: i32 = if entity == s.base.listener { 8 } else { 4 }
     let full_volume = local || base_hearing_through(s.base, entity, origin)
@@ -170,6 +178,7 @@ priv fn base_start(mut s: System, origin: Option<q.Vec3>, entity: i32, channel: 
         }
     }
     if in_play > allowed { return }
+    s.sfx[h].last_used = now
     let i: u64 = 0
     if s.base.free.len() > 0 {
         i = s.base.free[s.base.free.len() - 1]
@@ -225,10 +234,16 @@ priv fn base_clear_loops(mut s: System, kill_all: bool) {
     s.base.loop_channels.clear()
 }
 
-/// S_Base_AddLoopingSound and S_Base_AddRealLoopingSound. C drops the game when the sound has no
-/// samples; here it may just not have arrived yet, so it is skipped.
-priv fn base_add_loop(mut s: System, e: u64, origin: q.Vec3, velocity: q.Vec3, sfx: i32, real: bool) {
-    if s.base.sound_muted || sfx < 0 || sfx.to_u64() >= s.sfx.len() || s.sfx[sfx.to_u64()].length == 0 { return }
+/// S_Base_AddLoopingSound and S_Base_AddRealLoopingSound. A sound that has not arrived yet is skipped.
+priv fn base_add_loop(mut s: System, e: u64, origin: q.Vec3, velocity: q.Vec3, handle: i32, real: bool) fails { EmptySound } {
+    if s.base.sound_muted { return }
+    let .Some(sfx) = playable(mut s, handle, if real { "^3S_AddRealLoopingSound:" } else { "^3S_AddLoopingSound:" }) else { return }
+    let h = sfx.to_u64()
+    if !s.sfx[h].in_memory { want(mut s, h) }
+    if s.sfx[h].length == 0 {
+        if s.sfx[h].state == .Wanted || s.silent_missing { return }
+        fail EmptySound { sfx }
+    }
     let l = s.base.loops[e]
     l.origin = origin
     l.active = true
@@ -265,10 +280,12 @@ priv fn add_loop_sounds(mut b: Base) {
     b.loop_channels.clear()
     b.loop_frame = b.loop_frame.wrapping_add(1)
     b.active.clear()
+    b.used.clear()
     for e in 0..MAX_ENTITIES { if b.loops[e].active { b.active.push(e) } }
     for i in 0..b.active.len() {
         let l = b.loops[b.active[i]]
         if l.merge_frame == b.loop_frame { continue }
+        b.used.push(b.active[i])
         let (left, right) = spatialize_origin(b, l.origin, if l.kill { 127 } else { 90 })
         for j in i + 1..b.active.len() {
             let e = b.active[j]
@@ -314,6 +331,9 @@ priv fn base_respatialize(mut s: System, entity: i32, origin: q.Vec3, forward: q
         s.base.channels[i] = c
     }
     add_loop_sounds(mut s.base)
+    let now = s.now
+    // every active loop counts as used, unless the channels ran out first
+    for e in s.base.used { s.sfx[s.base.loops[e].sfx.to_u64()].last_used = now }
 }
 
 /// S_ScanChannelStarts
@@ -333,6 +353,14 @@ priv fn scan_channel_starts(mut s: System) {
 
 /// S_GetSoundtime. The float sums lose whole samples late in a long session, as they do in C.
 priv fn get_sound_time(mut s: System, played: i64) {
+    if s.recording_fps > 0.0 {
+        let frame: f32 = std.f32.max(s.rate.to_f32() / std.f32.min(s.recording_fps, 1000.0), 1.0) + s.base.video_remainder
+        let whole = frame.to_i32()
+        s.base.sound_time += whole
+        s.base.video_remainder = frame - whole.to_f32()
+        return
+    }
+    s.base.video_remainder = 0.0
     if s.base.painted > 0x4000_0000 {
         // time to chop things off to avoid 32 bit limits
         s.base.epoch = played - played % s.base.full_samples.to_i64()
@@ -347,9 +375,22 @@ priv fn get_sound_time(mut s: System, played: i64) {
     }
 }
 
+/// What s_show 2 prints.
+priv fn show_channels(mut s: System) {
+    let total: i32 = 0
+    for c in s.base.channels {
+        if c.sfx >= 0 && (c.left != 0 || c.right != 0) {
+            s.log.push_str("${c.left} ${c.right} ${s.sfx[c.sfx.to_u64()].name}\n")
+            total += 1
+        }
+    }
+    s.log.push_str("----($total)---- painted: ${s.base.painted}\n")
+}
+
 /// S_Base_Update and S_Update_
 priv fn base_update(mut s: System, played: i64) {
     if s.base.sound_muted { return }
+    if s.cvars.s_show == 2 { show_channels(mut s) }
     update_background_track(mut s)
     let this_time: f32 = s.now.to_f32()
     get_sound_time(mut s, played)

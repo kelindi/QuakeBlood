@@ -40,16 +40,6 @@ struct RawQueue {
     buffers: Vec<RawBuffer> = []
 }
 
-/// The background track. C streams it through four small buffers; here the whole track is in memory.
-@derive(Copy)
-struct Music {
-    /// musicSourceHandle; -1 when no music plays
-    src: i32 = -1
-    /// what is playing, and what follows for ever
-    current: i32 = -1
-    again: i32 = -1
-}
-
 /// S_AL_AllocateStreamChannel for a source without a position, and S_AL_MusicSourceGet.
 priv fn stream_source(mut s: System) -> i32 {
     let .Some(i) = src_alloc(mut s, PRI_STREAM) else { return -1 }
@@ -87,19 +77,22 @@ priv fn al_raw_samples(mut s: System, n: u64, rate: u32, width: u32, channels: u
         s.al.streams[n].first = 0
     }
     if s.al.streams[n].queued == MAX_STREAM_BUFFERS { return }
-    if s.al.streams[n].buffers.len() == 0 {
-        for _ in 0..MAX_STREAM_BUFFERS { s.al.streams[n].buffers.push(RawBuffer {}) }
-    }
-    let at = (s.al.streams[n].first + s.al.streams[n].queued) % MAX_STREAM_BUFFERS
-    let frames = data.len() / (width * channels).to_u64()
-    decode_pcm(mut s.al.streams[n].buffers[at].pcm, width, data, frames * channels.to_u64())
-    s.al.streams[n].buffers[at].rate = rate
-    s.al.streams[n].buffers[at].channels = channels
-    s.al.streams[n].buffers[at].frames = frames
-    s.al.streams[n].queued += 1
+    s.al.streams[n].push(rate, width, channels, data)
     let i = s.al.streams[n].src.to_u64()
     if entity < 0 { set_gain(mut s, i, volume * s.cvars.s_volume * s.cvars.s_al_gain) }
     if !s.al.streams[n].playing { play_stream(mut s, n) }
+}
+
+/// alBufferData and alSourceQueueBuffers, on the next free buffer.
+priv fn RawQueue.push(mut r: RawQueue, rate: u32, width: u32, channels: u32, data: [u8]) {
+    if r.buffers.len() == 0 { for _ in 0..MAX_STREAM_BUFFERS { r.buffers.push(RawBuffer {}) } }
+    let at = (r.first + r.queued) % MAX_STREAM_BUFFERS
+    let frames = data.len() / (width * channels).to_u64()
+    decode_pcm(mut r.buffers[at].pcm, width, data, frames * channels.to_u64())
+    r.buffers[at].rate = rate
+    r.buffers[at].channels = channels
+    r.buffers[at].frames = frames
+    r.queued += 1
 }
 
 priv fn play_stream(mut s: System, n: u64) {
@@ -109,12 +102,16 @@ priv fn play_stream(mut s: System, n: u64) {
     s.al.streams[n].playing = true
 }
 
+/// alSourceUnqueueBuffers, for all that have been played.
+priv fn unqueue_played(mut r: RawQueue) {
+    r.first = (r.first + r.processed) % MAX_STREAM_BUFFERS
+    r.queued -= r.processed
+    r.processed = 0
+}
+
 /// S_AL_StreamUpdate
 priv fn update_stream(mut s: System, n: u64) {
-    let done = s.al.streams[n].processed
-    s.al.streams[n].first = (s.al.streams[n].first + done) % MAX_STREAM_BUFFERS
-    s.al.streams[n].queued -= done
-    s.al.streams[n].processed = 0
+    unqueue_played(mut s.al.streams[n])
     if s.al.srcs[s.al.streams[n].src.to_u64()].state == .Stopped {
         s.al.streams[n].playing = false
         if s.al.streams[n].queued == 0 {
@@ -154,41 +151,83 @@ priv fn release_stream_of(mut s: System, i: u64) {
     }
 }
 
+/// NUM_MUSIC_BUFFERS and MUSIC_BUFFER_SIZE
+const MUSIC_BUFFERS: u64 = 4
+const MUSIC_BUFFER_SIZE: u64 = 4096
+
 /// S_AL_StopBackgroundTrack
 priv fn al_stop_music(mut s: System) {
-    if s.al.music.src < 0 { return }
-    let i = s.al.music.src.to_u64()
-    s.al.music = Music {}
-    al_stop(mut s.al.srcs[i])
-    s.al.srcs[i].locked = false
-    src_kill(mut s, i)
+    if s.al.streams[MUSIC_QUEUE].src < 0 { return }
+    free_stream(mut s, MUSIC_QUEUE)
+    s.music.close_all()
 }
 
 /// S_AL_StartBackgroundTrack
 priv fn al_start_music(mut s: System, intro: str, loop_track: str) {
     al_stop_music(mut s)
-    let again = if loop_track.len() == 0 { find_name(mut s, intro) } else { find_name(mut s, loop_track) }
-    let .Some(l) = again else { return }
-    let first = l
-    if intro.len() > 0 && find_name(mut s, intro) is .Some(h) { first = h }
+    if intro.len() == 0 && loop_track.len() == 0 { return }
     let src = stream_source(mut s)
     if src < 0 { return }
-    s.al.music = Music { src, current: first.to_i32(), again: l.to_i32() }
+    s.al.streams[MUSIC_QUEUE].src = src
+    s.al.streams[MUSIC_QUEUE].first = 0
+    s.music.loop_name = cut_name(if loop_track.len() == 0 { intro } else { loop_track })
+    // it doesn't matter whether the intro can be opened; the important part is the loop
+    if intro.len() > 0 && loop_track.len() > 0 && intro != loop_track { s.music.open(intro, true) }
+    let name = s.music.loop_name.clone()
+    s.music.open(name, false)
     set_gain(mut s, src.to_u64(), s.cvars.s_al_gain * s.cvars.s_musicvolume)
-    al_play(mut s.al.srcs[src.to_u64()])
 }
 
-/// S_AL_MusicUpdate
+/// S_AL_MusicProcess: queues one more buffer. False if the host has not sent the data yet, or the
+/// music has ended for good.
+priv fn queue_music(mut s: System) -> bool {
+    loop {
+        let buf = std.mem.take(mut s.base.music_bytes)
+        let got = s.music.read(MUSIC_BUFFER_SIZE, mut buf)
+        if got == .Data {
+            let t = 0u64
+            s.al.streams[MUSIC_QUEUE].push(s.music.tracks[t].rate, s.music.tracks[t].width, s.music.tracks[t].channels, buf)
+        }
+        s.base.music_bytes = move buf
+        match got {
+            .Data => { return true }
+            .Wait => { return false }
+            .Failed => {
+                if s.music.tracks.len() > 1 && s.music.tracks[0].intro {
+                    s.music.advance()
+                } else {
+                    al_stop_music(mut s)
+                    return false
+                }
+            }
+            .End => {
+                if !s.music.tracks[0].intro && s.music.tracks[0].total == 0 {
+                    // we have no data to buffer, so buffer silence
+                    s.al.streams[MUSIC_QUEUE].push(22050, 2, 1, [0u8, 0u8])
+                    return true
+                }
+                s.music.advance()
+            }
+        }
+    }
+}
+
+/// S_AL_MusicUpdate, and the end of S_AL_StartBackgroundTrack, which has to wait for the host here.
 priv fn update_music(mut s: System) {
-    let m = s.al.music
-    if m.src < 0 { return }
-    // a missing intro is skipped; without the loop there is no music
-    if s.sfx[m.again.to_u64()].state == .Missing || (s.sfx[m.again.to_u64()].state == .Loaded && s.sfx[m.again.to_u64()].frames == 0) {
+    if s.al.streams[MUSIC_QUEUE].src < 0 { return }
+    // without the loop there is no music
+    let last = s.music.tracks.len() - 1
+    if !s.al.streams[MUSIC_QUEUE].playing && s.music.tracks[last].state == .Failed {
         al_stop_music(mut s)
         return
     }
-    if s.sfx[m.current.to_u64()].state == .Missing { s.al.music.current = m.again }
-    set_gain(mut s, m.src.to_u64(), s.cvars.s_al_gain * s.cvars.s_musicvolume)
+    unqueue_played(mut s.al.streams[MUSIC_QUEUE])
+    while s.al.streams[MUSIC_QUEUE].queued < MUSIC_BUFFERS && queue_music(mut s) {}
+    if s.al.streams[MUSIC_QUEUE].src < 0 { return }
+    let i = s.al.streams[MUSIC_QUEUE].src.to_u64()
+    // hitches can starve the source, which stops it; this starts it again
+    if s.al.srcs[i].state != .Playing && s.al.streams[MUSIC_QUEUE].queued == MUSIC_BUFFERS { play_stream(mut s, MUSIC_QUEUE) }
+    set_gain(mut s, i, s.cvars.s_al_gain * s.cvars.s_musicvolume)
 }
 
 /// PannerNode, equalpower and inverse distance: the volume left and right of a mono source.
@@ -324,6 +363,9 @@ enum Feed {
     Silence
 }
 
+/// In frames: a buffer this close to its end has ended.
+const ROUNDING: f64 = 0.000001
+
 /// Finds what plays next on a source, moving on past buffers that have run out. Stops the source at
 /// the end.
 priv fn feed(mut s: System, i: u64, queue: i32) -> Feed {
@@ -335,25 +377,19 @@ priv fn feed(mut s: System, i: u64, queue: i32) -> Feed {
             if done >= s.al.streams[n].queued { break }
             let b = (s.al.streams[n].first + done) % MAX_STREAM_BUFFERS
             let frames = s.al.streams[n].buffers[b].frames.to_f64()
-            if c.offset < frames { return .Stream { queue: n, buffer: b } }
-            s.al.srcs[i].offset = c.offset - frames
+            if c.offset < frames - ROUNDING { return .Stream { queue: n, buffer: b } }
+            s.al.srcs[i].offset = std.f64.max(c.offset - frames, 0.0f64)
             s.al.streams[n].processed += 1
             continue
         }
-        let music = s.al.music.src == i.to_i32()
-        let h = if music { s.al.music.current } else { c.buffer }
-        if h < 0 { break }
-        let f = s.sfx[h.to_u64()].frames.to_f64()
+        let h = c.buffer
+        if h < 0 || s.sfx[h.to_u64()].state == .Missing { break }
+        // with s_alPrecache 0 it may still be on its way
         if s.sfx[h.to_u64()].state != .Loaded { return .Silence }
-        if c.offset < f { return .Sound(h.to_u64()) }
-        if music {
-            // the loop is still on its way
-            if s.sfx[s.al.music.again.to_u64()].state != .Loaded { return .Silence }
-            s.al.music.current = s.al.music.again
-        } else if !c.repeat || f <= 0.0f64 {
-            break
-        }
-        s.al.srcs[i].offset = c.offset - f
+        let f = s.sfx[h.to_u64()].frames.to_f64()
+        if c.offset < f - ROUNDING { return .Sound(h.to_u64()) }
+        if !c.repeat { break }
+        s.al.srcs[i].offset = std.f64.max(c.offset - f, 0.0f64)
     }
     al_stop(mut s.al.srcs[i])
     .Silence
@@ -362,8 +398,8 @@ priv fn feed(mut s: System, i: u64, queue: i32) -> Feed {
 /// Mixes one source into the block.
 priv fn mix_source(mut s: System, i: u64, count: u64) {
     let queue: i32 = -1
-    if s.al.srcs[i].stream || (s.al.srcs[i].locked && s.al.music.src != i.to_i32()) {
-        for n in 0..MAX_RAW_STREAMS { if s.al.streams[n].src == i.to_i32() { queue = n.to_i32() } }
+    if s.al.srcs[i].stream || s.al.srcs[i].locked {
+        for n in 0..=MUSIC_QUEUE { if s.al.streams[n].src == i.to_i32() { queue = n.to_i32() } }
         if queue < 0 { return }
     }
     let shift = al_doppler(s, s.al.srcs[i])
@@ -430,14 +466,8 @@ priv fn mix_source(mut s: System, i: u64, count: u64) {
 priv fn after_sound(s: System, i: u64, h: u64) -> (f32, f32) {
     let f = s.sfx[h].frames
     let channels = s.sfx[h].channels
-    let next = h
-    if s.al.music.src == i.to_i32() {
-        next = s.al.music.again.to_u64()
-    } else if !s.al.srcs[i].repeat {
-        return first_frame(s.sfx[h].pcm[(f - 1) * channels.to_u64()..], channels)
-    }
-    if s.sfx[next].pcm.len() == 0 { return first_frame(s.sfx[h].pcm[(f - 1) * channels.to_u64()..], channels) }
-    first_frame(s.sfx[next].pcm, s.sfx[next].channels)
+    if s.al.srcs[i].repeat { return first_frame(s.sfx[h].pcm, channels) }
+    first_frame(s.sfx[h].pcm[(f - 1) * channels.to_u64()..], channels)
 }
 
 priv fn after_buffer(s: System, n: u64, b: u64) -> (f32, f32) {
@@ -455,8 +485,18 @@ priv fn after_buffer(s: System, n: u64, b: u64) -> (f32, f32) {
 priv fn al_mix(mut s: System, count: u64) {
     s.out_f32.reserve(count * 2)
     for _ in 0..count * 2 { s.out_f32.push(0.0) }
-    for i in 0..SOURCES { if s.al.srcs[i].active && s.al.srcs[i].state == .Playing { mix_source(mut s, i, count) } }
+    for i in 0..s.al.srcs.len() { if s.al.srcs[i].active && s.al.srcs[i].state == .Playing { mix_source(mut s, i, count) } }
     s.out_frames = count
+    // the listener's AL_GAIN
+    if s.gain != 1.0 || s.last_gain != 1.0 {
+        let n = std.num.min(s.al.ramp, count)
+        for i in 0..count {
+            let g = if i < n { s.last_gain + (s.gain - s.last_gain) * (i.to_f32() / n.to_f32()) } else { s.gain }
+            s.out_f32[i * 2] = s.out_f32[i * 2] * g
+            s.out_f32[i * 2 + 1] = s.out_f32[i * 2 + 1] * g
+        }
+        s.last_gain = s.gain
+    }
     if s.format == .F32 {
         for i in 0..count * 2 { s.out_f32[i] = std.f32.min(std.f32.max(s.out_f32[i], -1.0), 1.0) }
         return

@@ -1,452 +1,692 @@
-reg sound/feedback/15_seconds.wav 1
-reg sound/feedback/3_frags.wav 1
-reg sound/feedback/opening_13.wav 1
-reg sound/feedback/psa_3wavesremaining.wav 1
-reg sound/feedback/psa_5wavesdetected.wav 1
-reg sound/feedback/psa_6wavesremaining.wav 1
-reg sound/feedback/psa_8wavesdetected.wav 1
-reg sound/feedback/psa_9wavesremaining.wav 1
-reg sound/feedback/psa_allsystemsnormal.wav 1
-reg sound/feedback/psa_battledroneformationdetected.wav 1
-reg sound/feedback/psa_centralcontainmentunderattack.wav 1
-reg sound/feedback/psa_reactormeltdownimminent.wav 1
-reg sound/feedback/psa_selfdestructsequenceinitialized.wav 1
-reg sound/feedback/psa_unauthorizedmainframecomputer.wav 1
-reg sound/feedback/psa_waveremaining.wav 1
-reg sound/feedback/survival_bonus_start.wav 1
+reg sound/feedback/hit.wav 0
+reg sound/items/damage2.wav 1
 reg sound/items/flight.wav 1
-reg sound/items/powerup.wav 1
-reg sound/items/wearoff.wav 1
-reg sound/misc/w_pkup.wav 1
-reg sound/player/footsteps/death1.wav 1
+reg sound/items/invisibility.wav 1
+reg sound/items/m_health.wav 1
+reg sound/items/protect.wav 1
+reg sound/items/regen.wav 1
+reg sound/items/s_health.wav 1
+reg sound/items/use_medkit.wav 1
+reg sound/misc/am_pkup.wav 1
+reg sound/misc/ar3_pkup.wav 1
+reg sound/misc/menu3.wav 1
+reg sound/misc/silence.wav 1
+reg sound/movers/doors/dr1_strt.wav 1
+reg sound/movers/switches/butn2.wav 1
+reg sound/player/footsteps/boot2.wav 1
+reg sound/player/footsteps/clank1.wav 1
+reg sound/player/footsteps/clank4.wav 1
+reg sound/player/footsteps/energy3.wav 1
+reg sound/player/footsteps/flesh2.wav 1
 reg sound/player/footsteps/mech1.wav 1
 reg sound/player/footsteps/mech4.wav 1
-reg sound/player/footsteps/step3.wav 1
-reg sound/player/gurp1.wav 1
-reg sound/player/mech/death1.wav 1
-reg sound/player/mech/pain100_1.wav 1
-reg sound/player/mech/pain75_1.wav 1
-reg sound/player/visor/death3.wav 1
-reg sound/player/visor/falling1.wav 1
-reg sound/player/visor/pain25_1.wav 1
-reg sound/player/visor/taunt.wav 1
+reg sound/player/footsteps/splash3.wav 1
+reg sound/player/footsteps/step2.wav 1
+reg sound/player/fry.wav 1
+reg sound/player/gibimp3.wav 1
+reg sound/player/gurp2.wav 1
+reg sound/player/sarge/death2.wav 1
+reg sound/player/sarge/fall1.wav 1
+reg sound/player/sarge/jump1.wav 1
+reg sound/player/sarge/pain50_1.wav 1
+reg sound/player/talk.wav 1
 reg sound/player/watr_un.wav 1
-reg sound/weapons/gorgon/gorgon_fire.wav 1
-reg sound/weapons/gravityhook/grav_contact.wav 1
-reg sound/weapons/grenadelauncher/gl_impact.wav 1
-reg sound/weapons/hurricane/hurricane_fire2.wav 1
-reg sound/weapons/longshot/longshot_fire1.wav 1
-reg sound/weapons/longshot/longshot_fire4.wav 1
-reg sound/weapons/machinegun/machgf2b.wav 1
+reg sound/weapons/change.wav 1
+reg sound/weapons/grenade/hgrenb2a.wav 1
+reg sound/weapons/lightning/lg_hit2.wav 1
+reg sound/weapons/machinegun/buletby1.wav 1
+reg sound/weapons/machinegun/machgf3b.wav 1
+reg sound/weapons/machinegun/ric2.wav 1
+reg sound/weapons/melee/fsthum.wav 1
 reg synth/s8.wav 1
 reg synth/st16.wav 1
 reg synth/st8.wav 1
 reg synth/tiny.wav 1
 reg synth/chunk.wav 1
 reg synth/odd.wav 1
+p ^3WARNING: could not find sound/none/missing.wav - using default
 reg sound/none/missing.wav 0
-u 512 9216 13c30f3d 0 s 3cf70671
-u 1085 6656 844617c9 0 s 341c8216
-u 1702 7680 87775c8d 0 s 196392bb
-u 2584 11264 0c03b88a 0 s f6f6eb83
-u 3201 9216 2db39b6d 0 s 3635cc20
-u 4171 12800 ba67f825 0 s 4f2cb024
-u 4876 11776 9e892d03 0 s 34ddafe9
-u 5890 14336 7cf29d58 0 s ba283189
-u 6551 12800 b4c425f9 0 s badf3628
-u 7080 12288 a01574c5 0 s 467d97a9
-u 7785 14336 51a763a7 0 s 5cbb2f8a
-u 8755 17408 d26c1ace 0 s 1fbdeb34
-u 9460 16384 05faf263 0 s 36dfe62d
-u 10165 16896 7d4884f4 0 s bbe8e6fc
-u 10650 15360 40778393 0 s 7de3b966
-u 11399 18432 1a5353ff 0 s 7d69f3d7
-u 12148 19456 1ef9b5ef 0 s 2c1bfbd7
-u 12765 18432 8493dc1d 0 s 6c85bc81
-u 13294 18432 dd9ecb1d 0 s dc19abdf
-u 14043 21504 d059adeb 0 s 08ddd82d
-u 14925 23552 6d6b438c 0 s b49dca86
-u 15939 24576 f5831fce 0 s 360e410c
-u 16776 25088 7db65854 0 s cedf6053
-u 17261 22016 d078afb0 0 s deac04fd
-u 18275 26624 ce6470ad 0 s 2fe4cdc2
-u 18892 24576 b890a530 0 s c169ce1e
-u 19509 25600 c91154f5 0 s 49a1148d
-u 19994 24576 78b44e24 0 s 35c3cfce
-u 20787 28672 a2c94df6 0 s efb73ff3
-u 21713 30208 a5cd3ff7 0 s ac1074a5
-u 22639 31232 f5fd519d 0 s 5700352b
-u 23212 28672 eda0bc4e 0 s ffb9a7f3
-u 24049 32256 302019e4 0 s bca969cf
-u 24886 32768 49db8997 0 s 964a291d
-u 25547 31744 fc73b0ee 0 s 7307944f
-u 26032 30720 4bbc9411 0 s 73f72382
-u 26914 35328 a21e581b 0 s c1019cc6
-u 27796 36352 abebefde 0 s 2224cc7f
-u 28545 35840 ee4ae99f 0 s 905c56fe
-u 29559 37888 7e7344dc 0 s 55920dce
-c 0 sound/feedback/15_seconds.wav 6 2 29559 127 127
-c 1 synth/tiny.wav 2 3 28545 42 84
-c 2 sound/feedback/psa_8wavesdetected.wav 11 7 28545 7 7
-c 3 sound/items/powerup.wav 3 6 28545 127 127
-c 4 sound/items/powerup.wav 5 5 27796 0 0
-c 5 sound/items/flight.wav 3 1 27796 127 127
-c 6 sound/items/powerup.wav 2 2 27796 42 84
-c 7 sound/items/flight.wav 5 1 27796 0 0
-c 8 sound/weapons/gorgon/gorgon_fire.wav 11 2 26914 0 0
-c 9 sound/misc/w_pkup.wav 4 5 26914 0 0
-c 10 sound/feedback/psa_8wavesdetected.wav 3 1 26914 127 127
-c 11 sound/player/mech/pain75_1.wav 1 0 26914 0 0
-c 12 synth/chunk.wav 4 6 26914 0 0
-c 13 sound/weapons/machinegun/machgf2b.wav 7 0 26032 0 0
-c 14 sound/weapons/gravityhook/grav_contact.wav 11 2 26032 0 0
-c 15 sound/feedback/psa_6wavesremaining.wav 11 1 23212 0 0
-c 16 sound/items/powerup.wav 7 5 23212 0 0
-c 17 sound/weapons/gorgon/gorgon_fire.wav 11 5 23212 0 0
-c 18 sound/feedback/psa_selfdestructsequenceinitialized.wav 1 1 23212 0 0
-c 19 sound/feedback/psa_battledroneformationdetected.wav 8 2 26032 0 0
-c 20 sound/feedback/psa_allsystemsnormal.wav 9 0 22639 0 5
-c 21 sound/feedback/psa_allsystemsnormal.wav 10 2 21713 0 0
-c 22 sound/feedback/psa_8wavesdetected.wav 7 7 21713 0 0
-c 23 synth/s8.wav 3 7 21713 127 127
-c 24 sound/misc/w_pkup.wav 3 6 20787 127 127
-c 25 sound/items/wearoff.wav 0 1 19509 0 0
-c 26 sound/player/mech/death1.wav 3 6 19509 127 127
-c 27 sound/player/watr_un.wav 5 2 29559 127 127
-c 28 synth/s8.wav 9 4 29559 127 127
-c 29 sound/feedback/psa_6wavesremaining.wav 9 5 18892 0 5
-c 30 sound/feedback/psa_waveremaining.wav 6 2 18275 0 0
-c 31 sound/weapons/grenadelauncher/gl_impact.wav 10 3 18275 0 0
-c 32 sound/feedback/psa_selfdestructsequenceinitialized.wav 2 1 18275 42 84
-c 33 sound/weapons/gravityhook/grav_contact.wav 4 2 17261 0 0
-c 34 sound/player/footsteps/step3.wav 2 1 17261 0 0
-c 35 sound/feedback/3_frags.wav 3 1 17261 127 127
-c 36 sound/feedback/psa_centralcontainmentunderattack.wav 8 0 17261 0 0
-c 37 sound/weapons/longshot/longshot_fire1.wav 7 3 17261 0 0
-c 38 sound/items/powerup.wav 9 1 18892 0 5
-c 39 sound/feedback/psa_selfdestructsequenceinitialized.wav 9 5 16776 0 5
-c 40 sound/feedback/3_frags.wav 9 3 16776 0 5
-c 41 sound/weapons/hurricane/hurricane_fire2.wav 2 6 16776 9 40
-c 42 sound/feedback/15_seconds.wav 3 1 15939 127 127
-c 43 sound/weapons/gorgon/gorgon_fire.wav 0 5 15939 0 0
-c 44 sound/player/visor/pain25_1.wav 10 4 24886 0 0
-c 45 sound/feedback/psa_centralcontainmentunderattack.wav 3 1 12765 127 127
-c 46 sound/feedback/15_seconds.wav 3 7 12148 127 127
-c 47 sound/player/mech/pain100_1.wav 8 5 12148 0 0
-c 48 sound/player/mech/pain100_1.wav 3 1 11399 127 127
-c 49 sound/player/footsteps/death1.wav 3 6 11399 127 127
-c 50 sound/weapons/hurricane/hurricane_fire2.wav 3 0 11399 0 0
-c 51 sound/player/footsteps/mech1.wav 3 6 25547 127 127
-c 52 sound/feedback/psa_5wavesdetected.wav 10 2 11399 0 0
-c 53 sound/player/mech/pain100_1.wav 2 1 10650 0 0
-c 54 sound/weapons/longshot/longshot_fire1.wav 8 7 10650 0 0
-c 55 sound/items/flight.wav 3 7 10650 127 127
-c 56 sound/feedback/psa_5wavesdetected.wav 0 1 10165 0 0
-c 57 sound/feedback/psa_centralcontainmentunderattack.wav 10 7 10165 33 4
-c 58 sound/weapons/longshot/longshot_fire1.wav 9 7 10165 0 5
-c 59 sound/player/visor/falling1.wav 3 1 10165 127 127
-c 60 sound/weapons/gorgon/gorgon_fire.wav 2 2 10165 0 0
-c 61 sound/feedback/psa_unauthorizedmainframecomputer.wav 2 4 9460 42 84
-c 62 sound/player/mech/death1.wav 6 5 9460 0 0
-c 63 sound/misc/w_pkup.wav 8 6 10650 0 0
-c 64 sound/weapons/longshot/longshot_fire1.wav 10 6 8755 0 0
-c 65 sound/feedback/psa_5wavesdetected.wav 11 7 8755 0 0
-c 66 sound/feedback/15_seconds.wav 6 1 8755 0 0
-c 67 sound/feedback/psa_centralcontainmentunderattack.wav 3 6 8755 127 127
-c 68 sound/feedback/psa_5wavesdetected.wav 6 5 20787 0 0
-c 69 synth/s8.wav 2 5 20787 42 84
-c 70 sound/player/gurp1.wav 6 4 6551 0 0
-c 71 sound/feedback/psa_centralcontainmentunderattack.wav 3 7 6551 0 0
-c 72 sound/weapons/longshot/longshot_fire1.wav 7 5 6551 0 0
-c 73 sound/feedback/psa_centralcontainmentunderattack.wav 4 1 5890 0 0
-c 74 sound/weapons/longshot/longshot_fire1.wav 3 3 19509 30 21
-c 75 sound/player/mech/pain100_1.wav 9 6 4876 0 5
-c 76 sound/feedback/psa_6wavesremaining.wav 10 3 4171 0 0
-c 77 sound/player/gurp1.wav 10 5 4171 0 0
-c 78 sound/feedback/psa_centralcontainmentunderattack.wav 3 6 4171 127 127
-c 79 sound/items/wearoff.wav 2 4 4171 0 0
-c 80 sound/player/mech/pain75_1.wav 7 2 4171 0 0
-c 81 sound/feedback/psa_waveremaining.wav 2 3 18275 0 0
-c 82 sound/player/visor/death3.wav 3 1 3201 127 127
-c 83 sound/player/visor/falling1.wav 3 5 3201 127 127
-c 84 sound/feedback/psa_9wavesremaining.wav 3 3 3201 127 127
-c 85 sound/items/flight.wav 3 3 3201 127 127
-c 86 sound/feedback/psa_3wavesremaining.wav 3 1 2584 127 127
-c 87 sound/feedback/psa_8wavesdetected.wav 10 5 1702 0 0
-c 88 sound/weapons/hurricane/hurricane_fire2.wav 3 3 1702 127 127
-c 89 sound/player/gurp1.wav 3 1 1702 127 127
-c 90 sound/feedback/psa_9wavesremaining.wav 2 3 16776 42 84
-c 91 sound/feedback/psa_8wavesdetected.wav 5 5 1702 0 0
-c 92 sound/player/visor/falling1.wav 7 7 1085 0 0
-c 93 sound/player/footsteps/death1.wav 0 0 15939 0 0
-c 94 sound/weapons/machinegun/machgf2b.wav 1 1 1085 0 0
-c 95 sound/items/wearoff.wav 3 1 512 127 127
-u 30000 34816 9127866a 0 s ffb4c4ee
-u 30441 34816 2f0c058c 0 s e8660a30
-u 31234 38912 c85e56aa 0 s 5091f9c2
-u 31895 38400 4c80fcb3 0 s b2faa800
-u 32512 38400 a7befd9a 0 s c126a09e
-u 33305 40960 11fc5488 0 s 98389ad2
-u 34319 43008 8f35fd8d 0 s 1f9665ce
-u 35201 43520 4ad6443d 0 s 031baa5e
-u 35906 42496 86ffa80b 0 s b98031e5
-u 36655 44032 37040534 0 s 310efc76
-u 37537 46080 4fa5b7c6 0 s fe8a6703
-u 38419 47104 a3ed784c 0 s 00a4c308
-u 39124 46080 2d017ec0 0 s cc567c65
-u 40138 48640 38609a5e 0 s ab404662
-u 40711 46080 25e14d80 0 s b29e7489
-u 41240 46080 618b184b 0 s 728c0823
-u 42077 50176 0ce79100 0 s d76614c4
-u 42959 51712 93c683cb 0 s 96c90b51
-u 43400 48128 103035be 0 s f0444ddb
-u 44105 50688 eff5dc05 0 s 9d31b294
-u 44854 52224 06add94c 0 s bf9435c0
-u 45691 53760 a35c786f 0 s 7b6a351d
-u 46132 50688 89280b20 0 s 7406598a
-u 46661 51712 ade6669a 0 s 5c61511f
-u 47102 51712 5f514ca4 0 s 684b6576
-u 47851 55296 f194920a 0 s ec57407e
-u 48688 56832 cd9f89bf 0 s 6fb622f5
-u 49261 54784 721e32e4 0 s 8ceb4d3a
-u 50143 58880 4045da6b 0 s 1e92e2b9
-u 51113 59904 a772f5df 0 s 6359d564
-u 51730 57856 0e633059 0 s 4a230fd9
-u 52215 56832 e73f1191 0 s b9c7c9f2
-u 52656 57344 cfd2b8d5 0 s 6e21a8e7
-u 53449 60928 feb2163f 0 s ae4c71c6
-u 54066 59904 5c52415e 0 s 8f67937d
-u 54903 62976 08afb126 0 s b216a027
-u 55432 60416 f972a164 0 s f26d1ab8
-u 55873 60416 78dea188 0 s 044f5138
-u 56446 61952 23758174 0 s 8b31deb7
-u 57372 66048 8282127f 0 s 150fd9d6
-c 0 sound/player/visor/taunt.wav 6 5 47851 20 7
-c 1 synth/st8.wav 8 0 53449 0 0
-c 2 sound/feedback/psa_8wavesdetected.wav 11 7 28545 4 8
-c 3 sound/items/powerup.wav 3 6 28545 127 127
-c 4 sound/player/visor/death3.wav 5 6 41240 11 39
-c 5 sound/items/flight.wav 3 1 27796 127 127
-c 6 sound/player/footsteps/mech4.wav 2 6 47851 0 0
-c 7 sound/feedback/psa_selfdestructsequenceinitialized.wav 5 1 46661 1 17
-c 8 sound/player/gurp1.wav 3 7 53449 127 127
-c 9 sound/player/visor/falling1.wav 4 1 50143 0 0
-c 10 sound/feedback/psa_8wavesdetected.wav 3 1 26914 127 127
-c 11 sound/player/footsteps/mech1.wav 1 1 53449 0 0
-c 12 sound/items/flight.wav 6 1 55873 20 7
-c 13 sound/feedback/psa_selfdestructsequenceinitialized.wav 5 5 52656 0 0
-c 14 sound/player/mech/death1.wav 8 0 48688 0 0
-c 15 sound/feedback/psa_unauthorizedmainframecomputer.wav 3 6 54903 127 127
-c 16 sound/player/gurp1.wav 7 1 40711 0 0
-c 17 sound/feedback/psa_6wavesremaining.wav 3 6 50143 127 127
-c 18 sound/feedback/psa_centralcontainmentunderattack.wav 3 1 52656 127 127
-c 19 sound/feedback/psa_6wavesremaining.wav 8 7 35201 0 0
-c 20 sound/feedback/psa_allsystemsnormal.wav 3 7 47851 127 127
-c 21 synth/chunk.wav 4 2 54066 0 0
-c 22 sound/feedback/psa_8wavesdetected.wav 7 7 21713 0 0
-c 23 sound/player/visor/pain25_1.wav 3 1 46661 63 63
-c 24 sound/weapons/longshot/longshot_fire4.wav 7 4 46661 0 0
-c 25 sound/feedback/psa_selfdestructsequenceinitialized.wav 3 7 43400 127 127
-c 26 sound/player/mech/death1.wav 3 6 19509 127 127
-c 27 sound/weapons/machinegun/machgf2b.wav 5 7 47102 0 0
-c 28 sound/feedback/psa_9wavesremaining.wav 5 3 42959 0 0
-c 29 sound/feedback/psa_centralcontainmentunderattack.wav 9 6 42077 0 0
-c 30 sound/feedback/psa_8wavesdetected.wav 6 5 39124 20 7
-c 31 sound/feedback/opening_13.wav 3 3 42077 127 127
-c 32 sound/weapons/longshot/longshot_fire1.wav 3 6 42077 0 0
-c 33 sound/feedback/psa_9wavesremaining.wav 4 7 35201 0 0
-c 34 sound/player/footsteps/mech4.wav 5 4 55873 0 0
-c 35 sound/feedback/3_frags.wav 3 1 17261 127 127
-c 36 sound/player/visor/falling1.wav 8 7 31234 1 6
-c 37 sound/player/mech/pain75_1.wav 7 0 37537 0 0
-c 38 sound/player/gurp1.wav 3 7 42959 127 127
-c 39 sound/weapons/grenadelauncher/gl_impact.wav 9 4 37537 0 0
-c 40 sound/feedback/psa_9wavesremaining.wav 3 7 52215 127 127
-c 41 sound/player/visor/pain25_1.wav 2 3 55873 32 93
-c 42 sound/feedback/15_seconds.wav 3 1 15939 127 127
-c 43 sound/feedback/psa_centralcontainmentunderattack.wav 2 0 41240 32 93
-c 44 sound/items/powerup.wav 9 7 39124 0 0
-c 45 sound/feedback/psa_centralcontainmentunderattack.wav 3 1 12765 127 127
-c 46 sound/feedback/15_seconds.wav 3 7 12148 127 127
-c 47 sound/feedback/psa_allsystemsnormal.wav 8 0 42959 0 0
-c 48 sound/player/mech/pain75_1.wav 2 5 54903 0 0
-c 49 sound/player/footsteps/death1.wav 3 6 11399 127 127
-c 50 synth/st8.wav 11 5 54066 0 0
-c 51 sound/feedback/opening_13.wav 6 7 44105 20 7
-c 52 sound/player/mech/pain100_1.wav 3 3 37537 127 127
-c 53 sound/feedback/psa_unauthorizedmainframecomputer.wav 3 1 36655 0 0
-c 54 sound/weapons/longshot/longshot_fire1.wav 8 7 10650 0 0
-c 55 sound/player/visor/death3.wav 7 2 44105 0 0
-c 56 sound/feedback/3_frags.wav 3 7 36655 127 127
-c 57 sound/feedback/psa_centralcontainmentunderattack.wav 10 7 10165 6 30
-c 58 sound/weapons/longshot/longshot_fire1.wav 9 7 10165 0 0
-c 59 sound/player/visor/falling1.wav 3 1 10165 127 127
-c 61 sound/feedback/psa_allsystemsnormal.wav 4 7 50143 0 0
-c 62 sound/feedback/15_seconds.wav 4 3 54903 0 0
-c 63 sound/feedback/psa_5wavesdetected.wav 8 3 46661 0 0
-c 64 sound/feedback/survival_bonus_start.wav 6 3 50143 0 0
-c 65 sound/feedback/psa_5wavesdetected.wav 11 7 8755 0 0
-c 66 sound/feedback/psa_reactormeltdownimminent.wav 3 7 54903 127 127
-c 67 sound/feedback/psa_centralcontainmentunderattack.wav 3 6 8755 127 127
-c 68 sound/feedback/psa_unauthorizedmainframecomputer.wav 3 7 43400 127 127
-c 69 sound/player/footsteps/mech4.wav 8 3 55432 0 17
-c 70 sound/feedback/psa_3wavesremaining.wav 6 6 55432 0 0
-c 71 sound/feedback/psa_centralcontainmentunderattack.wav 3 7 6551 0 0
-c 72 sound/player/watr_un.wav 7 2 43400 0 0
-c 73 sound/items/powerup.wav 3 7 49261 127 127
-c 74 sound/weapons/longshot/longshot_fire1.wav 3 3 19509 12 35
-c 75 sound/feedback/15_seconds.wav 3 7 35906 127 127
-c 76 sound/feedback/psa_centralcontainmentunderattack.wav 3 0 55432 63 63
-c 77 sound/player/footsteps/death1.wav 10 0 31234 34 39
-c 78 sound/feedback/psa_centralcontainmentunderattack.wav 3 6 4171 127 127
-c 79 sound/feedback/psa_8wavesdetected.wav 2 3 55432 32 93
-c 80 sound/feedback/3_frags.wav 7 4 42959 0 0
-c 81 sound/feedback/psa_allsystemsnormal.wav 2 3 42077 0 0
-c 82 sound/feedback/psa_battledroneformationdetected.wav 11 1 49261 34 4
-c 83 sound/player/visor/falling1.wav 3 5 3201 127 127
-c 84 sound/feedback/psa_9wavesremaining.wav 3 3 3201 127 127
-c 85 sound/feedback/psa_selfdestructsequenceinitialized.wav 7 3 55873 0 0
-c 86 sound/feedback/psa_3wavesremaining.wav 3 1 2584 127 127
-c 87 sound/items/flight.wav 7 7 51113 0 0
-c 89 sound/feedback/15_seconds.wav 8 1 45691 0 0
-c 90 sound/items/powerup.wav 2 1 55873 32 93
-c 91 sound/player/mech/pain100_1.wav 3 6 33305 127 127
-c 92 sound/player/visor/falling1.wav 7 7 1085 0 0
-c 93 sound/player/visor/falling1.wav 3 1 40711 127 127
-c 95 sound/items/wearoff.wav 3 1 512 127 127
-u 58033 64512 d84f35be 0 s ae75d818
-u 58474 62976 2455a9a0 0 s b955ea79
-u 59047 64512 d634a5e8 0 s b52d86d8
-u 59708 66048 fa3e8fe2 0 s c88677d4
-u 60237 65024 79d92223 0 s 387a0d34
-u 61163 69632 ab480f61 0 s 14079be7
-u 62089 70656 90296d85 0 s 749f0a97
-u 62882 70656 b5318bce 0 s 97c2f3d0
-u 63896 72704 4924b248 0 s 7bd273d5
-u 64778 73216 82e7594e 0 s f5286df5
-u 65263 69632 8ee9295d 0 s c5397fc6
-u 66100 74240 83d4a052 0 s f1dbfcbd
-u 66937 75264 671fb4f2 0 s fa3817d1
-u 67510 73216 969d29c5 0 s 141de0ff
-u 67951 72704 3b663723 0 s 4f2f66f5
-u 68568 74240 eafe157f 0 s ef36bd6e
-u 69405 77312 42eb9645 0 s 25e4bad8
-u 70331 78848 0b597786 0 s 197e74ba
-u 70816 75264 5212bd70 0 s bd39a1d1
-u 71433 77312 6bb427a5 0 s 65b9daa6
-u 72138 78848 b0548d85 0 s e3b8551a
-u 73152 81920 ea7e45c5 0 s 9fc6f840
-u 73681 78848 1966ac25 0 s 156d47c5
-u 74298 80384 b2a49785 0 s 70c43884
-u 74739 79360 94e034e5 0 s 4526e14f
-u 75224 79872 3d0ef460 0 s 396be2db
-u 76194 84992 f1afadb4 0 s 42a7f3d1
-u 76943 83968 877ca0ef 0 s 95b999f7
-u 77780 86016 39ea3d50 0 s b1b26f7c
-u 78397 84480 7ab6b823 0 s 28c3c139
-u 79102 86016 86b1223e 0 s 06793fce
-u 79543 83968 235407b2 0 s aabf48c2
-u 79984 84480 a674396c 0 s 87d57d95
-u 80689 87552 5457c4c7 0 s 5504d999
-u 81350 87552 97bb0caf 0 s 5dc4ed02
-u 82187 90112 10095bd0 0 s 2409f1c8
-u 82716 87552 587fbaed 0 s d8bca5fa
-u 83598 92160 0e14468a 0 s 39bda416
-u 84347 91648 c195ef9b 0 s 80908512
-u 85317 93696 02600de8 0 s 52ae2f68
-c 0 sound/player/mech/death1.wav 6 3 84347 43 4
-c 1 sound/player/footsteps/death1.wav 1 6 79102 0 1
-c 2 sound/feedback/psa_8wavesdetected.wav 11 7 28545 12 3
-c 3 sound/items/powerup.wav 3 6 28545 127 127
-c 4 sound/items/flight.wav 5 1 79984 0 0
-c 5 sound/player/mech/pain100_1.wav 2 7 61163 0 0
-c 6 sound/feedback/15_seconds.wav 3 1 62089 0 0
-c 7 sound/feedback/psa_reactormeltdownimminent.wav 5 3 78397 43 40
-c 8 sound/player/gurp1.wav 3 7 53449 127 127
-c 9 sound/player/footsteps/step3.wav 4 0 79102 0 0
-c 10 sound/feedback/psa_8wavesdetected.wav 3 1 26914 127 127
-c 11 sound/player/footsteps/death1.wav 11 6 75224 20 31
-c 12 synth/st16.wav 9 5 79102 0 0
-c 13 sound/feedback/psa_5wavesdetected.wav 5 6 79102 0 0
-c 14 sound/weapons/hurricane/hurricane_fire2.wav 3 3 79102 127 127
-c 15 sound/feedback/psa_unauthorizedmainframecomputer.wav 3 6 54903 127 127
-c 16 sound/player/footsteps/death1.wav 3 6 65263 127 127
-c 17 sound/feedback/psa_6wavesremaining.wav 3 6 50143 127 127
-c 18 sound/feedback/psa_centralcontainmentunderattack.wav 3 1 52656 127 127
-c 19 sound/feedback/psa_6wavesremaining.wav 8 7 35201 0 0
-c 20 sound/feedback/psa_allsystemsnormal.wav 3 7 47851 127 127
-c 21 sound/items/flight.wav 4 6 73681 0 0
-c 22 sound/feedback/psa_8wavesdetected.wav 7 7 21713 0 0
-c 23 sound/feedback/psa_3wavesremaining.wav 3 1 83598 127 127
-c 24 sound/player/footsteps/death1.wav 2 2 79984 56 70
-c 25 sound/feedback/psa_selfdestructsequenceinitialized.wav 3 7 43400 127 127
-c 26 sound/player/mech/death1.wav 3 6 19509 127 127
-c 27 sound/weapons/machinegun/machgf2b.wav 5 7 47102 43 40
-c 28 synth/s8.wav 5 7 85317 127 127
-c 29 sound/feedback/psa_reactormeltdownimminent.wav 10 6 84347 27 28
-c 30 sound/weapons/machinegun/machgf2b.wav 3 1 62089 127 127
-c 31 sound/feedback/opening_13.wav 3 3 42077 127 127
-c 32 sound/weapons/longshot/longshot_fire1.wav 3 6 42077 0 0
-c 33 sound/feedback/psa_9wavesremaining.wav 4 7 35201 0 0
-c 34 sound/player/mech/death1.wav 3 7 69405 127 127
-c 35 sound/feedback/3_frags.wav 3 1 17261 127 127
-c 36 sound/player/visor/falling1.wav 8 7 31234 8 3
-c 37 sound/feedback/opening_13.wav 3 1 62089 127 127
-c 38 sound/player/gurp1.wav 3 7 42959 127 127
-c 39 sound/player/visor/taunt.wav 3 6 62089 127 127
-c 40 sound/feedback/psa_9wavesremaining.wav 3 7 52215 127 127
-c 41 sound/feedback/psa_5wavesdetected.wav 3 1 72138 127 127
-c 42 sound/feedback/15_seconds.wav 3 1 15939 127 127
-c 43 sound/player/mech/death1.wav 3 7 85317 127 127
-c 44 sound/items/powerup.wav 9 7 39124 0 0
-c 45 sound/feedback/psa_centralcontainmentunderattack.wav 3 1 12765 127 127
-c 46 sound/feedback/15_seconds.wav 3 7 12148 127 127
-c 47 sound/player/footsteps/death1.wav 3 1 69405 48 19
-c 48 sound/feedback/psa_unauthorizedmainframecomputer.wav 2 3 83598 0 0
-c 49 sound/player/footsteps/death1.wav 3 6 11399 127 127
-c 50 sound/player/visor/taunt.wav 8 6 81350 33 51
-c 51 sound/feedback/opening_13.wav 6 7 44105 0 0
-c 52 sound/player/visor/falling1.wav 10 3 81350 0 0
-c 53 sound/feedback/psa_unauthorizedmainframecomputer.wav 3 1 36655 0 0
-c 54 sound/weapons/longshot/longshot_fire1.wav 8 7 10650 0 0
-c 55 sound/feedback/psa_centralcontainmentunderattack.wav 3 2 74739 127 127
-c 56 sound/feedback/3_frags.wav 3 7 36655 127 127
-c 57 sound/feedback/psa_centralcontainmentunderattack.wav 10 7 10165 28 11
-c 58 sound/weapons/longshot/longshot_fire1.wav 9 7 10165 0 0
-c 59 sound/player/visor/falling1.wav 3 1 10165 127 127
-c 60 sound/feedback/psa_centralcontainmentunderattack.wav 3 1 84347 127 127
-c 61 sound/feedback/psa_allsystemsnormal.wav 4 7 50143 0 0
-c 62 sound/weapons/longshot/longshot_fire1.wav 4 5 75224 0 0
-c 63 sound/player/footsteps/step3.wav 3 7 76943 127 127
-c 64 sound/weapons/grenadelauncher/gl_impact.wav 3 7 85317 127 127
-c 65 sound/feedback/psa_5wavesdetected.wav 11 7 8755 20 31
-c 66 sound/feedback/psa_reactormeltdownimminent.wav 3 7 54903 127 127
-c 67 sound/feedback/psa_centralcontainmentunderattack.wav 3 6 8755 127 127
-c 68 sound/feedback/psa_unauthorizedmainframecomputer.wav 3 7 43400 127 127
-c 69 sound/player/mech/pain75_1.wav 10 2 83598 27 28
-c 70 sound/player/visor/falling1.wav 6 5 85317 127 127
-c 71 sound/feedback/psa_centralcontainmentunderattack.wav 3 7 6551 0 0
-c 72 sound/weapons/machinegun/machgf2b.wav 3 1 74739 127 127
-c 73 sound/items/powerup.wav 3 7 49261 127 127
-c 74 sound/weapons/longshot/longshot_fire1.wav 3 3 19509 42 9
-c 75 sound/feedback/15_seconds.wav 3 7 35906 127 127
-c 76 sound/feedback/psa_centralcontainmentunderattack.wav 3 0 55432 58 58
-c 77 sound/feedback/psa_3wavesremaining.wav 3 7 61163 127 127
-c 78 sound/feedback/psa_centralcontainmentunderattack.wav 3 6 4171 127 127
-c 79 sound/player/visor/falling1.wav 2 1 73681 56 70
-c 80 sound/player/visor/pain25_1.wav 3 7 85317 127 127
-c 81 sound/player/visor/death3.wav 11 6 77780 20 31
-c 82 sound/player/mech/pain100_1.wav 10 7 73152 27 28
-c 83 sound/player/visor/falling1.wav 3 5 3201 127 127
-c 84 sound/feedback/psa_9wavesremaining.wav 3 3 3201 127 127
-c 85 sound/items/wearoff.wav 4 7 79984 0 0
-c 86 sound/feedback/psa_3wavesremaining.wav 3 1 2584 127 127
-c 87 sound/feedback/3_frags.wav 9 3 84347 0 0
-c 88 sound/player/visor/death3.wav 3 2 59708 0 0
-c 89 sound/player/visor/taunt.wav 3 4 75224 2 46
-c 90 sound/feedback/psa_selfdestructsequenceinitialized.wav 2 0 74739 56 70
-c 91 sound/feedback/psa_battledroneformationdetected.wav 10 7 76943 27 28
-c 92 sound/player/visor/falling1.wav 7 7 1085 8 2
-c 93 sound/player/visor/falling1.wav 3 1 40711 127 127
-c 94 sound/feedback/psa_reactormeltdownimminent.wav 3 7 59708 127 127
-c 95 sound/items/wearoff.wav 3 1 512 127 127
+p ^3WARNING: could not find sound/none/missing.wav - using default
+reg sound/none/missing.wav 0
+p ^3WARNING: Tried to load player sound directly: *jump1.wav
+reg *jump1.wav 0
+p ----- Sound Info -----
+p     2 channels
+p 32768 samples
+p    32 samplebits (float)
+p   512 submission_chunk
+p 44100 speed
+p No background file.
+p ----------------------
+p  23481[16bit] : sound/feedback/hit.wav[resident ]
+p  57200[16bit] : sound/items/damage2.wav[resident ]
+p  22342[16bit] : sound/items/flight.wav[resident ]
+p  57921[16bit] : sound/items/invisibility.wav[resident ]
+p  55125[16bit] : sound/items/m_health.wav[resident ]
+p  53294[16bit] : sound/items/protect.wav[resident ]
+p  21914[16bit] : sound/items/regen.wav[resident ]
+p   8864[16bit] : sound/items/s_health.wav[resident ]
+p  37715[16bit] : sound/items/use_medkit.wav[resident ]
+p  20518[16bit] : sound/misc/am_pkup.wav[resident ]
+p  53376[16bit] : sound/misc/ar3_pkup.wav[resident ]
+p   3863[16bit] : sound/misc/menu3.wav[resident ]
+p   1103[16bit] : sound/misc/silence.wav[resident ]
+p  58645[16bit] : sound/movers/doors/dr1_strt.wav[resident ]
+p  25136[16bit] : sound/movers/switches/butn2.wav[resident ]
+p   6176[16bit] : sound/player/footsteps/boot2.wav[resident ]
+p  13680[16bit] : sound/player/footsteps/clank1.wav[resident ]
+p  12174[16bit] : sound/player/footsteps/clank4.wav[resident ]
+p  22647[16bit] : sound/player/footsteps/energy3.wav[resident ]
+p   6272[16bit] : sound/player/footsteps/flesh2.wav[resident ]
+p   9668[16bit] : sound/player/footsteps/mech1.wav[resident ]
+p  17158[16bit] : sound/player/footsteps/mech4.wav[resident ]
+p  20071[16bit] : sound/player/footsteps/splash3.wav[resident ]
+p   6728[16bit] : sound/player/footsteps/step2.wav[resident ]
+p 110250[16bit] : sound/player/fry.wav[resident ]
+p  39269[16bit] : sound/player/gibimp3.wav[resident ]
+p   9214[16bit] : sound/player/gurp2.wav[resident ]
+p  49844[16bit] : sound/player/sarge/death2.wav[resident ]
+p  19199[16bit] : sound/player/sarge/fall1.wav[resident ]
+p  16986[16bit] : sound/player/sarge/jump1.wav[resident ]
+p  19443[16bit] : sound/player/sarge/pain50_1.wav[resident ]
+p   9878[16bit] : sound/player/talk.wav[resident ]
+p 101964[16bit] : sound/player/watr_un.wav[resident ]
+p  31420[16bit] : sound/weapons/change.wav[resident ]
+p  26998[16bit] : sound/weapons/grenade/hgrenb2a.wav[resident ]
+p  20286[16bit] : sound/weapons/lightning/lg_hit2.wav[resident ]
+p  18964[16bit] : sound/weapons/machinegun/buletby1.wav[resident ]
+p  22748[16bit] : sound/weapons/machinegun/machgf3b.wav[resident ]
+p  22050[16bit] : sound/weapons/machinegun/ric2.wav[resident ]
+p  57444[16bit] : sound/weapons/melee/fsthum.wav[resident ]
+p  12004[16bit] : synth/s8.wav[resident ]
+p   9000[16bit] : synth/st16.wav[resident ]
+p   4098[16bit] : synth/st8.wav[resident ]
+p   1400[16bit] : synth/tiny.wav[resident ]
+p   4096[16bit] : synth/chunk.wav[resident ]
+p   7860[16bit] : synth/odd.wav[resident ]
+p      0[16bit] : sound/none/missing.wav[resident ]
+p Total resident: 1229486
+p 22813392 bytes free sound buffer memory, 2549040 total used
+u 512 9216 acf9d38d 0 s 8a0753f1
+u 1085 6656 075f0d61 0 s d3622c89
+u 1702 7680 abbec265 0 s 6ab2b17d
+u 2584 11264 8aa50829 0 s bb124ac3
+u 3201 9216 02c20421 0 s 9f062ad1
+u 4171 12800 5302e72b 0 s 8ba9fd9b
+u 4876 11776 2445154a 0 s 88e63e25
+u 5890 14336 0f8a10fa 0 s fcba578c
+u 6551 12800 b482658f 0 s 81035c8b
+u 7080 12288 b1b42716 0 s 900c3c6a
+u 7785 14336 ac4cacdb 0 s 63f311a3
+u 8755 17408 3d76f98d 0 s 86a044ef
+u 9460 16384 459b9a56 0 s c6064f0a
+u 10165 16896 b864778d 0 s 3782750e
+u 10650 15360 0dc4dcb3 0 s 89edcf9a
+p ^3S_StartSound: handle 9999 out of range
+p ^3S_StartLocalSound: handle -1 out of range
+p ^3S_AddLoopingSound: handle 9999 out of range
+p ^3S_AddRealLoopingSound: handle 9999 out of range
+p ^3WARNING: could not find sound/none/missing.wav - using default
+u 11399 18432 26b785c8 0 s 2981889f
+u 12148 19456 58e78290 0 s 2264eaff
+u 12765 18432 5f4009a0 0 s 9203bc1e
+u 13294 18432 cb4a9d06 0 s 63821691
+u 14043 21504 1e57d138 0 s 728ba217
+u 14925 23552 90f1197e 0 s a917ff6f
+u 15939 24576 46981cd1 0 s eff1424c
+u 16776 25088 e92beadb 0 s 076231d2
+u 17261 22016 b53415ca 0 s 75a5e11d
+u 18275 26624 4a532c3c 0 s d8e296d9
+u 18892 24576 43ee4a47 0 s 21bf04a2
+p 24576 : sound/weapons/machinegun/machgf3b.wav
+p 24576 : sound/player/gibimp3.wav
+p 24576 : sound/player/footsteps/energy3.wav
+u 19509 25600 f2cbc8de 0 s cc8aa213
+u 19994 24576 4afa6ca7 0 s 848d2aba
+p 24576 : synth/s8.wav
+p 24576 : sound/items/m_health.wav
+p 24576 : sound/player/footsteps/flesh2.wav
+u 20787 28672 771cafe4 0 s cb1fc111
+p 28672 : synth/s8.wav
+p 28672 : sound/items/regen.wav
+p 28672 : sound/items/use_medkit.wav
+u 21713 30208 f147c222 0 s 735a9cbb
+p 30208 : sound/items/use_medkit.wav
+u 22639 31232 18c7c1e8 0 s b6e8c7de
+p 31232 : synth/tiny.wav
+p 31232 : sound/misc/silence.wav
+p 31232 : sound/weapons/change.wav
+p 31232 : sound/player/footsteps/clank4.wav
+p 31232 : sound/items/protect.wav
+u 23212 28672 1d93b265 0 s d6c75f80
+p 28672 : synth/chunk.wav
+u 24049 32256 3a2e7597 0 s 001f84b0
+p 32256 : sound/player/sarge/pain50_1.wav
+u 24886 32768 287d7e94 0 s 09b8eb27
+p 32768 : sound/player/footsteps/mech4.wav
+u 25547 31744 a5ee703f 0 s 55c1c515
+p 31744 : sound/misc/am_pkup.wav
+p 31744 : sound/weapons/grenade/hgrenb2a.wav
+p 31744 : sound/weapons/melee/fsthum.wav
+p 127 127 sound/player/footsteps/flesh2.wav
+p 127 127 sound/player/gibimp3.wav
+p 35 15 sound/weapons/machinegun/machgf3b.wav
+p 6 83 sound/weapons/grenade/hgrenb2a.wav
+p 127 127 sound/items/damage2.wav
+p 0 5 sound/items/damage2.wav
+p 9 41 sound/weapons/machinegun/buletby1.wav
+p 58 68 sound/items/s_health.wav
+p 127 127 sound/feedback/hit.wav
+p 127 127 sound/feedback/hit.wav
+p 127 127 sound/weapons/grenade/hgrenb2a.wav
+p 0 5 sound/feedback/hit.wav
+p 2 53 sound/items/use_medkit.wav
+p 0 5 sound/items/use_medkit.wav
+p 58 68 synth/s8.wav
+p 31 6 sound/misc/ar3_pkup.wav
+p 0 5 sound/weapons/machinegun/machgf3b.wav
+p 127 127 sound/player/sarge/jump1.wav
+p 58 68 sound/movers/doors/dr1_strt.wav
+p 127 127 sound/misc/am_pkup.wav
+p 2 53 sound/weapons/machinegun/machgf3b.wav
+p 127 127 sound/misc/ar3_pkup.wav
+p 6 83 sound/player/footsteps/splash3.wav
+p 2 53 sound/items/protect.wav
+p 2 53 sound/player/fry.wav
+p 127 127 sound/misc/ar3_pkup.wav
+p 127 127 sound/player/footsteps/mech4.wav
+p 127 127 sound/misc/ar3_pkup.wav
+p 127 127 sound/items/invisibility.wav
+p 127 127 sound/weapons/melee/fsthum.wav
+p 127 127 synth/s8.wav
+p 127 127 sound/player/fry.wav
+p 0 5 sound/items/protect.wav
+p 0 5 sound/player/footsteps/clank4.wav
+p 0 5 synth/chunk.wav
+p ----(35)---- painted: 31744
+u 26032 30720 ed2177f2 0 s ab97bf7a
+p 127 127 sound/player/footsteps/flesh2.wav
+p 127 127 sound/player/gibimp3.wav
+p 34 16 sound/weapons/machinegun/machgf3b.wav
+p 127 127 sound/items/damage2.wav
+p 0 5 sound/items/damage2.wav
+p 9 41 sound/weapons/machinegun/buletby1.wav
+p 127 127 sound/items/regen.wav
+p 127 127 sound/feedback/hit.wav
+p 127 127 sound/weapons/change.wav
+p 127 127 sound/feedback/hit.wav
+p 0 5 sound/feedback/hit.wav
+p 58 9 sound/items/use_medkit.wav
+p 0 5 sound/items/use_medkit.wav
+p 54 72 synth/s8.wav
+p 32 6 sound/misc/ar3_pkup.wav
+p 0 5 sound/weapons/machinegun/machgf3b.wav
+p 127 127 sound/player/sarge/jump1.wav
+p 54 72 sound/movers/doors/dr1_strt.wav
+p 24 2 sound/misc/am_pkup.wav
+p 58 9 sound/weapons/machinegun/machgf3b.wav
+p 127 127 sound/misc/ar3_pkup.wav
+p 127 127 sound/player/footsteps/flesh2.wav
+p 127 127 sound/player/sarge/death2.wav
+p 127 127 synth/chunk.wav
+p 58 9 sound/items/protect.wav
+p 58 9 sound/player/fry.wav
+p 127 127 sound/misc/ar3_pkup.wav
+p 127 127 sound/player/footsteps/mech4.wav
+p 127 127 sound/misc/ar3_pkup.wav
+p 127 127 sound/items/invisibility.wav
+p 127 127 synth/s8.wav
+p 127 127 sound/player/fry.wav
+p 0 5 sound/items/protect.wav
+p 0 5 sound/player/footsteps/clank4.wav
+p 0 5 synth/chunk.wav
+p ----(35)---- painted: 30720
+u 26914 35328 b1c6e82d 0 s b747f14b
+u 27796 36352 8c303842 0 s 367eefc6
+u 28545 35840 7a172bac 0 s b3eb6e3e
+u 29559 37888 23dd0d98 0 s 5b19b63d
+c 23 sound/feedback/hit.wav 6 2 29559 127 127
+c 24 synth/tiny.wav 2 3 28545 42 84
+c 25 sound/items/protect.wav 11 1 23212 0 0
+c 26 sound/player/footsteps/clank4.wav 7 5 23212 0 0
+c 27 sound/weapons/change.wav 11 5 23212 0 0
+c 28 sound/items/regen.wav 11 7 28545 7 7
+c 29 sound/player/footsteps/energy3.wav 0 1 19509 0 0
+c 30 sound/player/gibimp3.wav 3 6 19509 127 127
+c 31 sound/weapons/machinegun/machgf3b.wav 3 3 19509 30 21
+c 32 sound/movers/switches/butn2.wav 6 2 18275 0 0
+c 33 sound/weapons/lightning/lg_hit2.wav 10 3 18275 0 0
+c 34 sound/weapons/grenade/hgrenb2a.wav 4 2 17261 0 0
+c 35 sound/player/footsteps/clank1.wav 3 1 27796 127 127
+c 36 sound/items/damage2.wav 3 1 17261 127 127
+c 37 sound/misc/ar3_pkup.wav 8 0 17261 0 0
+c 38 sound/weapons/machinegun/machgf3b.wav 7 3 17261 0 0
+c 39 sound/player/watr_un.wav 5 2 29559 127 127
+c 40 sound/player/footsteps/clank4.wav 5 5 27796 0 0
+c 41 sound/items/damage2.wav 9 3 16776 0 5
+c 42 sound/weapons/machinegun/buletby1.wav 2 6 16776 9 40
+c 43 sound/items/regen.wav 3 1 26914 127 127
+c 44 sound/feedback/hit.wav 3 1 15939 127 127
+c 45 sound/weapons/change.wav 0 5 15939 0 0
+c 46 sound/weapons/change.wav 11 2 26914 0 0
+c 47 sound/feedback/hit.wav 3 7 12148 127 127
+c 48 sound/weapons/grenade/hgrenb2a.wav 11 2 26032 0 0
+c 49 sound/feedback/hit.wav 9 3 11399 0 5
+c 50 sound/items/use_medkit.wav 10 2 21713 0 0
+c 51 sound/items/use_medkit.wav 9 0 22639 0 5
+c 52 sound/weapons/machinegun/buletby1.wav 3 0 11399 0 0
+c 53 sound/player/sarge/pain50_1.wav 6 5 11399 0 0
+c 54 sound/items/m_health.wav 10 2 11399 0 0
+c 55 synth/s8.wav 2 5 20787 42 84
+c 56 sound/weapons/machinegun/machgf3b.wav 8 7 10650 0 0
+c 57 sound/items/m_health.wav 0 1 10165 0 0
+c 58 sound/misc/ar3_pkup.wav 10 7 10165 33 4
+c 59 sound/weapons/machinegun/machgf3b.wav 9 7 10165 0 5
+c 60 sound/player/footsteps/clank4.wav 3 6 28545 127 127
+c 61 sound/weapons/change.wav 2 2 10165 0 0
+c 62 sound/movers/doors/dr1_strt.wav 2 4 9460 42 84
+c 63 sound/misc/am_pkup.wav 8 2 26032 0 0
+c 64 sound/weapons/machinegun/machgf3b.wav 10 6 8755 0 0
+c 65 sound/items/m_health.wav 11 7 8755 0 0
+c 66 sound/feedback/hit.wav 6 1 8755 0 0
+c 67 sound/misc/ar3_pkup.wav 3 6 8755 127 127
+c 68 sound/player/footsteps/flesh2.wav 4 5 26914 0 0
+c 69 sound/player/footsteps/clank4.wav 2 2 27796 42 84
+c 70 sound/player/fry.wav 6 4 6551 0 0
+c 71 sound/misc/ar3_pkup.wav 3 7 6551 0 0
+c 73 sound/misc/ar3_pkup.wav 4 1 5890 0 0
+c 74 sound/player/sarge/death2.wav 1 0 26914 0 0
+c 75 synth/chunk.wav 4 6 26914 0 0
+c 76 sound/items/protect.wav 10 3 4171 0 0
+c 77 sound/player/fry.wav 10 5 4171 0 0
+c 78 sound/misc/ar3_pkup.wav 3 6 4171 127 127
+c 79 sound/player/footsteps/clank1.wav 5 1 27796 0 0
+c 80 sound/player/sarge/death2.wav 7 2 4171 0 0
+c 81 sound/items/m_health.wav 6 5 20787 0 0
+c 82 sound/player/footsteps/mech4.wav 3 6 25547 127 127
+c 83 sound/items/regen.wav 7 7 21713 0 0
+c 84 sound/misc/ar3_pkup.wav 3 1 12765 127 127
+c 85 sound/movers/switches/butn2.wav 2 3 18275 0 0
+c 86 sound/items/invisibility.wav 3 1 2584 127 127
+c 87 sound/weapons/melee/fsthum.wav 7 0 26032 0 0
+c 88 synth/s8.wav 3 7 21713 127 127
+c 89 sound/player/fry.wav 3 1 1702 127 127
+c 90 sound/player/gibimp3.wav 6 5 9460 0 0
+c 91 sound/player/sarge/pain50_1.wav 10 4 24886 0 0
+c 92 sound/items/protect.wav 9 5 18892 0 5
+c 93 sound/player/footsteps/clank4.wav 9 1 18892 0 5
+c 94 sound/weapons/melee/fsthum.wav 1 1 1085 0 0
+c 95 synth/s8.wav 9 4 29559 127 127
+u 30000 34816 2ac8d6e2 0 s 3a3b96b2
+u 30441 34816 1e85ed01 0 s 38a0e92c
+u 31234 38912 8d3c63bd 0 s 4752c77c
+u 31895 38400 3771e3fb 0 s e675db9a
+u 32512 38400 3819b4ae 0 s 70392d9a
+u 33305 40960 05f9eab9 0 s aba5d40a
+u 34319 43008 96af48d4 0 s a9f73157
+u 35201 43520 31d96c7d 0 s 37f11028
+u 35906 42496 f3c99952 0 s 4386f3ef
+p  23481[16bit] : sound/feedback/hit.wav[resident ]
+p  57200[16bit] : sound/items/damage2.wav[resident ]
+p  22342[16bit] : sound/items/flight.wav[resident ]
+p  57921[16bit] : sound/items/invisibility.wav[resident ]
+p  55125[16bit] : sound/items/m_health.wav[resident ]
+p  53294[16bit] : sound/items/protect.wav[resident ]
+p  21914[16bit] : sound/items/regen.wav[resident ]
+p   8864[16bit] : sound/items/s_health.wav[resident ]
+p  37715[16bit] : sound/items/use_medkit.wav[resident ]
+p  20518[16bit] : sound/misc/am_pkup.wav[resident ]
+p  53376[16bit] : sound/misc/ar3_pkup.wav[resident ]
+p   3863[16bit] : sound/misc/menu3.wav[resident ]
+p   1103[16bit] : sound/misc/silence.wav[resident ]
+p  58645[16bit] : sound/movers/doors/dr1_strt.wav[resident ]
+p  25136[16bit] : sound/movers/switches/butn2.wav[resident ]
+p   6176[16bit] : sound/player/footsteps/boot2.wav[resident ]
+p  13680[16bit] : sound/player/footsteps/clank1.wav[resident ]
+p  12174[16bit] : sound/player/footsteps/clank4.wav[resident ]
+p  22647[16bit] : sound/player/footsteps/energy3.wav[resident ]
+p   6272[16bit] : sound/player/footsteps/flesh2.wav[resident ]
+p   9668[16bit] : sound/player/footsteps/mech1.wav[resident ]
+p  17158[16bit] : sound/player/footsteps/mech4.wav[resident ]
+p  20071[16bit] : sound/player/footsteps/splash3.wav[resident ]
+p   6728[16bit] : sound/player/footsteps/step2.wav[resident ]
+p 110250[16bit] : sound/player/fry.wav[resident ]
+p  39269[16bit] : sound/player/gibimp3.wav[resident ]
+p   9214[16bit] : sound/player/gurp2.wav[resident ]
+p  49844[16bit] : sound/player/sarge/death2.wav[resident ]
+p  19199[16bit] : sound/player/sarge/fall1.wav[resident ]
+p  16986[16bit] : sound/player/sarge/jump1.wav[resident ]
+p  19443[16bit] : sound/player/sarge/pain50_1.wav[resident ]
+p   9878[16bit] : sound/player/talk.wav[resident ]
+p 101964[16bit] : sound/player/watr_un.wav[resident ]
+p  31420[16bit] : sound/weapons/change.wav[resident ]
+p  26998[16bit] : sound/weapons/grenade/hgrenb2a.wav[resident ]
+p  20286[16bit] : sound/weapons/lightning/lg_hit2.wav[resident ]
+p  18964[16bit] : sound/weapons/machinegun/buletby1.wav[resident ]
+p  22748[16bit] : sound/weapons/machinegun/machgf3b.wav[resident ]
+p  22050[16bit] : sound/weapons/machinegun/ric2.wav[resident ]
+p  57444[16bit] : sound/weapons/melee/fsthum.wav[resident ]
+p  12004[16bit] : synth/s8.wav[resident ]
+p   9000[16bit] : synth/st16.wav[resident ]
+p   4098[16bit] : synth/st8.wav[resident ]
+p   1400[16bit] : synth/tiny.wav[resident ]
+p   4096[16bit] : synth/chunk.wav[resident ]
+p   7860[16bit] : synth/odd.wav[resident ]
+p      0[16bit] : sound/none/missing.wav[resident ]
+p Total resident: 1229486
+p 22813392 bytes free sound buffer memory, 2549040 total used
+p ----- Sound Info -----
+p     2 channels
+p 32768 samples
+p    32 samplebits (float)
+p   512 submission_chunk
+p 44100 speed
+p No background file.
+p ----------------------
+u 36655 44032 ff871c5f 0 s 001593de
+u 37537 46080 ed80defd 0 s bf94b9a3
+u 38419 47104 855f6012 0 s b82e0cc2
+u 39124 46080 9543f176 0 s 0c3e9da3
+u 40138 48640 73208d61 0 s f916ea04
+u 40711 46080 7c95c4b6 0 s f4056d31
+u 41240 46080 5e8b7f37 0 s 098e5003
+u 42077 50176 66ac3712 0 s bb87ee36
+u 42959 51712 b9aff528 0 s 6de91b24
+u 43400 48128 38b055ca 0 s c501e1ca
+u 44105 50688 8f865103 0 s 55f8e5af
+u 44854 52224 33114966 0 s 508a4265
+u 45691 53760 4a29a645 0 s 7fcd0270
+u 46132 50688 211aabd3 0 s a9d7fa90
+u 46661 51712 13891749 0 s 2be5b560
+u 47102 51712 610e8b70 0 s fe83faa9
+u 47851 55296 75a5eb9b 0 s 37d349b2
+u 48688 56832 02d08669 0 s 92823b2a
+u 49261 54784 2758ca47 0 s d188cc0b
+u 50143 58880 ef4c283e 0 s 397fdd83
+u 51113 59904 c56b44b1 0 s 4ee99057
+u 51730 57856 7e5f9183 0 s db73df18
+u 52215 56832 40a22166 0 s a0cc6e2e
+u 52656 57344 6696d2e1 0 s f843aed7
+u 53449 60928 193e5ed1 0 s 12e32972
+u 54066 59904 45081231 0 s 8744d986
+u 54903 62976 440a7f5a 0 s 03ead68f
+u 55432 60416 0e244cef 0 s 5a1b1074
+u 55873 60416 e8874500 0 s 3dc62a41
+u 56446 61952 31ccaecd 0 s 302f22af
+u 57372 66048 058779c0 0 s 29ba5427
+c 0 sound/player/footsteps/splash3.wav 5 4 55873 0 0
+c 1 sound/items/use_medkit.wav 3 7 47851 127 127
+c 2 sound/weapons/machinegun/ric2.wav 7 4 46661 0 0
+c 3 sound/player/sarge/fall1.wav 5 6 41240 11 39
+c 4 sound/items/regen.wav 6 5 39124 20 7
+c 5 sound/player/footsteps/mech4.wav 1 1 53449 0 0
+c 6 sound/player/footsteps/splash3.wav 8 6 44105 0 0
+c 7 sound/player/footsteps/splash3.wav 2 6 47851 0 0
+c 8 sound/player/sarge/death2.wav 7 0 37537 0 0
+c 9 sound/weapons/lightning/lg_hit2.wav 9 4 37537 0 0
+c 10 sound/movers/doors/dr1_strt.wav 3 1 36655 0 0
+c 11 sound/items/flight.wav 3 3 42077 127 127
+c 12 sound/player/fry.wav 3 7 53449 127 127
+c 13 sound/player/gibimp3.wav 10 4 31234 0 0
+c 14 sound/items/regen.wav 2 3 55432 32 93
+c 15 sound/player/talk.wav 6 5 47851 20 7
+c 16 sound/weapons/change.wav 7 5 30441 0 0
+c 17 sound/items/m_health.wav 6 0 33305 0 0
+c 18 sound/misc/ar3_pkup.wav 2 0 41240 32 93
+c 19 sound/items/damage2.wav 11 3 30000 0 0
+c 20 sound/player/footsteps/splash3.wav 8 3 55432 0 17
+c 21 sound/misc/ar3_pkup.wav 3 1 52656 127 127
+c 22 sound/player/fry.wav 2 0 30000 32 93
+c 23 sound/movers/doors/dr1_strt.wav 3 6 54903 127 127
+c 24 sound/weapons/machinegun/machgf3b.wav 3 6 42077 0 0
+c 25 sound/items/protect.wav 11 1 23212 0 0
+c 26 sound/items/damage2.wav 3 7 36655 127 127
+c 27 sound/items/invisibility.wav 6 6 55432 0 0
+c 28 synth/st8.wav 8 0 53449 0 0
+c 29 sound/player/sarge/fall1.wav 7 2 44105 0 0
+c 30 sound/player/gibimp3.wav 3 6 19509 127 127
+c 31 sound/movers/doors/dr1_strt.wav 3 7 43400 127 127
+c 33 synth/chunk.wav 4 2 54066 0 0
+c 34 sound/items/m_health.wav 8 3 46661 0 0
+c 35 sound/items/flight.wav 6 7 44105 20 7
+c 36 sound/items/damage2.wav 3 1 17261 127 127
+c 37 sound/misc/ar3_pkup.wav 8 0 17261 0 0
+c 38 sound/player/fry.wav 3 7 42959 127 127
+c 39 sound/player/watr_un.wav 5 2 29559 0 0
+c 40 sound/player/footsteps/clank1.wav 6 1 55873 20 7
+c 41 sound/items/damage2.wav 9 3 16776 0 0
+c 42 sound/misc/ar3_pkup.wav 4 0 36655 0 0
+c 43 sound/player/sarge/jump1.wav 4 1 50143 0 0
+c 44 sound/player/fry.wav 7 1 40711 0 0
+c 45 sound/items/use_medkit.wav 4 7 50143 0 0
+c 46 sound/weapons/change.wav 11 2 26914 0 0
+c 47 sound/weapons/change.wav 7 5 36655 0 0
+c 48 synth/st8.wav 11 5 54066 0 0
+c 49 sound/feedback/hit.wav 3 7 35906 127 127
+c 50 sound/items/use_medkit.wav 10 2 21713 34 39
+c 51 sound/items/use_medkit.wav 9 0 22639 0 0
+c 52 sound/player/footsteps/clank4.wav 3 7 49261 127 127
+c 53 sound/items/protect.wav 3 6 50143 127 127
+c 54 sound/items/m_health.wav 10 2 11399 0 0
+c 55 sound/feedback/hit.wav 4 3 54903 0 0
+c 56 sound/player/gibimp3.wav 8 0 48688 0 0
+c 57 sound/items/m_health.wav 0 1 10165 0 0
+c 58 sound/misc/ar3_pkup.wav 10 7 10165 6 30
+c 59 sound/player/sarge/pain50_1.wav 2 3 55873 32 93
+c 60 sound/misc/ar3_pkup.wav 3 0 55432 63 63
+c 61 sound/items/use_medkit.wav 8 0 42959 0 0
+c 62 sound/player/footsteps/clank4.wav 2 1 55873 32 93
+c 63 sound/weapons/melee/fsthum.wav 5 7 47102 0 0
+c 64 sound/misc/ar3_pkup.wav 9 6 42077 0 0
+c 65 sound/items/m_health.wav 11 7 8755 0 0
+c 66 sound/player/fry.wav 5 5 33305 0 0
+c 67 sound/misc/ar3_pkup.wav 3 6 8755 127 127
+c 68 sound/items/protect.wav 8 7 35201 0 0
+c 69 sound/player/sarge/jump1.wav 3 1 40711 127 127
+c 70 sound/player/fry.wav 6 4 6551 0 0
+c 71 sound/misc/ar3_pkup.wav 3 7 6551 0 0
+c 72 sound/items/use_medkit.wav 2 3 42077 0 0
+c 73 sound/misc/ar3_pkup.wav 4 1 5890 0 0
+c 74 sound/player/sarge/death2.wav 1 0 26914 0 0
+c 75 sound/misc/am_pkup.wav 11 1 49261 34 4
+c 76 sound/items/protect.wav 10 3 4171 34 39
+c 77 sound/player/fry.wav 10 5 4171 34 39
+c 78 sound/misc/ar3_pkup.wav 3 6 4171 127 127
+c 79 sound/items/damage2.wav 7 4 42959 0 0
+c 80 sound/player/sarge/death2.wav 2 5 54903 0 0
+c 81 sound/items/m_health.wav 6 5 20787 20 7
+c 82 sound/player/sarge/pain50_1.wav 3 1 46661 63 63
+c 83 sound/items/s_health.wav 3 7 52215 127 127
+c 84 sound/misc/ar3_pkup.wav 3 1 12765 127 127
+c 85 sound/player/footsteps/splash3.wav 4 2 44854 0 0
+c 86 sound/items/invisibility.wav 3 1 2584 127 127
+c 88 sound/player/footsteps/clank1.wav 7 7 51113 0 0
+c 89 sound/player/fry.wav 3 1 1702 127 127
+c 91 sound/feedback/hit.wav 8 1 45691 0 0
+c 92 sound/items/protect.wav 9 5 18892 0 0
+c 93 sound/player/watr_un.wav 7 2 43400 0 0
+c 94 sound/weapons/melee/fsthum.wav 1 1 1085 0 0
+c 95 sound/misc/menu3.wav 3 7 54903 127 127
+u 58033 64512 80f9664d 0 s d9c7dd8d
+u 58474 62976 0d969fa9 0 s b698074a
+u 59047 64512 ee21d4c0 0 s 3f392b81
+u 59708 66048 2dab8bcc 0 s eed30331
+u 60237 65024 494dc493 0 s 34da48fc
+u 61163 69632 2b6542f8 0 s bdc9d09c
+u 62089 70656 066ec83d 0 s a788ea1c
+u 62882 70656 23a051a8 0 s ca1fb8d2
+u 63896 72704 3eefa051 0 s 9ad2752b
+u 64778 73216 65b83bb2 0 s c495c055
+u 65263 69632 f1b6a592 0 s 2116cce2
+u 66100 74240 3d9182ef 0 s 541905d5
+u 66937 75264 c8154e39 0 s b08bb6aa
+u 67510 73216 a34978cb 0 s 38313af3
+u 67951 72704 3abcca8a 0 s 0e5df02b
+u 68568 74240 acb9a5de 0 s 4a61d7af
+u 69405 77312 bc2eb4aa 0 s 63e783d0
+u 70331 78848 645cd601 0 s e526a963
+u 70816 75264 ebbb098e 0 s 9ab0fa51
+p  23481[16bit] : sound/feedback/hit.wav[resident ]
+p  57200[16bit] : sound/items/damage2.wav[resident ]
+p  22342[16bit] : sound/items/flight.wav[resident ]
+p  57921[16bit] : sound/items/invisibility.wav[resident ]
+p  55125[16bit] : sound/items/m_health.wav[resident ]
+p  53294[16bit] : sound/items/protect.wav[resident ]
+p  21914[16bit] : sound/items/regen.wav[resident ]
+p   8864[16bit] : sound/items/s_health.wav[resident ]
+p  37715[16bit] : sound/items/use_medkit.wav[resident ]
+p  20518[16bit] : sound/misc/am_pkup.wav[resident ]
+p  53376[16bit] : sound/misc/ar3_pkup.wav[resident ]
+p   3863[16bit] : sound/misc/menu3.wav[resident ]
+p   1103[16bit] : sound/misc/silence.wav[resident ]
+p  58645[16bit] : sound/movers/doors/dr1_strt.wav[resident ]
+p  25136[16bit] : sound/movers/switches/butn2.wav[resident ]
+p   6176[16bit] : sound/player/footsteps/boot2.wav[resident ]
+p  13680[16bit] : sound/player/footsteps/clank1.wav[resident ]
+p  12174[16bit] : sound/player/footsteps/clank4.wav[resident ]
+p  22647[16bit] : sound/player/footsteps/energy3.wav[resident ]
+p   6272[16bit] : sound/player/footsteps/flesh2.wav[resident ]
+p   9668[16bit] : sound/player/footsteps/mech1.wav[resident ]
+p  17158[16bit] : sound/player/footsteps/mech4.wav[resident ]
+p  20071[16bit] : sound/player/footsteps/splash3.wav[resident ]
+p   6728[16bit] : sound/player/footsteps/step2.wav[resident ]
+p 110250[16bit] : sound/player/fry.wav[resident ]
+p  39269[16bit] : sound/player/gibimp3.wav[resident ]
+p   9214[16bit] : sound/player/gurp2.wav[resident ]
+p  49844[16bit] : sound/player/sarge/death2.wav[resident ]
+p  19199[16bit] : sound/player/sarge/fall1.wav[resident ]
+p  16986[16bit] : sound/player/sarge/jump1.wav[resident ]
+p  19443[16bit] : sound/player/sarge/pain50_1.wav[resident ]
+p   9878[16bit] : sound/player/talk.wav[resident ]
+p 101964[16bit] : sound/player/watr_un.wav[resident ]
+p  31420[16bit] : sound/weapons/change.wav[resident ]
+p  26998[16bit] : sound/weapons/grenade/hgrenb2a.wav[resident ]
+p  20286[16bit] : sound/weapons/lightning/lg_hit2.wav[resident ]
+p  18964[16bit] : sound/weapons/machinegun/buletby1.wav[resident ]
+p  22748[16bit] : sound/weapons/machinegun/machgf3b.wav[resident ]
+p  22050[16bit] : sound/weapons/machinegun/ric2.wav[resident ]
+p  57444[16bit] : sound/weapons/melee/fsthum.wav[resident ]
+p  12004[16bit] : synth/s8.wav[resident ]
+p   9000[16bit] : synth/st16.wav[resident ]
+p   4098[16bit] : synth/st8.wav[resident ]
+p   1400[16bit] : synth/tiny.wav[resident ]
+p   4096[16bit] : synth/chunk.wav[resident ]
+p   7860[16bit] : synth/odd.wav[resident ]
+p      0[16bit] : sound/none/missing.wav[resident ]
+p Total resident: 1229486
+p 22813392 bytes free sound buffer memory, 2549040 total used
+p ----- Sound Info -----
+p     2 channels
+p 32768 samples
+p    32 samplebits (float)
+p   512 submission_chunk
+p 44100 speed
+p No background file.
+p ----------------------
+u 71433 77312 2baa733b 0 s 6c86e9be
+u 72138 78848 b0548d85 0 s 6daeb3d3
+u 73152 81920 ea7e45c5 0 s 88cdabfc
+u 73681 78848 1966ac25 0 s 2c251082
+u 74298 80384 b2a49785 0 s 6060f952
+u 74739 79360 94e034e5 0 s ad0fecb1
+u 75224 79872 58edd5dc 0 s a814c73f
+u 76194 84992 0afb4392 0 s 41bbdf8c
+u 76943 83968 2bba31af 0 s e45d47fa
+u 77780 86016 d72690ae 0 s d593f547
+u 78397 84480 08a93673 0 s 4043ed27
+u 79102 86016 0d3f267c 0 s 3a080c33
+u 79543 83968 95dedc43 0 s e9c9dda8
+u 79984 84480 af1df9a7 0 s 38d44163
+u 80689 87552 6f7ba7fb 0 s c1f6020e
+u 81350 87552 efbce485 0 s b20092f6
+u 82187 90112 71a570e5 0 s 459add38
+u 82716 87552 f4bb195f 0 s 763c8374
+u 83598 92160 976edcd1 0 s 85f1bf91
+u 84347 91648 adee38b0 0 s ef21a2c3
+u 85317 93696 27629a31 0 s 86e7cd8a
+c 0 sound/weapons/machinegun/buletby1.wav 3 3 79102 127 127
+c 1 sound/items/use_medkit.wav 3 7 47851 127 127
+c 2 sound/misc/ar3_pkup.wav 3 2 74739 127 127
+c 3 sound/player/sarge/pain50_1.wav 3 7 85317 127 127
+c 4 sound/weapons/melee/fsthum.wav 3 1 62089 127 127
+c 5 sound/weapons/grenade/hgrenb2a.wav 5 1 72138 0 0
+c 6 sound/feedback/hit.wav 5 0 65263 43 40
+c 7 sound/items/damage2.wav 9 3 84347 0 0
+c 8 sound/player/sarge/death2.wav 7 0 37537 8 2
+c 10 sound/movers/doors/dr1_strt.wav 3 1 36655 0 0
+c 11 sound/items/regen.wav 11 3 65263 0 0
+c 12 sound/player/fry.wav 3 7 53449 127 127
+c 13 sound/player/watr_un.wav 0 4 72138 0 0
+c 14 sound/weapons/machinegun/machgf3b.wav 10 2 78397 9 2
+c 16 synth/s8.wav 5 7 85317 127 127
+c 17 sound/items/m_health.wav 6 0 33305 0 0
+c 18 sound/misc/ar3_pkup.wav 2 0 41240 56 70
+c 19 sound/items/damage2.wav 11 3 30000 20 31
+c 20 sound/player/footsteps/step2.wav 4 0 79102 0 0
+c 21 sound/misc/ar3_pkup.wav 3 1 52656 127 127
+c 22 sound/player/fry.wav 2 0 30000 56 70
+c 23 sound/movers/doors/dr1_strt.wav 3 6 54903 127 127
+c 24 sound/items/regen.wav 4 3 66937 0 0
+c 25 sound/items/m_health.wav 5 6 79102 0 0
+c 26 sound/items/damage2.wav 3 7 36655 127 127
+c 27 sound/items/invisibility.wav 6 6 55432 0 0
+c 29 sound/player/footsteps/clank1.wav 5 1 79984 0 0
+c 30 sound/items/invisibility.wav 3 1 83598 127 127
+c 31 sound/movers/doors/dr1_strt.wav 3 7 43400 127 127
+c 33 sound/feedback/hit.wav 6 0 68568 0 0
+c 34 sound/items/m_health.wav 8 3 46661 0 0
+c 35 sound/player/sarge/jump1.wav 5 2 68568 43 40
+c 37 sound/items/m_health.wav 3 1 72138 127 127
+c 38 sound/player/fry.wav 3 7 42959 127 127
+c 39 sound/player/watr_un.wav 5 2 29559 43 40
+c 40 sound/player/watr_un.wav 5 2 73681 43 40
+c 41 sound/weapons/melee/fsthum.wav 3 1 74739 127 127
+c 42 sound/misc/ar3_pkup.wav 4 0 36655 0 0
+c 44 sound/player/fry.wav 7 1 40711 8 2
+c 45 sound/items/use_medkit.wav 4 7 50143 0 0
+c 46 sound/misc/ar3_pkup.wav 3 1 84347 127 127
+c 47 sound/player/gibimp3.wav 3 7 69405 127 127
+c 48 sound/misc/menu3.wav 10 6 84347 27 28
+c 49 sound/items/invisibility.wav 3 7 61163 127 127
+c 50 sound/misc/ar3_pkup.wav 7 4 61163 8 2
+c 51 sound/player/fry.wav 2 0 73152 0 0
+c 52 synth/s8.wav 6 5 75224 0 0
+c 53 sound/items/protect.wav 3 6 50143 127 127
+c 54 sound/player/footsteps/clank1.wav 4 6 73681 0 0
+c 55 sound/player/footsteps/mech1.wav 1 6 79102 0 1
+c 56 sound/player/gibimp3.wav 8 0 48688 0 0
+c 57 sound/player/gibimp3.wav 6 3 84347 43 4
+c 58 synth/st16.wav 9 5 79102 0 0
+c 59 sound/items/s_health.wav 5 1 76943 12 2
+c 60 sound/misc/ar3_pkup.wav 3 0 55432 58 58
+c 61 sound/player/sarge/jump1.wav 10 3 81350 0 0
+c 62 sound/player/gibimp3.wav 10 3 69405 27 28
+c 63 sound/weapons/melee/fsthum.wav 5 7 47102 43 40
+c 64 sound/misc/ar3_pkup.wav 9 6 42077 0 0
+c 65 sound/player/fry.wav 6 1 65263 0 0
+c 66 sound/player/fry.wav 5 5 33305 43 40
+c 67 sound/weapons/machinegun/machgf3b.wav 4 5 75224 0 0
+c 68 sound/items/protect.wav 8 7 35201 0 0
+c 70 sound/player/fry.wav 6 4 6551 0 0
+c 71 sound/items/damage2.wav 8 2 61163 0 0
+c 72 sound/player/talk.wav 8 6 81350 33 51
+c 73 sound/player/sarge/death2.wav 10 2 83598 27 28
+c 74 sound/player/footsteps/mech1.wav 2 2 79984 56 70
+c 75 sound/weapons/melee/fsthum.wav 4 1 72138 0 0
+c 76 sound/player/gibimp3.wav 3 7 85317 127 127
+c 77 sound/player/fry.wav 10 5 4171 27 28
+c 78 sound/player/sarge/jump1.wav 6 5 85317 127 127
+c 79 sound/items/damage2.wav 7 4 42959 8 2
+c 80 sound/player/sarge/death2.wav 2 5 54903 0 0
+c 81 sound/weapons/lightning/lg_hit2.wav 3 7 85317 127 127
+c 82 sound/player/footsteps/energy3.wav 4 7 79984 0 0
+c 84 sound/movers/doors/dr1_strt.wav 2 3 83598 0 0
+c 85 sound/player/sarge/pain50_1.wav 5 5 66937 0 0
+c 86 sound/feedback/hit.wav 3 1 62089 0 0
+c 88 sound/player/fry.wav 11 1 66100 0 0
+c 89 sound/player/fry.wav 3 1 1702 127 127
+c 91 sound/misc/am_pkup.wav 10 7 76943 27 28
+c 92 sound/player/sarge/jump1.wav 2 1 73681 56 70
+c 93 sound/player/watr_un.wav 7 2 43400 0 0
+c 94 sound/player/sarge/fall1.wav 11 6 77780 20 31
+c 95 sound/items/invisibility.wav 8 2 59708 0 0

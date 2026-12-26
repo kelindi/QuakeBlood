@@ -1,0 +1,389 @@
+/// Rules of the parts around the mixers: missing files, music that comes late, recording, console
+/// commands and variables.
+namespace sound
+
+priv fn square(frames: u64) -> Vec<u8> {
+    let d: Vec<u8> = []
+    for k in 0..frames {
+        d.push(0)
+        d.push(if k / 25 % 2 == 0 { 32 } else { 224 })
+    }
+    d
+}
+
+priv fn args(line: str) -> q.Args {
+    let c = q.Commands.new()
+    c.args.tokenize(line)
+    c.args
+}
+
+priv fn text_of(mut log: Vec<u8>) -> str {
+    let taken = std.mem.take(mut log)
+    std.text.from_utf8_lossy(taken)
+}
+
+test "a missing sound plays the default sound, or nothing when asked for" {
+    for backend in [Backend.OpenAl, Backend.Base] {
+        for silent in [false, true] {
+            let s = System.new(Config { backend, silent_missing: silent })
+            s.begin_registration()
+            let hit = s.next_wanted() ?? -1
+            assert s.name_of(hit) == "sound/feedback/hit.wav" && hit == (if silent { 1i32 } else { 0i32 })
+            s.supply(hit, 22050, 2, 1, square(5000))?
+            let h = s.register("sound/no.wav")
+            assert s.next_wanted() == .Some(h)
+            s.supply_missing(h)?
+            assert s.resolve(h) == 0 && s.register("sound/no.wav") == 0
+            // by the old handle, and by the one the game gets
+            let at: i64 = 0
+            for k in [h, 0] {
+                at += 9600
+                s.stop_all_sounds()
+                s.begin_frame(at.to_i32())
+                listen(mut s)
+                s.start_local(k, 0)
+                s.add_looping_sound(3, q.Vec3.ZERO, q.Vec3.ZERO, k)?
+                s.update(at, 4800)
+                let (l, _) = peak(s)
+                assert (l > 0.05) == !silent
+            }
+        }
+    }
+}
+
+test "without the default sound OpenAL gives up, and base loops do" {
+    let a = System.new(Config {})
+    a.begin_registration()
+    assert (try { a.supply_missing(0)?; false } catch { NoDefaultSound { .. } => true })
+    let b = System.new(Config { backend: .Base })
+    b.begin_registration()
+    // not there yet is not an error
+    b.add_looping_sound(3, q.Vec3.ZERO, q.Vec3.ZERO, 0)?
+    b.supply_missing(0)?
+    b.start_local(0, 0)
+    assert (try { b.add_looping_sound(3, q.Vec3.ZERO, q.Vec3.ZERO, 0)?; -1 } catch { EmptySound { sfx } => sfx, BadEntity { entity } => entity }) == 0
+}
+
+test "openal: s_alPrecache 0 loads sounds when they are played" {
+    let s = System.new(Config {})
+    s.cvars.s_al_precache = false
+    s.begin_registration()
+    let h = s.register("a")
+    while s.next_wanted() is .Some(k) { s.supply(k, 22050, 2, 1, square(5000))? }
+    assert s.resolve(h) == h && s.sfx[h.to_u64()].pcm.len() == 0
+    listen(mut s)
+    s.start_local(h, 0)
+    s.update(0, 480)
+    assert peak(s) == (0.0, 0.0)
+    assert s.next_wanted() == .Some(h)
+    s.supply(h, 22050, 2, 1, square(5000))?
+    s.update(480, 480)
+    let (l, _) = peak(s)
+    assert l > 0.1
+}
+
+test "base: sounds are dropped to stay within com_soundMegs and asked for again" {
+    let s = System.new(Config { backend: .Base, rate: 22050, sound_megs: 1 })
+    s.begin_registration()
+    // 1536 blocks: room for the default sound and two of these
+    let h: Vec<i32> = []
+    for i in 0i32..3 {
+        s.now = i * 100
+        h.push(s.register("long$i"))
+        while s.next_wanted() is .Some(k) { s.supply(k, 22050, 2, 1, square(if k == 0 { 100 } else { 700_000 }))? }
+    }
+    assert s.sfx[1].state == .PagedOut && s.sfx[2].state == .Loaded && s.sfx[3].state == .Loaded && s.sfx[0].state == .Loaded
+    assert s.sfx[1].length == 700_000
+    s.now = 1000
+    s.start_local(h[0], 0)
+    assert s.next_wanted() == .Some(h[0]) && s.next_wanted() is .None
+    // more than there is room for at all
+    let big = s.register("big")
+    assert s.next_wanted() == .Some(big)
+    s.supply(big, 22050, 2, 1, square(1_600_000))?
+    assert s.resolve(big) == 0
+    assert text_of(mut s.log).contains("does not fit")
+}
+
+/// Does what the music asks for, from tracks of constant value: "loud" is 0.5, "soft" is 0.25, 1000
+/// frames each. Gives the names opened.
+priv fn feed_music(mut s: System, mut names: Vec<str>) -> str fails { BadPcm } {
+    let opened: str = ""
+    while s.next_stream_request() is .Some(r) {
+        match r {
+            .Open { stream, name } => {
+                opened.push("$name ")
+                while names.len() <= stream.to_u64() { names.push("") }
+                names[stream.to_u64()] = name.clone()
+                if name == "none" { s.stream_failed(stream) } else { s.stream_opened(stream, 1000, 2, 2)? }
+            }
+            .Read { stream, bytes } => {
+                assert bytes > 0
+                let d: Vec<u8> = []
+                for _ in 0..2000 {
+                    d.push(0)
+                    d.push(if names[stream.to_u64()] == "loud" { 64 } else { 32 })
+                }
+                s.stream_data(stream, d, true)
+            }
+            .Close { stream } => { assert stream.to_u64() < names.len() }
+        }
+    }
+    opened
+}
+
+test "music waits for its files, plays the intro once and the loop for ever" {
+    for backend in [Backend.OpenAl, Backend.Base] {
+        let s = System.new(Config { backend, rate: 1000, submission_chunk: 1, silent_missing: true })
+        s.begin_registration()
+        s.cvars.s_musicvolume = 1.0
+        // the base back end applies both
+        s.cvars.s_volume = 1.0
+        // at this low rate less would do, but the mixer wants its pre-step
+        s.cvars.s_mix_pre_step = 0.0
+        s.start_background_track("loud", "soft")
+        let at: i64 = 0
+        for _ in 0..3 {
+            s.begin_frame(1000 + at.to_i32())
+            s.update(at, 100)
+            assert peak(s) == (0.0, 0.0)
+            at += 100
+        }
+        let names: Vec<str> = []
+        let got: Vec<f32> = []
+        for f in 0..60 {
+            let opened = feed_music(mut s, mut names)?
+            if f == 0 { assert opened.starts_with("loud soft soft ") }
+            s.begin_frame(1000 + at.to_i32())
+            s.update(at, 100)
+            // the first 100 frames from now, as heard
+            if s.out_start == at || backend == .OpenAl { for i in 0..std.num.min(s.out_frames, 100) { got.push(s.out_f32[i * 2]) } }
+            at += 100
+        }
+        let loud: u64 = 0
+        let soft: u64 = 0
+        for x in got {
+            if near(x, 0.5) { loud += 1 }
+            if near(x, 0.25) { soft += 1 }
+        }
+        // base, as in C, puts the first of it at the time of the update before
+        assert (got.len(), loud, soft) == (6000, if backend == .OpenAl { 1000 } else { 900 }, if backend == .OpenAl { 5000 } else { 5100 })
+        s.stop_background_track()
+        let _ = feed_music(mut s, mut names)?
+        s.update(at, 100)
+        assert s.next_stream_request() is .None
+    }
+}
+
+test "music without its intro or its loop" {
+    let names: Vec<str> = []
+    // base: no intro, no music
+    let b = System.new(Config { backend: .Base, rate: 1000 })
+    b.begin_registration()
+    b.log.clear()
+    b.start_background_track("none", "loud")
+    let _ = feed_music(mut b, mut names)?
+    b.now = 1000
+    b.update(1, 0)
+    assert "${b.base.music_on}" == "false"
+    assert text_of(mut b.log) == "^3WARNING: couldn't open music file none\n"
+    // OpenAL: goes straight to the loop
+    let a = System.new(Config { rate: 1000 })
+    a.cvars.s_musicvolume = 1.0
+    a.start_background_track("none", "loud")
+    let _ = feed_music(mut a, mut names)?
+    a.update(0, 100)
+    let (l, r) = peak(a)
+    assert near(l, 0.5) && near(r, 0.5)
+    // and is silent without that
+    a.start_background_track("loud", "none")
+    let _ = feed_music(mut a, mut names)?
+    a.update(100, 100)
+    assert a.al.streams[MUSIC_QUEUE].src < 0
+    assert peak(a) == (0.0, 0.0)
+    let d: Vec<u8> = [0, 0]
+    // answers for tracks long gone do nothing
+    a.stream_data(1, d, true)
+    a.stream_failed(1)
+    a.stream_opened(1, 1000, 2, 1)?
+}
+
+test "recording from the microphone" {
+    let s = System.new(Config {})
+    let out: Vec<i16> = []
+    s.push_capture([1i16, 2i16])
+    assert s.available_capture_samples() == 0
+    s.start_capture()
+    s.push_capture([1i16, 2i16, 3i16])
+    s.capture(2, mut out)
+    assert out == [1i16, 2i16] && s.available_capture_samples() == 1
+    s.capture(3, mut out)
+    assert out == [3i16, 0i16, 0i16]
+    // the newest 240 ms are kept
+    for i in 0i32..30 { s.push_capture(Vec.filled(960, i.to_i16())) }
+    assert s.available_capture_samples() == 11520
+    s.capture(1, mut out)
+    assert out[0] == 18
+    s.stop_capture()
+    assert s.available_capture_samples() == 11519
+    s.cvars.s_capture = false
+    s.start_capture()
+    assert !s.is_capturing()
+}
+
+test "the game gets quieter, and glides there" {
+    for backend in [Backend.OpenAl, Backend.Base] {
+        for format in [Format.F32, Format.I16] {
+            let s = System.new(Config { backend, format, silent_missing: true })
+            s.begin_registration()
+            s.cvars.s_volume = 1.0
+            let loud = Vec.filled(200_000, 64u8)
+            let at: i64 = 0
+            let level: Vec<f32> = []
+            for f in 0i32..9 {
+                s.now = 1000 + f * 20
+                if f == 4 { s.master_gain(0.25) }
+                s.raw_samples(0, 48000, 2, 2, loud[0..19200], 1.0, -1)
+                s.update(at, 960)
+                at += 960
+                if s.out_frames == 0 { continue }
+                level.push(if format == .F32 { s.out_f32[1] } else { s.out_i16[1].to_f32() / 32768.0 })
+            }
+            assert level[1] > 0.4 && std.f32.abs(level[level.len() - 1] - level[1] * 0.25) < 0.001
+        }
+    }
+}
+
+test "voices play from their streams" {
+    let v = q.Cvars.new()
+    register_voip_cvars(mut v)?
+    let p = Voip { active: true, enabled: true }
+    p.start(mut v)?
+    let s = System.new(Config { silent_missing: true })
+    s.cvars.s_volume = 1.0
+    listen(mut s)
+    s.update_entity_position(5, q.Vec3.new(0.0, 100.0, 0.0))?
+    p.play(mut s, 5, VOIP_DIRECT, Vec.filled(960, 16384i16))
+    p.play(mut s, 6, VOIP_SPATIAL, Vec.filled(960, 0i16))
+    p.play(mut s, 64, VOIP_DIRECT, Vec.filled(960, 16384i16))
+    assert s.al.streams[6].src >= 0 && s.al.streams[71].src >= 0 && s.al.srcs[s.al.streams[71].src.to_u64()].entity == 6
+    s.update(0, 480)
+    let (l, r) = peak(s)
+    assert near(l, 0.5 * 0.70711) && near(l, r)
+}
+
+test "sound commands" {
+    let s = System.new(Config {})
+    s.begin_registration()
+    listen(mut s)
+    let h = s.next_wanted() ?? -1
+    s.supply(h, 22050, 2, 1, square(5000))?
+    s.log.clear()
+    assert s.command(args("PLAY a.wav"))
+    s.update(0, 480)
+    assert peak(s) == (0.0, 0.0)
+    let a = s.next_wanted() ?? -1
+    s.supply(a, 22050, 2, 1, square(5000))?
+    s.update(480, 480)
+    let (l, _) = peak(s)
+    assert l > 0.1
+    assert s.command(args("s_list"))
+    assert text_of(mut s.log) == "  5000 : sound/feedback/hit.wav[resident ]\n  5000 : a.wav[resident ]\nTotal resident: 10000\n"
+    assert s.command(args("s_stop"))
+    s.update(960, 480)
+    assert peak(s) == (0.0, 0.0)
+    assert s.command(args("music")) && text_of(mut s.log).starts_with("Usage: music")
+    assert s.command(args("play")) && text_of(mut s.log).starts_with("Usage: play")
+    assert s.command(args("music one two")) && s.music.loop_name == "two" && s.music.tracks.len() == 2
+    assert s.command(args("stopmusic")) && s.music.tracks.len() == 0
+    s.devices = Devices { output: "Speakers", outputs: ["Speakers", "Headset"] }
+    assert s.command(args("s_info"))
+    assert text_of(mut s.log).ends_with("  Device:         Speakers\n  Available Devices:\nSpeakers\nHeadset\n")
+    assert !s.command(args("map somewhere"))
+}
+
+test "console variables" {
+    for al in [true, false] {
+        let v = q.Cvars.new()
+        if !al { let _ = v.get("s_useOpenAL", "0", 0)? }
+        register_cvars(mut v)?
+        let c = config_from_cvars(v, 44100)
+        assert c.rate == 44100 && (c.backend == .OpenAl) == al && c.sound_megs == 8 && c.sources == 96
+        let s = System.new(c)
+        let defaults = s.cvars
+        s.sync_cvars(mut v)?
+        assert std.text.from_utf8_lossy(v.string("s_backend")) == (if al { "OpenAL" } else { "base" })
+        assert s.cvars.s_volume == defaults.s_volume && s.cvars.s_al_rolloff == defaults.s_al_rolloff && s.cvars.s_mixahead == defaults.s_mixahead
+        assert s.cvars.s_capture && s.cvars.s_doppler && s.cvars.s_al_precache
+        v.set("s_volume", "0.3")?
+        v.set("s_muteWhenMinimized", "1")?
+        s.minimized = true
+        s.sync_cvars(mut v)?
+        s.update(0, 10)
+        s.sync_cvars(mut v)?
+        assert s.cvars.s_volume == 0.3 && v.integer("s_muted") == 1
+    }
+}
+
+test "base: time may go back when a video ends" {
+    let s = System.new(Config { backend: .Base, silent_missing: true })
+    s.begin_registration()
+    while s.next_wanted() is .Some(h) { s.supply(h, 22050, 2, 1, square(90_000))? }
+    s.recording_fps = 10.0
+    for i in 0i32..20 {
+        s.now = 1000 + i * 10
+        s.start_local(1, 0)
+        s.update(480 * (i + 1).to_i64(), 0)
+    }
+    assert s.base.sound_time == 96000
+    s.recording_fps = 0.0
+    for i in 20i32..40 {
+        s.now = 1000 + i * 10
+        s.start_local(1, 0)
+        s.update(480 * (i + 1).to_i64(), 0)
+    }
+    assert s.out_start < 40000
+}
+
+priv fn try_sound(mut s: System, name: str, w: assets.Sound, at: i64) fails { BadPcm, NoDefaultSound } {
+    s.now = (at / 48).to_i32()
+    let h = s.register_compressed(name)
+    while s.next_wanted() is .Some(x) {
+        if x == h { s.supply(x, w.rate.to_u32(), w.width, w.channels, w.data)? } else { s.supply_missing(x)? }
+    }
+    // the default sound was turned down as missing before
+    if s.resolve(h) != h && name != "sound/feedback/hit.wav" { s.log.push_str("REFUSED $name\n") }
+    s.start_local(h, 0)
+    s.update(at, 4800)
+    assert s.out_frames > 0
+}
+
+/// Loads and plays every WAV file of OpenArena.
+test "every OpenArena sound loads and plays in both back ends" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        let log: Vec<u8> = []
+        for name in ["baseoa/pak0", "baseoa/pak2-players", "baseoa/pak5-TA", "baseoa/pak6-misc", "baseoa/pak6-patch085", "baseoa/pak6-patch088", "missionpack/mp-pak0"] {
+            let pak = assets.Pak.open("oa", name, std.sys.Fs.read("${q.OPENARENA}/$name.pk3")?, 0)?
+            let a = System.new(Config { silent_missing: true })
+            let b = System.new(Config { backend: .Base, silent_missing: true, compression: .Adpcm })
+            a.begin_registration()
+            b.begin_registration()
+            let at: i64 = 0
+            for i in 0..pak.entries.len() {
+                let file = pak.entries[i].name.clone()
+                if !file.ends_with(".wav") { continue }
+                let w = assets.decode_wav(pak.read(i.to_u32())?)?
+                at += 4800
+                try_sound(mut a, file, w, at)?
+                try_sound(mut b, file, w, at)?
+                count += 1
+            }
+            for l in [text_of(mut a.log), text_of(mut b.log)] {
+                for line in l.lines() { if line.starts_with("REFUSED") { log.push_str("$line ") } }
+            }
+        }
+        assert text_of(mut log) == ""
+        assert count == 548
+    }
+}

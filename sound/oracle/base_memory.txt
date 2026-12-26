@@ -1,0 +1,4037 @@
+synth synth/s8.wav 11025 1 1 3001 7
+synth synth/st16.wav 44100 2 2 9000 8
+synth synth/st8.wav 22050 1 2 2049 9
+synth synth/tiny.wav 22050 2 1 700 10
+synth synth/chunk.wav 22050 2 1 2048 11
+synth synth/odd.wav 28050 2 1 5000 12
+megs 1
+init 44100 128 8192 0
+time 5
+reg sound/feedback/hit.wav
+time 10
+reg sound/items/damage2.wav
+time 15
+reg sound/items/flight.wav
+time 20
+reg sound/items/invisibility.wav
+time 25
+reg sound/items/m_health.wav
+time 30
+reg sound/items/protect.wav
+time 35
+reg sound/items/regen.wav
+time 40
+reg sound/items/s_health.wav
+time 45
+reg sound/items/use_medkit.wav
+time 50
+reg sound/misc/am_pkup.wav
+time 55
+reg sound/misc/ar3_pkup.wav
+time 60
+reg sound/misc/menu3.wav
+time 65
+reg sound/misc/silence.wav
+time 70
+reg sound/movers/doors/dr1_strt.wav
+time 75
+reg sound/movers/switches/butn2.wav
+time 80
+reg sound/player/footsteps/boot2.wav
+time 85
+reg sound/player/footsteps/clank1.wav
+time 90
+reg sound/player/footsteps/clank4.wav
+time 95
+reg sound/player/footsteps/energy3.wav
+time 100
+reg sound/player/footsteps/flesh2.wav
+time 105
+reg sound/player/footsteps/mech1.wav
+time 110
+reg sound/player/footsteps/mech4.wav
+time 115
+reg sound/player/footsteps/splash3.wav
+time 120
+reg sound/player/footsteps/step2.wav
+time 125
+reg sound/player/fry.wav
+time 130
+reg sound/player/gibimp3.wav
+time 135
+reg sound/player/gurp2.wav
+time 140
+reg sound/player/sarge/death2.wav
+time 145
+reg sound/player/sarge/fall1.wav
+time 150
+reg sound/player/sarge/jump1.wav
+time 155
+reg sound/player/sarge/pain50_1.wav
+time 160
+reg sound/player/talk.wav
+time 165
+reg sound/player/watr_un.wav
+time 170
+reg sound/weapons/change.wav
+time 175
+reg sound/weapons/grenade/hgrenb2a.wav
+time 180
+reg sound/weapons/lightning/lg_hit2.wav
+time 185
+reg sound/weapons/machinegun/buletby1.wav
+time 190
+reg sound/weapons/machinegun/machgf3b.wav
+time 195
+reg sound/weapons/machinegun/ric2.wav
+time 200
+reg sound/weapons/melee/fsthum.wav
+time 205
+reg sound/weapons/plasma/hyprbf1a.wav
+time 210
+reg sound/weapons/proxmine/wstbexpl.wav
+time 215
+reg sound/weapons/rocket/rockfly.wav
+time 220
+reg sound/weapons/shotgun/sshotf1b.wav
+time 225
+reg sound/weapons/vulcan/vulcanf3b.wav
+time 230
+reg sound/weapons/vulcan/wvulwind.wav
+time 235
+reg sound/world/1shot_greg_03.wav
+time 240
+reg sound/world/ambient/x_drowning.wav
+time 245
+reg sound/world/ambient/x_rumbledrone.wav
+time 250
+reg sound/world/clack.wav
+time 255
+reg sound/world/drone6.wav
+time 260
+reg sound/world/fan.wav
+time 265
+reg sound/world/fire2.wav
+time 270
+reg sound/world/growl2.wav
+time 275
+reg sound/world/lava_amb_01_quiet.wav
+time 280
+reg sound/world/monitor_02.wav
+time 285
+reg sound/world/new/moan2.wav
+time 290
+reg sound/world/new/moan6.wav
+time 295
+reg sound/world/portal02.wav
+time 300
+reg sound/world/teleout.wav
+time 305
+reg sound/world/tim_pump.wav
+time 310
+reg synth/s8.wav
+time 315
+reg synth/st16.wav
+time 320
+reg synth/st8.wav
+time 325
+reg synth/tiny.wav
+time 330
+reg synth/chunk.wav
+time 335
+reg synth/odd.wav
+reg sound/none/missing.wav
+reg sound/none/missing.wav
+reg *jump1.wav
+info
+list
+time 1000
+frame
+listen 3 0 0 24.5 x3f800000 x00000000 x80000000 x80000000 x3f800000 x00000000 x00000000 x00000000 x3f800000
+ent 3 0 0 0
+ent 5 -1578.25 -1156 123.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 4 2 sound/weapons/plasma/hyprbf1a.wav
+startat 4 3 sound/weapons/machinegun/machgf3b.wav 2118.75 -2084.875 -46
+update 0
+time 1018
+frame
+listen 3 1 -1 24.5 x3f7f2b41 x3d8f20e3 xbd23ba65 xbd8f3e32 x3f7f5f81 x00000000 x3d2353bf x3b3739cc x3f7fcb9f
+ent 3 1 -1 0
+ent 5 -1039.5 155.5 -249.25
+ent 9 -745.75 1208.5 -607.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+start 9 6 sound/weapons/rocket/rockfly.wav
+start 7 6 sound/world/lava_amb_01_quiet.wav
+again 3 2 sound/items/flight.wav
+again 4 5 sound/player/footsteps/clank4.wav
+update 793
+time 1032
+frame
+listen 3 2 -2 24.5 x3f7cafef x3e0e6fc9 xbda364ab xbe0ee464 x3f7d7ecc x00000000 x3da1cb6b x3c366739 x3f7f2f18
+ent 3 2 -2 0
+ent 4 -1530 1143.5 197
+ent 6 2207.25 186.75 -263.75
+ent 10 -451.25 -2239.125 603.125
+ent 11 -1286.5 2396.25 585.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+stoploop 37
+startat 3 0 sound/world/drone6.wav -135.75 -726.375 213.875
+startat 10 1 sound/items/use_medkit.wav 411.625 323.875 -168.375
+start 6 7 sound/player/footsteps/mech4.wav
+again 2 5 sound/misc/menu3.wav
+update 1410
+time 1045
+frame
+listen 3 3 -3 24.5 x3f7896bd x3e53f077 xbdf441b3 xbe557683 x3f7a603c x00000000 x3deee3fa x3ccbabbd x3f7e2c3a
+ent 3 3 -3 0
+ent 5 -1983.75 -1622 -480.625
+ent 6 -1800.5 -232 -109.25
+ent 8 1091.875 -1582.375 351.25
+ent 10 -537.25 1964 -143
+clear 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+start 6 0 sound/feedback/hit.wav
+again 8 5 sound/items/damage2.wav
+again 3 5 sound/player/footsteps/energy3.wav
+again 7 1 sound/world/new/moan2.wav
+update 1983
+time 1063
+frame
+listen 3 4 -4 24.5 x3f72ede7 x3e8bb5f3 xbe2210cb xbe8d7e7d x3f7607bb x00000000 x3e1bc107 x3d3326a6 x3f7cc601
+ent 3 4 -4 0
+ent 4 -2246.375 -771.5 -229.875
+ent 6 -1062.25 533.125 434.875
+ent 7 -2125.375 83.75 -322.375
+ent 9 -1917.125 1560.875 511.375
+ent 10 -953.75 -1429.5 -512.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+start 11 4 sound/player/sarge/death2.wav
+update 2776
+time 1077
+frame
+listen 3 5 -5 24.5 x3f6bc8d8 x3eac22db xbe495a49 xbeaf904d x3f707abb x00000000 x3e3d252c x3d8a1637 x3f7b008c
+ent 3 5 -5 0
+ent 9 -217.75 -436.875 -89.75
+ent 10 -353.5 -2136.5 623.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 10 5 sound/player/gibimp3.wav
+update 3393
+time 1087
+frame
+listen 3 6 -6 24.5 x3f633fa9 x3ecaf74e xbe6fd75e xbed0c5fa x3f69c032 x00000000 x3e5aff15 x3dc39877 x3f78e107
+ent 3 6 -6 200
+ent 6 138.5 1752.125 -358.375
+ent 10 -2115.25 -56.375 -571.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 26 sound/player/footsteps/boot2.wav -702.875 -126.25 -28.25 0 -300 0
+startat 2 5 sound/weapons/plasma/hyprbf1a.wav -2475.125 -1289.125 359.125
+startat 9 2 sound/player/sarge/jump1.wav 502.75 1375.875 -46.125
+again 4 5 sound/misc/menu3.wav
+update 3834
+time 1104
+frame
+listen 3 7 -7 24.5 x3f596e83 x3ee7f373 xbe8ab231 xbef0f5e0 x3f61e091 x00000000 x3e74c08f x3e028c44 x3f766d9e
+ent 3 7 -7 0
+ent 6 -1432.375 -1298.25 327
+ent 8 1481.625 -2016.5 -284.625
+ent 9 1822.25 -1785 486.5
+ent 10 -1013.875 -758.875 125
+ent 11 -1886.5 -286.5 526.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 26 sound/player/footsteps/boot2.wav -702.875 -131.25 -28.25 0 -300 0
+update 4583
+time 1115
+frame
+listen 3 8 -8 24.5 x3f4e74f1 x3f017020 xbe9cf02a xbf07fbd2 x3f58e5b6 x00000000 x3e84f776 x3e26ba0c x3f73ad61
+ent 3 8 -8 0
+ent 8 -528.125 -2497 -142
+ent 11 -1411.25 -2480.125 446.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 26 sound/player/footsteps/boot2.wav -702.875 -136.25 -28.25 0 -300 0
+start 6 4 sound/weapons/rocket/rockfly.wav
+again 2 6 sound/player/sarge/fall1.wav
+update 5068
+time 1131
+frame
+listen 3 9 -9 24.5 x3f427518 x3f0dc821 xbeae9690 xbf16d231 x3f4edae4 x00000000 x3e8d1270 x3e4db723 x3f70a82b
+ent 3 9 -9 0
+ent 7 -1781.625 -24 616
+ent 8 -418.125 1571.75 15.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 26 sound/player/footsteps/boot2.wav -702.875 -141.25 -28.25 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 8 7 sound/world/teleout.wav
+startat 10 7 sound/misc/am_pkup.wav 273.375 586.125 511.125
+update 5773
+time 1152
+frame
+listen 3 10 -10 24.5 x3f3592eb x3f18f006 xbebf97ee xbf24eb73 x3f43ccb3 x00000000 x3e9289ed x3e76db17 x3f6d6685
+ent 3 10 -10 0
+ent 4 1816.125 1694.25 -251
+ent 7 387 345.875 198.25
+ent 8 -1005.5 -1670.125 35.125
+ent 9 1653.625 -1623 21.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+music - -
+update 6699
+time 1166
+frame
+listen 3 11 -11 24.5 x3f27f357 x3f22db38 xbecfe874 xbf3235eb x3f37c8fe x00000000 x3e954267 x3e90bb6b x3f69f18a
+ent 3 11 -11 200
+ent 4 2286 -376 -407.875
+ent 6 -382.75 1981 -278
+ent 7 2348.875 -1593.75 -362.75
+ent 11 306.75 -89.875 30.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+start 8 2 sound/items/m_health.wav
+again 9 7 sound/weapons/machinegun/machgf3b.wav
+again 3 6 sound/weapons/vulcan/vulcanf3b.wav
+update 7316
+time 1183
+frame
+listen 3 12 -12 24.5 x3f19bb73 x3f2b8236 xbedf7e02 xbf3ea0ee x3f2aded8 x00000000 x3e952c39 x3ea66c05 x3f6652c2
+ent 3 12 -12 0
+ent 4 951.25 2028 409.375
+ent 6 314 -1762.375 349.375
+ent 8 -325.25 1130.75 -181.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+startat 9 1 sound/player/sarge/death2.wav 549 -1917.75 348
+update 8065
+time 1202
+frame
+listen 3 13 -13 24.5 x3f0b0fbb x3f32e267 xbeee502d xbf4a1ceb x3f1d1e71 x00000000 x3e924382 x3ebc262f x3f629409
+ent 3 13 -13 0
+ent 4 -301.25 220.375 45.875
+ent 8 -1805 -1161.75 394
+ent 10 -547.5 -1202.625 191
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+again 5 4 sound/world/monitor_02.wav
+again 11 0 sound/items/regen.wav
+update 8902
+time 1221
+frame
+listen 3 14 -14 24.5 x3ef826aa x3f38fdcd xbefc5834 xbf549b7a x3f0e9908 x00000000 x3e8c8fc5 x3ed1924c x3f5ebf6c
+ent 3 14 -14 0
+ent 5 2040.625 681.625 91.875
+ent 6 2136.375 1067.75 194.375
+ent 9 -1539 483.875 -544.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+local 1 synth/chunk.wav
+local 6 sound/world/clack.wav
+start 6 5 synth/odd.wav
+update 9739
+time 1233
+frame
+listen 3 15 -15 24.5 x3ed9cedc x3f3ddaa3 xbf04c87a xbf5e0f73 x3efec1a2 x00000000 x3e842358 x3ee65bba x3f5adf0e
+ent 3 15 -15 0
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 346.125 415 79.5 0 -300 0
+startat 5 5 sound/weapons/machinegun/machgf3b.wav 2193.75 1925.25 -447.875
+again 5 2 sound/world/growl2.wav
+badhandle
+start 9 3 sound/none/missing.wav
+update 10268
+time 1245
+frame
+listen 3 16 -16 24.5 x3ebb5553 x3f4182d8 xbf0afb68 xbf666cfc x3edf11c5 x00000000 x3e72354a x3efa3214 x3f56fd04
+ent 3 16 -16 0
+ent 9 1896.25 56.375 315.25
+ent 11 -1866.75 -493.125 233.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 346.125 410 79.5 900 -300 0
+loop 28 sound/movers/doors/dr1_strt.wav 85.875 45.625 78.125 0 -300 0
+start 5 1 sound/misc/menu3.wav
+local 1 sound/player/footsteps/clank1.wav
+start 6 5 sound/player/sarge/jump1.wav
+update 10797
+time 1268
+frame
+listen 3 17 -17 24.5 x3e9cf15f x3f440384 xbf10c3cb xbf6da997 x3ebe4a34 x00000000 x3e57368e x3f06652a x3f532343
+ent 3 17 -17 0
+ent 4 -1111.5 1230 309.375
+ent 5 -1328.375 -1485.125 555.75
+ent 6 1810.25 623.625 222.875
+ent 8 1988.625 -171.75 438.375
+ent 11 -2453.125 2281.75 373.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 361.125 405 79.5 0 -300 0
+loop 28 sound/movers/doors/dr1_strt.wav 85.875 40.625 78.125 0 -300 0
+local 7 sound/player/gurp2.wav
+again 4 7 sound/misc/menu3.wav
+again 9 0 sound/player/footsteps/mech4.wav
+again 2 7 sound/items/s_health.wav
+update 11811
+time 1285
+frame
+listen 3 18 -18 24.5 x3e7da752 x3f456c48 xbf162130 xbf73bc31 x3e9c9409 x00000000 x3e37a613 x3f0eefde x3f4f5b7f
+ent 3 18 -18 0
+ent 5 -1458.625 739.875 426
+ent 7 -348.875 -1788 -399.375
+ent 9 -2078.875 686 26.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 361.125 400 79.5 0 -300 0
+loop 28 sound/movers/doors/dr1_strt.wav 85.875 35.625 78.125 0 -300 0
+update 12560
+time 1306
+frame
+listen 3 19 -19 24.5 x3e424b82 x3f45ceac xbf1b13b2 xbf789d2e x3e743311 x00000000 x3e13edb5 x3f169a4c x3f4baf16
+ent 3 19 -19 0
+ent 7 1517.5 -2262.625 -34.625
+ent 10 -667.625 -821.125 21.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 361.125 395 79.5 0 -300 0
+loop 28 sound/movers/doors/dr1_strt.wav 85.875 30.625 78.125 900 -300 0
+startat 8 3 sound/player/footsteps/flesh2.wav -458.25 -241 205.625
+local 6 sound/player/footsteps/boot2.wav
+update 13486
+time 1316
+frame
+listen 3 20 -20 24.5 x3e0813c8 x3f453d73 xbf1f9beb xbf7c466f x3e2e0bde x00000000 x3dd906c0 x3f1d4965 x3f4826fe
+ent 3 20 -20 0
+ent 8 -1167.5 -159.125 73.5
+ent 9 1109.75 -2322.75 -26.5
+ent 11 -1494.375 309 -224
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 361.125 390 79.5 900 -300 0
+loop 28 sound/movers/doors/dr1_strt.wav 100.875 25.625 78.125 900 -300 0
+local 1 sound/weapons/shotgun/sshotf1b.wav
+start 3 2 sound/player/watr_un.wav
+start 3 1 sound/world/monitor_02.wav
+again 3 7 sound/player/watr_un.wav
+again 11 2 sound/world/ambient/x_rumbledrone.wav
+cvar s_volume 0.5
+update 13927
+time 1334
+frame
+listen 3 21 -21 24.5 x3d9e6bf1 x3f43cbfa xbf23bada xbf7eb35d x3dce14dd x00000000 x3d83cdb3 x3f22e61b x3f44cbaf
+ent 3 21 -21 0
+ent 5 207.875 -1890.125 116.625
+ent 6 58.875 -1161.25 -263.5
+ent 9 2308.25 -976.5 -455.875
+ent 10 653.75 -1006.75 224.625
+ent 11 -2453.25 661.875 52
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 376.125 385 79.5 0 -300 0
+loop 28 sound/movers/doors/dr1_strt.wav 115.875 20.625 78.125 0 -300 0
+again 10 1 sound/world/1shot_greg_03.wav
+again 2 1 sound/weapons/melee/fsthum.wav
+update 14720
+time 1354
+frame
+listen 3 22 -22 24.5 x3cbecdb0 x3f418d95 xbf2771cb xbf7fe0ed x3cfc3e5f x00000000 x3ca4fcd0 x3f275d78 x3f41a516
+ent 3 22 -22 200
+ent 7 -2033.875 -764.125 -124.75
+ent 8 -2381.375 1645.375 378.375
+ent 10 -697.875 2430.625 163.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 376.125 380 79.5 900 -300 0
+loop 28 sound/movers/doors/dr1_strt.wav 115.875 15.625 78.125 0 -300 0
+startat 5 3 sound/movers/switches/butn2.wav 2000.375 946 -96.125
+startat 4 4 sound/player/sarge/pain50_1.wav -2217.75 -2230.75 -531.875
+start 10 1 sound/weapons/machinegun/machgf3b.wav
+again 7 7 sound/feedback/hit.wav
+again 6 5 sound/world/new/moan2.wav
+update 15602
+time 1367
+frame
+listen 3 23 -23 24.5 xbcef3609 x3f3e9501 xbf2ac247 xbf7fcda5 xbd208980 x00000000 xbcd62a49 x3f2aa0b1 x3f3eba85
+ent 3 23 -23 0
+ent 4 1243.875 1862.75 -373.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 391.125 375 79.5 0 -300 0
+loop 28 sound/movers/doors/dr1_strt.wav 115.875 10.625 78.125 0 -300 0
+start 5 5 sound/weapons/change.wav
+local 1 sound/misc/menu3.wav
+again 3 4 sound/world/teleout.wav
+again 3 1 sound/player/watr_un.wav
+update 16175
+time 1388
+frame
+listen 3 24 -24 24.5 xbda3faca x3f3af3dd xbf2dadf7 xbf7e799e xbddf3472 x00000000 xbd976e1f x3f2ca51d x3f3c12aa
+ent 3 24 -24 0
+ent 4 1812.625 -297.375 591.375
+ent 10 -1745.875 -50.125 537.375
+ent 11 1223.625 -486.75 -42.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 391.125 370 79.5 0 -300 0
+loop 28 sound/movers/doors/dr1_strt.wav 115.875 5.625 78.125 900 -300 0
+loop 37 sound/player/footsteps/clank1.wav -214.25 409 -53.375 0 -300 0
+again 4 1 sound/world/drone6.wav
+again 2 4 sound/world/new/moan2.wav
+again 7 1 sound/misc/am_pkup.wav
+update 17101
+time 1404
+frame
+listen 3 25 -25 24.5 xbe0466ec x3f36ba36 xbf30368e xbf7be681 xbe368622 x00000000 xbdfb463a x3f2d6427 x3f39b383
+ent 3 25 -25 0
+ent 4 2097.25 -1445.25 284.625
+ent 5 -2083.25 -2165.25 -58.875
+ent 10 -2101 -1236.875 475.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 391.125 365 79.5 0 -300 0
+loop 37 sound/player/footsteps/clank1.wav -214.25 404 -53.375 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+again 6 7 sound/misc/ar3_pkup.wav
+again 11 4 sound/items/flight.wav
+cvar s_show 1
+update 17806
+time 1425
+frame
+listen 3 26 -26 24.5 xbe352917 x3f31f62a xbf325dbb xbf781789 xbe7c8d2e x00000000 xbe2ff6a2 x3f2cdb34 x3f37a25b
+ent 3 26 -26 0
+ent 5 -238.125 -1240.875 -298.375
+ent 6 221.375 -979.375 309.375
+ent 7 -1133.875 855.875 -42.625
+ent 8 -1116.125 -1546.625 -527.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/player/watr_un.wav 391.125 360 79.5 0 -300 0
+loop 37 sound/player/footsteps/clank1.wav -199.25 399 -53.375 900 -300 0
+startat 5 4 sound/movers/switches/butn2.wav 1031.75 -1406.875 195.75
+start 11 0 sound/player/footsteps/step2.wav
+update 18732
+time 1440
+frame
+listen 3 27 -27 24.5 xbe6450c9 x3f2cb39c xbf342513 xbf73117d xbea0abc7 x00000000 xbe622019 x3f2b0b7f x3f35e3c0
+ent 3 27 -27 0
+ent 8 -1167.75 -1147.375 -405.25
+ent 9 -1469.25 -36.875 482.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/player/footsteps/clank1.wav -184.25 394 -53.375 0 -300 0
+loop 44 sound/weapons/machinegun/buletby1.wav -74.125 785.875 37.875 0 -300 0
+start 10 5 sound/player/footsteps/energy3.wav
+startat 11 2 sound/player/gibimp3.wav -991 -1309.375 -257.375
+local 6 sound/weapons/proxmine/wstbexpl.wav
+update 19393
+time 1457
+frame
+listen 3 28 -28 24.5 xbe88f800 x3f26fc03 xbf358dfe xbf6cdaaa xbec24780 x00000000 xbe89c850 x3f27f9f9 x3f347b81
+ent 3 28 -28 0
+ent 6 331.375 1493.625 -400.5
+ent 7 -1110.5 -2498.75 -499.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/player/footsteps/clank1.wav -184.25 389 -53.375 900 -300 0
+loop 44 sound/weapons/machinegun/buletby1.wav -74.125 780.875 37.875 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 4 4 sound/items/flight.wav
+again 9 5 synth/odd.wav
+again 4 0 sound/items/m_health.wav
+update 20142
+time 1476
+frame
+listen 3 29 -29 24.5 xbe9f0ddf x3f20d64d xbf3699ad xbf657ad9 xbee2ef9f x00000000 xbea1de96 x3f23af17 x3f336ca9
+ent 3 29 -29 0
+ent 7 193.75 -795.75 -258.375
+ent 8 -316 -244.5 150.5
+ent 11 658.25 -735.125 -112
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/player/footsteps/clank1.wav -169.25 384 -53.375 0 -300 0
+loop 44 sound/weapons/machinegun/buletby1.wav -59.125 775.875 37.875 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 11 3 sound/feedback/hit.wav
+start 10 7 sound/world/monitor_02.wav
+startat 8 2 sound/weapons/machinegun/machgf3b.wav -2440.375 192.625 -136.375
+again 11 3 sound/player/footsteps/flesh2.wav
+again 6 0 synth/odd.wav
+again 9 5 sound/player/sarge/jump1.wav
+update 20979
+time 1489
+frame
+listen 3 30 -30 24.5 xbeb474f2 x3f1a46d8 xbf37490d xbf5cfb4a xbf013d98 x00000000 xbeb90fd2 x3f1e36b1 x3f32b97e
+ent 3 30 -30 0
+ent 6 233.875 -749.125 -325.875
+ent 8 1277.875 -1867.5 -571.875
+ent 9 1189 -146 -569.75
+ent 10 924.125 -1815.875 -605.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/player/footsteps/clank1.wav -169.25 379 -53.375 0 -300 0
+loop 44 sound/weapons/machinegun/buletby1.wav -44.125 770.875 37.875 0 -300 0
+start 3 5 synth/odd.wav
+again 11 2 sound/feedback/hit.wav
+update 21552
+time 1506
+frame
+listen 3 31 -31 24.5 xbec93794 x3f134f8a xbf379cc0 xbf5366a5 xbf106153 x00000000 xbecf1bf4 x3f179fd1 x3f326381
+ent 3 31 -31 0
+ent 6 1271.875 497.875 -487.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/player/footsteps/clank1.wav -169.25 374 -53.375 0 -300 0
+loop 44 sound/weapons/machinegun/buletby1.wav -44.125 765.875 37.875 900 -300 0
+again 10 1 sound/world/tim_pump.wav
+again 2 1 sound/weapons/machinegun/buletby1.wav
+raw 1 600 22050 2 1 0.5 -1 31
+update 22301
+time 1523
+frame
+listen 3 32 -32 24.5 xbedd5e89 x3f0beff3 xbf379512 xbf48c8ee xbf1ed005 x00000000 xbee3c65b x3f0ffc8d x3f326b68
+ent 3 32 -32 0
+ent 8 -1518.375 1770.5 -312.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 37 sound/player/footsteps/clank1.wav -169.25 369 -53.375 0 -300 0
+loop 44 sound/weapons/machinegun/buletby1.wav -29.125 760.875 37.875 900 -300 0
+start 6 7 sound/player/footsteps/mech4.wav
+local 7 sound/items/s_health.wav
+again 9 7 sound/weapons/change.wav
+again 4 1 sound/weapons/melee/fsthum.wav
+again 8 1 sound/player/watr_un.wav
+raw 1 600 22050 2 1 0.5 -1 32
+update 23050
+time 1534
+frame
+listen 3 33 -33 24.5 xbef0f014 x3f04258b xbf3731fd xbf3d2f73 xbf2c7794 x00000000 xbef6d651 x3f0761dc x3f32d122
+ent 3 33 -33 0
+ent 5 555.875 316.5 -228
+ent 8 -1183 -1927 -136
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/player/footsteps/clank1.wav -169.25 364 -53.375 900 -300 0
+loop 44 sound/weapons/machinegun/buletby1.wav -14.125 755.875 37.875 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 7 sound/player/footsteps/clank4.wav
+startat 2 4 sound/weapons/vulcan/wvulwind.wav -1980.875 -578.5 -12.625
+start 4 3 sound/misc/am_pkup.wav
+raw 1 600 22050 2 1 0.5 -1 33
+update 23535
+time 1550
+frame
+listen 3 34 -34 24.5 xbf01f790 x3ef7d809 xbf367324 xbf30a8c1 xbf3946e3 x00000000 xbf040bba x3efbcedc x3f3393d7
+ent 3 34 -34 0
+ent 5 -334.875 -623.75 389.5
+ent 6 -2265.125 -1906.5 -74.25
+ent 7 -882.75 -419.125 -541.375
+ent 8 -1635.375 -616.625 601.25
+ent 11 -783.125 -297.875 76.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/player/footsteps/clank1.wav -154.25 359 -53.375 900 -300 0
+loop 44 sound/weapons/machinegun/buletby1.wav 0.875 750.875 37.875 900 -300 0
+loop 38 sound/world/ambient/x_rumbledrone.wav -616.75 -550.875 -76.25 0 -300 0
+again 9 3 sound/misc/ar3_pkup.wav
+raw 1 600 22050 2 1 0.5 -1 34
+update 24240
+time 1567
+frame
+listen 3 35 -35 24.5 xbf0b2d47 x3ee67b4f xbf3557da xbf23448c xbf452de0 x00000000 xbf0bad1a x3ee74efd x3f34b1e6
+ent 3 35 -35 0
+ent 7 -734.875 421.125 -552.875
+ent 8 -453.75 -1885.875 -217.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 44 sound/weapons/machinegun/buletby1.wav 15.875 745.875 37.875 900 -300 0
+loop 38 sound/world/ambient/x_rumbledrone.wav -616.75 -555.875 -76.25 0 -300 0
+startat 3 3 sound/player/footsteps/flesh2.wav -1701.75 911.25 -152.125
+again 9 7 sound/world/clack.wav
+again 11 6 sound/player/footsteps/step2.wav
+cvar s_show 2
+raw 1 600 22050 2 1 0.5 -1 35
+update 24989
+time 1578
+frame
+listen 3 36 -36 24.5 xbf141650 x3ed42789 xbf33df26 xbf15139f xbf501da0 x00000000 xbf123a20 x3ed17d55 x3f3628e6
+ent 3 36 -36 0
+ent 5 -292 1702.875 91.75
+ent 9 1570.75 6.625 58.25
+ent 10 2224.875 -157.5 -446.25
+ent 11 763.875 -2386.125 229
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/ambient/x_rumbledrone.wav -616.75 -560.875 -76.25 0 -300 0
+startat 0 2 sound/player/sarge/pain50_1.wav -1991.375 -2482.75 182.125
+startat 1 3 sound/items/regen.wav -569.625 465 -570.5
+local 1 synth/s8.wav
+again 10 4 sound/weapons/vulcan/wvulwind.wav
+again 3 1 sound/world/monitor_02.wav
+again 6 2 synth/st16.wav
+raw 1 600 22050 2 1 0.5 -1 36
+update 25474
+time 1600
+frame
+listen 3 37 -37 24.5 xbf1cad42 x3ec0ce59 xbf3207cc xbf0627c5 xbf5a086c x00000000 xbf17a07f x3eba977a x3f37f5ac
+ent 3 37 -37 0
+clear 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/ambient/x_rumbledrone.wav -616.75 -565.875 -76.25 900 -300 0
+local 7 sound/items/damage2.wav
+cvar s_show 0
+raw 1 600 22050 2 1 0.5 -1 37
+update 26444
+time 1610
+frame
+listen 3 38 -38 24.5 xbf24ea0e x3eac616c xbf2fd05a xbeed2768 xbf62e1d4 x00000000 xbf1bd107 x3ea2def4 x3f3a1448
+ent 3 38 -38 0
+ent 8 1552.875 1902.375 -387
+ent 9 -826.875 -663.625 -295.625
+ent 11 312.25 578.75 165.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/ambient/x_rumbledrone.wav -601.75 -570.875 -76.25 0 -300 0
+local 7 sound/player/footsteps/step2.wav
+raw 1 600 22050 2 1 0.5 -1 38
+update 26885
+time 1625
+frame
+listen 3 39 -39 24.5 xbf2cc1f0 x3e96d38b xbf2d3738 xbeccd5e8 xbf6a9ec0 x00000000 xbf1ebfe3 x3e8a98bd x3f3c800c
+ent 3 39 -39 0
+ent 7 448.375 -1177.375 -54.125
+ent 10 901.375 -390.125 -40.375
+ent 11 -371 1524.125 20.375
+clear 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/ambient/x_rumbledrone.wav -601.75 -575.875 -76.25 0 -300 0
+local 7 sound/weapons/machinegun/machgf3b.wav
+start 3 4 sound/items/invisibility.wav
+startat 0 2 sound/misc/ar3_pkup.wav 453.125 -1138.125 142.125
+again 3 2 sound/player/footsteps/boot2.wav
+again 10 4 synth/st16.wav
+again 8 6 sound/player/footsteps/flesh2.wav
+raw 1 600 22050 2 1 0.5 -1 39
+update 27546
+dump
+time 1641
+frame
+listen 3 40 -40 24.5 xbf34277c x3e8019b5 xbf2a3ab4 xbeab8391 xbf71357c x00000000 xbf2064d4 x3e641966 x3f3f3390
+ent 3 40 -40 0
+ent 7 -1441 564.375 536.5
+ent 8 -404.375 -1262.125 -483.625
+ent 10 -1731 -1905.625 235.75
+ent 11 -1073.375 2475.5 -222
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/ambient/x_rumbledrone.wav -601.75 -580.875 -76.25 0 -300 0
+start 3 6 sound/weapons/vulcan/vulcanf3b.wav
+start 4 3 sound/world/drone6.wav
+raw 1 600 22050 2 1 0.5 -1 40
+update 28251
+time 1654
+frame
+listen 3 41 -41 24.5 xbf3b0ac6 x3e505858 xbf26d91b xbe895a2b xbf769dc5 x00000000 xbf20bb73 x3e3309e8 x3f4228b5
+ent 3 41 -41 200
+ent 4 -2312.5 -326.25 -573.875
+ent 6 -1817.375 617 -173.375
+ent 7 -1971.25 -302.125 296.625
+ent 9 -411.75 -263.75 -275.125
+clear 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/ambient/x_rumbledrone.wav -601.75 -585.875 -76.25 900 -300 0
+loop 38 sound/world/growl2.wav -70 641.5 80.75 900 -300 0
+start 3 2 sound/world/new/moan2.wav
+local 6 synth/st8.wav
+startat 0 7 sound/world/monitor_02.wav 1086.25 1366.625 223.375
+again 9 5 sound/items/regen.wav
+again 2 2 sound/player/footsteps/energy3.wav
+raw 1 600 22050 2 1 0.5 -1 41
+update 28824
+time 1670
+frame
+listen 3 42 -42 24.5 xbf415999 x3e1e0f09 xbf2310c7 xbe4d0917 xbf7ad0d3 x00000000 xbf1fc367 x3e029a3a x3f4558b2
+ent 3 42 -42 0
+ent 5 -2037.75 -235.875 -469.75
+ent 11 969 -1960.25 229.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/growl2.wav -55 636.5 80.75 900 -300 0
+start 4 3 sound/weapons/shotgun/sshotf1b.wav
+start 4 3 sound/world/monitor_02.wav
+again 3 7 sound/weapons/shotgun/sshotf1b.wav
+raw 1 600 22050 2 1 0.5 -1 42
+update 29529
+time 1682
+frame
+listen 3 43 -43 24.5 xbf46ffd0 x3dd2b661 xbf1ee03a xbe065cc0 xbf7dc963 x00000000 xbf1d8095 x3da6c5dc x3f48bc1b
+ent 3 43 -43 0
+ent 5 -94 804.5 -421.25
+ent 6 793 -1603.875 362.125
+ent 9 -1345.25 -2368.5 -528.125
+ent 11 527.625 2.875 -531.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/growl2.wav -40 631.5 80.75 0 -300 0
+loop 33 sound/weapons/proxmine/wstbexpl.wav 241.125 315.625 20 900 -300 0
+start 11 2 sound/world/ambient/x_drowning.wav
+start 10 0 sound/player/footsteps/flesh2.wav
+again 2 6 synth/chunk.wav
+again 4 4 synth/st8.wav
+raw 1 600 22050 2 1 0.5 -1 43
+update 30058
+time 1698
+frame
+listen 3 44 -44 24.5 xbf4be7be x3d493314 xbf1a4631 xbd7c1fc0 xbf7f83bb x00000000 xbf19fb4d x3d17f03b x3f4c4ae9
+ent 3 44 -44 0
+ent 4 2381.375 121.875 490
+ent 10 -804.125 -355.5 53.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/growl2.wav -40 626.5 80.75 0 -300 0
+loop 33 sound/weapons/proxmine/wstbexpl.wav 256.125 310.625 20 0 -300 0
+start 5 0 sound/weapons/vulcan/wvulwind.wav
+start 9 0 sound/player/footsteps/clank4.wav
+raw 1 600 22050 2 1 0.5 -1 44
+update 30763
+time 1713
+frame
+listen 3 45 -45 24.5 xbf4ffaad xbbdfd1f1 xbf1541be x3c09be8d xbf7ffdaf x00000000 xbf154064 xbba09e8f x3f4ffc8f
+ent 3 45 -45 200
+ent 4 -1776.375 -1180.875 -620.375
+ent 5 -1107.5 1257.5 46.375
+ent 6 1740.375 -1149 126.5
+ent 7 -425.5 503.25 -497.5
+ent 8 -2237.375 -916.5 -527.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/growl2.wav -40 621.5 80.75 900 -300 0
+loop 33 sound/weapons/proxmine/wstbexpl.wav 256.125 305.625 20 0 -300 0
+startat 9 7 sound/world/fan.wav -2135.875 454 227.125
+again 8 3 synth/s8.wav
+raw 1 600 22050 2 1 0.5 -1 45
+update 31424
+time 1723
+frame
+listen 3 46 -46 24.5 xbf532173 xbd84b4a3 xbf0fd25a x3da069ec xbf7f36a8 x00000000 xbf0f613c xbd343df4 x3f53c804
+ent 3 46 -46 0
+ent 6 382.25 -2216 -28.25
+ent 7 -68.375 -2319.625 -419.625
+ent 9 -285 -792.5 -332.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/growl2.wav -25 616.5 80.75 900 -300 0
+loop 33 sound/weapons/proxmine/wstbexpl.wav 256.125 300.625 20 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+startat 0 6 sound/weapons/proxmine/wstbexpl.wav -72.625 856.5 186.375
+start 4 1 sound/items/protect.wav
+again 11 4 sound/items/s_health.wav
+again 6 0 sound/misc/silence.wav
+again 2 3 sound/items/invisibility.wav
+raw 1 600 22050 2 1 0.5 -1 46
+update 31865
+time 1734
+frame
+listen 3 47 -47 24.5 xbf55450a xbdff14ee xbf09f7ff x3e176972 xbf7d2f9e x00000000 xbf0873c1 xbda33437 x3f57a3da
+ent 3 47 -47 0
+ent 4 648.5 -2255.875 331.25
+ent 5 -804.375 1652.375 -501.375
+ent 9 -2159.5 -1952.625 -181.375
+ent 11 -2488.375 -451.375 -352.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 33 sound/weapons/proxmine/wstbexpl.wav 271.125 295.625 20 0 -300 0
+local 1 sound/items/protect.wav
+startat 0 4 sound/weapons/plasma/hyprbf1a.wav 1281.5 532.25 127.75
+again 9 2 sound/world/ambient/x_rumbledrone.wav
+again 2 4 sound/world/fire2.wav
+raw 1 600 22050 2 1 0.5 -1 47
+update 32350
+time 1755
+frame
+listen 3 48 -48 24.5 xbf564f3f xbe3e4317 xbf03b33e x3e5de013 xbf79eb1d x00000000 xbf00924c xbde44a06 x3f5b864f
+ent 3 48 -48 0
+ent 6 -1265.75 -421.25 -483.875
+ent 11 1902.5 -2354 -532.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 33 sound/weapons/proxmine/wstbexpl.wav 271.125 290.625 20 900 -300 0
+again 8 0 sound/world/1shot_greg_03.wav
+again 11 3 sound/player/footsteps/flesh2.wav
+raw 1 600 22050 2 1 0.5 -1 48
+update 33276
+time 1776
+frame
+listen 3 49 -49 24.5 xbf562b60 xbe7e288d xbefa0a97 x3e91a03f xbf756d3d x00000000 xbeefb6d5 xbe0e3c84 x3f5f6568
+ent 3 49 -49 0
+ent 8 -2354 -2060.25 424.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+loop 33 sound/weapons/proxmine/wstbexpl.wav 286.125 285.625 20 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 10 3 sound/world/teleout.wav
+startat 2 4 sound/player/footsteps/clank1.wav 18.375 110.75 -207.5
+startat 6 6 sound/items/m_health.wav -1491 741.375 47.125
+list
+info
+raw 1 600 22050 2 1 0.5 -1 49
+update 34202
+time 1788
+frame
+listen 3 50 -50 24.5 xbf54c6eb xbe9f680c xbeebe02c x3eb399dc xbf6fbba0 x00000000 xbedce329 xbe257b82 x3f63370c
+ent 3 50 -50 0
+ent 4 -2246.5 -218.25 582
+ent 5 -1844.375 -586.875 361.375
+ent 6 -840 -522.75 -306.875
+ent 7 471.875 -610.75 -131.625
+ent 10 -522.5 -1600.875 138.375
+ent 11 -1513.125 -933.5 624.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+start 3 2 sound/player/gibimp3.wav
+again 4 3 sound/items/flight.wav
+raw 1 600 22050 2 1 0.5 -1 50
+update 34731
+time 1801
+frame
+listen 3 51 -51 24.5 xbf52123d xbebfe07b xbedceca2 x3ed4b246 xbf68dd6a x00000000 xbec8f587 xbe378dcf x3f66f119
+ent 3 51 -51 0
+ent 7 2268.375 2434.75 -308.625
+ent 9 -356.125 -961 34.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 3 2 sound/world/monitor_02.wav
+again 7 0 synth/st16.wav
+raw 1 600 22050 2 1 0.5 -1 51
+update 35304
+time 1817
+frame
+listen 3 52 -52 24.5 xbf4e012e xbee03afa xbecd3701 x3ef4bffd xbf60db38 x00000000 xbeb43fdc xbe443254 x3f6a8988
+ent 3 52 -52 0
+ent 7 -1284.625 -2472.625 511.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+local 7 synth/s8.wav
+again 8 3 sound/player/watr_un.wav
+again 2 7 sound/items/flight.wav
+raw 1 600 22050 2 1 0.5 -1 52
+update 36009
+time 1835
+frame
+listen 3 53 -53 24.5 xbf488bab xbf0017df xbebcc7fe x3f09cd68 xbf57bf14 x00000000 xbe9f18de xbe4b3d00 x3f6df68a
+ent 3 53 -53 0
+ent 8 -1234.625 -2180.75 304.5
+ent 11 -595.875 -908.5 -552.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 146.125 -46 -5.375 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 8 1 sound/items/protect.wav
+again 10 5 sound/player/sarge/jump1.wav
+again 2 6 synth/odd.wav
+raw 1 600 22050 2 1 0.5 -1 53
+update 36802
+time 1848
+frame
+listen 3 54 -54 24.5 xbf41ae2d xbf0fb982 xbeabaa01 x3f188e08 xbf4d946a x00000000 xbe89daa8 xbe4c985c x3f712ea6
+ent 3 54 -54 0
+ent 5 -2396.625 -1382 10.875
+ent 7 -2103.625 -2055.75 -96.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 146.125 -51 -5.375 900 -300 0
+start 9 0 sound/world/fan.wav
+startat 6 2 sound/player/sarge/pain50_1.wav 611.625 -871.5 -121.125
+startat 3 5 sound/items/damage2.wav -1018 -363.5 -502.625
+again 2 7 sound/player/footsteps/flesh2.wav
+raw 1 600 22050 2 1 0.5 -1 54
+update 37375
+time 1864
+frame
+listen 3 55 -55 24.5 xbf396a1e xbf1edb38 xbe99e922 x3f268f5e xbf4267fa x00000000 xbe69c25d xbe4846bc x3f7428d7
+ent 3 55 -55 0
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 161.125 -56 -5.375 0 -300 0
+local 6 sound/movers/doors/dr1_strt.wav
+start 3 1 sound/weapons/rocket/rockfly.wav
+again 2 3 sound/weapons/change.wav
+again 10 4 sound/world/monitor_02.wav
+again 9 2 sound/weapons/lightning/lg_hit2.wav
+raw 1 600 22050 2 1 0.5 -1 55
+update 38080
+time 1879
+frame
+listen 3 56 -56 24.5 xbf2fc61c xbf2d5552 xbe87931c x3f33bfdc xbf3647c7 x00000000 xbe411131 xbe3e62ef x3f76dcb0
+ent 3 56 -56 0
+ent 6 -384 2175.125 21.75
+ent 9 -203.25 659.375 138.125
+ent 10 -1068 -1475.875 56
+ent 11 -1721.125 2121.625 618.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 29 sound/feedback/hit.wav 161.125 -61 -5.375 0 -300 0
+loop 40 sound/items/regen.wav -0.125 720.25 -29.625 0 -300 0
+local 1 sound/world/tim_pump.wav
+again 8 4 sound/player/footsteps/flesh2.wav
+again 4 0 sound/world/clack.wav
+raw 1 600 22050 2 1 0.5 -1 56
+update 38741
+time 1896
+frame
+listen 3 57 -57 24.5 xbf24ce21 xbf3b006b xbe696e73 x3f400ef7 xbf294304 x00000000 xbe1a5706 xbe2f207b x3f794277
+ent 3 57 -57 0
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 161.125 -66 -5.375 900 -300 0
+loop 40 sound/items/regen.wav -0.125 715.25 -29.625 0 -300 0
+start 6 7 sound/items/protect.wav
+local 6 sound/items/regen.wav
+again 8 3 sound/player/footsteps/boot2.wav
+again 11 5 sound/world/fan.wav
+raw 1 600 22050 2 1 0.5 -1 57
+update 39490
+time 1908
+frame
+listen 3 58 -58 24.5 xbf18937d xbf47b644 xbe42cc70 x3f4b6d40 xbf1b6a05 x00000000 xbdec84e9 xbe1acb3e x3f7b533f
+ent 3 58 -58 0
+ent 4 139.5 -35.375 596.875
+ent 10 -2127.125 -1059.75 37.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 176.125 -71 -5.375 900 -300 0
+loop 40 sound/items/regen.wav -0.125 710.25 -29.625 0 -300 0
+startat 0 7 sound/movers/switches/butn2.wav -2081 -487.375 -419.125
+again 10 3 sound/movers/switches/butn2.wav
+again 2 1 sound/player/gurp2.wav
+raw 1 600 22050 2 1 0.5 -1 58
+update 40019
+time 1925
+frame
+listen 3 59 -59 24.5 xbf0b2cb4 xbf53529a xbe1b643e x3f55cc75 xbf0cce27 x00000000 xbdaaefe9 xbe01c683 x3f7d0907
+ent 3 59 -59 0
+ent 6 -1662.125 1667.25 426.5
+ent 9 -2019 2082.5 -107.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 191.125 -76 -5.375 900 -300 0
+loop 40 sound/items/regen.wav -0.125 705.25 -29.625 900 -300 0
+local 1 sound/world/growl2.wav
+again 10 0 sound/world/clack.wav
+again 3 1 sound/world/lava_amb_01_quiet.wav
+raw 1 600 22050 2 1 0.5 -1 59
+update 40768
+time 1943
+frame
+listen 3 60 -60 24.5 xbef96a64 xbf5db3f8 xbde6b85e x3f5f1f97 xbefb0377 x00000000 xbd6239e4 xbdc91712 x3f7e5ecc
+ent 3 60 -60 0
+ent 4 1495.375 1780.75 261
+ent 5 -1803.375 1808.5 500
+ent 8 -497.625 -1257.75 32.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 29 sound/feedback/hit.wav 206.125 -81 -5.375 0 -300 0
+loop 40 sound/items/regen.wav 14.875 700.25 -29.625 900 -300 0
+stoploop 37
+local 1 sound/player/footsteps/energy3.wav
+cvar s_volume 1.0
+update 41561
+time 1966
+frame
+listen 3 61 0 24.5 xbeda99bc xbf66bc77 xbd95b8d4 x3f675af3 xbedb2fe2 x00000000 xbd00311e xbd874ef8 x3f7f50a3
+ent 3 61 0 0
+ent 6 73.125 2187.625 328.625
+ent 8 1944.875 -1269.5 56.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 206.125 -86 -5.375 0 -300 0
+loop 40 sound/items/regen.wav 29.875 695.25 -29.625 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+startat 2 6 synth/chunk.wav -1775.625 -578.5 136.25
+startat 7 6 sound/player/footsteps/step2.wav -1562.75 -71.875 -157.125
+again 7 4 sound/player/footsteps/energy3.wav
+again 10 5 synth/st8.wav
+update 42575
+time 1988
+frame
+listen 3 62 -1 24.5 xbeba2f14 xbf6e5272 xbd0839f5 x3f6e7437 xbeba4976 x00000000 xbc464266 xbcfdc772 x3f7fdbbf
+ent 3 62 -1 200
+ent 5 -193.875 1357.625 -606.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 206.125 -91 -5.375 900 -300 0
+loop 40 sound/items/regen.wav 29.875 690.25 -29.625 900 -300 0
+start 11 1 sound/player/footsteps/energy3.wav
+startat 2 4 synth/s8.wav -824.125 -2272.5 -593.5
+update 43545
+time 2003
+frame
+listen 3 63 -2 24.5 xbe987893 xbf746112 x3bdc63a8 x3f74627c xbe987975 x00000000 x3b0343bc x3bd263c5 x3f7ffe85
+ent 3 63 -2 0
+ent 5 2296.125 -1279.5 86.375
+ent 10 -882.5 -65.75 -112.25
+ent 11 -1344.75 1251.625 -422.375
+clear 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 221.125 -96 -5.375 900 -300 0
+loop 40 sound/items/regen.wav 44.875 685.25 -29.625 0 -300 0
+stoploop 29
+local 1 sound/player/footsteps/step2.wav
+start 6 0 sound/player/footsteps/energy3.wav
+startat 3 1 sound/weapons/proxmine/wstbexpl.wav -1531.5 -2152.5 -329.125
+again 11 0 sound/weapons/change.wav
+again 10 7 sound/world/new/moan6.wav
+again 3 4 sound/items/s_health.wav
+update 44206
+time 2026
+frame
+listen 3 64 -3 24.5 xbe6b92b7 xbf78d8cc x3d3f35fc x3f791e53 xbe6bd489 x00000000 x3c30254d x3d3a1229 x3f7fb88d
+ent 3 64 -3 0
+ent 9 -1144.75 -1524 218.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 236.125 -101 -5.375 0 -300 0
+loop 40 sound/items/regen.wav 44.875 680.25 -29.625 0 -300 0
+again 6 1 sound/world/clack.wav
+update 45220
+time 2037
+frame
+listen 3 65 -4 24.5 xbe24efc9 xbf7bafaf x3db10baf x3f7ca1cd xbe258e73 x00000000 x3c64fe18 x3daeb766 x3f7f0aa8
+ent 3 65 -4 0
+ent 7 -773.375 -927 380.875
+ent 8 -423.625 1913 -509.375
+ent 9 -1470.875 259 -581.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 236.125 -106 -5.375 900 -300 0
+loop 40 sound/items/regen.wav 44.875 675.25 -29.625 900 -300 0
+loop 49 sound/world/clack.wav -56.375 -881.375 74.875 0 -300 0
+start 11 0 synth/st8.wav
+startat 9 3 sound/world/tim_pump.wav 643.375 -1803.875 525.875
+local 7 sound/items/m_health.wav
+again 8 1 sound/player/footsteps/mech4.wav
+again 3 7 sound/misc/silence.wav
+update 45705
+time 2048
+frame
+listen 3 66 -5 24.5 xbdbb70e8 xbf7ce191 x3e00e1ef x3f7ee880 xbdbcf18e x00000000 x3c3e3f0f x3e005538 x3f7df6d8
+ent 3 66 -5 0
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 29 sound/feedback/hit.wav 251.125 -111 -5.375 900 -300 0
+loop 40 sound/items/regen.wav 59.875 670.25 -29.625 0 -300 0
+loop 49 sound/world/clack.wav -56.375 -886.375 74.875 0 -300 0
+start 9 5 sound/world/drone6.wav
+update 46190
+time 2063
+frame
+listen 3 67 -6 24.5 xbcb4e37f xbf7c7017 x3e28b8a1 x3f7fef93 xbcb7652c x00000000 x3b71bd52 x3e28adce x3f7c804a
+ent 3 67 -6 0
+ent 7 -559.5 1865.375 32.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 40 sound/items/regen.wav 59.875 665.25 -29.625 900 -300 0
+loop 49 sound/world/clack.wav -56.375 -891.375 74.875 0 -300 0
+startat 3 1 sound/player/talk.wav -824.25 1496 16.625
+start 4 4 sound/player/footsteps/splash3.wav
+local 6 sound/movers/switches/butn2.wav
+again 2 3 sound/items/regen.wav
+again 9 1 sound/movers/doors/dr1_strt.wav
+again 5 0 sound/items/protect.wav
+update 46851
+time 2075
+frame
+listen 3 68 -7 24.5 x3d3ee1b5 xbf7a6294 x3e4fe259 x3f7fb5bc x3d42f0ea x00000000 xbc1e4d29 x3e4fa60a x3f7aab4c
+ent 3 68 -7 0
+ent 8 -2089.375 748.375 -89.125
+ent 10 -1106.625 2012.25 572.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 40 sound/items/regen.wav 74.875 660.25 -29.625 900 -300 0
+loop 49 sound/world/clack.wav -56.375 -896.375 74.875 900 -300 0
+start 3 1 sound/misc/silence.wav
+again 2 3 sound/weapons/machinegun/machgf3b.wav
+again 11 3 synth/st8.wav
+again 6 5 sound/world/tim_pump.wav
+update 47380
+time 2090
+frame
+listen 3 69 -8 24.5 x3de94308 xbf76c5c3 x3e76397d x3f7e3b44 x3df04ffd x00000000 xbce722d4 x3e74860a x3f787d37
+ent 3 69 -8 0
+ent 5 467.625 -2014.75 583.875
+ent 7 1655.75 -2345.25 168.25
+ent 9 646.625 1181.375 -480.375
+ent 10 -1092.125 -2073.5 338.75
+ent 11 1265.125 -894.5 -373.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 40 sound/items/regen.wav 89.875 655.25 -29.625 0 -300 0
+loop 49 sound/world/clack.wav -41.375 -901.375 74.875 900 -300 0
+again 6 7 synth/st8.wav
+again 3 1 sound/items/regen.wav
+update 48041
+time 2107
+frame
+listen 3 70 -9 24.5 x3e378481 xbf71ab5e x3e8dcd69 x3f7b8204 x3e3efd19 x00000000 xbd53954c x3e8b506a x3f75fc5e
+ent 3 70 -9 0
+ent 7 -77.875 131.375 28.5
+ent 8 -1560.875 -1603.75 -69.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/world/clack.wav -26.375 -906.375 74.875 0 -300 0
+start 11 3 sound/world/drone6.wav
+again 6 5 sound/world/teleout.wav
+cvar s_doppler 0
+update 48790
+time 2129
+frame
+listen 3 71 -10 24.5 x3e77d417 xbf6b299a x3e9ff2e8 x3f778d67 x3e82715d x00000000 xbda3005c x3e9aabb7 x3f732ff7
+ent 3 71 -10 0
+ent 4 -2242.75 -1546.125 -575.75
+ent 5 -1039.125 503.375 -55.5
+ent 8 -1536.125 -1310.875 -397.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/world/clack.wav -26.375 -911.375 74.875 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 9 5 sound/world/fire2.wav
+again 9 1 sound/player/footsteps/boot2.wav
+again 4 2 sound/world/portal02.wav
+again 10 7 sound/world/clack.wav
+update 49760
+time 2141
+frame
+listen 3 72 -11 24.5 x3e9a8928 xbf635a84 x3eb17e74 x3f726263 x3ea4c09d x00000000 xbde4751c x3ea80dc1 x3f701ffa
+ent 3 72 -11 0
+ent 6 729.875 -1931.875 335
+ent 9 1398.375 622.25 -94.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/world/clack.wav -26.375 -916.375 74.875 900 -300 0
+start 3 7 sound/weapons/plasma/hyprbf1a.wav
+again 3 3 sound/items/regen.wav
+again 8 5 sound/weapons/machinegun/ric2.wav
+update 50289
+time 2151
+frame
+listen 3 73 -12 24.5 x3eb7692d xbf5a5b4c x3ec262dd x3f6c0773 x3ec64149 x00000000 xbe168a0a x3eb338cc x3f6cd50d
+ent 3 73 -12 0
+ent 5 1534.625 -1602.125 -578.5
+ent 6 -37.875 -879.375 -6.125
+ent 7 -830.625 -1740.75 515
+ent 9 -320 -408.875 84.5
+ent 11 996.75 -1845.25 -7.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/world/clack.wav -11.375 -921.375 74.875 0 -300 0
+start 5 2 sound/world/ambient/x_rumbledrone.wav
+again 4 5 sound/feedback/hit.wav
+update 50730
+time 2172
+frame
+listen 3 74 -13 24.5 x3ed25cef xbf504b86 x3ed2949c x3f64848f x3ee6c95e x00000000 xbe3dd728 x3ebbf965 x3f69585c
+ent 3 74 -13 0
+ent 11 -476.625 188.75 -492
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/world/clack.wav -11.375 -926.375 74.875 0 -300 0
+local 6 sound/weapons/vulcan/vulcanf3b.wav
+start 7 0 sound/items/s_health.wav
+again 7 7 sound/weapons/vulcan/vulcanf3b.wav
+again 10 7 sound/player/footsteps/mech1.wav
+again 3 4 sound/items/flight.wav
+update 51656
+time 2193
+frame
+listen 3 75 -14 24.5 x3eeb40d9 xbf454c5d x3ee209db x3f5be322 x3f031809 x00000000 xbe678087 x3ec226fb x3f65b383
+ent 3 75 -14 0
+ent 8 2197.75 958.75 36.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 49 sound/world/clack.wav -11.375 -931.375 74.875 0 -300 0
+local 7 sound/movers/doors/dr1_strt.wav
+local 1 sound/weapons/machinegun/buletby1.wav
+again 10 2 sound/movers/doors/dr1_strt.wav
+again 3 3 sound/world/teleout.wav
+update 52582
+time 2208
+frame
+listen 3 76 -15 24.5 x3f00fd88 xbf397fcb x3ef0ba76 x3f522dfd x3f122702 x00000000 xbe896f05 x3ec5a434 x3f61f067
+ent 3 76 -15 0
+ent 4 -1369.875 -618 528.5
+ent 9 544.75 60.75 -483.25
+ent 10 678.375 -2074 -117
+ent 11 -198.625 -2053.75 572.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+start 7 6 sound/player/gurp2.wav
+local 1 sound/weapons/machinegun/machgf3b.wav
+start 8 3 sound/world/drone6.wav
+again 6 5 sound/player/gibimp3.wav
+again 10 4 synth/odd.wav
+update 53243
+time 2221
+frame
+listen 3 77 -16 24.5 x3f0b3da2 xbf2d07d1 x3efe9ff3 x3f47714f x3f207eb9 x00000000 xbe9fa203 x3ec65f09 x3f5e191b
+ent 3 77 -16 200
+ent 4 2124.125 -2022.875 86.875
+ent 5 21.75 1883.875 560.875
+ent 7 -31.875 -1407.125 279.5
+ent 9 2066.375 -1853.625 -152.375
+ent 10 115.75 -1947.75 -518.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+again 8 2 synth/chunk.wav
+update 53816
+time 2233
+frame
+listen 3 78 -17 24.5 x3f145d24 xbf2005bd x3f05daba x3f3bba8c x3f2e0d32 x00000000 xbeb60321 x3ec4509f x3f5a37c1
+ent 3 78 -17 0
+ent 7 157.75 -1129.375 -86
+ent 8 383.875 -1557.625 194.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+startat 7 7 sound/player/talk.wav 10.375 -1942.125 -504.5
+startat 10 4 sound/world/teleout.wav -2327.75 -979.75 231.875
+again 7 0 sound/weapons/grenade/hgrenb2a.wav
+again 4 1 sound/player/footsteps/clank4.wav
+update 54345
+time 2256
+frame
+listen 3 79 -18 24.5 x3f1c5cbc xbf12997f x3f0bfbcd x3f2f1865 x3f3ac16d x00000000 xbecc3d6e x3ebf7cef x3f56566b
+ent 3 79 -18 0
+ent 5 -2450.125 577.125 307.25
+ent 8 -2115.625 -951.125 -277.75
+ent 11 -399.25 -1067.125 -369
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+start 2 5 sound/items/flight.wav
+start 4 2 sound/items/s_health.wav
+start 3 0 sound/weapons/change.wav
+again 6 0 sound/world/ambient/x_rumbledrone.wav
+again 4 5 sound/player/footsteps/splash3.wav
+again 5 4 sound/world/growl2.wav
+update 55359
+dump
+time 2274
+frame
+listen 3 80 -19 24.5 x3f2340ef xbf04e113 x3f11b237 x3f219ab1 x3f468b7c x00000000 xbee1fe71 x3eb7f23c x3f527f04
+ent 3 80 -19 0
+ent 4 469.375 193.5 -494.75
+ent 6 -571.625 38.75 -507.625
+ent 8 2425.625 814.5 -227.625
+ent 9 532.75 -2463.25 -583.875
+ent 11 -742.625 662.5 -457.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+local 6 sound/player/footsteps/flesh2.wav
+start 11 2 sound/world/1shot_greg_03.wav
+start 4 0 sound/world/tim_pump.wav
+again 11 5 synth/s8.wav
+again 5 2 sound/items/m_health.wav
+again 6 5 sound/world/portal02.wav
+update 56152
+time 2288
+frame
+listen 3 81 -20 24.5 x3f29119c xbeedf001 x3f16fd9d x3f13525b x3f515c98 x00000000 xbef6f753 x3eadc867 x3f4ebb34
+ent 3 81 -20 0
+ent 7 -2430.125 -2447.625 288.375
+ent 11 1944.125 -388.25 172.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+start 7 7 sound/items/regen.wav
+start 2 0 sound/items/m_health.wav
+local 7 sound/movers/doors/dr1_strt.wav
+again 5 3 sound/player/gurp2.wav
+again 3 6 sound/items/invisibility.wav
+again 3 7 sound/misc/silence.wav
+update 56769
+time 2301
+frame
+listen 3 82 -21 24.5 x3f2dd971 xbed1ede6 x3f1bde32 x3f04514b x3f5b272f x00000000 xbf056ef0 x3ea12022 x3f4b144a
+ent 3 82 -21 0
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+again 8 7 sound/player/watr_un.wav
+update 57342
+time 2313
+frame
+listen 3 83 -22 24.5 x3f31a550 xbeb5e6ea x3f2054a2 x3ee954a5 x3f63defb x00000000 xbf0eb6b3 x3e92220b x3f479326
+ent 3 83 -22 0
+ent 11 -2423.5 -1916.125 -248.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 34 sound/items/m_health.wav -539.75 -618.75 -59.625 0 -300 0
+start 10 1 sound/misc/ar3_pkup.wav
+startat 4 5 sound/player/footsteps/clank1.wav -1378.5 1417 211.75
+again 7 4 sound/player/footsteps/mech1.wav
+again 8 3 sound/player/footsteps/mech1.wav
+again 2 6 sound/player/footsteps/step2.wav
+update 57871
+time 2335
+frame
+listen 3 84 -23 24.5 x3f3483b4 xbe99ff7b x3f2461fb x3ec8e221 x3f6b790e x00000000 xbf1733ad x3e80fdc0 x3f44402a
+ent 3 84 -23 0
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 34 sound/items/m_health.wav -539.75 -623.75 -59.625 900 -300 0
+loop 36 sound/weapons/proxmine/wstbexpl.wav 590.875 556.5 -13.25 900 -300 0
+start 4 1 sound/weapons/change.wav
+again 9 3 sound/player/footsteps/step2.wav
+again 6 1 synth/tiny.wav
+again 7 3 sound/movers/doors/dr1_strt.wav
+update 58841
+time 2353
+frame
+listen 3 85 -24 24.5 x3f36840f xbe7caa80 x3f280796 x3ea773bb x3f71ebdf x00000000 xbf1ec9f6 x3e5bd1d2 x3f41232a
+ent 3 85 -24 200
+ent 11 -447.875 -1638.125 327
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 34 sound/items/m_health.wav -524.75 -628.75 -59.625 900 -300 0
+loop 36 sound/weapons/proxmine/wstbexpl.wav 605.875 551.5 -13.25 0 -300 0
+loop 38 sound/world/ambient/x_drowning.wav -506.625 -53.625 63.125 0 -300 0
+local 1 sound/player/gurp2.wav
+start 8 5 sound/items/m_health.wav
+again 8 0 sound/weapons/machinegun/machgf3b.wav
+update 59634
+time 2370
+frame
+listen 3 86 -25 24.5 x3f37b630 xbe45fe58 x3f2b4701 x3e85335d x3f772f59 x00000000 xbf25612f x3e323c81 x3f3e435e
+ent 3 86 -25 0
+ent 4 -1179.375 266.625 -457.125
+ent 5 -374 -306.25 -111
+ent 7 -2474.875 -620.875 355
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 34 sound/items/m_health.wav -509.75 -633.75 -59.625 900 -300 0
+loop 36 sound/weapons/proxmine/wstbexpl.wav 605.875 546.5 -13.25 0 -300 0
+loop 38 sound/world/ambient/x_drowning.wav -506.625 -58.625 63.125 0 -300 0
+update 60383
+time 2380
+frame
+listen 3 87 -26 24.5 x3f3829b1 xbe101b81 x3f2e21e8 x3e4497f5 x3f7b3ce1 x00000000 xbf2ae4a7 x3e05b952 x3f3ba756
+ent 3 87 -26 0
+ent 4 1381.5 979 -615.875
+ent 5 -1416.75 -432.25 418.5
+ent 7 2189 212 109
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 34 sound/items/m_health.wav -494.75 -638.75 -59.625 0 -300 0
+loop 36 sound/weapons/proxmine/wstbexpl.wav 605.875 541.5 -13.25 900 -300 0
+loop 38 sound/world/ambient/x_drowning.wav -506.625 -63.625 63.125 0 -300 0
+loop 22 sound/items/invisibility.wav -473.625 -738.25 29.25 0 -300 0
+again 11 6 sound/world/tim_pump.wav
+update 60824
+time 2397
+frame
+listen 3 88 -27 24.5 x3f37ed6c xbdb62e01 x3f309a00 x3dfba55c x3f7e0f63 x00000000 xbf2f436a x3dad9911 x3f3954f3
+ent 3 88 -27 0
+ent 7 -1098.875 -1638.75 359.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 34 sound/items/m_health.wav -494.75 -643.75 -59.625 900 -300 0
+loop 36 sound/weapons/proxmine/wstbexpl.wav 620.875 536.5 -13.25 900 -300 0
+loop 38 sound/world/ambient/x_drowning.wav -506.625 -68.625 63.125 900 -300 0
+loop 22 sound/items/invisibility.wav -473.625 -743.25 29.25 0 -300 0
+start 2 2 sound/weapons/shotgun/sshotf1b.wav
+update 61573
+time 2407
+frame
+listen 3 89 -28 24.5 x3f370f04 xbd1bec6d x3f32b0f5 x3d59be8c x3f7fa355 x00000000 xbf327046 x3d17fd01 x3f375160
+ent 3 89 -28 0
+ent 9 -2087 -1066.875 33.5
+ent 11 -1611.125 965 -365.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 34 sound/items/m_health.wav -479.75 -648.75 -59.625 900 -300 0
+loop 36 sound/weapons/proxmine/wstbexpl.wav 635.875 531.5 -13.25 900 -300 0
+loop 38 sound/world/ambient/x_drowning.wav -491.625 -73.625 63.125 900 -300 0
+loop 22 sound/items/invisibility.wav -473.625 -748.25 29.25 0 -300 0
+startat 9 7 sound/movers/doors/dr1_strt.wav 1582.125 -2429.5 -299.125
+again 6 2 sound/misc/ar3_pkup.wav
+update 62014
+time 2424
+frame
+listen 3 90 -29 24.5 x3f359a78 x3c4372fd x3f346854 xbc89bd4e x3f7ff6bc x00000000 xbf3461cd xbc42227a x3f35a10b
+ent 3 90 -29 0
+ent 4 570.125 -246.875 -585.375
+ent 6 -1860.375 352.5 -277.125
+ent 11 590.375 488 -431
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 34 sound/items/m_health.wav -464.75 -653.75 -59.625 900 -300 0
+loop 36 sound/weapons/proxmine/wstbexpl.wav 650.875 526.5 -13.25 0 -300 0
+loop 38 sound/world/ambient/x_drowning.wav -476.625 -78.625 63.125 900 -300 0
+loop 22 sound/items/invisibility.wav -473.625 -753.25 29.25 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+startat 7 2 synth/s8.wav -2423.25 -1508.5 435
+start 10 3 sound/weapons/plasma/hyprbf1a.wav
+start 7 1 sound/world/tim_pump.wav
+again 4 3 sound/movers/doors/dr1_strt.wav
+again 2 1 sound/player/footsteps/clank4.wav
+again 7 6 synth/st8.wav
+cvar s_doppler 1
+update 62763
+time 2436
+frame
+listen 3 91 -30 24.5 x3f3399d4 x3d7a19bf x3f35c17e xbdb192c0 x3f7f0931 x00000000 xbf351243 xbd7c25f2 x3f3447a3
+ent 3 91 -30 0
+ent 4 644.125 2424 -522.125
+ent 6 -1142.125 -1015.125 100.375
+ent 9 1660.5 -481.5 105.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 34 sound/items/m_health.wav -449.75 -658.75 -59.625 0 -300 0
+loop 36 sound/weapons/proxmine/wstbexpl.wav 650.875 521.5 -13.25 0 -300 0
+loop 38 sound/world/ambient/x_drowning.wav -461.625 -83.625 63.125 0 -300 0
+loop 22 sound/items/invisibility.wav -458.625 -758.25 29.25 0 -300 0
+loop 47 sound/weapons/machinegun/machgf3b.wav -260.75 -782.625 75 0 -300 0
+again 2 7 sound/movers/switches/butn2.wav
+again 4 6 sound/weapons/vulcan/vulcanf3b.wav
+again 7 6 sound/world/1shot_greg_03.wav
+update 63292
+time 2453
+frame
+listen 3 92 -31 24.5 x3f3114ea x3ddffdbc x3f36bd99 xbe1febc2 x3f7cdbdb x00000000 xbf347f94 xbde4501a x3f334812
+ent 3 92 -31 0
+ent 9 413.25 2078.5 60.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/world/ambient/x_drowning.wav -461.625 -88.625 63.125 900 -300 0
+loop 22 sound/items/invisibility.wav -458.625 -763.25 29.25 900 -300 0
+loop 47 sound/weapons/machinegun/machgf3b.wav -260.75 -787.625 75 900 -300 0
+loop 46 sound/misc/am_pkup.wav 176.625 204.875 20.5 0 -300 0
+local 7 sound/world/fan.wav
+startat 11 2 sound/player/footsteps/flesh2.wav 552.125 -1680.75 364.75
+local 1 sound/player/footsteps/splash3.wav
+again 7 6 sound/feedback/hit.wav
+again 2 1 synth/tiny.wav
+again 2 7 synth/odd.wav
+update 64041
+time 2476
+frame
+listen 3 93 -32 24.5 x3f2e112c x3e20b05d x3f375d86 xbe66459e x3f797178 x00000000 xbf32ab3e xbe24efe4 x3f32a47d
+ent 3 93 -32 0
+ent 8 -2255.75 1626.875 448.875
+ent 9 1389.625 1572.625 -314
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 22 sound/items/invisibility.wav -443.625 -768.25 29.25 900 -300 0
+loop 47 sound/weapons/machinegun/machgf3b.wav -245.75 -792.625 75 900 -300 0
+loop 46 sound/misc/am_pkup.wav 176.625 199.875 20.5 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 1 sound/movers/doors/dr1_strt.wav
+local 7 sound/weapons/change.wav
+local 6 sound/weapons/change.wav
+again 3 5 sound/player/footsteps/step2.wav
+again 2 1 sound/player/footsteps/clank4.wav
+update 65055
+time 2498
+frame
+listen 3 94 -33 24.5 x3f2a9195 x3e50ac66 x3f37a1d8 xbe95bf5f x3f74ce4e x00000000 xbf2f9a3f xbe56d4f2 x3f325e42
+ent 3 94 -33 0
+ent 5 -2234 1450.75 121.875
+ent 6 -993.75 -529.625 -78.25
+ent 8 253 -94.125 -598.625
+ent 10 1887.875 -2493.875 264.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/am_pkup.wav 191.625 194.875 20.5 900 -300 0
+loop 42 sound/weapons/proxmine/wstbexpl.wav -115.5 -865.25 -68.125 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 7 sound/weapons/machinegun/ric2.wav
+start 10 1 synth/st16.wav
+again 6 1 sound/weapons/melee/fsthum.wav
+update 66025
+time 2517
+frame
+listen 3 95 -34 24.5 x3f2696ae x3e8001fb x3f378acf xbeb7a02b x3f6ef82f x00000000 xbf2b54fc xbe83a70f x3f3275f6
+ent 3 95 -34 200
+ent 8 -438 -398.5 -368.25
+ent 9 2456.625 -812.5 361.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 46 sound/misc/am_pkup.wav 206.625 189.875 20.5 0 -300 0
+loop 42 sound/weapons/proxmine/wstbexpl.wav -115.5 -870.25 -68.125 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 7 synth/st16.wav
+local 6 sound/player/footsteps/clank1.wav
+start 11 1 sound/items/regen.wav
+again 2 0 sound/misc/menu3.wav
+again 11 0 sound/player/talk.wav
+update 66862
+time 2527
+frame
+listen 3 96 -35 24.5 x3f221ea4 x3e9762c1 x3f371855 xbed89ab8 x3f67f66b x00000000 xbf25e733 xbe9aeb2f x3f32eb68
+ent 3 96 -35 0
+ent 5 -1857.375 -2475.125 -270.25
+ent 7 -842.25 -1465 624.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/am_pkup.wav 206.625 184.875 20.5 0 -300 0
+loop 42 sound/weapons/proxmine/wstbexpl.wav -115.5 -875.25 -68.125 0 -300 0
+start 10 4 sound/player/fry.wav
+update 67303
+time 2539
+frame
+listen 3 0 -36 24.5 x3f1d2578 x3eae7d89 x3f3649ff xbef885ab x3f5fd1cd x00000000 xbf1f5fda xbeb0f6de x3f33bd9c
+ent 3 0 -36 200
+ent 4 -643.375 -1978.75 -13.5
+ent 6 -2062.375 -1238.625 -88.125
+ent 7 691.375 -1490.875 -312.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/am_pkup.wav 206.625 179.875 20.5 900 -300 0
+loop 42 sound/weapons/proxmine/wstbexpl.wav -115.5 -880.25 -68.125 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 10 2 sound/world/portal02.wav
+local 7 sound/items/protect.wav
+start 5 0 synth/s8.wav
+again 6 5 sound/player/talk.wav
+update 67832
+time 2558
+frame
+listen 3 1 -37 24.5 x3f17a543 x3ec55431 x3f351f13 xbf0b9c80 x3f56948a x00000000 xbf17d112 xbec58d32 x3f34eacf
+ent 3 1 -37 0
+ent 7 -881.75 -33.625 -10
+ent 8 427.625 1934.5 -372.125
+ent 10 -1874 -1426.625 -545
+ent 11 1935.25 -116.25 545.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/am_pkup.wav 221.625 174.875 20.5 0 -300 0
+loop 42 sound/weapons/proxmine/wstbexpl.wav -100.5 -885.25 -68.125 0 -300 0
+start 11 3 sound/world/new/moan2.wav
+startat 10 2 sound/player/gurp2.wav -1490 -901.375 475.625
+start 6 5 sound/world/ambient/x_drowning.wav
+update 68669
+time 2577
+frame
+listen 3 2 -38 24.5 x3f119685 x3edbe4ae x3f33968c xbf1a471c x3f4c4a38 x00000000 xbf0f5008 xbed874e6 x3f36707a
+ent 3 2 -38 0
+ent 5 -1823.375 -432.875 80.75
+ent 8 1520 2155.625 -515.125
+ent 10 1277.125 -2494.375 380.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/am_pkup.wav 221.625 169.875 20.5 0 -300 0
+loop 42 sound/weapons/proxmine/wstbexpl.wav -100.5 -890.25 -68.125 900 -300 0
+list
+info
+update 69506
+time 2598
+frame
+listen 3 3 -39 24.5 x3f0af096 x3ef22858 x3f31af25 xbf283046 x3f40ffbd x00000000 xbf05f4dc xbee978e4 x3f384b4e
+ent 3 3 -39 0
+ent 5 -2052 -2140 192.25
+ent 8 421.625 -1948.625 -327.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/am_pkup.wav 221.625 164.875 20.5 900 -300 0
+loop 42 sound/weapons/proxmine/wstbexpl.wav -85.5 -895.25 -68.125 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+startat 3 1 sound/world/ambient/x_drowning.wav -1074.125 -469.375 -21.375
+cvar s_muted 1
+update 70432
+time 2618
+frame
+listen 3 4 -40 24.5 x3f03aa10 x3f0409b0 x3f2f6764 xbf35468c x3f34c343 x00000000 xbef7b4f7 xbef868e0 x3f3a773d
+ent 3 4 -40 0
+ent 5 -279.25 1501 -582.5
+ent 6 -967.875 523.125 -83
+ent 9 -830.625 -1299.75 -203.875
+ent 11 -1706.25 627.875 -209
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/am_pkup.wav 236.625 159.875 20.5 0 -300 0
+loop 42 sound/weapons/proxmine/wstbexpl.wav -85.5 -900.25 -68.125 900 -300 0
+again 5 5 sound/feedback/hit.wav
+again 3 6 sound/movers/doors/dr1_strt.wav
+update 71314
+time 2630
+frame
+listen 3 5 -41 24.5 x3ef772b0 x3f0eca38 x3f2cbdaa xbf417985 x3f27a420 x00000000 xbee23cf3 xbf028cfd x3f3cef77
+ent 3 5 -41 0
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/am_pkup.wav 236.625 154.875 20.5 900 -300 0
+loop 42 sound/weapons/proxmine/wstbexpl.wav -70.5 -905.25 -68.125 0 -300 0
+again 9 0 synth/s8.wav
+again 9 5 sound/weapons/grenade/hgrenb2a.wav
+update 71843
+time 2653
+frame
+listen 3 6 -42 24.5 x3ee62a46 x3f194a37 x3f29b046 xbf4cb9e6 x3f19b2ca x00000000 xbecbc1b8 xbf07b3b1 x3f3fae76
+ent 3 6 -42 0
+ent 5 -778.25 -1816.625 -385
+ent 6 1022.5 -580.125 29.625
+ent 10 1239.5 -2235.5 569.25
+ent 11 364 645.75 -214.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 42 sound/weapons/proxmine/wstbexpl.wav -70.5 -910.25 -68.125 900 -300 0
+loop 20 sound/player/talk.wav 840 809.125 -7.75 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 7 sound/world/drone6.wav
+startat 10 2 sound/items/m_health.wav 1280 -518.75 289.125
+start 3 4 sound/weapons/shotgun/sshotf1b.wav
+update 72857
+time 2664
+frame
+listen 3 7 -43 24.5 x3ed36a0f x3f237b3d x3f263d83 xbf56f993 x3f0b00bb x00000000 xbeb487bf xbf0b997d x3f42adfe
+ent 3 7 -43 0
+ent 4 -1837.375 -2453.875 513.125
+ent 6 423.25 -1263.625 84.125
+ent 8 -245.625 177.375 142.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 20 sound/player/talk.wav 855 804.125 -7.75 0 -300 0
+loop 40 sound/world/new/moan6.wav 785.125 633.75 32 0 -300 0
+start 11 0 sound/player/footsteps/mech1.wav
+start 9 6 sound/feedback/hit.wav
+start 7 7 sound/items/flight.wav
+again 9 7 sound/player/footsteps/flesh2.wav
+update 73342
+time 2677
+frame
+listen 3 8 -44 24.5 x3ebf2419 x3f2d4c0c x3f2263c2 xbf602bb2 x3ef740c2 x00000000 xbe9cd754 xbf0e3301 x3f45e72a
+ent 3 8 -44 0
+ent 10 916.125 729.75 598.375
+ent 11 -2173.125 -2345.25 267.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 20 sound/player/talk.wav 855 799.125 -7.75 900 -300 0
+loop 40 sound/world/new/moan6.wav 785.125 628.75 32 0 -300 0
+local 1 sound/world/new/moan6.wav
+start 5 1 sound/world/growl2.wav
+cvar s_muted 0
+update 73915
+time 2687
+frame
+listen 3 9 -45 24.5 x3ea94e75 x3f36a8c4 x3f1e218d xbf6844bb x3ed74a07 x00000000 xbe84fbe7 xbf0f78dc x3f495272
+ent 3 9 -45 0
+ent 5 -2386 -1028.125 121
+ent 6 2241.625 198 36.125
+ent 11 -55.625 1563.75 238.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 20 sound/player/talk.wav 870 794.125 -7.75 0 -300 0
+loop 40 sound/world/new/moan6.wav 785.125 623.75 32 0 -300 0
+local 1 sound/player/footsteps/flesh2.wav
+start 9 4 sound/weapons/proxmine/wstbexpl.wav
+again 4 6 sound/world/fire2.wav
+again 3 0 sound/weapons/lightning/lg_hit2.wav
+again 8 2 synth/st8.wav
+update 74356
+time 2701
+frame
+listen 3 10 -46 24.5 x3e91e43f x3f3f7b2e x3f1975ae xbf6f3a87 x3eb64559 x00000000 xbe5a8677 xbf0f67f2 x3f4ce7b9
+ent 3 10 -46 0
+ent 4 -1582.375 -2004.875 567.875
+ent 5 -980.375 455.75 -96.375
+ent 7 -2120.25 566.375 -362.875
+ent 9 -1207.25 1214.375 343.5
+ent 10 -1776.875 1641.875 -91.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 20 sound/player/talk.wav 870 789.125 -7.75 0 -300 0
+loop 40 sound/world/new/moan6.wav 785.125 618.75 32 0 -300 0
+local 1 sound/world/lava_amb_01_quiet.wav
+startat 10 2 synth/s8.wav -1654.375 -1184.375 -153.375
+again 6 7 sound/player/watr_un.wav
+update 74973
+time 2716
+frame
+listen 3 11 -47 24.5 x3e71cd3d x3f47ab19 x3f145f45 xbf75045b x3e945c1f x00000000 xbe2bf8f0 xbf0e01b3 x3f509e5b
+ent 3 11 -47 0
+ent 5 -2392.125 726.875 526.375
+ent 10 -2320 -1760.875 -347.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 20 sound/player/talk.wav 870 784.125 -7.75 900 -300 0
+loop 40 sound/world/new/moan6.wav 785.125 613.75 32 900 -300 0
+start 4 7 sound/player/footsteps/step2.wav
+local 7 sound/world/tim_pump.wav
+startat 8 4 sound/player/fry.wav -2107.125 2171.25 -391.625
+again 8 2 sound/player/fry.wav
+again 3 3 sound/player/sarge/death2.wav
+again 9 3 synth/s8.wav
+update 75634
+time 2730
+frame
+listen 3 12 -48 24.5 x3e3cbb3c x3f4f1ed6 x3f0edde1 xbf799af7 x3e6371bc x00000000 xbdfddc6f xbf0b4c4b x3f546d3c
+ent 3 12 -48 200
+ent 8 -1770.375 -164.5 9.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 40 sound/world/new/moan6.wav 800.125 608.75 32 900 -300 0
+startat 11 2 sound/world/new/moan6.wav -1556.25 -1003.125 -536.5
+local 7 sound/world/new/moan6.wav
+local 7 synth/odd.wav
+again 8 5 sound/items/use_medkit.wav
+update 76251
+time 2740
+frame
+listen 3 13 -49 24.5 x3e04b1c7 x3f55bbbc x3f08f195 xbf7cf898 x3e1d0e0a x00000000 xbda80755 xbf0752ca x3f584adf
+ent 3 13 -49 0
+ent 4 1200.5 2344.875 204.5
+ent 5 -140 -2252 -539.5
+ent 8 1879.875 354.5 -543.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 40 sound/world/new/moan6.wav 815.125 603.75 32 0 -300 0
+startat 9 5 synth/s8.wav 496.375 -612.875 296.75
+start 11 0 sound/weapons/vulcan/wvulwind.wav
+startat 1 6 synth/s8.wav 2408.875 -1829.5 -218.875
+again 8 4 sound/weapons/vulcan/wvulwind.wav
+again 7 6 sound/player/gibimp3.wav
+update 76692
+time 2757
+frame
+listen 3 14 -50 24.5 x3d93c0d0 x3f5b66d0 x3f029b09 xbf7f1907 x3dabcad3 x00000000 xbd2f4a11 xbf022532 x3f5c2d77
+ent 3 14 -50 0
+ent 5 218 -941.625 337.875
+ent 6 -140 -962.375 -536.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 40 sound/world/new/moan6.wav 815.125 598.75 32 0 -300 0
+start 11 1 sound/weapons/shotgun/sshotf1b.wav
+startat 0 4 sound/feedback/hit.wav 1152 -1037 -300.75
+local 1 sound/world/lava_amb_01_quiet.wav
+again 5 7 sound/player/footsteps/clank1.wav
+again 3 1 sound/world/tim_pump.wav
+raw 2 400 11025 2 2 0.75 5 111
+update 77441
+time 2780
+frame
+listen 3 15 -51 24.5 x3c487901 x3f600568 x3ef7b723 xbf7ff998 x3c651150 x00000000 xbbdda793 xbef7b0f0 x3f600b03
+ent 3 15 -51 0
+ent 4 428.25 -313.25 227.75
+ent 10 -1435.125 63.375 -471.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+startat 1 3 sound/player/footsteps/splash3.wav -2272.5 -901.625 169.75
+again 4 0 sound/items/invisibility.wav
+again 9 6 sound/weapons/shotgun/sshotf1b.wav
+raw 2 400 11025 1 1 0.75 5 112
+update 78455
+time 2795
+frame
+listen 3 16 -52 24.5 xbd4c1cf0 x3f637de5 x3ee96a7a xbf7f9933 xbd6554cc x00000000 x3cd11991 xbee90cbf x3f63d964
+ent 3 16 -52 0
+ent 6 -937.25 547.625 493.625
+ent 7 -1018.75 -2029.75 462.625
+ent 8 -149.5 -865.875 -67.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+startat 10 5 sound/weapons/vulcan/wvulwind.wav -1394.375 -1180.75 564.25
+raw 2 400 11025 2 1 0.75 5 113
+update 79116
+time 2810
+frame
+listen 3 17 -53 24.5 xbde8d360 x3f65b86b x3eda55c4 xbf7df850 xbe00b398 x00000000 x3d5b881b xbed89a8a x3f678e7d
+ent 3 17 -53 0
+ent 7 -1725.875 2335.625 -464.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+startat 10 1 synth/st16.wav -1285.625 -1796.875 454.375
+start 10 7 sound/player/sarge/fall1.wav
+again 6 5 sound/items/flight.wav
+again 8 2 sound/weapons/vulcan/wvulwind.wav
+raw 2 400 11025 1 2 0.75 5 114
+update 79777
+time 2821
+frame
+listen 3 18 -54 24.5 xbe372d88 x3f669f9b x3eca8050 xbf7b18fa xbe47709b x00000000 x3d9dc2d1 xbec69f8f x3f6b204c
+ent 3 18 -54 0
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+again 3 1 sound/player/footsteps/splash3.wav
+again 7 0 sound/weapons/shotgun/sshotf1b.wav
+raw 2 400 11025 2 2 0.75 5 115
+update 80262
+time 2844
+frame
+listen 3 19 -55 24.5 xbe7ad1d9 x3f662142 x3eb9f31a xbf76feca xbe8699c6 x00000000 x3dc389e4 xbeb368ad x3f6e8510
+ent 3 19 -55 200
+ent 5 -2187.75 989.125 515.25
+ent 9 -2075.5 -2453.875 415.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+local 6 sound/misc/silence.wav
+raw 2 400 11025 1 1 0.75 5 116
+update 81276
+time 2865
+frame
+listen 3 20 -56 24.5 xbe9f646e x3f642eff x3ea8b8d6 xbf71aee6 xbea8d278 x00000000 x3dde8806 xbe9f4947 x3f71b360
+ent 3 20 -56 0
+ent 6 -2192.5 494.625 593.75
+ent 9 505.375 -1588.125 -521.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+raw 2 400 11025 2 1 0.75 5 117
+update 82202
+time 2878
+frame
+listen 3 21 -57 24.5 xbec13d18 x3f60bed6 x3e96dde1 xbf6b2ff8 xbeca377b x00000000 x3dee578c xbe8a99f2 x3f74a250
+ent 3 21 -57 0
+ent 7 -1184.75 598.875 174.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 296.5 479.75 -11.25 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+again 10 0 sound/player/footsteps/mech1.wav
+raw 2 400 11025 1 2 0.75 5 118
+update 82775
+time 2892
+frame
+listen 3 22 -58 24.5 xbee2a2c2 x3f5bcba7 x3e84703d xbf638a23 xbeea9ef0 x00000000 x3df2c1a2 xbe6b6df9 x3f77498d
+ent 3 22 -58 0
+ent 4 -987.75 -1723.75 -92.5
+ent 5 537.25 -1966.875 -604.875
+ent 10 -1992.625 -975.875 -318.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 311.5 474.75 -11.25 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 8 5 sound/misc/silence.wav
+startat 0 1 sound/weapons/change.wav 330.25 -741.375 -521.5
+again 2 0 sound/player/watr_un.wav
+again 8 6 sound/player/sarge/fall1.wav
+again 5 3 sound/player/sarge/fall1.wav
+raw 2 400 11025 2 2 0.75 5 119
+update 83392
+dump
+time 2903
+frame
+listen 3 23 -59 24.5 xbf01a166 x3f555591 x3e62fee8 xbf5ac6fe xbf04f01a x00000000 x3debc0ab xbe41fd84 x3f79a17f
+ent 3 23 -59 0
+ent 4 -232.125 -1683.375 -87.75
+ent 5 -2235 -341.5 -239.875
+ent 6 -231.5 459.375 398.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 311.5 469.75 -11.25 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 7 4 sound/player/gurp2.wav
+local 7 sound/world/fan.wav
+again 10 1 sound/misc/menu3.wav
+again 10 6 synth/st16.wav
+again 3 3 synth/chunk.wav
+raw 2 400 11025 1 1 0.75 5 120
+update 83877
+time 2925
+frame
+listen 3 24 -60 24.5 xbf1164de x3f4d6227 x3e3c38fb xbf50f188 xbf13ea0c x00000000 x3dd98199 xbe199fe2 x3f7ba35f
+ent 3 24 -60 0
+ent 10 207.25 -945.5 -190.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 311.5 464.75 -11.25 900 -300 0
+start 11 7 sound/world/tim_pump.wav
+startat 7 7 sound/world/fan.wav -742.75 1721.75 -298.625
+local 7 sound/movers/doors/dr1_strt.wav
+again 10 0 sound/player/sarge/pain50_1.wav
+again 5 3 sound/weapons/melee/fsthum.wav
+again 2 2 synth/st16.wav
+raw 2 400 11025 2 1 0.75 5 121
+update 84847
+time 2948
+frame
+listen 3 25 0 24.5 xbf207279 x3f43fc8f x3e14b32c xbf461613 xbf222a85 x00000000 x3dbc6429 xbde61ecd x3f7d4954
+ent 3 25 0 0
+ent 5 1818.75 -1536.625 -135.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 326.5 459.75 -11.25 0 -300 0
+startat 8 5 sound/player/sarge/death2.wav 1912.625 -1714.75 -135.375
+local 7 sound/world/portal02.wav
+local 6 sound/player/sarge/death2.wav
+again 10 6 sound/weapons/plasma/hyprbf1a.wav
+again 10 4 sound/world/lava_amb_01_quiet.wav
+raw 2 400 11025 1 2 0.75 5 122
+update 85861
+time 2959
+frame
+listen 3 26 -1 24.5 xbf2ea233 x3f393570 x3dd92843 xbf3a423e xbf2f9fa9 x00000000 x3d94f9f5 xbd9dff72 x3f7e8e8b
+ent 3 26 -1 0
+ent 5 1131.625 -1806 -458.625
+ent 6 -819.5 -226.625 465.125
+ent 7 -2102.125 1354.875 -600.875
+ent 8 1366.875 409.875 -152
+ent 11 -1115.375 -357.25 -52.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 326.5 454.75 -11.25 900 -300 0
+loop 24 sound/world/clack.wav -721.75 -596.125 30.75 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 11 0 sound/player/talk.wav
+raw 2 400 11025 2 2 0.75 5 123
+update 86346
+time 2977
+frame
+listen 3 27 -2 24.5 xbf3bce2c x3f2d22c3 x3d880890 xbf2d84dd xbf3c3896 x00000000 x3d4808b7 xbd3868c6 x3f7f6f45
+ent 3 27 -2 0
+ent 4 -1076.75 -1475.75 -493.125
+ent 6 -1945.75 339.5 -580
+ent 8 -2329.125 -887.75 -359.375
+ent 10 -258.625 -1731.625 574.375
+ent 11 79 -767.25 -147.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 341.5 449.75 -11.25 900 -300 0
+loop 24 sound/world/clack.wav -706.75 -601.125 30.75 900 -300 0
+again 2 3 sound/world/tim_pump.wav
+raw 2 400 11025 1 1 0.75 5 124
+update 87139
+time 2996
+frame
+listen 3 28 -3 24.5 xbf47d37a x3f1fdf7d x3cd96af4 xbf1fede9 xbf47e581 x00000000 x3ca9c50d xbc87d37b x3f7fe8ea
+ent 3 28 -3 200
+ent 7 2091.125 469.125 -559.5
+ent 9 2349.375 -1665.25 -256.5
+ent 10 417.75 -1481.875 -357.875
+ent 11 -1664.875 1716.125 258.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 356.5 444.75 -11.25 900 -300 0
+loop 24 sound/world/clack.wav -691.75 -606.125 30.75 900 -300 0
+again 4 4 sound/player/footsteps/clank1.wav
+again 9 0 sound/weapons/lightning/lg_hit2.wav
+raw 2 400 11025 2 1 0.75 5 125
+update 87976
+time 3019
+frame
+listen 3 29 -4 24.5 xbf5292e5 x3f118b0d xbc5c6063 xbf118e6c xbf5297c6 x00000000 xbc3549b8 x3bfa9a65 x3f7ffa12
+ent 3 29 -4 0
+ent 4 -2187.875 2183.625 -83.75
+ent 11 601.75 -1798.875 162.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 371.5 439.75 -11.25 0 -300 0
+loop 24 sound/world/clack.wav -676.75 -611.125 30.75 0 -300 0
+again 2 3 sound/world/tim_pump.wav
+again 11 6 sound/weapons/melee/fsthum.wav
+again 7 0 sound/feedback/hit.wav
+raw 2 400 11025 1 2 0.75 5 126
+update 88990
+time 3037
+frame
+listen 3 30 -5 24.5 xbf5bf192 x3f0248cb xbd5aabe9 xbf02786c xbf5c41fc x00000000 xbd3c2418 x3cdee452 x3f7fa28a
+ent 3 30 -5 0
+ent 5 -348.75 -359.5 454.5
+ent 6 -2220.5 281.75 119.75
+ent 7 -609.375 349.75 447.125
+ent 10 1102.125 -595 -210.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 371.5 434.75 -11.25 0 -300 0
+loop 24 sound/world/clack.wav -676.75 -616.125 30.75 900 -300 0
+raw 2 400 11025 2 2 0.75 5 127
+update 89783
+time 3051
+frame
+listen 3 31 -6 24.5 xbf63d98c x3ee47e79 xbdbead7b xbee57da9 xbf64d804 x00000000 xbdaa7367 x3d2aeec7 x3f7ee356
+ent 3 31 -6 0
+ent 5 -1506 -1173.875 -188.75
+ent 7 1132.5 5.625 -563
+ent 8 -688.125 -1161.75 -553.375
+ent 10 -185.25 -2360 565.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 371.5 429.75 -11.25 900 -300 0
+loop 24 sound/world/clack.wav -661.75 -621.125 30.75 0 -300 0
+start 8 5 sound/items/use_medkit.wav
+startat 10 0 sound/world/portal02.wav 959.375 87.625 504.875
+raw 2 400 11025 1 1 0.75 5 128
+update 90400
+time 3070
+frame
+listen 3 32 -7 24.5 xbf6a3a2c x3ec32ea0 xbe079f3e xbec4eab7 xbf6c4f1a x00000000 xbdfa6169 x3d50a488 x3f7dbeaa
+ent 3 32 -7 0
+ent 5 -2257.125 -1979.125 -50.625
+ent 7 651.625 2080.625 -81.25
+ent 8 -1815.875 2446.875 238.75
+ent 9 2236.375 1570.25 -566.25
+ent 11 -640.875 -427.5 176.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 37 sound/misc/silence.wav 386.5 424.75 -11.25 0 -300 0
+loop 24 sound/world/clack.wav -661.75 -626.125 30.75 900 -300 0
+startat 8 6 sound/weapons/lightning/lg_hit2.wav 194.75 -1072.625 548.5
+start 2 5 sound/items/use_medkit.wav
+startat 11 2 synth/st8.wav -1484.125 571.875 -589.75
+again 7 3 sound/world/fan.wav
+again 10 5 sound/items/invisibility.wav
+again 3 4 sound/weapons/vulcan/wvulwind.wav
+raw 2 400 11025 2 1 0.75 5 129
+update 91237
+time 3087
+frame
+listen 3 33 -8 24.5 xbf6f0865 x3ea0f706 xbe2f5b92 xbea360dc xbf729de2 x00000000 xbe2630b6 x3d5fd34f x3f7c37e7
+ent 3 33 -8 0
+ent 4 -724.375 1781.625 69.625
+ent 11 -2013.125 -1486.5 -338
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 24 sound/world/clack.wav -646.75 -631.125 30.75 900 -300 0
+again 9 3 sound/weapons/machinegun/ric2.wav
+again 7 0 sound/world/growl2.wav
+update 91986
+time 3103
+frame
+listen 3 34 -9 24.5 xbf723edd x3e7c5c06 xbe566473 xbe810a26 xbf77bc73 x00000000 xbe4f78be x3d58223b x3f7a5387
+ent 3 34 -9 0
+ent 5 -559.125 1916.5 295.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 24 sound/world/clack.wav -631.75 -636.125 30.75 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 2 3 sound/world/portal02.wav
+update 92691
+time 3117
+frame
+listen 3 35 -10 24.5 xbf73ddea x3e36531c xbe7c94a7 xbe3c2344 xbf7ba463 x00000000 xbe7847f1 x3d399ff6 x3f78170f
+ent 3 35 -10 0
+ent 4 157.75 1704 -488.625
+ent 7 -1038.25 -85.25 202.625
+ent 8 -1502 1436.75 248.875
+ent 10 1908.375 -1431.125 597
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 24 sound/world/clack.wav -631.75 -641.125 30.75 900 -300 0
+loop 38 sound/player/fry.wav -11.625 687.5 33.25 900 -300 0
+start 8 7 sound/world/lava_amb_01_quiet.wav
+startat 8 1 sound/weapons/machinegun/ric2.wav 763 -2082.5 183.75
+update 93308
+time 3131
+frame
+listen 3 36 -11 24.5 xbf73eb66 x3de0f621 xbe90e4b1 xbdea8cab xbf7e50ca x00000000 xbe8ff0a1 x3d04c0a7 x3f7588fc
+ent 3 36 -11 200
+ent 10 1717.125 -2092.25 -558.75
+ent 11 -649.625 -873.625 97
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 24 sound/world/clack.wav -616.75 -646.125 30.75 900 -300 0
+loop 38 sound/player/fry.wav 3.375 682.5 33.25 0 -300 0
+startat 6 2 sound/items/regen.wav 1976.25 273.375 -370
+again 7 2 sound/items/protect.wav
+again 7 4 sound/items/m_health.wav
+again 2 7 sound/player/footsteps/step2.wav
+update 93925
+time 3152
+frame
+listen 3 37 -12 24.5 xbf72725d x3d2dd107 xbea2f14b xbd375968 xbf7fbe4f x00000000 xbea2c77b x3c6966c9 x3f72b0a3
+ent 3 37 -12 0
+ent 6 -655.25 -1378.125 284.5
+ent 8 -1155.25 1236.875 -78.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 24 sound/world/clack.wav -601.75 -651.125 30.75 900 -300 0
+loop 38 sound/player/fry.wav 3.375 677.5 33.25 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 11 7 sound/items/regen.wav
+start 9 1 sound/player/footsteps/clank4.wav
+again 11 6 sound/items/protect.wav
+again 5 1 sound/player/talk.wav
+again 7 4 sound/world/monitor_02.wav
+update 94851
+time 3170
+frame
+listen 3 38 -13 24.5 xbf6f829d xbcc159d8 xbeb4619d x3cce98d8 xbf7feb28 x00000000 xbeb452ed xbc11923e x3f6f961f
+ent 3 38 -13 0
+ent 5 -385.125 2151.5 153.5
+ent 8 -1602.75 -2175.125 -587.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 24 sound/world/clack.wav -586.75 -656.125 30.75 900 -300 0
+loop 38 sound/player/fry.wav 18.375 672.5 33.25 900 -300 0
+startat 3 5 sound/player/talk.wav -1069.75 642.75 -360.5
+local 6 sound/weapons/rocket/rockfly.wav
+start 11 0 sound/items/flight.wav
+again 9 1 sound/world/fan.wav
+again 9 0 sound/world/ambient/x_rumbledrone.wav
+again 10 7 sound/player/gibimp3.wav
+update 95644
+time 3192
+frame
+listen 3 39 -14 24.5 xbf6b302c xbdb3b44a xbec528be x3dc2b85d xbf7ed71c x00000000 xbec44417 xbd15f6dd x3f6c422b
+ent 3 39 -14 0
+ent 11 816.25 259.375 22.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 24 sound/world/clack.wav -571.75 -661.125 30.75 900 -300 0
+loop 38 sound/player/fry.wav 33.375 667.5 33.25 900 -300 0
+start 11 3 sound/player/gurp2.wav
+local 1 synth/st8.wav
+again 3 1 sound/weapons/rocket/rockfly.wav
+again 9 0 sound/misc/am_pkup.wav
+update 96614
+time 3205
+frame
+listen 3 40 -15 24.5 xbf6592a6 xbe191e29 xbed53b6f x3e286b2d xbf7c8386 x00000000 xbed2540e xbd8c4847 x3f68be0c
+ent 3 40 -15 0
+ent 5 -2087.75 -2286.5 -452.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/player/fry.wav 48.375 662.5 33.25 0 -300 0
+start 10 0 sound/weapons/machinegun/ric2.wav
+again 5 0 sound/world/drone6.wav
+again 9 6 sound/weapons/melee/fsthum.wav
+again 8 6 sound/weapons/vulcan/wvulwind.wav
+update 97187
+time 3216
+frame
+listen 3 41 -16 24.5 xbf5ec486 xbe558d7b xbee49023 x3e6ea6ff xbf78f34f x00000000 xbede44de xbdd5131a x3f651369
+ent 3 41 -16 0
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/player/fry.wav 48.375 657.5 33.25 0 -300 0
+loop 42 sound/world/lava_amb_01_quiet.wav -753.25 -488.375 14.25 0 -300 0
+startat 9 2 sound/weapons/machinegun/ric2.wav 897.875 165 340.375
+startat 0 7 sound/player/footsteps/boot2.wav 2249.375 -1720 -77.75
+start 2 2 sound/player/sarge/fall1.wav
+again 7 4 sound/player/footsteps/flesh2.wav
+update 97672
+time 3237
+frame
+listen 3 42 -17 24.5 xbf56e26c xbe8767f8 xbef31f00 x3e99dbc9 xbf742af1 x00000000 xbee7e254 xbe121e42 x3f614c33
+ent 3 42 -17 0
+ent 9 -424.625 1766.375 -566.75
+ent 10 -1761.625 -770.625 205.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 42 sound/world/lava_amb_01_quiet.wav -753.25 -493.375 14.25 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 1 synth/st16.wav
+startat 4 1 sound/player/watr_un.wav 1061.5 -1577.875 -14.75
+startat 4 6 sound/weapons/proxmine/wstbexpl.wav -668.875 1552.375 -610.75
+again 6 3 sound/world/teleout.wav
+update 98598
+time 3252
+frame
+listen 3 43 -18 24.5 xbf4e0a55 xbea24fc6 xbf0070e8 x3ebba327 xbf6e306b x00000000 xbeef0285 xbe3c48aa x3f5d7281
+ent 3 43 -18 0
+ent 7 -1383.5 832 -156.75
+ent 8 -673.5 -305.25 -63.375
+ent 10 14.375 2377.25 -272.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 42 sound/world/lava_amb_01_quiet.wav -738.25 -498.375 14.25 0 -300 0
+local 6 sound/items/flight.wav
+again 9 5 sound/movers/doors/dr1_strt.wav
+update 99259
+time 3273
+frame
+listen 3 44 -19 24.5 xbf445ae3 xbebb6447 xbf06e9fd x3edc7f3e xbf670b3a x00000000 xbef3861b xbe686848 x3f599074
+ent 3 44 -19 0
+ent 5 -2147.75 -1937.25 -87.5
+ent 7 2289.25 2037 90.625
+ent 9 -1311.125 -1056.75 88.25
+ent 11 -266.75 -1404.875 -528.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 42 sound/world/lava_amb_01_quiet.wav -738.25 -503.375 14.25 900 -300 0
+startat 11 6 sound/player/sarge/jump1.wav -1422.375 -103.25 -290.625
+update 100185
+time 3289
+frame
+listen 3 45 -20 24.5 xbf39f299 xbed2947e xbf0cf92d x3efc46db xbf5ec456 x00000000 xbef55866 xbe8aec4d x3f55b01a
+ent 3 45 -20 0
+ent 5 611.75 -474.875 -12.625
+ent 8 1917.375 -1414.125 -417
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 42 sound/world/lava_amb_01_quiet.wav -723.25 -508.375 14.25 0 -300 0
+start 7 7 sound/player/footsteps/boot2.wav
+start 7 4 sound/items/m_health.wav
+start 3 7 sound/weapons/proxmine/wstbexpl.wav
+update 100890
+time 3303
+frame
+listen 3 46 -21 24.5 xbf2eef33 xbee7d7dd xbf129d9b x3f0d6912 xbf55661e x00000000 xbef46f3c xbea1f9f6 x3f51db54
+ent 3 46 -21 0
+ent 5 1704 241.125 -210
+ent 11 -870.625 834.625 -82.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 42 sound/world/lava_amb_01_quiet.wav -723.25 -513.375 14.25 0 -300 0
+again 4 7 sound/world/1shot_greg_03.wav
+again 2 2 sound/player/watr_un.wav
+again 3 4 sound/world/ambient/x_drowning.wav
+update 101507
+time 3318
+frame
+listen 3 47 -22 24.5 xbf236d08 xbefb2d9d xbf17d704 x3f1bfd66 xbf4afc53 x00000000 xbef0caa3 xbeb90af7 x3f4e1bbc
+ent 3 47 -22 0
+ent 8 266.125 -1453 622.875
+ent 9 632.25 -527.875 -532.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 42 sound/world/lava_amb_01_quiet.wav -723.25 -518.375 14.25 900 -300 0
+again 7 4 sound/weapons/machinegun/machgf3b.wav
+update 102168
+time 3335
+frame
+listen 3 48 -23 24.5 xbf178681 xbf064df3 xbf1ca5b1 x3f29ce23 xbf3f9402 x00000000 xbeea7460 xbecfcf09 x3f4a7a8f
+ent 3 48 -23 0
+ent 11 204.75 2055.5 -180.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 42 sound/world/lava_amb_01_quiet.wav -708.25 -523.375 14.25 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 2 4 sound/items/protect.wav
+local 7 sound/world/portal02.wav
+startat 5 7 sound/player/sarge/death2.wav 36.25 -1558.875 -558.75
+again 3 2 sound/world/new/moan6.wav
+again 7 3 sound/world/monitor_02.wav
+again 7 4 sound/world/ambient/x_rumbledrone.wav
+update 102917
+time 3348
+frame
+listen 3 49 -24 24.5 xbf0b53a8 xbf0e176c xbf210a60 x3f36c9f4 xbf333b79 x00000000 xbee17f56 xbee5f8d7 x3f47009c
+ent 3 49 -24 0
+ent 5 -1003 123.75 546.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 42 sound/world/lava_amb_01_quiet.wav -708.25 -528.375 14.25 0 -300 0
+update 103490
+time 3361
+frame
+listen 3 50 -25 24.5 xbefdd39f xbf14fbbe xbf25062e x3f42e094 xbf260234 x00000000 xbed606da xbefb3ee7 x3f43b62c
+ent 3 50 -25 0
+ent 6 -1976.25 -861.875 324.125
+ent 8 603.875 1065.125 277
+ent 11 1876.75 -2084.625 77.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 42 sound/world/lava_amb_01_quiet.wav -708.25 -533.375 14.25 900 -300 0
+start 3 2 sound/items/m_health.wav
+startat 1 3 sound/player/sarge/death2.wav 1177.125 -803.75 497.375
+start 11 1 sound/world/clack.wav
+update 104063
+time 3384
+frame
+listen 3 51 -26 24.5 xbee4b6a9 xbf1b0549 xbf289a7d x3f4e02d8 xbf17f8c6 x00000000 xbec82df0 xbf07ae30 x3f40a2fa
+ent 3 51 -26 0
+ent 4 -1426.25 1607 -11.875
+ent 5 -437 -901.625 -282.625
+ent 6 1854.75 467.75 -122.125
+ent 11 1672.125 678.25 -20.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 166.375 253.125 -17.75 0 -300 0
+start 9 1 sound/feedback/hit.wav
+again 7 2 synth/odd.wav
+again 9 2 sound/player/footsteps/splash3.wav
+update 105077
+time 3396
+frame
+listen 3 52 -27 24.5 xbecb6efa xbf203fb9 xbf2bc8e3 x3f5822cc xbf0930cb x00000000 xbeb81e7e xbf1108d9 x3f3dce22
+ent 3 52 -27 0
+ent 10 627.875 -2282.5 -325.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 166.375 248.125 -17.75 900 -300 0
+stoploop 23
+start 3 2 sound/weapons/rocket/rockfly.wav
+startat 6 7 sound/world/new/moan2.wav -237.125 -1294.125 491.25
+again 3 4 sound/player/footsteps/flesh2.wav
+again 3 3 sound/items/flight.wav
+list
+info
+update 105606
+time 3418
+frame
+listen 3 53 -28 24.5 xbeb214dc xbf24b76a xbf2e930e x3f6133be xbef37994 x00000000 xbea6087e xbf199288 x3f3b3e17
+ent 3 53 -28 0
+ent 9 -1460.5 -120 178
+ent 11 2189.875 -2010 -80.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 181.375 243.125 -17.75 900 -300 0
+loop 23 sound/weapons/melee/fsthum.wav 708.625 -774.25 55.5 900 -300 0
+again 4 7 sound/items/protect.wav
+again 4 3 sound/items/invisibility.wav
+again 4 4 sound/world/ambient/x_rumbledrone.wav
+music sound/items/flight.wav -
+update 106576
+time 3440
+frame
+listen 3 54 -29 24.5 xbe98ba7a xbf2878d8 xbf30fab4 x3f692a4e xbed36047 x00000000 xbe922131 xbf21316d x3f38f89d
+ent 3 54 -29 0
+ent 6 -1101.75 -20 280.125
+ent 10 753.25 -1547.375 -588.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 196.375 238.125 -17.75 900 -300 0
+loop 23 sound/weapons/melee/fsthum.wav 723.625 -779.25 55.5 0 -300 0
+loop 47 sound/weapons/change.wav 231.125 424.625 44.125 900 -300 0
+start 9 1 sound/weapons/rocket/rockfly.wav
+again 2 2 sound/misc/silence.wav
+update 107546
+time 3460
+frame
+listen 3 55 -30 24.5 xbe7ed860 xbf2b9014 xbf33017b x3f6ffc82 xbeb23df0 x00000000 xbe7944ad xbf27cef3 x3f3702bf
+ent 3 55 -30 0
+ent 6 2284.75 89.625 -43.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 211.375 233.125 -17.75 900 -300 0
+loop 23 sound/weapons/melee/fsthum.wav 723.625 -784.25 55.5 0 -300 0
+loop 47 sound/weapons/change.wav 246.125 419.625 44.125 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+again 9 3 sound/misc/ar3_pkup.wav
+update 108428
+time 3480
+frame
+listen 3 56 -31 24.5 xbe4c620f xbf2e0845 xbf34a8ec x3f75a1cb xbe903c1a x00000000 xbe4b92dd xbf2d57d7 x3f3560cc
+ent 3 56 -31 0
+ent 7 -375.375 -569.625 -108.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 226.375 228.125 -17.75 0 -300 0
+loop 23 sound/weapons/melee/fsthum.wav 723.625 -789.25 55.5 900 -300 0
+loop 47 sound/weapons/change.wav 261.125 414.625 44.125 900 -300 0
+again 4 5 sound/world/growl2.wav
+again 9 0 sound/misc/silence.wav
+update 109310
+time 3498
+frame
+listen 3 57 -32 24.5 xbe1a16b3 xbf2feb37 xbf35f25d x3f7a1316 xbe5b0ad2 x00000000 xbe1bae06 xbf31bc40 x3f341650
+ent 3 57 -32 0
+ent 5 138.375 89 -606.625
+ent 6 -2328.5 1221.25 394.5
+ent 7 -122.25 -1391.125 -357.875
+ent 8 -862.625 -1031.375 -289.25
+ent 10 -1222 722 84.875
+ent 11 -1501.125 -1643 -175.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 226.375 223.125 -17.75 0 -300 0
+loop 23 sound/weapons/melee/fsthum.wav 738.625 -794.25 55.5 900 -300 0
+loop 47 sound/weapons/change.wav 276.125 409.625 44.125 0 -300 0
+again 2 1 sound/player/footsteps/clank4.wav
+again 11 0 sound/world/lava_amb_01_quiet.wav
+update 110103
+time 3519
+frame
+listen 3 58 -33 24.5 xbdcfe647 xbf3140fe xbf36deeb x3f7d4acf xbe148ac9 x00000000 xbdd43806 xbf34efbf x3f332616
+ent 3 58 -33 200
+ent 8 -671.125 2222.125 -310
+ent 9 -291.625 -173.5 -541.875
+ent 10 -77.375 365.375 -547.25
+ent 11 -1284 -1687.375 596.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 226.375 218.125 -17.75 0 -300 0
+loop 23 sound/weapons/melee/fsthum.wav 753.625 -799.25 55.5 900 -300 0
+loop 47 sound/weapons/change.wav 276.125 404.625 44.125 0 -300 0
+local 7 sound/player/footsteps/step2.wav
+start 10 0 sound/misc/silence.wav
+start 2 4 sound/items/m_health.wav
+update 111029
+time 3542
+frame
+listen 3 59 -34 24.5 xbd57b865 xbf320fa4 xbf376f69 x3f7f44ef xbd9aa0fc x00000000 xbd5d98bf xbf36e95e x3f329220
+ent 3 59 -34 0
+ent 9 -1881.875 1209 -75.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 226.375 213.125 -17.75 0 -300 0
+loop 23 sound/weapons/melee/fsthum.wav 768.625 -804.25 55.5 0 -300 0
+loop 47 sound/weapons/change.wav 276.125 399.625 44.125 900 -300 0
+start 11 6 sound/world/clack.wav
+again 4 4 synth/st8.wav
+again 7 6 sound/weapons/vulcan/vulcanf3b.wav
+again 3 3 synth/st8.wav
+update 112043
+time 3555
+frame
+listen 3 60 -35 24.5 xbb7e84d1 xbf325af6 xbf37a45c x3f7ffefb xbbb6a845 x00000000 xbb83078f xbf37a3a1 x3f325bab
+ent 3 60 -35 0
+ent 8 1090.625 164.25 103.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 226.375 208.125 -17.75 900 -300 0
+loop 23 sound/weapons/melee/fsthum.wav 768.625 -809.25 55.5 900 -300 0
+loop 47 sound/weapons/change.wav 291.125 394.625 44.125 0 -300 0
+loop 25 synth/chunk.wav -900 -508.375 -9.75 0 -300 0
+local 1 sound/world/lava_amb_01_quiet.wav
+local 7 sound/misc/menu3.wav
+local 6 sound/weapons/lightning/lg_hit2.wav
+again 10 7 sound/player/sarge/fall1.wav
+update 112616
+time 3567
+frame
+listen 3 61 -36 24.5 x3d37e2a5 xbf32245d xbf377df6 x3f7f780a x3d83da44 x00000000 x3d3d03ce xbf371c82 x3f32832c
+ent 3 61 -36 0
+clear 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 241.375 203.125 -17.75 0 -300 0
+loop 23 sound/weapons/melee/fsthum.wav 783.625 -814.25 55.5 900 -300 0
+loop 47 sound/weapons/change.wav 291.125 389.625 44.125 0 -300 0
+loop 25 synth/chunk.wav -900 -513.375 -9.75 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 9 3 sound/weapons/vulcan/wvulwind.wav
+again 4 7 sound/world/ambient/x_drowning.wav
+update 113145
+time 3580
+frame
+listen 3 62 -37 24.5 x3dbff402 xbf316ad3 xbf36fc14 x3f7db0c4 x3e093cdc x00000000 x3dc430ce xbf355578 x3f33084d
+ent 3 62 -37 200
+ent 4 -1716.75 -972.5 521.625
+ent 7 -1822.5 -1140.625 -235.625
+ent 8 -1769.875 -879.25 -317.125
+ent 10 -348.625 -2315.125 158.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 241.375 198.125 -17.75 0 -300 0
+loop 23 sound/weapons/melee/fsthum.wav 798.625 -819.25 55.5 900 -300 0
+loop 47 sound/weapons/change.wav 291.125 384.625 44.125 0 -300 0
+loop 25 synth/chunk.wav -900 -518.375 -9.75 0 -300 0
+start 5 5 sound/player/footsteps/mech4.wav
+again 8 4 sound/player/footsteps/energy3.wav
+again 5 3 sound/world/fan.wav
+update 113718
+dump
+time 3595
+frame
+listen 3 63 -38 24.5 x3e1217f3 xbf302aeb xbf361e3c x3f7aab64 x3e4fe082 x00000000 x3e13e229 xbf325374 x3f33e9f3
+ent 3 63 -38 200
+ent 4 -2202.25 2452.625 -88.875
+ent 9 -615.125 -1289.875 422.5
+ent 11 -162.125 397.75 -528.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 38 sound/misc/silence.wav 241.375 193.125 -17.75 0 -300 0
+loop 47 sound/weapons/change.wav 291.125 379.625 44.125 0 -300 0
+again 11 0 sound/misc/ar3_pkup.wav
+again 8 6 sound/weapons/plasma/hyprbf1a.wav
+again 6 3 sound/movers/switches/butn2.wav
+update 114379
+time 3609
+frame
+listen 3 64 -39 24.5 x3e445c95 xbf2e5ef2 xbf34e3a7 x3f766bb5 x3e8abfc0 x00000000 x3e44146b xbf2e1edd x3f352639
+ent 3 64 -39 0
+ent 4 -2160.25 -314.5 448.75
+ent 5 -1662.5 -933.375 -37.625
+ent 7 -2210.125 -1503.75 -154.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 9 0 sound/world/growl2.wav
+startat 9 5 sound/player/footsteps/clank1.wav 643.5 -2168.25 -339.5
+start 3 4 sound/weapons/rocket/rockfly.wav
+update 114996
+time 3619
+frame
+listen 3 65 -40 24.5 x3e76cc26 xbf2bff24 xbf334b44 x3f70f70a x3eace145 x00000000 x3e7228af xbf28c395 x3f36ba77
+ent 3 65 -40 0
+ent 7 269 1551.625 523.5
+clear 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 6 sound/player/footsteps/boot2.wav
+again 4 2 sound/movers/switches/butn2.wav
+again 11 4 sound/movers/doors/dr1_strt.wav
+again 10 0 sound/player/sarge/death2.wav
+update 115437
+time 3642
+frame
+listen 3 66 -41 24.5 x3e94b1a8 xbf2901f4 xbf3153c5 x3f6a543a x3ece2a05 x00000000 x3e8ece84 xbf2250ea x3f38a33c
+ent 3 66 -41 0
+ent 4 -1953.5 176.375 -548.375
+ent 5 -372.625 -1957.875 36
+ent 6 -1971.625 1493.25 -96.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+startat 1 7 sound/misc/silence.wav -2332.25 172.625 277.625
+start 6 5 sound/player/footsteps/mech4.wav
+start 2 0 synth/st16.wav
+update 116451
+time 3657
+frame
+listen 3 67 -42 24.5 x3eae0acc xbf255c6c xbf2efba8 x3f628b98 x3eee7043 x00000000 x3ea2fab2 xbf1ad995 x3f3adc5a
+ent 3 67 -42 0
+ent 4 -895.875 2334.125 -224.125
+ent 5 2170.75 -1446.5 -227.75
+ent 8 850.625 88.875 -494.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+local 1 sound/movers/switches/butn2.wav
+start 10 6 sound/world/ambient/x_drowning.wav
+again 7 0 sound/weapons/shotgun/sshotf1b.wav
+again 11 2 synth/st16.wav
+again 8 2 sound/player/footsteps/clank4.wav
+update 117112
+time 3668
+frame
+listen 3 68 -43 24.5 x3ec76605 xbf210297 xbf2c414b x3f59a6e6 x3f06c5c3 x00000000 x3eb55e7e xbf1273a6 x3f3d60e2
+ent 3 68 -43 0
+ent 4 135.25 203.875 362.875
+ent 6 -2234.25 140.25 -104
+ent 7 262.125 -1879.75 6.125
+ent 10 -50.75 -2399.875 506.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+local 7 sound/weapons/machinegun/buletby1.wav
+again 4 5 sound/weapons/vulcan/vulcanf3b.wav
+again 3 3 sound/world/ambient/x_rumbledrone.wav
+update 117597
+time 3689
+frame
+listen 3 69 -44 24.5 x3ee0b21b xbf1be801 xbf2922f9 x3f4fb14b x3f15aa68 x00000000 x3ec5c3e2 xbf09386a x3f402b2f
+ent 3 69 -44 0
+ent 6 -1495.5 -0.375 -546.25
+ent 8 1601.875 -1834.625 -416.125
+ent 9 -137.875 -2428.25 522.25
+ent 10 -1287.625 2396.125 -611.25
+ent 11 1080.125 -2274.75 -30.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -279.375 -307.375 -11.25 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+update 118523
+time 3707
+frame
+listen 3 70 -45 24.5 x3ef9d7c0 xbf160040 xbf259f01 x3f44b743 x3f23d363 x00000000 x3ed3fa00 xbefe889a x3f4334e9
+ent 3 70 -45 0
+ent 4 -2206.75 114.625 98.625
+ent 6 -1653.125 -305.25 -578.75
+ent 8 -34.625 -1150.375 -255.25
+ent 10 -893.5 -669.625 507.75
+ent 11 849.625 71.125 5.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -264.375 -312.375 -11.25 0 -300 0
+again 4 4 sound/weapons/plasma/hyprbf1a.wav
+again 8 7 sound/player/footsteps/boot2.wav
+again 5 1 sound/player/footsteps/step2.wav
+update 119316
+time 3717
+frame
+listen 3 71 -46 24.5 x3f095cb5 xbf0f3f83 xbf21b3c9 x3f38c692 x3f312ef2 x00000000 x3edfd5eb xbee96d4c x3f46770d
+ent 3 71 -46 0
+ent 5 1762.5 298.25 -248.5
+ent 9 332.375 -2349 -577.75
+ent 10 586.875 -2254.125 -502.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -264.375 -317.375 -11.25 900 -300 0
+stoploop 46
+start 3 2 sound/player/watr_un.wav
+local 7 sound/world/growl2.wav
+startat 5 3 sound/player/sarge/jump1.wav -51.75 -444.25 315.375
+again 3 3 sound/world/tim_pump.wav
+update 119757
+time 3739
+frame
+listen 3 72 -47 24.5 x3f1599ab xbf079b28 xbf1d5fe3 x3f2bee31 x3f3dac57 x00000000 x3ee93379 xbed362f4 x3f49e9fa
+ent 3 72 -47 0
+ent 7 -1946.625 1282.5 594.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -249.375 -322.375 -11.25 0 -300 0
+loop 47 sound/player/gurp2.wav -576.75 492.125 -16.625 0 -300 0
+start 6 3 sound/world/lava_amb_01_quiet.wav
+startat 5 1 sound/world/monitor_02.wav -251.125 1286.25 101.5
+again 8 6 sound/items/regen.wav
+again 11 1 sound/misc/menu3.wav
+again 6 3 sound/player/footsteps/mech4.wav
+update 120727
+time 3758
+frame
+listen 3 73 -48 24.5 x3f218de4 xbefe14b0 xbf18a227 x3f1e3e3c x3f493be7 x00000000 x3eeff60f xbebcb25d x3f4d857a
+ent 3 73 -48 0
+ent 10 -2448.75 -767 -181
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -249.375 -327.375 -11.25 900 -300 0
+loop 47 sound/player/gurp2.wav -576.75 487.125 -16.625 0 -300 0
+again 3 2 synth/odd.wav
+again 9 3 sound/weapons/change.wav
+update 121564
+time 3775
+frame
+listen 3 74 -49 24.5 x3f2d21c1 xbeeb0d28 xbf1379c5 x3f0fc7db x3f53cf24 x00000000 x3ef40964 xbea5a84e x3f5140d6
+ent 3 74 -49 200
+ent 5 -1502.75 1458 205.5
+ent 6 1937.5 -611.375 352.875
+ent 8 -2075.25 -831.875 92.5
+clear 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -234.375 -332.375 -11.25 900 -300 0
+loop 47 sound/player/gurp2.wav -576.75 482.125 -16.625 900 -300 0
+start 9 4 sound/weapons/change.wav
+startat 2 2 sound/player/footsteps/clank4.wav 1108.875 404.5 -12.625
+update 122313
+time 3798
+frame
+listen 3 75 -50 24.5 x3f383b32 xbed6188a xbf0de663 x3f009d31 x3f5d58cc x00000000 x3ef56236 xbe8e94a6 x3f5512df
+ent 3 75 -50 0
+ent 9 1504 371.375 -186.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -219.375 -337.375 -11.25 0 -300 0
+loop 47 sound/player/gurp2.wav -561.75 477.125 -16.625 0 -300 0
+start 5 1 sound/weapons/plasma/hyprbf1a.wav
+start 8 4 sound/player/sarge/death2.wav
+again 11 4 sound/weapons/machinegun/machgf3b.wav
+again 11 5 sound/movers/switches/butn2.wav
+update 123327
+time 3819
+frame
+listen 3 76 -51 24.5 x3f42be27 xbebf3674 xbf07e828 x3ee1a286 x3f65cce8 x00000000 x3ef3fee8 xbe6f92a6 x3f58f208
+ent 3 76 -51 0
+ent 5 -994.25 -2414.25 -204.375
+ent 7 -1022.5 -1879.875 76.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -219.375 -342.375 -11.25 900 -300 0
+loop 47 sound/player/gurp2.wav -561.75 472.125 -16.625 900 -300 0
+start 3 7 sound/items/flight.wav
+startat 9 7 sound/world/fire2.wav 61.75 -975.125 549
+again 4 7 sound/world/new/moan6.wav
+again 2 6 sound/items/s_health.wav
+update 124253
+time 3829
+frame
+listen 3 77 -52 24.5 x3f4c8d11 xbea66e2a xbf017fdb x3ec0efbd x3f6d20df x00000000 x3eefe7fe xbe433255 x3f5cd47c
+ent 3 77 -52 0
+ent 4 2269.375 -713.5 -44.375
+ent 5 674.875 -121.25 562.625
+ent 6 -300.5 626.125 -186.375
+ent 7 641.125 -233.25 -236.125
+ent 8 483 1919.375 474.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -204.375 -347.375 -11.25 0 -300 0
+loop 47 sound/player/gurp2.wav -546.75 467.125 -16.625 0 -300 0
+local 7 sound/misc/silence.wav
+startat 5 3 sound/player/footsteps/energy3.wav -2420.625 -344.875 -212.125
+start 8 4 sound/weapons/machinegun/buletby1.wav
+update 124694
+time 3840
+frame
+listen 3 78 -53 24.5 x3f558983 xbe8bcf4a xbef55ddc x3e9f4b09 x3f734b81 x00000000 x3ee93076 xbe18ad37 x3f60b030
+ent 3 78 -53 0
+ent 4 384.75 149.125 -402.125
+ent 5 -2007.375 1261.5 158.75
+ent 10 1150.75 -1704.375 -83.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -204.375 -352.375 -11.25 900 -300 0
+loop 47 sound/player/gurp2.wav -546.75 462.125 -16.625 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 1 sound/player/footsteps/energy3.wav
+again 11 2 sound/player/fry.wav
+again 4 1 sound/world/drone6.wav
+update 125179
+time 3862
+frame
+listen 3 79 -54 24.5 x3f5d94d3 xbe5ee484 xbee6ef20 x3e79bd32 x3f784513 x00000000 x3edff5f6 xbde14941 x3f647b05
+ent 3 79 -54 0
+ent 4 1185.625 -2246.5 -215.125
+ent 7 -1643.125 389 -10.25
+ent 9 1673.375 2019.375 -148.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -189.375 -357.375 -11.25 900 -300 0
+loop 47 sound/player/gurp2.wav -546.75 457.125 -16.625 900 -300 0
+loop 46 sound/misc/ar3_pkup.wav 459.875 799.625 -17 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 4 5 sound/items/invisibility.wav
+start 4 6 sound/player/footsteps/boot2.wav
+start 5 4 synth/st16.wav
+again 10 2 sound/world/teleout.wav
+again 9 7 sound/weapons/melee/fsthum.wav
+update 126149
+time 3884
+frame
+listen 3 80 -55 24.5 x3f6490dd xbe22f138 xbed7b972 x3e33ab2c x3f7c0757 x00000000 x3ed460bc xbd9766e9 x3f682ae1
+ent 3 80 -55 0
+ent 4 1861.25 631.25 584.375
+ent 6 -2193 -1548.875 42.875
+ent 7 1583.875 1441 486.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -174.375 -362.375 -11.25 0 -300 0
+loop 47 sound/player/gurp2.wav -531.75 452.125 -16.625 900 -300 0
+loop 46 sound/misc/ar3_pkup.wav 459.875 794.625 -17 900 -300 0
+start 11 0 sound/world/fire2.wav
+start 7 3 sound/world/lava_amb_01_quiet.wav
+local 6 sound/weapons/vulcan/wvulwind.wav
+again 9 5 sound/world/growl2.wav
+again 9 6 sound/misc/silence.wav
+update 127119
+time 3894
+frame
+listen 3 81 -56 24.5 x3f6a60bd xbdc833f8 xbec7c46b x3dd96fba x3f7e8d97 x00000000 x3ec6a35f xbd29acae x3f6bb5ca
+ent 3 81 -56 0
+ent 5 -562.125 2048.25 -186
+ent 6 1241.25 -1913.125 -76.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -174.375 -367.375 -11.25 900 -300 0
+loop 47 sound/player/gurp2.wav -516.75 447.125 -16.625 0 -300 0
+loop 46 sound/misc/ar3_pkup.wav 474.875 789.625 -17 0 -300 0
+start 9 6 sound/player/sarge/death2.wav
+start 11 5 sound/player/sarge/fall1.wav
+start 7 7 sound/player/footsteps/mech4.wav
+again 4 5 sound/weapons/change.wav
+again 2 7 sound/items/regen.wav
+again 4 5 sound/player/footsteps/clank4.wav
+update 127560
+time 3911
+frame
+listen 3 82 -57 24.5 x3f6ee992 xbd0b1772 xbeb71951 x3d14f0f2 x3f7fd4a9 x00000000 x3eb6fa51 xbc550df0 x3f6f120c
+ent 3 82 -57 0
+ent 8 629.125 -886.875 -253.125
+ent 9 569.5 260.375 241.875
+clear 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/weapons/rocket/rockfly.wav -159.375 -372.375 -11.25 900 -300 0
+loop 47 sound/player/gurp2.wav -516.75 442.125 -16.625 0 -300 0
+loop 46 sound/misc/ar3_pkup.wav 474.875 784.625 -17 900 -300 0
+local 6 sound/player/sarge/pain50_1.wav
+start 3 1 sound/player/footsteps/energy3.wav
+again 8 4 sound/player/footsteps/energy3.wav
+again 3 3 sound/world/fan.wav
+again 3 5 sound/weapons/change.wav
+update 128309
+time 3933
+frame
+listen 3 83 -58 24.5 x3f721340 x3d024d75 xbea5c31f xbd09b852 x3f7fdaf2 x00000000 x3ea5ab20 x3c325989 x3f72364f
+ent 3 83 -58 0
+ent 4 -2146.5 234 181.875
+ent 5 2278 -289.125 588.5
+ent 8 -1293.75 701.25 -28.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 47 sound/player/gurp2.wav -516.75 437.125 -16.625 0 -300 0
+loop 46 sound/misc/ar3_pkup.wav 489.875 779.625 -17 900 -300 0
+local 1 sound/weapons/vulcan/wvulwind.wav
+local 7 sound/items/regen.wav
+again 10 1 sound/world/1shot_greg_03.wav
+again 5 5 sound/player/footsteps/mech4.wav
+again 3 1 sound/weapons/machinegun/buletby1.wav
+stopmusic
+update 129279
+time 3946
+frame
+listen 3 84 -59 24.5 x3f73c924 x3dcad561 xbe93ce7a xbdd3da73 x3f7ea06b x00000000 x3e93037c x3cf4a29e x3f7519c1
+ent 3 84 -59 0
+ent 9 -2238.25 500.5 -506.375
+ent 10 -1281.125 -1612.5 605.25
+ent 11 141.625 -175.375 -139.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/ar3_pkup.wav 504.875 774.625 -17 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 6 sound/weapons/proxmine/wstbexpl.wav
+start 10 2 sound/player/footsteps/clank4.wav
+again 11 7 sound/weapons/vulcan/wvulwind.wav
+again 8 4 sound/player/footsteps/boot2.wav
+update 129852
+time 3958
+frame
+listen 3 85 -60 24.5 x3f73fab9 x3e2b2bea xbe8149a8 xbe30e78d x3f7c269e x00000000 x3e7eb004 x3d32af28 x3f77b42c
+ent 3 85 -60 0
+ent 5 1626 -2184.625 -189
+ent 6 -604.75 -652.75 138.375
+ent 7 -1413.375 -551.125 -561.5
+ent 9 -348.5 -616.75 -502.75
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/ar3_pkup.wav 504.875 769.625 -17 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 6 sound/misc/menu3.wav
+start 5 0 sound/player/fry.wav
+start 8 1 sound/misc/silence.wav
+again 9 3 sound/weapons/plasma/hyprbf1a.wav
+again 10 6 sound/player/sarge/death2.wav
+update 130381
+time 3971
+frame
+listen 3 86 0 24.5 x3f729c28 x3e71381f xbe5c88e6 xbe77040f x3f7870a6 x00000000 x3e5605aa x3d54cb95 x3f79fe18
+ent 3 86 0 0
+ent 7 -2476.375 348 261
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/ar3_pkup.wav 504.875 764.625 -17 0 -300 0
+local 7 sound/items/protect.wav
+again 6 7 sound/misc/am_pkup.wav
+update 130954
+time 3983
+frame
+listen 3 87 -1 24.5 x3f6fa6be x3e9b7443 xbe35a018 xbe9df56b x3f738329 x00000000 x3e2cc405 x3d602299 x3f7bf0e5
+ent 3 87 -1 0
+ent 6 618.375 234.625 -116.5
+ent 10 472.75 1955 -511.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/ar3_pkup.wav 504.875 759.625 -17 900 -300 0
+loop 26 sound/world/1shot_greg_03.wav 56.875 -709.25 70.125 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+start 10 7 sound/weapons/machinegun/machgf3b.wav
+local 7 synth/chunk.wav
+again 7 7 sound/world/new/moan2.wav
+again 3 4 sound/misc/menu3.wav
+again 6 5 sound/player/footsteps/clank1.wav
+update 131483
+time 4001
+frame
+listen 3 88 -2 24.5 x3f6b1941 x3ebdc8d0 xbe0dfdc3 xbebfa2be x3f6d6457 x00000000 x3e03ab95 x3d549531 x3f7d86e5
+ent 3 88 -2 0
+ent 8 -1188.625 515.25 320.625
+ent 9 1740.75 -1611.375 -75.625
+ent 11 -1400.625 990.625 18
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/ar3_pkup.wav 519.875 754.625 -17 900 -300 0
+loop 26 sound/world/1shot_greg_03.wav 56.875 -714.25 70.125 900 -300 0
+startat 8 1 sound/misc/menu3.wav -1907.375 -1083.75 37.625
+start 5 1 sound/player/footsteps/boot2.wav
+again 7 3 sound/weapons/shotgun/sshotf1b.wav
+update 132276
+time 4020
+frame
+listen 3 89 -3 24.5 x3f64f81f x3edf4351 xbdcb91c5 xbee05fc7 x3f661bdb x00000000 x3db6fb1d x3d326bb6 x3f7ebb71
+ent 3 89 -3 0
+ent 7 -641.875 830 385
+ent 9 2478.25 1378.75 -509.25
+ent 10 -237.625 1233.25 -338.375
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/ar3_pkup.wav 534.875 749.625 -17 0 -300 0
+loop 26 sound/world/1shot_greg_03.wav 71.875 -719.25 70.125 0 -300 0
+local 7 sound/weapons/proxmine/wstbexpl.wav
+local 7 sound/weapons/vulcan/vulcanf3b.wav
+update 133113
+time 4031
+frame
+listen 3 90 -4 24.5 x3f5d4d81 x3eff8e74 xbd74a88e xbf0001bd x3f5db2d6 x00000000 x3d53e06c x3cf4abe0 x3f7f8afc
+ent 3 90 -4 0
+ent 4 1490.125 893 -273.75
+ent 7 -945.375 804.125 54.875
+ent 11 -1176.25 2153.625 -190.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/ar3_pkup.wav 534.875 744.625 -17 0 -300 0
+loop 26 sound/world/1shot_greg_03.wav 71.875 -724.25 70.125 0 -300 0
+startat 9 7 sound/world/fire2.wav 2028 651.625 -367.625
+startat 4 4 sound/player/sarge/fall1.wav 2121.125 2295.5 365.5
+start 4 5 sound/player/sarge/pain50_1.wav
+again 9 1 synth/s8.wav
+again 4 4 sound/misc/ar3_pkup.wav
+again 4 4 sound/world/growl2.wav
+update 133598
+time 4045
+frame
+listen 3 91 -5 24.5 x3f54292b x3f0f2be1 xbca25b8c xbf0f3314 x3f5433d6 x00000000 x3c8694b0 x3c35a310 x3f7ff321
+ent 3 91 -5 0
+ent 4 -2343 -2048.875 170.625
+ent 7 122.625 -949.625 -193.5
+ent 8 -597.375 -146.375 405.875
+ent 9 -1498.875 -1777.125 98.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/ar3_pkup.wav 534.875 739.625 -17 900 -300 0
+loop 26 sound/world/1shot_greg_03.wav 71.875 -729.25 70.125 0 -300 0
+start 7 7 sound/weapons/proxmine/wstbexpl.wav
+startat 9 2 sound/feedback/hit.wav 675 1141.875 347.5
+startat 2 6 sound/player/footsteps/clank4.wav -1265 -516.375 208.375
+again 4 7 sound/player/footsteps/splash3.wav
+again 4 6 sound/player/sarge/death2.wav
+update 134215
+time 4066
+frame
+listen 3 92 -6 24.5 x3f49a040 x3f1da8a6 x3ca54434 xbf1db0dd x3f49aac2 x00000000 xbc8230c9 xbc4b9a03 x3f7ff2aa
+ent 3 92 -6 0
+ent 6 -2095.875 -150.125 176.5
+ent 7 -317.375 -294.75 241.375
+ent 8 -1497.125 1328.75 -408.25
+ent 9 -583.875 1740 53.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 46 sound/misc/ar3_pkup.wav 549.875 734.625 -17 900 -300 0
+loop 26 sound/world/1shot_greg_03.wav 71.875 -734.25 70.125 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+local 1 sound/world/new/moan6.wav
+start 3 0 sound/player/footsteps/energy3.wav
+update 135141
+time 4080
+frame
+listen 3 93 -7 24.5 x3f3dccdd x3f2b19a5 x3d761b5c xbf2b68ed x3f3e24cf x00000000 xbd36cbb1 xbd24c925 x3f7f8998
+ent 3 93 -7 0
+ent 4 -1114.875 27 -93.875
+ent 6 -367 -1201.875 -414.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 26 sound/world/1shot_greg_03.wav 86.875 -739.25 70.125 0 -300 0
+again 3 3 sound/weapons/grenade/hgrenb2a.wav
+update 135758
+time 4101
+frame
+listen 3 94 -8 24.5 x3f30cd92 x3f375ec1 x3dcc49a8 xbf384a0e x3f31b072 x00000000 xbd8dcbbb xbd931009 x3f7eb924
+ent 3 94 -8 0
+ent 5 -1224 -2309.875 -268.125
+ent 10 -2188.375 -1811.75 -568.25
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 26 sound/world/1shot_greg_03.wav 86.875 -744.25 70.125 0 -300 0
+start 3 6 sound/weapons/machinegun/buletby1.wav
+again 7 5 sound/player/footsteps/flesh2.wav
+update 136684
+time 4114
+frame
+listen 3 95 -9 24.5 x3f22c4bf x3f425c49 x3e0e5895 xbf44441b x3f245d46 x00000000 xbdb6c93a xbdda4362 x3f7d83b6
+ent 3 95 -9 0
+ent 5 610.125 -1908.125 451.625
+ent 6 -2230.625 949.75 -508.125
+ent 8 -767.25 -1353.75 601.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 26 sound/world/1shot_greg_03.wav 86.875 -749.25 70.125 900 -300 0
+stoploop 41
+start 9 0 sound/world/new/moan6.wav
+start 9 2 sound/items/regen.wav
+startat 9 4 synth/tiny.wav -1942.125 1208.25 567.125
+update 137257
+time 4133
+frame
+listen 3 96 -10 24.5 x3f13d7d8 x3f4bfb72 x3e35f96f xbf4f4810 x3f163c03 x00000000 xbdd595a0 xbe1357eb x3f7becdd
+ent 3 96 -10 0
+ent 6 -1827 -1918.5 -60.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+loop 26 sound/world/1shot_greg_03.wav 101.875 -754.25 70.125 0 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+stoploop 38
+start 8 3 synth/st16.wav
+startat 1 6 sound/feedback/hit.wav -1888.75 -590.125 3.125
+startat 5 5 sound/player/fry.wav -1315.75 -2052.375 243.75
+update 138094
+time 4156
+frame
+listen 3 0 -11 24.5 x3f042e99 x3f542ab4 x3e5ce06c xbf59481d x3f075e5f x00000000 xbde9978b xbe3b7874 x3f79f944
+ent 3 0 -11 0
+ent 5 1034.5 -1178.625 -203.375
+ent 6 51.875 -695.75 -557.625
+ent 7 -2054.375 -1925.625 90.375
+ent 9 -868.625 -1048.5 14
+ent 10 -1026.5 -2445.125 -3.5
+ent 11 -723.375 -921 -331
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 26 sound/world/1shot_greg_03.wav 101.875 -759.25 70.125 900 -300 0
+start 2 3 sound/weapons/change.wav
+start 11 7 sound/world/ambient/x_drowning.wav
+again 5 1 sound/player/footsteps/splash3.wav
+update 139108
+time 4172
+frame
+listen 3 1 -12 24.5 x3ee7e457 x3f5ade0a x3e81745a xbf6237b7 x3eefadfd x00000000 xbdf26737 xbe64c9c8 x3f77ae99
+ent 3 1 -12 200
+ent 5 -120.625 -1253.25 66.625
+ent 10 103.625 503.625 267.625
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 26 sound/world/1shot_greg_03.wav 116.875 -764.25 70.125 900 -300 0
+stoploop 21
+update 139813
+time 4182
+frame
+listen 3 2 -13 24.5 x3ec69893 x3f600efd x3e93f7f6 xbf6a0baa x3ecf72b4 x00000000 xbdefcf98 xbe874764 x3f75137f
+ent 3 2 -13 0
+ent 4 564.5 207.75 -456.875
+ent 5 -1507.25 -1471.5 617.625
+ent 8 -1135.625 1236 -466.875
+ent 11 -2259.625 1289.375 -598.125
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 26 sound/world/1shot_greg_03.wav 131.875 -769.25 70.125 900 -300 0
+loop 3 sound/items/m_health.wav 0 0 0 0 0 0
+again 3 7 sound/player/sarge/death2.wav
+update 140254
+time 4200
+frame
+listen 3 3 -14 24.5 x3ea4ccc7 x3f63bc94 x3ea5eb41 xbf70ba26 x3eae334d x00000000 xbde1ce4c xbe9c0533 x3f722f70
+ent 3 3 -14 0
+ent 8 -1832.875 801.25 311.5
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+loop 26 sound/world/1shot_greg_03.wav 146.875 -774.25 70.125 0 -300 0
+local 7 sound/weapons/plasma/hyprbf1a.wav
+again 9 4 sound/world/monitor_02.wav
+again 3 0 sound/player/footsteps/energy3.wav
+update 141047
+time 4210
+frame
+listen 3 4 -15 24.5 x3e82d19a x3f65eb1d x3eb73ffd xbf763ac9 x3e8c1978 x00000000 xbdc89273 xbeb04191 x3f6f0aa3
+ent 3 4 -15 0
+ent 4 2020.625 -1031.5 -534.375
+ent 6 783.625 1938.375 -617.625
+ent 11 -594 1512.625 -566.875
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+again 11 7 sound/world/clack.wav
+update 141488
+time 4233
+frame
+listen 3 5 -16 24.5 x3e41e7eb x3f66a3d7 x3ec7e984 xbf7a86ae x3e529ff1 x00000000 xbda47a74 xbec3a337 x3f6baded
+ent 3 5 -16 0
+ent 5 1054 -1054.625 -22.375
+ent 11 832.875 1276.125 -467
+clear 0
+real 100 sound/feedback/hit.wav -1486.625 -1335 -359.375 0 0 0
+real 101 sound/items/damage2.wav 774.375 1240 -349 0 0 0
+real 102 sound/items/flight.wav 18.875 455.125 -264.375 0 0 0
+real 103 sound/feedback/hit.wav -1444.5 1395.625 169.25 0 0 0
+real 104 sound/items/damage2.wav 484.375 516 -146.75 0 0 0
+real 105 sound/items/flight.wav -1490 -633.25 -38 0 0 0
+local 7 sound/player/footsteps/flesh2.wav
+local 6 sound/movers/doors/dr1_strt.wav
+list
+info
+update 142502
+dump

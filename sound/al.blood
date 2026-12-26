@@ -8,8 +8,8 @@ const PRI_ENTITY: i32 = 1
 const PRI_ONESHOT: i32 = 2
 const PRI_LOCAL: i32 = 3
 const PRI_STREAM: i32 = 4
-/// s_alSources
-const SOURCES: u64 = 96
+/// The queue of `Al.streams` that the music plays from.
+const MUSIC_QUEUE: u64 = 129
 
 @derive(Copy, Eq)
 enum Play { Initial, Playing, Stopped }
@@ -80,7 +80,6 @@ struct Al {
     forward: q.Vec3 = q.Vec3.ZERO
     up: q.Vec3 = q.Vec3.ZERO
     streams: Vec<RawQueue> = []
-    music: Music = Music {}
     /// the console variables the last update saw
     seen: Cvars = Cvars {}
     painted: i64 = 0
@@ -88,10 +87,12 @@ struct Al {
     ramp: u64 = 256
 }
 
-priv fn al_init(mut s: System) {
-    s.al.srcs = Vec.filled(SOURCES, Src {})
+priv fn al_init(mut s: System, sources: u64) {
+    // S_AL_SrcInit
+    s.al.srcs = Vec.filled(sources, Src {})
+    s.log.push_str("Allocated $sources sources.\n")
     s.al.entities = Vec.filled(MAX_ENTITIES, AlEntity {})
-    for _ in 0..MAX_RAW_STREAMS { s.al.streams.push(RawQueue {}) }
+    for _ in 0..=MUSIC_QUEUE { s.al.streams.push(RawQueue {}) }
 }
 
 /// S_AL_SanitiseVector
@@ -179,7 +180,7 @@ priv fn new_loop_master(mut s: System, rm: u64, killed: bool) {
     if s.sfx[h].master != rm.to_i32() { return }
     let first_inactive: i32 = -1
     if killed || s.sfx[h].loop_active != 0 {
-        for i in 0..SOURCES {
+        for i in 0..s.al.srcs.len() {
             let c = s.al.srcs[i]
             if c.sfx == r.sfx && i != rm && c.active && c.looping && c.priority == PRI_AMBIENT {
                 if c.playing {
@@ -254,7 +255,7 @@ priv fn src_alloc(mut s: System, priority: i32) -> Option<u64> {
     let weakest_gain: f32 = 1000.0
     let weakest_playing = true
     let weakest_loops: i32 = 0
-    for i in 0..SOURCES {
+    for i in 0..s.al.srcs.len() {
         let c = s.al.srcs[i]
         if c.locked { continue }
         if !c.active {
@@ -288,14 +289,24 @@ priv fn src_alloc(mut s: System, priority: i32) -> Option<u64> {
     found
 }
 
-/// S_AL_CheckInput, for the sound: can it be heard at all?
-priv fn al_playable(s: System, sfx: i32) -> bool {
-    sfx > 0 && sfx.to_u64() < s.sfx.len() && s.sfx[sfx.to_u64()].state == .Loaded
+/// S_AL_CheckInput, for the sound, and S_AL_BufferUse. What to play for a handle: the default sound
+/// if its file is missing. None if there is nothing to play, or the host has not answered yet.
+priv fn al_playable(mut s: System, handle: i32) -> Option<i32> {
+    let .Some(sfx) = playable(mut s, handle, "^1ERROR: S_AL_CheckInput:") else { return .None }
+    match s.sfx[sfx.to_u64()].state {
+        .Loaded => .Some(sfx)
+        .PagedOut => {
+            want(mut s, sfx.to_u64())
+            .Some(sfx)
+        }
+        .Wanted => .None
+        .Missing => .None
+    }
 }
 
 /// S_AL_StartLocalSound
-priv fn al_start_local(mut s: System, sfx: i32, channel: i32) {
-    if !al_playable(s, sfx) { return }
+priv fn al_start_local(mut s: System, handle: i32, channel: i32) {
+    let .Some(sfx) = al_playable(mut s, handle) else { return }
     let .Some(i) = src_alloc(mut s, PRI_LOCAL) else { return }
     src_setup(mut s, i, sfx, PRI_LOCAL, -1, channel, true)
     s.al.srcs[i].playing = true
@@ -303,23 +314,21 @@ priv fn al_start_local(mut s: System, sfx: i32, channel: i32) {
 }
 
 /// S_AL_StartSound
-priv fn al_start(mut s: System, origin: Option<q.Vec3>, entity: i32, channel: i32, sfx: i32) fails { BadEntity } {
+priv fn al_start(mut s: System, origin: Option<q.Vec3>, entity: i32, channel: i32, handle: i32) {
+    let .Some(sfx) = al_playable(mut s, handle) else { return }
     let at = q.Vec3.ZERO
     if origin is .Some(o) {
-        if !al_playable(s, sfx) { return }
         at = o
     } else {
-        let e = check_entity(entity)?
-        if !al_playable(s, sfx) { return }
         if al_hearing_through(s.al, entity) {
             al_start_local(mut s, sfx, channel)
             return
         }
-        at = s.al.entities[e].origin
+        at = s.al.entities[entity.to_u64()].origin
     }
     at = sanitise(at)
     let far = s.cvars.s_al_max_distance + s.cvars.s_al_grace_distance
-    if s.al.active_count > 5 * SOURCES.to_i32() / 3 && distance_squared(at, s.al.listener_origin) >= far * far { return }
+    if s.al.active_count > 5 * s.al.srcs.len().to_i32() / 3 && distance_squared(at, s.al.listener_origin) >= far * far { return }
     let .Some(i) = src_alloc(mut s, PRI_ONESHOT) else { return }
     src_setup(mut s, i, sfx, PRI_ONESHOT, entity, channel, false)
     if origin is .None { s.al.srcs[i].tracking = true }
@@ -331,15 +340,15 @@ priv fn al_start(mut s: System, origin: Option<q.Vec3>, entity: i32, channel: i3
 
 /// S_AL_ClearLoopingSounds
 priv fn al_clear_loops(mut s: System) {
-    for i in 0..SOURCES {
+    for i in 0..s.al.srcs.len() {
         let c = s.al.srcs[i]
         if c.looping && c.entity != -1 { s.al.entities[c.entity.to_u64()].added = false }
     }
 }
 
 /// S_AL_SrcLoop
-priv fn al_loop(mut s: System, priority: i32, sfx: i32, origin: q.Vec3, velocity: q.Vec3, e: u64) {
-    if !al_playable(s, sfx) { return }
+priv fn al_loop(mut s: System, priority: i32, handle: i32, origin: q.Vec3, velocity: q.Vec3, e: u64) {
+    let .Some(sfx) = al_playable(mut s, handle) else { return }
     let i: u64 = 0
     if s.al.entities[e].allocated {
         i = s.al.entities[e].src.to_u64()
@@ -465,7 +474,7 @@ priv fn update_sources(mut s: System) {
     let rolloff_changed = v.s_al_rolloff != s.al.seen.s_al_rolloff
     let reference_changed = v.s_al_min_distance != s.al.seen.s_al_min_distance
     s.al.seen = v
-    for i in 0..SOURCES {
+    for i in 0..s.al.srcs.len() {
         let c = s.al.srcs[i]
         if c.locked || !c.active { continue }
         if gain_changed { s.al.srcs[i].cur_gain = v.s_al_gain * v.s_volume }
@@ -490,7 +499,7 @@ priv fn update_sources(mut s: System) {
 
 /// S_AL_StopAllSounds
 priv fn al_stop_all(mut s: System) {
-    for i in 0..SOURCES { src_kill(mut s, i) }
+    for i in 0..s.al.srcs.len() { src_kill(mut s, i) }
     al_stop_music(mut s)
     for i in 0..MAX_RAW_STREAMS { stream_die(mut s, i) }
 }
@@ -506,7 +515,7 @@ priv fn al_respatialize(mut s: System, entity: i32, origin: q.Vec3, forward: q.V
 /// S_AL_Update, then the mixing that Web Audio would do.
 priv fn al_update(mut s: System, mute_changed: bool, played: i64, ahead: u32) {
     if mute_changed {
-        for i in 0..SOURCES { if s.al.srcs[i].active { set_gain(mut s, i, s.al.srcs[i].scale_gain) } }
+        for i in 0..s.al.srcs.len() { if s.al.srcs[i].active { set_gain(mut s, i, s.al.srcs[i].scale_gain) } }
     }
     update_sources(mut s)
     for i in 0..MAX_RAW_STREAMS { if s.al.streams[i].src >= 0 { update_stream(mut s, i) } }

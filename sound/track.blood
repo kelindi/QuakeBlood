@@ -1,0 +1,194 @@
+/// Music files read a piece at a time (snd_stream_t of snd_codec.c).
+///
+/// The engine cannot read files, so it asks: the host takes requests with `next_stream_request` and
+/// answers each `Open` with `stream_opened` or `stream_failed`, and each `Read` with `stream_data`.
+/// Answers may come later; the engine reads well ahead, and opens the track that loops before the
+/// one playing has ended.
+namespace sound
+
+@derive(Eq)
+pub enum StreamRequest {
+    /// Open this file for reading from its start.
+    Open { stream: u32, name: str }
+    /// Decode up to so many bytes more, as PCM in the format given to `stream_opened`.
+    Read { stream: u32, bytes: u32 }
+    /// Not needed any more.
+    Close { stream: u32 }
+}
+
+@derive(Copy, Eq)
+enum TrackState { New, Opening, Open, Failed }
+
+struct Track {
+    id: u32
+    name: str
+    state: TrackState = .New
+    /// played once, before the loop
+    intro: bool = false
+    /// Base: its warnings have been printed
+    announced: bool = false
+    rate: u32 = 0
+    width: u32 = 0
+    channels: u32 = 0
+    /// bytes received and not read yet start at `at`
+    data: Vec<u8> = []
+    at: u64 = 0
+    /// bytes received altogether
+    total: u64 = 0
+    ended: bool = false
+    asked: bool = false
+    /// the last answer was empty; ask again after the next update
+    dry: bool = false
+}
+
+struct TrackQueue {
+    /// in the order they play; the first is being read
+    tracks: Vec<Track> = []
+    /// s_backgroundLoop
+    loop_name: str = ""
+    next_id: u32 = 1
+    closed: Vec<u32> = []
+}
+
+/// Tracks opened ahead, for loops of a few samples.
+const MAX_TRACKS_AHEAD: u64 = 64
+
+/// What reading the current track gave.
+@derive(Copy, Eq)
+enum Got {
+    Data
+    /// S_CodecReadStream gave 0
+    End
+    /// the host has not answered yet
+    Wait
+    /// it could not be opened
+    Failed
+}
+
+fn TrackQueue.open(mut t: TrackQueue, name: str, intro: bool) {
+    t.tracks.push(Track { id: t.next_id, name: name.clone(), intro })
+    t.next_id = t.next_id.wrapping_add(1)
+}
+
+/// S_CodecCloseStream, for track `i`.
+fn TrackQueue.close(mut t: TrackQueue, i: u64) {
+    if t.tracks[i].state != .New && t.tracks[i].state != .Failed { t.closed.push(t.tracks[i].id) }
+    let _ = t.tracks.try_remove(i)
+}
+
+fn TrackQueue.close_all(mut t: TrackQueue) { while t.tracks.len() > 0 { t.close(t.tracks.len() - 1) } }
+
+/// Goes on with the next track, which is the loop.
+fn TrackQueue.advance(mut t: TrackQueue) {
+    t.close(0)
+    if t.tracks.len() == 0 {
+        let name = t.loop_name.clone()
+        t.open(name, false)
+    }
+}
+
+/// S_CodecReadStream on the current track: exactly `bytes` bytes unless the track ends first.
+fn TrackQueue.read(mut t: TrackQueue, bytes: u64, mut out: Vec<u8>) -> Got {
+    out.clear()
+    if t.tracks.len() == 0 || t.tracks[0].state == .Failed { return .Failed }
+    if t.tracks[0].state != .Open { return .Wait }
+    let have = t.tracks[0].data.len() - t.tracks[0].at
+    if have < bytes && !t.tracks[0].ended { return .Wait }
+    let n = std.num.min(have, bytes)
+    if n == 0 { return .End }
+    let at = t.tracks[0].at
+    for i in at..at + n { out.push(t.tracks[0].data[i]) }
+    t.tracks[0].at = at + n
+    .Data
+}
+
+/// Bytes to have ready: what the base back end takes in one go, and a quarter of a second.
+priv fn read_ahead(t: Track, speed: u32) -> u64 {
+    let second = t.rate.to_u64() * (t.width * t.channels).to_u64()
+    second * MAX_RAW_SAMPLES.to_u64() / speed.to_u64() + second / 4 + 32768
+}
+
+/// The next thing to do for the music, or None when all has been asked for. Take requests until
+/// then, once a frame.
+pub fn System.next_stream_request(mut s: System) -> Option<StreamRequest> {
+    if s.music.closed.len() > 0 {
+        let stream = s.music.closed[0]
+        let _ = s.music.closed.try_remove(0)
+        return .Some(.Close { stream })
+    }
+    let ready: u64 = 0
+    // whether a track is still being read or opened, or failed
+    let pending = false
+    for i in 0..s.music.tracks.len() {
+        if s.music.tracks[i].state == .New {
+            s.music.tracks[i].state = .Opening
+            return .Some(.Open { stream: s.music.tracks[i].id, name: s.music.tracks[i].name.clone() })
+        }
+        if s.music.tracks[i].state != .Open {
+            // an intro that is not there does not hold up the loop
+            if s.music.tracks[i].state == .Opening || !s.music.tracks[i].intro { pending = true }
+            continue
+        }
+        ready += s.music.tracks[i].data.len() - s.music.tracks[i].at
+        let target = read_ahead(s.music.tracks[i], s.rate)
+        if ready >= target { return .None }
+        if !s.music.tracks[i].ended && !pending {
+            pending = true
+            if s.music.tracks[i].asked || s.music.tracks[i].dry { continue }
+            s.music.tracks[i].asked = true
+            return .Some(.Read { stream: s.music.tracks[i].id, bytes: std.num.max(target - ready, 8192).to_u32() })
+        }
+    }
+    // every track there is has been read to its end: open the loop again
+    let n = s.music.tracks.len()
+    if pending || n == 0 || n >= MAX_TRACKS_AHEAD || (!s.music.tracks[n - 1].intro && s.music.tracks[n - 1].total == 0) { return .None }
+    let name = s.music.loop_name.clone()
+    s.music.open(name, false)
+    s.music.tracks[n].state = .Opening
+    .Some(.Open { stream: s.music.tracks[n].id, name: s.music.tracks[n].name.clone() })
+}
+
+priv fn track_of(s: System, stream: u32) -> Option<u64> {
+    for i in 0..s.music.tracks.len() { if s.music.tracks[i].id == stream { return .Some(i) } }
+    .None
+}
+
+/// The file is open and will give PCM like this: `width` 1 (unsigned) or 2 (little-endian) bytes a
+/// sample, 1 or 2 channels. Answers for a stream that has been closed are ignored, here and below.
+pub fn System.stream_opened(mut s: System, stream: u32, rate: u32, width: u32, channels: u32) fails { BadPcm } {
+    let .Some(i) = track_of(s, stream) else { return }
+    if !good_format(rate, width, channels) {
+        s.music.tracks[i].state = .Failed
+        s.music.closed.push(stream)
+        fail BadPcm { rate, width, channels }
+    }
+    s.music.tracks[i].state = .Open
+    s.music.tracks[i].rate = rate
+    s.music.tracks[i].width = width
+    s.music.tracks[i].channels = channels
+}
+
+/// There is no such file, or it cannot be decoded.
+pub fn System.stream_failed(mut s: System, stream: u32) {
+    if track_of(s, stream) is .Some(i) { s.music.tracks[i].state = .Failed }
+}
+
+/// The answer to a `Read`, of any length. `end` says that nothing follows these bytes.
+pub fn System.stream_data(mut s: System, stream: u32, data: [u8], end: bool) {
+    let .Some(i) = track_of(s, stream) else { return }
+    s.music.tracks[i].asked = false
+    if s.music.tracks[i].ended { return }
+    s.music.tracks[i].ended = end
+    s.music.tracks[i].dry = data.len() == 0
+    s.music.tracks[i].total += data.len()
+    // drop what has been played
+    let at = s.music.tracks[i].at
+    let have = s.music.tracks[i].data.len() - at
+    if at > 0 {
+        for k in 0..have { s.music.tracks[i].data[k] = s.music.tracks[i].data[at + k] }
+        s.music.tracks[i].data.truncate(have)
+        s.music.tracks[i].at = 0
+    }
+    s.music.tracks[i].data.reserve(data.len())
+    for b in data { s.music.tracks[i].data.push(b) }
+}

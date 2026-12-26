@@ -3,12 +3,12 @@ namespace sound
 
 /// 96 sounds of 22050 Hz mixed into 800 frames, a 60th of a second at 48000 Hz.
 priv fn busy(backend: Backend) -> System {
-    let s = System.new(Config { backend })
+    let s = System.new(Config { backend, sound_megs: 200 })
     s.begin_registration()
     for i in 0..12 { let _ = s.register("t/$i") }
     while s.next_wanted() is .Some(h) {
         let d = Vec.filled(4_000_000, h.to_u8())
-        s.supply(h, 22050, 2, 1, d) catch { BadPcm { .. } => s.supply_missing(h) }
+        s.supply(h, 22050, 2, 1, d) catch { BadPcm { .. } => assert false }
     }
     s.begin_frame(1000)
     s.respatialize(0, q.Vec3.ZERO, q.Vec3.new(1.0, 0.0, 0.0), q.Vec3.new(0.0, 1.0, 0.0), q.Vec3.new(0.0, 0.0, 1.0))

@@ -86,7 +86,36 @@ export class Ring {
   }
 }
 
+// Collects the microphone's sound, mixed down to one channel, into blocks for the page.
+export class MicBlocks {
+  constructor(send, size = 512) { this.send = send; this.block = new Float32Array(size); this.fill = 0; }
+
+  // One quantum: an array of channels, empty while there is no signal.
+  add(channels, frames) {
+    const n = channels.length;
+    for (let i = 0; i < frames; i++) {
+      let v = 0;
+      for (let c = 0; c < n; c++) v += channels[c][i];
+      this.block[this.fill++] = n ? v / n : 0;
+      if (this.fill === this.block.length) { this.send(this.block); this.block = new Float32Array(this.fill); this.fill = 0; }
+    }
+  }
+}
+
 if (typeof registerProcessor === 'function') {
+  registerProcessor('quake-mic', class extends AudioWorkletProcessor {
+    constructor() {
+      super();
+      this.blocks = new MicBlocks((b) => this.port.postMessage(b, [b.buffer]));
+      this.port.onmessage = ({ data }) => { this.done = data.done; };
+    }
+
+    process([input], [out]) {
+      this.blocks.add(input, out[0].length);
+      return !this.done;
+    }
+  });
+
   registerProcessor('quake-audio', class extends AudioWorkletProcessor {
     constructor() {
       super();

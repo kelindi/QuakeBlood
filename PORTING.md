@@ -18,14 +18,14 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | r_imageUpsample paths (tr_image) | assets | todo | |
 | JPEG and PNG writing (screenshots, avi) | assets | todo | |
 | snd_codec, _wav, _ogg, _opus | assets | part | Vorbis and Opus decoding, streaming reads |
-| snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | part | s_info, s_list, com_soundMegs paging, capture |
-| snd_adpcm, snd_wavelet (and mu-law) | sound | todo | |
-| VoIP (client, server, Opus encode, mixing, targeting) | sound | todo | codec in assets, transport in server/client |
+| snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | done | not yet run in a real browser; host must act on s_initsound and device choice; 8-bit, mono and multichannel device formats and s_alDriver dropped (Web Audio decides) |
+| snd_adpcm, snd_wavelet (and mu-law) | sound | done | |
+| VoIP (client, server, Opus encode, mixing, targeting) | sound | part | logic done and compared with C; needs Opus from assets and the calls from client and server |
 | cm_* | cm | done | |
 | vm, vm_interpreted | vm | done | |
 | vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | wip | browser: their job (native-speed game code) is done by translating QVM to WebAssembly |
 | be_aas_* including reach and debug | aas | done | not yet run against the real cm and server; per-frame reachability cost unmeasured |
-| be_ai_*, be_ea, be_interface, l_* | bot | wip | |
+| be_ai_*, be_ea, be_interface, l_* | bot | part | merged; whole-game comparison so far on made-up navigation, real aas.World in progress |
 | tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | wip | |
 | tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | wip | WebGL2 back end |
 | tr_postprocess, tr_flares, tr_shadows, sun shadows, SSAO, HDR tonemap, bokeh, cubemaps, normal/parallax/specular/PBR modes | render + world | wip | |

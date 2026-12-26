@@ -27,12 +27,12 @@ static void special(const char *c) {
 		dma.samplebits = dma.isfloat ? 32 : 16;
 		dma.channels = 2; dma.samples = dma.fullsamples * 2;
 		cls.framecount = 1;
-		S_Base_Init(&si); si.BeginRegistration();
+		S_Base_Init(&si); si.BeginRegistration(); started = 1;
 	} else if (!strcmp(c, "frame")) cls.framecount++;
 	else if (!strcmp(c, "update")) {
 		played = num(); mixed = 0;
 		si.Update();
-		if (!mixed) { printf("u none\n"); return; }
+		if (!mixed || mix_start == s_paintedtime) { printf("u none\n"); return; }
 		unsigned h = FNV0;
 		int width = dma.samplebits / 8 * 2, peak = 0;
 		for (int t = mix_start; t < s_paintedtime; t++) {

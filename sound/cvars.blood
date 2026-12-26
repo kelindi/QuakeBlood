@@ -1,0 +1,73 @@
+/// The console variables of S_Init and the back ends, for a host that keeps them in `q.Cvars`.
+namespace sound
+
+/// Creates them with the C defaults and flags. Call before `config_from_cvars`. Not here are those
+/// that pick a library or a device format (s_alDriver, s_sdlBits, s_sdlSpeed, s_sdlChannels,
+/// s_sdlDevSamps, s_sdlMixSamps): in a browser Web Audio settles all that.
+pub fn register_cvars(mut v: q.Cvars) fails { q.ComError } {
+    let _ = v.get("s_volume", "0.8", q.CVAR_ARCHIVE)?
+    let _ = v.get("s_musicvolume", "0.25", q.CVAR_ARCHIVE)?
+    let _ = v.get("s_muted", "0", q.CVAR_ROM)?
+    let _ = v.get("s_doppler", "1", q.CVAR_ARCHIVE)?
+    let _ = v.get("s_backend", "", q.CVAR_ROM)?
+    let _ = v.get("s_muteWhenMinimized", "0", q.CVAR_ARCHIVE)?
+    let _ = v.get("s_muteWhenUnfocused", "0", q.CVAR_ARCHIVE)?
+    let _ = v.get("s_initsound", "1", 0)?
+    let _ = v.get("s_useOpenAL", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH)?
+    if v.integer("s_useOpenAL") != 0 {
+        let _ = v.get("s_alPrecache", "1", q.CVAR_ARCHIVE)?
+        let _ = v.get("s_alGain", "1.0", q.CVAR_ARCHIVE)?
+        let _ = v.get("s_alSources", "96", q.CVAR_ARCHIVE)?
+        let _ = v.get("s_alDopplerFactor", "1.0", q.CVAR_ARCHIVE)?
+        let _ = v.get("s_alDopplerSpeed", "9000", q.CVAR_ARCHIVE)?
+        let _ = v.get("s_alMinDistance", "120", q.CVAR_CHEAT)?
+        let _ = v.get("s_alMaxDistance", "1024", q.CVAR_CHEAT)?
+        let _ = v.get("s_alRolloff", "2", q.CVAR_CHEAT)?
+        let _ = v.get("s_alGraceDistance", "512", q.CVAR_CHEAT)?
+        let _ = v.get("s_alInputDevice", "", q.CVAR_ARCHIVE | q.CVAR_LATCH)?
+        let _ = v.get("s_alDevice", "", q.CVAR_ARCHIVE | q.CVAR_LATCH)?
+        let _ = v.get("s_alCapture", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH)?
+        return
+    }
+    let _ = v.get("com_soundMegs", "8", q.CVAR_LATCH | q.CVAR_ARCHIVE)?
+    let _ = v.get("s_mixahead", "0.2", q.CVAR_ARCHIVE)?
+    let _ = v.get("s_mixPreStep", "0.05", q.CVAR_ARCHIVE)?
+    let _ = v.get("s_show", "0", q.CVAR_CHEAT)?
+    let _ = v.get("s_testsound", "0", q.CVAR_CHEAT)?
+    let _ = v.get("s_sdlCapture", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH)?
+}
+
+/// The settings that only count when sound starts. `rate` is the output's.
+pub fn config_from_cvars(v: q.Cvars, rate: u32) -> Config {
+    if v.integer("s_useOpenAL") != 0 { return Config { rate, sources: v.integer("s_alSources") } }
+    Config { backend: .Base, rate, sound_megs: v.integer("com_soundMegs") }
+}
+
+/// Takes over all values, and sets s_backend and s_muted. Call once a frame, before `update`.
+pub fn System.sync_cvars(mut s: System, mut v: q.Cvars) fails { q.ComError } {
+    let al = s.backend == .OpenAl
+    if v.string("s_backend").len() == 0 { let _ = v.set2("s_backend", .Some(if al { "OpenAL" } else { "base" }), true)? }
+    if (v.integer("s_muted") != 0) != s.muted { let _ = v.set2("s_muted", .Some(if s.muted { "1" } else { "0" }), true)? }
+    s.cvars.s_volume = v.value("s_volume")
+    s.cvars.s_musicvolume = v.value("s_musicvolume")
+    s.cvars.s_doppler = v.integer("s_doppler") != 0
+    s.cvars.s_mute_when_minimized = v.integer("s_muteWhenMinimized") != 0
+    s.cvars.s_mute_when_unfocused = v.integer("s_muteWhenUnfocused") != 0
+    if al {
+        s.cvars.s_al_precache = v.integer("s_alPrecache") != 0
+        s.cvars.s_al_gain = v.value("s_alGain")
+        s.cvars.s_al_doppler_factor = v.value("s_alDopplerFactor")
+        s.cvars.s_al_doppler_speed = v.value("s_alDopplerSpeed")
+        s.cvars.s_al_min_distance = v.value("s_alMinDistance")
+        s.cvars.s_al_max_distance = v.value("s_alMaxDistance")
+        s.cvars.s_al_rolloff = v.value("s_alRolloff")
+        s.cvars.s_al_grace_distance = v.value("s_alGraceDistance")
+        s.cvars.s_capture = v.integer("s_alCapture") != 0
+        return
+    }
+    s.cvars.s_mixahead = v.value("s_mixahead")
+    s.cvars.s_mix_pre_step = v.value("s_mixPreStep")
+    s.cvars.s_show = v.integer("s_show")
+    s.cvars.s_testsound = v.integer("s_testsound") != 0
+    s.cvars.s_capture = v.integer("s_sdlCapture") != 0
+}

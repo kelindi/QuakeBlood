@@ -1,0 +1,219 @@
+/// Ways to keep a sound in less memory: ADPCM (snd_adpcm.c), and mu-law with or without a Daubechies
+/// wavelet in front (snd_wavelet.c). A block is 2048 bytes, SND_CHUNK_SIZE_BYTE.
+namespace sound
+
+/// Bytes in one block of sound memory.
+const BLOCK_BYTES: u64 = 2048
+/// Samples in one block of ADPCM; mu-law and wavelet blocks hold one sample per byte.
+const ADPCM_SAMPLES: u64 = 4096
+
+/// soundCompressionMethod
+@derive(Copy, Eq)
+enum Method { Pcm, Adpcm, Wavelet, MuLaw }
+
+fn Method.samples_per_block(m: Method) -> u64 {
+    match m {
+        .Pcm => SND_CHUNK_SIZE
+        .Adpcm => ADPCM_SAMPLES
+        .Wavelet => BLOCK_BYTES
+        .MuLaw => BLOCK_BYTES
+    }
+}
+
+/// adpcm_state_t: where the decoder stands at the start of a block.
+@derive(Copy)
+struct AdpcmState {
+    sample: i32 = 0
+    index: i32 = 0
+}
+
+const INDEX_TABLE: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8]
+
+const STEP_TABLE: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17
+    19, 21, 23, 25, 28, 31, 34, 37, 41, 45
+    50, 55, 60, 66, 73, 80, 88, 97, 107, 118
+    130, 143, 157, 173, 190, 209, 230, 253, 279, 307
+    337, 371, 408, 449, 494, 544, 598, 658, 724, 796
+    876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066
+    2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358
+    5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899
+    15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
+]
+
+/// The part encoder and decoder share: takes the state past one 4-bit code.
+priv fn AdpcmState.step(mut s: AdpcmState, code: i32) {
+    let step = STEP_TABLE[s.index.to_u64()]
+    let d = step >> 3
+    if code & 4 != 0 { d += step }
+    if code & 2 != 0 { d += step >> 1 }
+    if code & 1 != 0 { d += step >> 2 }
+    s.sample = std.num.clamp(if code & 8 != 0 { s.sample - d } else { s.sample + d }, -32768, 32767)
+    s.index = std.num.clamp(s.index + INDEX_TABLE[(code & 7).to_u64()], 0, 88)
+}
+
+/// S_AdpcmEncode: appends one byte for every two samples.
+priv fn adpcm_encode(mut out: Vec<u8>, samples: [i16], mut state: AdpcmState) {
+    let high: i32 = 0
+    for i in 0..samples.len() {
+        let diff = samples[i].to_i32() - state.sample
+        let code: i32 = 0
+        if diff < 0 {
+            code = 8
+            diff = -diff
+        }
+        let step = STEP_TABLE[state.index.to_u64()]
+        if diff >= step {
+            code |= 4
+            diff -= step
+        }
+        if diff >= step >> 1 {
+            code |= 2
+            diff -= step >> 1
+        }
+        if diff >= step >> 2 { code |= 1 }
+        state.step(code)
+        if i % 2 == 0 { high = code << 4 } else { out.push((high | code).to_u8()) }
+    }
+    if samples.len() % 2 == 1 { out.push(high.to_u8()) }
+}
+
+/// S_AdpcmDecode, for a whole block.
+priv fn adpcm_decode(mut out: Vec<i16>, data: [u8], start: AdpcmState) {
+    let state = start
+    out.clear()
+    for b in data {
+        state.step((b >> 4).to_i32())
+        out.push(state.sample.to_i16())
+        state.step((b & 15).to_i32())
+        out.push(state.sample.to_i16())
+    }
+}
+
+/// MuLawEncode
+priv fn mulaw_encode(sample: i16) -> u8 {
+    let v = sample.to_i32()
+    let sign: i32 = if v < 0 { 0 } else { 0x80 }
+    let adjusted = std.num.min((if v < 0 { -v } else { v }) + 132, 32767)
+    let exponent: i32 = 0
+    while adjusted >> (exponent + 8) != 0 { exponent += 1 }
+    let mantissa = (adjusted >> (exponent + 3)) & 15
+    (~(sign | (exponent << 4) | mantissa)).to_u8()
+}
+
+/// MuLawDecode
+priv fn mulaw_decode(code: u8) -> i16 {
+    let u = (~code).to_i32()
+    let adjusted = (((u & 15) + 16) << (((u >> 4) & 7) + 3)) - 132
+    (if u & 0x80 != 0 { adjusted } else { -adjusted }).to_i16()
+}
+
+/// encodeMuLaw: each sample's error is carried over to the next.
+priv fn mulaw_encode_sound(mut out: Vec<u8>, samples: [i16]) {
+    let grade: i32 = 0
+    for x in samples {
+        let v = std.num.clamp(x.to_i32() + grade, -32768, 32767)
+        let code = mulaw_encode(v.to_i16())
+        out.push(code)
+        grade = v - mulaw_decode(code).to_i32()
+    }
+}
+
+const C0: f64 = 0.4829629131445341
+const C1: f64 = 0.8365163037378079
+const C2: f64 = 0.2241438680420134
+const C3: f64 = -0.1294095225512604
+
+/// daub4: one level of the wavelet over the first `n` values.
+priv fn daub4(mut b: [f32], mut work: [f32], n: u64, forward: bool) {
+    if n < 4 { return }
+    for i in 0..n { work[i] = 0.0 }
+    let nh = n >> 1
+    if forward {
+        let i: u64 = 0
+        let j: u64 = 0
+        while j + 4 <= n {
+            let (p, q0, r, t) = (b[j].to_f64(), b[j + 1].to_f64(), b[j + 2].to_f64(), b[j + 3].to_f64())
+            work[i] = (C0 * p + C1 * q0 + C2 * r + C3 * t).to_f32()
+            work[i + nh] = (C3 * p - C2 * q0 + C1 * r - C0 * t).to_f32()
+            j += 2
+            i += 1
+        }
+        let (p, q0, r, t) = (b[n - 2].to_f64(), b[n - 1].to_f64(), b[0].to_f64(), b[1].to_f64())
+        work[i] = (C0 * p + C1 * q0 + C2 * r + C3 * t).to_f32()
+        work[i + nh] = (C3 * p - C2 * q0 + C1 * r - C0 * t).to_f32()
+    } else {
+        let (p, q0, r, t) = (b[nh - 1].to_f64(), b[n - 1].to_f64(), b[0].to_f64(), b[nh].to_f64())
+        work[0] = (C2 * p + C1 * q0 + C0 * r + C3 * t).to_f32()
+        work[1] = (C3 * p - C0 * q0 + C1 * r - C2 * t).to_f32()
+        for i in 0..nh - 1 {
+            let (p2, q2, r2, t2) = (b[i].to_f64(), b[i + nh].to_f64(), b[i + 1].to_f64(), b[i + nh + 1].to_f64())
+            work[i * 2 + 2] = (C2 * p2 + C1 * q2 + C0 * r2 + C3 * t2).to_f32()
+            work[i * 2 + 3] = (C3 * p2 - C0 * q2 + C1 * r2 - C2 * t2).to_f32()
+        }
+    }
+    for i in 0..n { b[i] = work[i] }
+}
+
+/// wt1: three levels.
+priv fn wavelet(mut a: [f32], mut work: [f32], n: u64, forward: bool) {
+    let least = n / 4
+    if forward {
+        let k = n
+        while k >= least && k > 0 {
+            daub4(mut a, mut work, k, true)
+            k = k >> 1
+        }
+    } else {
+        let k = least
+        while k <= n && k > 0 {
+            daub4(mut a, mut work, k, false)
+            k = k << 1
+        }
+    }
+}
+
+/// encodeWavelet, for one block of 4 to 2048 samples.
+priv fn wavelet_encode(mut out: Vec<u8>, samples: [i16]) {
+    let a: Vec<f32> = []
+    for x in samples { a.push(x.to_f32()) }
+    let work = Vec.filled(samples.len(), 0.0f32)
+    wavelet(mut a, mut work, samples.len(), true)
+    for x in a { out.push(mulaw_encode(std.f32.min(std.f32.max(x, -32768.0), 32767.0).to_i16())) }
+}
+
+/// Room to unpack one block, and which one is in there (sfxScratchBuffer and friends).
+struct Scratch {
+    sfx: i32 = -1
+    index: u64 = 0
+    pcm: Vec<i16> = []
+    a: Vec<f32> = []
+    work: Vec<f32> = []
+    /// mulawToShort
+    mulaw: Vec<i16> = []
+}
+
+fn Scratch.new() -> Scratch {
+    let s = Scratch { pcm: Vec.filled(ADPCM_SAMPLES, 0i16), a: Vec.filled(BLOCK_BYTES, 0.0f32), work: Vec.filled(BLOCK_BYTES, 0.0f32) }
+    for i in 0u32..256 { s.mulaw.push(mulaw_decode(i.to_u8())) }
+    s
+}
+
+/// decodeWavelet
+fn Scratch.unwavelet(mut s: Scratch, data: [u8]) {
+    for i in 0..data.len() { s.a[i] = s.mulaw[data[i].to_u64()].to_f32() }
+    wavelet(mut s.a, mut s.work, data.len(), false)
+    s.pcm.clear()
+    // a float out of a short's range wraps, as on the machines C runs on
+    for i in 0..data.len() { s.pcm.push(s.a[i].to_i32().to_i16()) }
+}
+
+/// Unpacks block `index` of sound `h`, unless that is what was unpacked last.
+fn Scratch.unpack(mut s: Scratch, sfx: Sfx, h: i32, index: u64) {
+    if s.sfx == h && s.index == index { return }
+    s.sfx = h
+    s.index = index
+    let end = std.num.min((index + 1) * BLOCK_BYTES, sfx.packed.len())
+    let data = sfx.packed[index * BLOCK_BYTES..end]
+    if sfx.method == .Adpcm { adpcm_decode(mut s.pcm, data, sfx.heads[index]) } else { s.unwavelet(data) }
+}
