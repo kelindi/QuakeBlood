@@ -76,6 +76,7 @@ priv fn check_made(want_kind: str) -> str needs { std.sys.Fs } fails { std.sys.I
     let wrong: Vec<str> = []
     let compared: u64 = 0
     for r in fixture("sounds_made.txt")? {
+        if r[0] == "lost" || r[0] == "voice" { continue }
         if r[0] != "read" {
             files.push((r[0].clone(), std.num.parse_u64(r[1])?, std.num.parse_u64(r[2])?))
             continue
@@ -96,4 +97,136 @@ priv fn check_made(want_kind: str) -> str needs { std.sys.Fs } fails { std.sys.I
 
 test "made up Vorbis files read as in C" {
     provide { std.sys.SystemFs } { assert check_made("ogg")? == "720 compared" }
+}
+
+test "made up Opus files read as in C" {
+    provide { std.sys.SystemFs } { assert check_made("opus")? == "458 compared" }
+}
+
+/// overBadLine() of sounds.c
+priv fn over_bad_line(d: [u8], file: u32, channels: i32, way: u32) -> u32 {
+    let dice = Dice { seed: file * 1000 + channels.to_u32() * 10 + way }
+    roll(mut dice)
+    roll(mut dice)
+    let codec = new_opus_decoder(channels)
+    let sum: Vec<u8> = []
+    let at: u64 = 0
+    let .Some(page) = next_page(d, mut at, d.len()) else { return 0 }
+    let s = new_ogg_stream(page_serial(d, page))
+    add_page(mut s, d, page)
+    let n: u32 = 0
+    loop {
+        match next_packet(mut s) {
+            .Packet(p) => {
+                let r = roll(mut dice)
+                n += 1
+                if n <= 2 { continue }
+                let pcm: Vec<i16> = []
+                if r < 8 { reset_opus(mut codec) }
+                if r > 200 {
+                    guess_shorts(mut codec, if r & 1 == 1 { 2880 } else { 960 }, mut pcm)
+                } else {
+                    let packet = s.data[p.start..p.end].to_vec()
+                    if way == 2 && r > 100 && !packet.is_empty() {
+                        for _ in 0..1 + roll(mut dice) % 3 {
+                            let spot = below(mut dice, packet.len())
+                            packet[spot] = roll(mut dice).to_u8()
+                        }
+                    }
+                    if !packet.is_empty() { decode_shorts(mut codec, packet, mut pcm) }
+                }
+                sum.push_u32_le((pcm.len() / channels.to_u64()).to_u32())
+                for v in pcm { sum.push_u16_le((v.to_i32() & 0xffff).to_u16()) }
+            },
+            .None => {
+                let .Some(page) = next_page(d, mut at, d.len()) else { return std.hash.crc32(sum) }
+                add_page(mut s, d, page)
+            },
+            .Hole => {},
+        }
+    }
+}
+
+priv fn check_lost() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let all = std.sys.Fs.read("assets/fixtures/sounds.bin")?
+    let files: Vec<(u64, u64)> = []
+    let wrong: Vec<str> = []
+    let compared: u64 = 0
+    for r in fixture("sounds_made.txt")? {
+        if r[0] == "read" || r[0] == "voice" { continue }
+        if r[0] != "lost" {
+            files.push((std.num.parse_u64(r[1])?, std.num.parse_u64(r[2])?))
+            continue
+        }
+        let i = std.num.parse_u64(r[1])?
+        let (at, len) = files[i]
+        let got = hex(over_bad_line(all[at..at + len], i.to_u32(), std.num.parse_u64(r[2])?.to_i32(), std.num.parse_u64(r[3])?.to_u32()))
+        compared += 1
+        if got != r[4] { wrong.push("$i ${r[2]} ${r[3]}: $got, not ${r[4]}") }
+    }
+    wrong.push("$compared compared")
+    std.text.join(wrong, "\n")
+}
+
+test "Opus packets over a bad line sound as in C" {
+    provide { std.sys.SystemFs } { assert check_lost()? == "180 compared" }
+}
+
+/// wave() and spoken() of sounds.c
+priv fn wave(t: i32, period: i32, size: i32) -> i32 { std.i32.abs(t % period * 4 * size / period - 2 * size) - size }
+
+priv fn spoken(mut dice: Dice, kind: u32, t: i32) -> i32 {
+    match kind {
+        1 => {
+            let a = roll(mut dice)
+            let v = (a << 8 | roll(mut dice)).to_i32()
+            if v > 32767 { v - 65536 } else { v }
+        },
+        2 => wave(t, 400 + t / 2000, 9000) * (wave(t, 19200, 256) + 256) / 512,
+        3 => wave(t, 400 + t / 2000, 9000) * (wave(t, 19200, 256) + 256) / 512 + (roll(mut dice).to_i32() - 128) * 4,
+        4 => if t % 5000 >= 20 { 0 } else if t % 2 == 1 { 30000 } else { -30000 },
+        5 => wave(t, 20 + t / 300 % 900, 12000),
+        6 => (roll(mut dice) % 7).to_i32() - 3,
+        7 => if t / 37 % 2 == 1 { 32767 } else { -32768 },
+        8 => if t / 9600 % 2 == 1 { wave(t, 350, 6000) + wave(t, 90, 3000) + (roll(mut dice).to_i32() - 128) * 8 } else { 0 },
+        9 => wave(t, 110, 6000) + wave(t, 277, 5000) + wave(t, 1201, 4000),
+        _ => 0,
+    }
+}
+
+/// speak() of sounds.c. Returns the number of bytes and their sum.
+priv fn speak(kind: u32, samples: u32) -> (u64, u32) {
+    let e = new_voice_encoder()
+    let dice = Dice { seed: kind * 1000 + samples }
+    let t: i32 = 0
+    let sum: Vec<u8> = []
+    for k in 0..60u64 {
+        if k == 45 { e.reset() }
+        let pcm: Vec<i16> = []
+        for _ in 0..samples {
+            pcm.push(spoken(mut dice, kind, t).to_i16())
+            t += 1
+        }
+        let packet: Vec<u8> = []
+        sum.push_u32_le(e.encode(pcm, mut packet).to_u32())
+        sum.push_bytes(packet)
+    }
+    (sum.len() - 240, std.hash.crc32(sum))
+}
+
+priv fn check_voice() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let wrong: Vec<str> = []
+    let compared: u64 = 0
+    for r in fixture("sounds_made.txt")? {
+        if r[0] != "voice" { continue }
+        let (bytes, sum) = speak(std.num.parse_u64(r[1])?.to_u32(), std.num.parse_u64(r[2])?.to_u32())
+        compared += 1
+        if "$bytes" != r[3] || hex(sum) != r[4] { wrong.push("${r[1]} ${r[2]}: $bytes ${hex(sum)}, not ${r[3]} ${r[4]}") }
+    }
+    wrong.push("$compared compared")
+    std.text.join(wrong, "\n")
+}
+
+test "speech becomes the same Opus packets as in C" {
+    provide { std.sys.SystemFs } { assert check_voice()? == "60 compared" }
 }

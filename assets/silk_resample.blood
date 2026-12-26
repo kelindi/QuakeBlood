@@ -1,0 +1,90 @@
+/// resampler.c, resampler_private_IIR_FIR.c and resampler_private_up2_HQ.c of SILK in libopus: from 8000,
+/// 12000 or 16000 samples a second to 48000.
+namespace assets
+
+/// silk_resampler_state_struct
+priv struct SilkResampler {
+    rate: u64
+    /// inputDelay and delayBuf
+    late: u64
+    delay: [i32; 16]
+    /// sIIR
+    ups: [i32; 6]
+    /// sFIR, with room for 10 ms at twice the rate
+    buf: Vec<i32>
+    /// invRatio_Q16
+    step: i32
+}
+
+/// silk_resampler_init
+priv fn new_silk_resampler(rate: i32) -> SilkResampler {
+    let step = ((rate * 1000) << 15) / 48000 << 2
+    while mul_long(step, 48000) < (rate * 1000) << 1 { step += 1 }
+    SilkResampler { rate: rate.to_u64(), late: if rate == 8 { 0 } else if rate == 12 { 4 } else { 7 }, delay: [0; 16], ups: [0; 6], buf: Vec.filled(328, 0i32), step }
+}
+
+/// silk_resampler: from[at..][..n] becomes every stride-th number of out[to..]
+priv fn resample_silk(mut r: SilkResampler, from: [i32], at: u64, n: u64, mut out: Vec<i32>, to: u64, stride: u64) {
+    let first = r.rate - r.late
+    for i in 0..first { r.buf[8 + r.late + i] = from[at + i] }
+    for i in 0..r.late { r.buf[8 + i] = r.delay[i] }
+    let place = raise_silk(mut r, r.rate, mut out, to, stride)
+    let i = at + first
+    let left = n - r.rate
+    while left > 0 {
+        let m = std.num.min(left, r.rate * 10)
+        for k in 0..m { r.buf[8 + k] = from[i + k] }
+        place = raise_silk(mut r, m, mut out, place, stride)
+        i += m
+        left -= m
+    }
+    for k in 0..r.late { r.delay[k] = from[at + n - r.late + k] }
+}
+
+/// One turn of silk_resampler_private_IIR_FIR with the n samples at buf[8..]. The old end of the filter
+/// waits in buf[..8].
+@overflow(wrap)
+priv fn raise_silk(mut r: SilkResampler, n: u64, mut out: Vec<i32>, to: u64, stride: u64) -> u64 {
+    let s = r.ups
+    let k = n
+    // The doubled sound takes the place of the samples, so they go through from a copy.
+    let copy: [i32; 160] = [0; 160]
+    for i in 0..n { copy[i] = r.buf[8 + i] }
+    for i in 0..n {
+        let v = copy[i] << 10
+        let x = mul_short(v - s[0], 1746)
+        let a = s[0] + x
+        s[0] = v + x
+        x = mul_short(a - s[1], 14986)
+        let b = s[1] + x
+        s[1] = a + x
+        x = add_mul_short(b - s[2], b - s[2], 39083 - 65536)
+        a = s[2] + x
+        s[2] = b + x
+        r.buf[8 + 2 * i] = to_short(shift_round(a, 10))
+        x = mul_short(v - s[3], 6854)
+        a = s[3] + x
+        s[3] = v + x
+        x = mul_short(a - s[4], 25769)
+        b = s[4] + x
+        s[4] = a + x
+        x = add_mul_short(b - s[5], b - s[5], 55542 - 65536)
+        a = s[5] + x
+        s[5] = b + x
+        r.buf[9 + 2 * i] = to_short(shift_round(a, 10))
+    }
+    r.ups = s
+    let place = to
+    let at: i32 = 0
+    while at < k.to_i32() << 17 {
+        let t = (((at & 65535) * 12) >> 16).to_u64() * 4
+        let i = (at >> 16).to_u64()
+        let sum: i32 = 0
+        for j in 0..4u64 { sum += r.buf[i + j] * SILK_BETWEEN[t + j].to_i32() + r.buf[i + 7 - j] * SILK_BETWEEN[44 - t + j].to_i32() }
+        out[place] = to_short(shift_round(sum, 15))
+        place += stride
+        at += r.step
+    }
+    for i in 0..8u64 { r.buf[i] = r.buf[2 * n + i] }
+    place
+}

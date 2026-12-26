@@ -27,6 +27,7 @@ enum StreamSource {
     Taken
     Wav(WavStream)
     Vorbis(VorbisStream)
+    Opus(OpusStream)
 }
 
 struct WavStream { data: Vec<u8>, at: u64 }
@@ -39,7 +40,7 @@ pub fn decode_sound(d: [u8], kind: SoundKind) -> Sound fails { BadSound } {
     match kind {
         .Wav => decode_wav(d)?,
         .Ogg => decode_vorbis(d)?,
-        .Opus => fail BadSound { why: "not yet" },
+        .Opus => decode_opus_file(d)?,
     }
 }
 
@@ -54,7 +55,10 @@ pub fn SoundStream.open(move d: Vec<u8>, kind: SoundKind) -> SoundStream fails {
             let s = open_vorbis(move d) catch { BadStream { why } => fail BadSound { why } }
             SoundStream { rate: s.codec.rate, width: 2, channels: s.codec.channels.to_u32(), samples: s.samples, source: .Vorbis(move s) }
         },
-        .Opus => fail BadSound { why: "not yet" },
+        .Opus => {
+            let s = open_opus(move d) catch { BadStream { why } => fail BadSound { why } }
+            SoundStream { rate: 48000, width: 2, channels: s.links[0].head.channels.to_u32(), samples: s.samples.to_u64(), source: .Opus(move s) }
+        },
     }
 }
 
@@ -74,6 +78,10 @@ pub fn SoundStream.read(mut s: SoundStream, mut out: Vec<u8>, size: u64) -> u64 
         .Vorbis(v) => {
             count = read_vorbis(mut v, mut out, size)
             s.source = .Vorbis(move v)
+        },
+        .Opus(o) => {
+            count = read_opus(mut o, mut out, size)
+            s.source = .Opus(move o)
         },
         .Taken => {},
     }

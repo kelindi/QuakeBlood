@@ -1,6 +1,8 @@
 /* Makes Ogg Vorbis and Ogg Opus files of every kind, whole and damaged, and records what the engine's
  * own codecs read from them in pieces. Writes sounds.bin and sounds_made.txt; see tests.
- * A line is name|offset|length, or read|number|damage|rate|channels|samples|sum of the pieces. */
+ * A line is name|offset|length, or read|number|damage|rate|channels|samples|sum of the pieces.
+ * lost|number|channels|way|sum: the packets of an Opus file as speech over a bad line.
+ * voice|kind|samples|bytes|sum: speech as packets, each after its length. */
 #include <unistd.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -79,6 +81,7 @@ static long damage(byte *d, long len, int kind) {
 	{ long head = starts[p] + 27 + d[starts[p] + 26], size = starts[p + 1] - head; if (size) { long a = head + below(size); d[a] = rnd(); fixSum(d, starts[p], starts[p + 1]); } }
 	return len;
 }
+static byte *kept[200]; static long keptLen[200];
 static void add(const char *name, snd_codec_t *codec, byte *d, long len, int kinds) {
 	int k; char line[256];
 	fwrite(d, 1, len, bin); fprintf(txt, "%s|%ld|%ld\n", name, binAt, len); binAt += len;
@@ -87,6 +90,7 @@ static void add(const char *name, snd_codec_t *codec, byte *d, long len, int kin
 		dataLen = damage(data, len, k < 4 ? k : 4);
 		readApart(line, codec); fprintf(txt, "read|%d|%d|%s\n", files, k, line); free(data);
 	}
+	kept[files] = malloc(len); memcpy(kept[files], d, len); keptLen[files] = len;
 	files++;
 }
 
@@ -267,6 +271,64 @@ static void makeSwitching(int k) {
 	sprintf(name, "opus switching %d", k); add(name, &opus_codec, out, outLen, 14);
 }
 
+/* Packets one by one as the client decodes speech: some lost, some damaged (way 2), and a new start now and then. */
+static void overBadLine(int file, int ch, int way) {
+	int err, n = 0, got; unsigned sum = 0; OpusDecoder *d = opus_decoder_create(48000, ch, &err); static opus_int16 pcm[5760 * 2]; byte l[4];
+	ogg_sync_state oy; ogg_stream_state s; ogg_page og; ogg_packet op; int begun = 0;
+	ogg_sync_init(&oy); memcpy(ogg_sync_buffer(&oy, keptLen[file]), kept[file], keptLen[file]); ogg_sync_wrote(&oy, keptLen[file]); seed = file * 1000 + ch * 10 + way; rnd(); rnd();
+	while (ogg_sync_pageout(&oy, &og) > 0) {
+		if (!begun) { ogg_stream_init(&s, ogg_page_serialno(&og)); begun = 1; }
+		ogg_stream_pagein(&s, &og);
+		while (ogg_stream_packetout(&s, &op) > 0) {
+			unsigned r = rnd();
+			if (n++ < 2) continue;
+			if (r < 8) opus_decoder_ctl(d, OPUS_RESET_STATE);
+			if (r > 200) got = opus_decode(d, NULL, 0, pcm, r & 1 ? 2880 : 960, 0);
+			else {
+				if (way == 2 && r > 100 && op.bytes) { int k, m = 1 + rnd() % 3; for (k = 0; k < m; k++) { int a = below(op.bytes); op.packet[a] = rnd(); } }
+				got = opus_decode(d, op.packet, op.bytes, pcm, 5760, 0);
+			}
+			if (got < 0) got = 0;
+			l[0] = got; l[1] = got >> 8; l[2] = l[3] = 0; sum = crc32(sum, l, 4); sum = crc32(sum, (byte *)pcm, got * 2 * ch);
+		}
+	}
+	fprintf(txt, "lost|%d|%d|%d|%08x\n", file, ch, way, sum); opus_decoder_destroy(d);
+}
+/* files one after the other */
+static void makeChain(int k, int a, int b, int c) {
+	char name[64]; int i, list[3]; list[0] = a; list[1] = b; list[2] = c; outLen = 0;
+	for (i = 0; i < 3; i++) if (list[i] >= 0) { memcpy(out + outLen, kept[60 + list[i]], keptLen[60 + list[i]]); outLen += keptLen[60 + list[i]]; }
+	sprintf(name, "opus chain %d", k); add(name, &opus_codec, out, outLen, 14);
+}
+
+/* Sounds to say, in whole numbers so that the tests can make the same. */
+static int wave(int t, int period, int size) { return abs(t % period * 4 * size / period - 2 * size) - size; }
+static int spoken(int kind, int t) {
+	if (kind == 1) { int a = rnd(); return (short)(a << 8 | rnd()); }
+	if (kind == 2) return wave(t, 400 + t / 2000, 9000) * (wave(t, 19200, 256) + 256) / 512;
+	if (kind == 3) return wave(t, 400 + t / 2000, 9000) * (wave(t, 19200, 256) + 256) / 512 + ((int)rnd() - 128) * 4;
+	if (kind == 4) return t % 5000 < 20 ? (t & 1 ? 30000 : -30000) : 0;
+	if (kind == 5) return wave(t, 20 + t / 300 % 900, 12000);
+	if (kind == 6) return (int)(rnd() % 7) - 3;
+	if (kind == 7) return t / 37 & 1 ? 32767 : -32768;
+	if (kind == 8) return t / 9600 & 1 ? wave(t, 350, 6000) + wave(t, 90, 3000) + ((int)rnd() - 128) * 8 : 0;
+	if (kind == 9) return wave(t, 110, 6000) + wave(t, 277, 5000) + wave(t, 1201, 4000);
+	return 0;
+}
+static void speak(int kind, int samples) {
+	int err, i, k, n, t = 0; long bytes = 0; unsigned sum = 0; static opus_int16 pcm[2880]; byte b[1024], l[4] = {0};
+	OpusEncoder *e = opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, &err);
+	opus_encoder_ctl(e, OPUS_SET_COMPLEXITY(6)); opus_encoder_ctl(e, FORCE_MODE, 1002);
+	seed = kind * 1000 + samples;
+	for (k = 0; k < 60; k++) {
+		if (k == 45) opus_encoder_ctl(e, OPUS_RESET_STATE);
+		for (i = 0; i < samples; i++) pcm[i] = spoken(kind, t++);
+		n = opus_encode(e, pcm, samples, b, sizeof b);
+		l[0] = n; l[1] = n >> 8; sum = crc32(sum, l, 4); sum = crc32(sum, b, n); bytes += n;
+	}
+	fprintf(txt, "voice|%d|%d|%ld|%08x\n", kind, samples, bytes, sum); opus_encoder_destroy(e);
+}
+
 int main(int argc, char **argv) {
 	char path[1024]; int i;
 	snprintf(path, sizeof path, "%s/sounds.bin", argv[1]); bin = fopen(path, "wb");
@@ -274,6 +336,9 @@ int main(int argc, char **argv) {
 	for (i = 0; i < 60; i++) makeVorbis(i);
 	for (i = 0; i < ARRAY_LEN(opuses); i++) makeOpus(i, &opuses[i]);
 	for (i = 0; i < 6; i++) makeSwitching(i);
+	makeChain(0, 0, 11, -1); makeChain(1, 4, 3, -1); makeChain(2, 2, 16, 19); makeChain(3, 0, 0, -1); makeChain(4, 30, 5, 32); makeChain(5, 28, 9, 20);
+	for (i = 60; i < 95; i++) if (i < 84 || i > 88) { int ch, way; for (ch = 1; ch < 3; ch++) for (way = 0; way < 3; way++) overBadLine(i, ch, way); }
+	for (i = 0; i < 10; i++) { static const int sizes[] = { 120, 240, 480, 960, 1920, 2880 }; int k; for (k = 0; k < 6; k++) speak(i, sizes[k]); }
 	fclose(bin); fclose(txt);
 	return 0;
 }

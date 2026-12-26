@@ -1,0 +1,304 @@
+/// dec_API.c, decode_frame.c, decode_core.c, stereo_decode_pred.c and stereo_MS_to_LR.c of SILK in
+/// libopus: the half of Opus for speech.
+namespace assets
+
+/// silk_decoder
+priv struct SilkDecoder {
+    /// Always two: a mono decoder still has to read what the second channel says.
+    channels: Vec<SilkChannel>
+    /// nChannelsAPI: channels put out
+    heard: u64
+    /// nChannelsInternal of the last frame
+    coded: u64
+    /// stereo_dec_state: pred_prev_Q13, sMid and sSide
+    old_side: [i32; 2]
+    mid_end: [i32; 2]
+    side_end: [i32; 2]
+    /// prev_decode_only_middle
+    only_mid: bool
+    /// samplesOut1_tmp, with two samples of the last frame first
+    mid: Vec<i32>
+    side: Vec<i32>
+    room: SilkRoom
+}
+
+/// silk_InitDecoder
+priv fn new_silk_decoder(heard: i32) -> SilkDecoder {
+    SilkDecoder { channels: [new_silk_channel(), new_silk_channel()], heard: heard.to_u64(), coded: 0, old_side: [0; 2], mid_end: [0; 2], side_end: [0; 2], only_mid: false, mid: Vec.filled(322, 0i32), side: Vec.filled(322, 0i32), room: new_silk_room() }
+}
+
+/// silk_ResetDecoder
+priv fn reset_silk(mut d: SilkDecoder) {
+    d.channels = [new_silk_channel(), new_silk_channel()]
+    d.old_side = [0; 2]
+    d.mid_end = [0; 2]
+    d.side_end = [0; 2]
+    d.only_mid = false
+}
+
+/// What silk_DecControlStruct says of a packet: its channels, its rate in thousands and its length in
+/// milliseconds: 10, 20, 40 or 60.
+@derive(Copy)
+priv struct SilkPacket { coded: u64, rate: i32, ms: u64, lost: bool }
+
+/// silk_Decode: the next 10 or 20 ms of a packet at 48000 Hz into out[at..], channel by channel in turn,
+/// or a guess if it was lost. The result is how many samples each channel got.
+priv fn silk_decode(mut d: SilkDecoder, mut c: RangeCoder, p: SilkPacket, first: bool, mut out: Vec<i32>, at: u64) -> u64 {
+    if first { for i in 0..p.coded { d.channels[i].done = 0 } }
+    if p.coded > d.coded { d.channels[1] = new_silk_channel() }
+    let to_mono = p.coded == 1 && d.coded == 2 && p.rate == d.channels[0].rate
+    if d.channels[0].done == 0 {
+        for i in 0..p.coded {
+            d.channels[i].frames = std.num.max(1u64, p.ms / 20).to_i32()
+            d.channels[i].parts = if p.ms == 10 { 2 } else { 4 }
+            set_silk_rate(mut d.channels[i], p.rate)
+        }
+    }
+    if d.heard == 2 && p.coded == 2 && d.coded == 1 {
+        d.old_side = [0; 2]
+        d.side_end = [0; 2]
+        d.channels[1].resampler = d.channels[0].resampler.clone()
+    }
+    d.coded = p.coded
+    if !p.lost && d.channels[0].done == 0 { read_silk_flags(mut d, mut c) }
+    let place = d.channels[0].done.to_u64()
+    let side = d.old_side
+    let only_mid = false
+    if p.coded == 2 && !p.lost {
+        side = read_side(mut c)
+        if !d.channels[1].voice[place] { only_mid = read_symbol(mut c, [64, 0], 8) == 1 }
+    }
+    if p.coded == 2 && !only_mid && d.only_mid {
+        wipe(mut d.channels[1].past)
+        wipe(mut d.channels[1].tail)
+        d.channels[1].last_lag = 100
+        d.channels[1].gain_step = 10
+        d.channels[1].kind = 0
+        d.channels[1].fresh = true
+    }
+    let has_side = if p.lost { !d.only_mid } else { !only_mid }
+    let n = d.channels[0].length
+    let follow: SilkFollow = if place == 0 { .Alone } else { .Follows }
+    decode_silk_frame(mut d.channels[0], mut c, mut d.room, mut d.mid, p.lost, follow)
+    d.channels[0].done += 1
+    if p.coded == 2 {
+        if has_side {
+            // The side counts from the frame before the middle's.
+            let follow: SilkFollow = if place == 0 { .Alone } else if d.only_mid { .AloneUnscaled } else { .Follows }
+            decode_silk_frame(mut d.channels[1], mut c, mut d.room, mut d.side, p.lost, follow)
+        } else {
+            for i in 0..n { d.side[2 + i] = 0 }
+        }
+        d.channels[1].done += 1
+    }
+    if d.heard == 2 && p.coded == 2 {
+        split_sides(mut d, side, p.rate.to_u64(), n)
+    } else {
+        for i in 0..2u64 {
+            d.mid[i] = d.mid_end[i]
+            d.mid_end[i] = d.mid[n + i]
+        }
+    }
+    let made = n * 48 / p.rate.to_u64()
+    resample_silk(mut d.channels[0].resampler, d.mid, 1, n, mut out, at, d.heard)
+    if d.heard == 2 {
+        if p.coded == 2 {
+            resample_silk(mut d.channels[1].resampler, d.side, 1, n, mut out, at + 1, 2)
+        } else if to_mono {
+            resample_silk(mut d.channels[1].resampler, d.mid, 1, n, mut out, at + 1, 2)
+        } else {
+            for i in 0..made { out[at + 2 * i + 1] = out[at + 2 * i] }
+        }
+    }
+    if p.lost {
+        for i in 0..p.coded { d.channels[i].gain_step = 10 }
+    } else {
+        d.only_mid = only_mid
+    }
+    made
+}
+
+/// The start of a packet: which frames have voice, and the spare copies of older frames, which are read
+/// past.
+priv fn read_silk_flags(mut d: SilkDecoder, mut c: RangeCoder) {
+    let frames = d.channels[0].frames.to_u64()
+    for n in 0..d.coded {
+        for i in 0..frames { d.channels[n].voice[i] = read_flag(mut c, 1) }
+        d.channels[n].has_spare = read_flag(mut c, 1)
+    }
+    for n in 0..d.coded {
+        d.channels[n].spare = [false; 3]
+        if d.channels[n].has_spare {
+            let which: i32 = 1
+            if frames == 2 { which = read_symbol(mut c, [203, 150, 0], 8) + 1 } else if frames == 3 { which = read_symbol(mut c, [215, 195, 166, 125, 110, 82, 0], 8) + 1 }
+            for i in 0..frames { d.channels[n].spare[i] = (which >> i.to_i32() & 1) == 1 }
+        }
+    }
+    for i in 0..frames {
+        for n in 0..d.coded {
+            if !d.channels[n].spare[i] { continue }
+            if d.coded == 2 && n == 0 {
+                let _ = read_side(mut c)
+                if !d.channels[1].spare[i] { let _ = read_symbol(mut c, [64, 0], 8) }
+            }
+            let follow: SilkFollow = if i > 0 && d.channels[n].spare[i - 1] { .Follows } else { .Alone }
+            read_silk_frame(mut d.channels[n], mut c, true, follow)
+            read_silk_pulses(mut c, mut d.room.pulses, d.channels[n].said.kind, d.channels[n].said.rough, d.channels[n].length)
+        }
+    }
+}
+
+/// silk_stereo_decode_pred: how to guess the side from the middle
+@overflow(wrap)
+priv fn read_side(mut c: RangeCoder) -> [i32; 2] {
+    let both = read_symbol(mut c, SILK_SIDE_ODDS, 8)
+    let out: [i32; 2] = [both / 5, both % 5]
+    let fine: [i32; 2] = [0; 2]
+    for n in 0..2u64 {
+        out[n] = 3 * out[n] + read_symbol(mut c, [171, 85, 0], 8)
+        fine[n] = read_symbol(mut c, [205, 154, 102, 51, 0], 8)
+    }
+    for n in 0..2u64 {
+        let low = SILK_SIDE_STEPS[out[n].to_u64()].to_i32()
+        let step = mul_short(SILK_SIDE_STEPS[out[n].to_u64() + 1].to_i32() - low, 6554)
+        out[n] = low + step * (2 * fine[n] + 1)
+    }
+    out[0] -= out[1]
+    out
+}
+
+/// silk_stereo_MS_to_LR: mid and side become left and right, one sample late
+@overflow(wrap)
+priv fn split_sides(mut d: SilkDecoder, side: [i32; 2], rate: u64, n: u64) {
+    for i in 0..2u64 {
+        d.mid[i] = d.mid_end[i]
+        d.side[i] = d.side_end[i]
+        d.mid_end[i] = d.mid[n + i]
+        d.side_end[i] = d.side[n + i]
+    }
+    let a = d.old_side[0]
+    let b = d.old_side[1]
+    let part = 65536 / (8 * rate.to_i32())
+    let step_a = shift_round(low_short(side[0] - a) * low_short(part), 16)
+    let step_b = shift_round(low_short(side[1] - b) * low_short(part), 16)
+    for i in 0..n {
+        if i < 8 * rate {
+            a += step_a
+            b += step_b
+        } else {
+            a = side[0]
+            b = side[1]
+        }
+        let sum = (d.mid[i] + d.mid[i + 2] + (d.mid[i + 1] << 1)) << 9
+        sum = add_mul_short(d.side[i + 1] << 8, sum, a)
+        sum = add_mul_short(sum, d.mid[i + 1] << 11, b)
+        d.side[i + 1] = to_short(shift_round(sum, 8))
+    }
+    d.old_side = side
+    for i in 1..n + 1 {
+        let m = d.mid[i]
+        d.mid[i] = to_short(m + d.side[i])
+        d.side[i] = to_short(m - d.side[i])
+    }
+}
+
+/// silk_decode_frame into out[2..]
+priv fn decode_silk_frame(mut s: SilkChannel, mut c: RangeCoder, mut room: SilkRoom, mut out: Vec<i32>, lost: bool, follow: SilkFollow) {
+    let n = s.length
+    if lost {
+        conceal_frame(mut s, mut room, mut out, 2)
+    } else {
+        read_silk_frame(mut s, mut c, s.voice[s.done.to_u64()], follow)
+        read_silk_pulses(mut c, mut room.pulses, s.said.kind, s.said.rough, n)
+        plan_silk_frame(mut s, follow)
+        build_silk_frame(mut s, mut room, mut out)
+    }
+    s.past.copy_within(0, n, s.memory - n)
+    for i in 0..n { s.past[s.memory - n + i] = out[2 + i] }
+    if !lost {
+        note_frame(mut s)
+        s.lost = 0
+        s.fresh = false
+    }
+    add_hiss(mut s, mut room, mut out, 2)
+    join_after_loss(mut s, mut out, 2)
+    s.last_lag = s.plan.lags[s.parts - 1]
+}
+
+/// silk_decode_core: runs the frame's pulses through its filters into out[2..]
+@overflow(wrap)
+priv fn build_silk_frame(mut s: SilkChannel, mut room: SilkRoom, mut out: Vec<i32>) {
+    let base: i32 = if s.said.kind == 2 { if s.said.rough == 1 { 100 } else { 32 } } else if s.said.rough == 1 { 240 } else { 100 }
+    let seed = s.said.seed
+    for i in 0..s.length {
+        seed = next_noise(seed)
+        let p = room.pulses[i]
+        let v = p << 14
+        if v > 0 { v -= 1280 } else if v < 0 { v += 1280 }
+        v += base << 4
+        s.drive[i] = if seed < 0 { -v } else { v }
+        seed += p
+    }
+    for i in 0..16u64 { room.synth[i] = s.tail[i] }
+    let place = s.memory
+    for k in 0..s.parts {
+        let gain = s.plan.gains[k]
+        let inverse = rough_inverse(gain, 47)
+        let change: i32 = 65536
+        if gain != s.gain {
+            change = rough_share(s.gain, gain, 16)
+            for i in 0..16u64 { room.synth[i] = mul_long(change, room.synth[i]) }
+        }
+        s.gain = gain
+        let voiced = s.said.kind == 2
+        if s.lost > 0 && s.kind == 2 && !voiced && k < 2 {
+            // Sound that stops being voiced right after a loss still repeats a little.
+            for i in 0..5u64 { s.plan.repeats[5 * k + i] = 0 }
+            s.plan.repeats[5 * k + 2] = 4096
+            voiced = true
+            s.plan.lags[k] = s.last_lag
+        }
+        let from = k * s.part
+        if voiced {
+            repeat_part(mut s, mut room, out, k, change, inverse, place)
+            let lag = s.plan.lags[k].to_u64()
+            for i in 0..s.part {
+                let v: i32 = 2
+                for j in 0..5u64 { v = add_mul_short(v, room.repeat[place + 2 - lag - j], s.plan.repeats[5 * k + j]) }
+                let r = s.drive[from + i] + (v << 1)
+                room.synth[16 + i] = r
+                room.repeat[place] = r << 1
+                place += 1
+            }
+        } else {
+            for i in 0..s.part { room.synth[16 + i] = s.drive[from + i] }
+        }
+        let gain_10 = gain >> 6
+        for i in 0..s.part {
+            let v = if k < 2 { expect_next(room.synth, 16 + i, s.plan.filter_1, s.order) } else { expect_next(room.synth, 16 + i, s.plan.filter_2, s.order) }
+            room.synth[16 + i] = add_full(room.synth[16 + i], shift_full(v, 4))
+            out[2 + from + i] = to_short(shift_round(mul_long(room.synth[16 + i], gain_10), 8))
+        }
+        for i in 0..16u64 { room.synth[i] = room.synth[s.part + i] }
+    }
+    for i in 0..16u64 { s.tail[i] = room.synth[i] }
+}
+
+/// The part of silk_decode_core that readies the sound a part of the frame repeats.
+@overflow(wrap)
+priv fn repeat_part(mut s: SilkChannel, mut room: SilkRoom, out: [i32], k: u64, change: i32, inverse: i32, place: u64) {
+    let lag = s.plan.lags[k].to_u64()
+    if k == 0 || k == 2 && s.said.blend < 4 {
+        let from = s.memory - lag - s.order - 2
+        if k == 2 { for i in 0..2 * s.part { s.past[s.memory + i] = out[2 + i] } }
+        if k == 0 {
+            take_expected(s.past, from, s.memory - from, s.plan.filter_1, s.order, mut room.before, from)
+        } else {
+            take_expected(s.past, from + k * s.part, s.memory - from, s.plan.filter_2, s.order, mut room.before, from)
+        }
+        let by = if k == 0 { mul_short(inverse, s.plan.repeat_scale) << 2 } else { inverse }
+        for i in 1..lag + 3 { room.repeat[place - i] = mul_short(by, room.before[s.memory - i]) }
+    } else if change != 65536 {
+        for i in 1..lag + 3 { room.repeat[place - i] = mul_long(change, room.repeat[place - i]) }
+    }
+}

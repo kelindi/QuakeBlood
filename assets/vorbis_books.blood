@@ -45,11 +45,8 @@ priv fn read_bits(mut b: PacketBits, d: [u8], n: u32) -> u32 {
 priv fn bytes_left(b: PacketBits) -> u64 { b.end - b.at + (b.count / 8).to_u64() }
 
 /// ov_ilog: how many bits a number takes.
-priv fn bit_length(v: u32) -> u32 {
-    let n: u32 = 0
-    while n < 32 && v >> n != 0 { n += 1 }
-    n
-}
+@inline
+priv fn bit_length(v: u32) -> u32 { 32 - std.u32.leading_zeros(v) }
 
 priv fn turn_bits(v: u32) -> u32 {
     let x = v

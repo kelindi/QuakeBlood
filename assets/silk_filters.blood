@@ -1,0 +1,266 @@
+/// decode_parameters.c, gain_quant.c, NLSF_decode.c, NLSF_stabilize.c, NLSF2A.c, LPC_fit.c and
+/// LPC_inv_pred_gain.c of SILK in libopus: turning what a frame says into filters.
+namespace assets
+
+/// silk_decode_parameters
+@overflow(wrap)
+priv fn plan_silk_frame(mut s: SilkChannel, follow: SilkFollow) {
+    plan_gains(mut s, follow)
+    let shape = find_shape(s.said.shape, s.order)
+    shape_to_filter(mut s.plan.filter_2, shape, s.order)
+    if s.fresh { s.said.blend = 4 }
+    if s.said.blend < 4 {
+        let half = s.old_shape
+        for i in 0..s.order { half[i] = low_short(half[i] + ((s.said.blend * (shape[i] - half[i])) >> 2)) }
+        shape_to_filter(mut s.plan.filter_1, half, s.order)
+    } else {
+        for i in 0..s.order { s.plan.filter_1[i] = s.plan.filter_2[i] }
+    }
+    for i in 0..s.order { s.old_shape[i] = shape[i] }
+    if s.lost > 0 {
+        soften_short(mut s.plan.filter_1, s.order, 63570)
+        soften_short(mut s.plan.filter_2, s.order, 63570)
+    }
+    if s.said.kind == 2 {
+        plan_lags(mut s)
+        let book = (40u64 << s.said.period.to_u64()) - 40
+        for k in 0..s.parts {
+            let from = book + 5 * s.said.repeats[k].to_u64()
+            for i in 0..5u64 { s.plan.repeats[k * 5 + i] = SILK_REPEATS[from + i].to_i32() << 7 }
+        }
+        s.plan.repeat_scale = if s.said.repeat_scale == 0 { 15565 } else if s.said.repeat_scale == 1 { 12288 } else { 8192 }
+    } else {
+        for k in 0..s.parts { s.plan.lags[k] = 0 }
+        for i in 0..5 * s.parts { s.plan.repeats[i] = 0 }
+        s.said.period = 0
+        s.plan.repeat_scale = 0
+    }
+}
+
+/// silk_gains_dequant
+@overflow(wrap)
+priv fn plan_gains(mut s: SilkChannel, follow: SilkFollow) {
+    let g = s.gain_step
+    for k in 0..s.parts {
+        let v = s.said.gains[k]
+        if k == 0 && follow != .Follows {
+            g = std.num.max(v, g - 16)
+        } else {
+            v -= 4
+            let double = 8 + g
+            g += if v > double { 2 * v - double } else { v }
+        }
+        g = std.num.clamp(g, 0, 63)
+        s.plan.gains[k] = power_of_two(std.num.min(mul_long(1907825, g) + 2090, 3967))
+    }
+    s.gain_step = g
+}
+
+/// silk_NLSF_decode
+@overflow(wrap)
+priv fn find_shape(said: [i32; 17], order: u64) -> [i32; 16] {
+    let wide = order == 16
+    let first = said[0].to_u64()
+    let out: [i32; 16] = [0; 16]
+    let v: i32 = 0
+    let i = order
+    while i > 0 {
+        i -= 1
+        let (_, lean) = shape_pick(order, first, i)
+        let before = (v * lean) >> 8
+        v = said[i + 1] << 10
+        if v > 0 { v -= 102 } else if v < 0 { v += 102 }
+        v = low_short(add_mul_long(before, v, if wide { 9830 } else { 11796 }))
+        let at = first * order + i
+        let weight = if wide { WIDE_WEIGHTS[at].to_i32() } else { NARROW_WEIGHTS[at].to_i32() }
+        let base = if wide { WIDE_SHAPES[at].to_i32() } else { NARROW_SHAPES[at].to_i32() }
+        out[i] = std.num.clamp((v << 14) / weight + (base << 7), 0, 32767)
+    }
+    space_shape(mut out, order)
+    out
+}
+
+@inline
+@overflow(wrap)
+priv fn add_mul_long(sum: i32, a: i32, b: i32) -> i32 { sum + mul_long(a, b) }
+
+priv fn shape_gap(order: u64, i: u64) -> i32 { if order == 16 { WIDE_GAPS[i].to_i32() } else { NARROW_GAPS[i].to_i32() } }
+
+/// silk_NLSF_stabilize: keeps the numbers in order and apart
+@overflow(wrap)
+priv fn space_shape(mut a: [i32; 16], n: u64) {
+    for _ in 0..20 {
+        let least = a[0] - shape_gap(n, 0)
+        let at: u64 = 0
+        for i in 1..n {
+            let d = a[i] - (a[i - 1] + shape_gap(n, i))
+            if d < least {
+                least = d
+                at = i
+            }
+        }
+        let d = 32768 - (a[n - 1] + shape_gap(n, n))
+        if d < least {
+            least = d
+            at = n
+        }
+        if least >= 0 { return }
+        if at == 0 {
+            a[0] = shape_gap(n, 0)
+        } else if at == n {
+            a[n - 1] = 32768 - shape_gap(n, n)
+        } else {
+            let half = shape_gap(n, at) >> 1
+            let low = half
+            for k in 0..at { low += shape_gap(n, k) }
+            let high = 32768 - half
+            for k in at + 1..n + 1 { high -= shape_gap(n, k) }
+            let middle = low_short(limit_either_way(shift_round(a[at - 1] + a[at], 1), low, high))
+            a[at - 1] = middle - half
+            a[at] = a[at - 1] + shape_gap(n, at)
+        }
+    }
+    sort_shape(mut a, n)
+    a[0] = std.num.max(a[0], shape_gap(n, 0))
+    for i in 1..n { a[i] = std.num.max(a[i], to_short(a[i - 1] + shape_gap(n, i))) }
+    a[n - 1] = std.num.min(a[n - 1], 32768 - shape_gap(n, n))
+    let i = n - 1
+    while i > 0 {
+        i -= 1
+        a[i] = std.num.min(a[i], a[i + 1] - shape_gap(n, i + 1))
+    }
+}
+
+/// silk_LIMIT, whose limits may be the wrong way round
+priv fn limit_either_way(v: i32, a: i32, b: i32) -> i32 { std.num.clamp(v, std.num.min(a, b), std.num.max(a, b)) }
+
+/// silk_insertion_sort_increasing_all_values_int16
+priv fn sort_shape(mut a: [i32; 16], n: u64) {
+    for i in 1..n {
+        let v = a[i]
+        let j = i
+        while j > 0 && v < a[j - 1] {
+            a[j] = a[j - 1]
+            j -= 1
+        }
+        a[j] = v
+    }
+}
+
+const ORDER_16: [u8; 16] = [0, 15, 8, 7, 4, 11, 12, 3, 2, 13, 10, 5, 6, 9, 14, 1]
+const ORDER_10: [u8; 10] = [0, 9, 6, 3, 4, 5, 8, 1, 2, 7]
+
+/// silk_NLSF2A
+@overflow(wrap)
+priv fn shape_to_filter(mut out: Vec<i32>, shape: [i32; 16], d: u64) {
+    let cosines: [i32; 16] = [0; 16]
+    for k in 0..d {
+        let whole = shape[k] >> 8
+        let part = shape[k] - (whole << 8)
+        let v = SILK_COSINES[whole.to_u64()].to_i32()
+        let step = SILK_COSINES[whole.to_u64() + 1].to_i32() - v
+        let to = if d == 16 { ORDER_16[k].to_u64() } else { ORDER_10[k].to_u64() }
+        cosines[to] = shift_round((v << 8) + step * part, 4)
+    }
+    let half = d / 2
+    let p = find_poly(cosines, 0, half)
+    let q = find_poly(cosines, 1, half)
+    let long: [i32; 16] = [0; 16]
+    for k in 0..half {
+        let ps = p[k + 1] + p[k]
+        let qs = q[k + 1] - q[k]
+        long[k] = -qs - ps
+        long[d - k - 1] = qs - ps
+    }
+    fit_filter(mut out, mut long, d)
+    for i in 0..16i32 {
+        if filter_gain(out, d) != 0 { return }
+        soften_long(mut long, d, 65536 - (2i32 << i))
+        for k in 0..d { out[k] = low_short(shift_round(long[k], 5)) }
+    }
+}
+
+/// silk_NLSF2A_find_poly over every second cosine
+@overflow(wrap)
+priv fn find_poly(cosines: [i32; 16], at: u64, half: u64) -> [i32; 9] {
+    let out: [i32; 9] = [0; 9]
+    out[0] = 65536
+    out[1] = -cosines[at]
+    for k in 1..half {
+        let f = cosines[2 * k + at]
+        out[k + 1] = (out[k - 1] << 1) - shift_round_long(f.to_i64() * out[k].to_i64(), 16).to_i32()
+        let n = k
+        while n > 1 {
+            out[n] += out[n - 2] - shift_round_long(f.to_i64() * out[n - 1].to_i64(), 16).to_i32()
+            n -= 1
+        }
+        out[1] -= f
+    }
+    out
+}
+
+/// silk_LPC_fit from Q17 to Q12
+@overflow(wrap)
+priv fn fit_filter(mut out: Vec<i32>, mut long: [i32; 16], d: u64) {
+    for _ in 0..10 {
+        let most: i32 = 0
+        let at: i32 = 0
+        for k in 0..d {
+            let v = size_of_number(long[k])
+            if v > most {
+                most = v
+                at = k.to_i32()
+            }
+        }
+        most = shift_round(most, 5)
+        if most <= 32767 {
+            for k in 0..d { out[k] = low_short(shift_round(long[k], 5)) }
+            return
+        }
+        most = std.num.min(most, 163838)
+        soften_long(mut long, d, 65470 - ((most - 32767) << 14) / ((most * (at + 1)) >> 2))
+    }
+    for k in 0..d {
+        out[k] = to_short(shift_round(long[k], 5))
+        long[k] = out[k] << 5
+    }
+}
+
+/// silk_LPC_inverse_pred_gain: 0 when the filter would run away
+@overflow(wrap)
+priv fn filter_gain(filter: [i32], order: u64) -> i32 {
+    let sum: i32 = 0
+    let a: [i32; 16] = [0; 16]
+    for k in 0..order {
+        sum += filter[k]
+        a[k] = filter[k] << 12
+    }
+    if sum >= 4096 { return 0 }
+    let gain: i32 = 1 << 30
+    let k = order
+    while k > 0 {
+        k -= 1
+        if a[k] > 16773022 || a[k] < -16773022 { return 0 }
+        let r = -(a[k] << 7)
+        let rest = (1i32 << 30) - mul_high(r, r)
+        gain = mul_high(gain, rest) << 2
+        if gain < 107374 { return 0 }
+        if k == 0 { return gain }
+        let q = 32 - zeros_above(size_of_number(rest))
+        let by = rough_inverse(rest, q + 30).to_i64()
+        for n in 0..(k + 1) / 2 {
+            let x = a[n]
+            let y = a[k - n - 1]
+            let u = shift_round_long(less_mirror(x, y, r).to_i64() * by, q.to_i64())
+            if u > std.i32.MAX.to_i64() || u < std.i32.MIN.to_i64() { return 0 }
+            a[n] = u.to_i32()
+            let w = shift_round_long(less_mirror(y, x, r).to_i64() * by, q.to_i64())
+            if w > std.i32.MAX.to_i64() || w < std.i32.MIN.to_i64() { return 0 }
+            a[k - n - 1] = w.to_i32()
+        }
+    }
+    gain
+}
+
+@inline
+priv fn less_mirror(x: i32, y: i32, r: i32) -> i32 { std.i32.saturating_sub(x, shift_round_long(y.to_i64() * r.to_i64(), 31).to_i32()) }

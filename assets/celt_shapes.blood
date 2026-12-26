@@ -1,0 +1,348 @@
+/// vq.c, cwrs.c and the small tools of bands.c in libopus: the shape of a band as pulses that share
+/// a fixed amount of energy.
+namespace assets
+
+/// "Nowhere", for places in BandWork.mem that may be missing.
+const NOWHERE: u64 = 0xffffffffffffffff
+/// Where the second channel's shapes, the two channels' folding sources and a spare band start.
+const SHAPE_2: u64 = 960
+const FOLD_1: u64 = 1920
+const FOLD_2: u64 = 2720
+const SPARE: u64 = 3520
+
+/// band_ctx, with all the memory the bands need. The C code's pointers are places in mem.
+priv struct BandWork {
+    mem: Vec<f32>
+    tmp: Vec<f32>
+    pulses: Vec<i32>
+    /// collapse_masks: which short blocks of a band got any energy
+    masks: Vec<u32>
+    /// CELT_PVQ_U for up to 14 pulses or samples, whichever is fewer, by 178 of the other
+    counts: Vec<u32>
+    seed: u32
+    /// remaining_bits, in eighths
+    left: i32
+    band: u64
+    intensity: u64
+    spread: i32
+    change: i32
+    no_inversion: bool
+    avoid_noise: bool
+}
+
+priv fn new_band_work() -> BandWork {
+    // each is the number of ways to place pulses, from the ways with one fewer of either
+    let counts: Vec<u64> = Vec.filled(15 * 178, 0u64)
+    counts[0] = 1
+    for n in 1..15u64 {
+        for k in 1..178u64 { counts[n * 178 + k] = std.num.min(counts[(n - 1) * 178 + k] + counts[n * 178 + k - 1] + counts[(n - 1) * 178 + k - 1], 0xffffffffu64) }
+    }
+    let short: Vec<u32> = []
+    for c in counts { short.push(c.to_u32()) }
+    BandWork { mem: Vec.filled(3700, 0.0f32), tmp: Vec.filled(180, 0.0f32), pulses: Vec.filled(180, 0i32), masks: Vec.filled(42, 0u32), counts: move short, seed: 0, left: 0, band: 0, intensity: 0, spread: 0, change: 0, no_inversion: false, avoid_noise: false }
+}
+
+/// CELT_PVQ_U
+@inline
+@overflow(wrap)
+priv fn ways(w: BandWork, a: u64, b: u64) -> u32 { if a < b { w.counts[a * 178 + b] } else { w.counts[b * 178 + a] } }
+
+/// decode_pulses: k pulses over n places into w.pulses. Returns the sum of their squares.
+@overflow(wrap)
+priv fn read_pulses(mut c: RangeCoder, mut w: BandWork, places: u64, count: u64) -> f32 {
+    let i = read_number(mut c, ways(w, places, count) + ways(w, places, count + 1))
+    let n = places
+    let k = count
+    let at: u64 = 0
+    let energy: f32 = 0.0
+    while n > 2 {
+        let k0 = k
+        let negative = false
+        if k >= n {
+            let p = ways(w, n, k + 1)
+            negative = i >= p
+            if negative { i -= p }
+            if ways(w, n, n) > i { k = n - 1 }
+            while ways(w, n, k) > i { k -= 1 }
+        } else {
+            let p = ways(w, k, n)
+            let q = ways(w, k + 1, n)
+            if p <= i && i < q {
+                w.pulses[at] = 0
+                i -= p
+                at += 1
+                n -= 1
+                continue
+            }
+            negative = i >= q
+            if negative { i -= q }
+            k -= 1
+            while ways(w, k, n) > i { k -= 1 }
+        }
+        i -= ways(w, n, k)
+        let v = (k0 - k).to_i32()
+        w.pulses[at] = if negative { -v } else { v }
+        energy += (v * v).to_f32()
+        at += 1
+        n -= 1
+    }
+    let k0 = k
+    let p = (2 * k + 1).to_u32()
+    let negative = i >= p
+    if negative { i -= p }
+    k = ((i + 1) >> 1).to_u64()
+    if k > 0 { i -= (2 * k - 1).to_u32() }
+    let v = (k0 - k).to_i32()
+    w.pulses[at] = if negative { -v } else { v }
+    energy += (v * v).to_f32()
+    let last = k.to_i32()
+    w.pulses[at + 1] = if i != 0 { -last } else { last }
+    energy + (last * last).to_f32()
+}
+
+/// encode_pulses
+@overflow(wrap)
+priv fn write_pulses(mut c: RangeCoder, w: BandWork, n: u64, count: u64) {
+    let j = n - 1
+    let i: u32 = if w.pulses[j] < 0 { 1 } else { 0 }
+    let k = std.i32.abs(w.pulses[j]).to_u64()
+    while j > 0 {
+        j -= 1
+        i += ways(w, n - j, k)
+        k += std.i32.abs(w.pulses[j]).to_u64()
+        if w.pulses[j] < 0 { i += ways(w, n - j, k + 1) }
+    }
+    write_number(mut c, i, ways(w, n, count) + ways(w, n, count + 1))
+}
+
+/// exp_rotation1
+priv fn rotate(mut x: Vec<f32>, at: u64, len: u64, stride: u64, c: f32, s: f32) {
+    let ms = -s
+    for i in at..at + len - stride {
+        let a = x[i]
+        let b = x[i + stride]
+        x[i + stride] = c * b + s * a
+        x[i] = c * a + ms * b
+    }
+    if len < 2 * stride + 1 { return }
+    let i = at + len - 2 * stride
+    while i > at {
+        i -= 1
+        let a = x[i]
+        let b = x[i + stride]
+        x[i + stride] = c * b + s * a
+        x[i] = c * a + ms * b
+    }
+}
+
+/// exp_rotation: spreads few pulses over the band, or gathers them again before they are chosen.
+priv fn spread_pulses(mut x: Vec<f32>, at: u64, n: u64, blocks: u64, count: u64, spread: i32, gather: bool) {
+    if 2 * count >= n || spread == 0 { return }
+    let factor: u64 = if spread == 1 { 15 } else if spread == 2 { 10 } else { 5 }
+    let gain = n.to_f32() / (n + factor * count).to_f32()
+    let theta = 0.5 * (gain * gain)
+    let c = quarter_cos(theta)
+    let s = quarter_cos(1.0 - theta)
+    let second: u64 = 0
+    if n >= 8 * blocks {
+        second = 1
+        while (second * second + second) * blocks + (blocks >> 2) < n { second += 1 }
+    }
+    let len = n / blocks
+    for i in 0..blocks {
+        let from = at + i * len
+        if gather {
+            rotate(mut x, from, len, 1, c, -s)
+            if second > 0 { rotate(mut x, from, len, second, s, -c) }
+        } else {
+            if second > 0 { rotate(mut x, from, len, second, s, c) }
+            rotate(mut x, from, len, 1, c, s)
+        }
+    }
+}
+
+/// celt_cos_norm: the cosine of x quarter turns.
+priv fn quarter_cos(x: f32) -> f32 { std.f64.cos((1.5707963705062866f32 * x).to_f64()).to_f32() }
+
+/// extract_collapse_mask
+priv fn blocks_hit(w: BandWork, n: u64, blocks: u64) -> u32 {
+    if blocks <= 1 { return 1 }
+    let len = n / blocks
+    let mask: u32 = 0
+    for i in 0..blocks {
+        for j in 0..len {
+            if w.pulses[i * len + j] != 0 {
+                mask |= 1u32 << i.to_u32()
+                break
+            }
+        }
+    }
+    mask
+}
+
+/// alg_unquant
+priv fn read_shape(mut c: RangeCoder, mut w: BandWork, x: u64, n: u64, count: u64, blocks: u64, gain: f32) -> u32 {
+    let energy = read_pulses(mut c, mut w, n, count)
+    let g = 1.0 / std.f32.sqrt(energy) * gain
+    for i in 0..n { w.mem[x + i] = g * w.pulses[i].to_f32() }
+    spread_pulses(mut w.mem, x, n, blocks, count, w.spread, false)
+    blocks_hit(w, n, blocks)
+}
+
+/// alg_quant without resynth
+priv fn write_shape(mut c: RangeCoder, mut w: BandWork, x: u64, n: u64, count: u64, blocks: u64) -> u32 {
+    spread_pulses(mut w.mem, x, n, blocks, count, w.spread, true)
+    choose_pulses(mut w, x, n, count)
+    write_pulses(mut c, w, n, count)
+    blocks_hit(w, n, blocks)
+}
+
+/// op_pvq_search_c: the pulses that come nearest to a shape.
+priv fn choose_pulses(mut w: BandWork, x: u64, n: u64, count: u64) {
+    let signs: [bool; 180] = [false; 180]
+    for j in 0..n {
+        let v = w.mem[x + j]
+        signs[j] = v < 0.0
+        if v < 0.0 { w.mem[x + j] = -v }
+        w.pulses[j] = 0
+        w.tmp[j] = 0.0
+    }
+    let xy: f32 = 0.0
+    let yy: f32 = 0.0
+    let left = count.to_i32()
+    if count > n >> 1 {
+        let sum: f32 = 0.0
+        for j in 0..n { sum += w.mem[x + j] }
+        // silence, or a shape gone wrong
+        if !(sum > 1e-15 && sum < 64.0) {
+            w.mem[x] = 1.0
+            for j in 1..n { w.mem[x + j] = 0.0 }
+            sum = 1.0
+        }
+        let rcp = (count.to_f32() + 0.8) * (1.0 / sum)
+        for j in 0..n {
+            let p = std.f32.floor(rcp * w.mem[x + j])
+            w.pulses[j] = p.to_i32()
+            yy += p * p
+            xy += w.mem[x + j] * p
+            w.tmp[j] = p * 2.0
+            left -= w.pulses[j]
+        }
+    }
+    if left > n.to_i32() + 3 {
+        w.pulses[0] += left
+        left = 0
+    }
+    while left > 0 {
+        left -= 1
+        yy += 1.0
+        let best: u64 = 0
+        let r = xy + w.mem[x]
+        let best_num = r * r
+        let best_den = yy + w.tmp[0]
+        for j in 1..n {
+            r = xy + w.mem[x + j]
+            let num = r * r
+            let den = yy + w.tmp[j]
+            if best_den * num > den * best_num {
+                best_den = den
+                best_num = num
+                best = j
+            }
+        }
+        xy += w.mem[x + best]
+        yy += w.tmp[best]
+        w.tmp[best] += 2.0
+        w.pulses[best] += 1
+    }
+    for j in 0..n { if signs[j] { w.pulses[j] = -w.pulses[j] } }
+}
+
+/// celt_inner_prod
+@inline
+priv fn dot(x: Vec<f32>, a: u64, y: Vec<f32>, b: u64, n: u64) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..n { sum += x[a + i] * y[b + i] }
+    sum
+}
+
+/// renormalise_vector
+priv fn renormalise(mut x: Vec<f32>, at: u64, n: u64, gain: f32) {
+    let sum: f32 = 0.0
+    for i in at..at + n { sum += x[i] * x[i] }
+    let g = 1.0 / std.f32.sqrt(1e-15 + sum) * gain
+    for i in at..at + n { x[i] = g * x[i] }
+}
+
+/// celt_lcg_rand
+@inline
+@overflow(wrap)
+priv fn next_seed(seed: u32) -> u32 { 1664525 * seed + 1013904223 }
+
+const ROOT_HALF: f32 = 0.70710678
+
+/// haar1
+priv fn pair_up(mut x: Vec<f32>, at: u64, n: u64, stride: u64) {
+    for i in 0..stride {
+        for j in 0..n >> 1 {
+            let p = at + stride * 2 * j + i
+            let a = ROOT_HALF * x[p]
+            let b = ROOT_HALF * x[p + stride]
+            x[p] = a + b
+            x[p + stride] = a - b
+        }
+    }
+}
+
+/// ordery_table, from 2 blocks up
+const BLOCK_ORDER: [u64; 30] = [
+    1, 0,
+    3, 0, 2, 1,
+    7, 0, 4, 3, 6, 1, 5, 2,
+    15, 0, 8, 7, 12, 3, 11, 4, 14, 1, 9, 6, 13, 2, 10, 5,
+]
+
+/// deinterleave_hadamard: gathers each short block's samples.
+priv fn split_blocks(mut w: BandWork, at: u64, n: u64, stride: u64, ordered: bool) {
+    for i in 0..stride {
+        let to = if ordered { BLOCK_ORDER[stride - 2 + i] } else { i }
+        for j in 0..n { w.tmp[to * n + j] = w.mem[at + j * stride + i] }
+    }
+    for i in 0..n * stride { w.mem[at + i] = w.tmp[i] }
+}
+
+/// interleave_hadamard
+priv fn weave_blocks(mut w: BandWork, at: u64, n: u64, stride: u64, ordered: bool) {
+    for i in 0..stride {
+        let from = if ordered { BLOCK_ORDER[stride - 2 + i] } else { i }
+        for j in 0..n { w.tmp[j * stride + i] = w.mem[at + from * n + j] }
+    }
+    for i in 0..n * stride { w.mem[at + i] = w.tmp[i] }
+}
+
+/// celt_exp2: a quick power of 2.
+priv fn quick_exp2(x: f32) -> f32 {
+    let whole = std.f32.floor(x)
+    if !(whole >= -50.0) { return 0.0 }
+    let frac = x - whole
+    let v = 0.99992522 + frac * (0.69583354 + frac * (0.22606716 + 0.078024523 * frac))
+    std.f32.from_bits(shifted_exponent(std.f32.to_bits(v), whole.to_i32()))
+}
+
+@overflow(wrap)
+priv fn shifted_exponent(bits: u32, by: i32) -> u32 { (bits + (by.cast_unsigned() << 23)) & 0x7fffffff }
+
+/// fast_atan2f
+priv fn quick_atan2(y: f32, x: f32) -> f32 {
+    let x2 = x * x
+    let y2 = y * y
+    if x2 + y2 < 1e-18 { return 0.0 }
+    let turn: f32 = 1.5707963705062866
+    let side = if y < 0.0 { -turn } else { turn }
+    if x2 < y2 {
+        let den = (y2 + 0.67848403 * x2) * (y2 + 0.08595542 * x2)
+        return -x * y * (y2 + 0.43157974 * x2) / den + side
+    }
+    let den = (x2 + 0.67848403 * y2) * (x2 + 0.08595542 * y2)
+    x * y * (x2 + 0.43157974 * y2) / den + side - (if x * y < 0.0 { -turn } else { turn })
+}

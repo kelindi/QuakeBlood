@@ -1,0 +1,217 @@
+/// entcode.c, entdec.c, entenc.c and laplace.c of libopus: packing symbols by how likely they are.
+/// The same coder both reads and writes, as ec_ctx does.
+namespace assets
+
+/// ec_ctx. Coded symbols grow from the front of buf and plain bits from its end.
+priv struct RangeCoder {
+    buf: Vec<u8>
+    /// How much of buf is in use.
+    storage: u64
+    end_offs: u64
+    end_window: u64
+    end_bits: u32
+    total_bits: i32
+    offs: u64
+    rng: u32
+    val: u32
+    ext: u32
+    rem: i32
+    bad: bool
+    writing: bool
+}
+
+const CODE_TOP: u32 = 0x80000000
+const CODE_BOTTOM: u32 = 0x800000
+
+/// ec_dec_init with a copy of the packet.
+priv fn start_reading(mut c: RangeCoder, d: [u8]) {
+    c.buf.resize_u8(d.len(), 0)
+    c.buf.copy_from_slice(0, d, 0, d.len())
+    c.storage = d.len()
+    c.end_offs = 0
+    c.end_window = 0
+    c.end_bits = 0
+    c.total_bits = 9
+    c.offs = 0
+    c.rng = 128
+    c.bad = false
+    c.writing = false
+    c.rem = next_front(mut c)
+    c.val = (127 - (c.rem >> 1)).to_u32()
+    refill_range(mut c)
+}
+
+priv fn new_range_coder() -> RangeCoder {
+    RangeCoder { buf: [], storage: 0, end_offs: 0, end_window: 0, end_bits: 0, total_bits: 0, offs: 0, rng: CODE_TOP, val: 0, ext: 0, rem: 0, bad: false, writing: false }
+}
+
+@inline
+priv fn next_front(mut c: RangeCoder) -> i32 {
+    if c.offs >= c.storage { return 0 }
+    c.offs += 1
+    c.buf[c.offs - 1].to_i32()
+}
+
+/// ec_dec_normalize
+@inline
+@overflow(wrap)
+priv fn refill_range(mut c: RangeCoder) {
+    while c.rng <= CODE_BOTTOM {
+        c.total_bits += 8
+        c.rng <<= 8
+        let sym = c.rem
+        c.rem = next_front(mut c)
+        sym = (sym << 8 | c.rem) >> 1
+        c.val = ((c.val << 8) + (255 & ~sym).to_u32()) & (CODE_TOP - 1)
+    }
+}
+
+/// ec_decode
+@inline
+priv fn read_share(mut c: RangeCoder, total: u32) -> u32 {
+    c.ext = c.rng / total
+    total - std.num.min(c.val / c.ext + 1, total)
+}
+
+/// ec_dec_update
+@inline
+@overflow(wrap)
+priv fn took_share(mut c: RangeCoder, low: u32, high: u32, total: u32) {
+    let s = c.ext * (total - high)
+    c.val -= s
+    c.rng = if low > 0 { c.ext * (high - low) } else { c.rng - s }
+    refill_range(mut c)
+}
+
+/// ec_dec_bit_logp: a bit that is set once in 1 << odds.
+@inline
+priv fn read_flag(mut c: RangeCoder, odds: u32) -> bool {
+    let s = c.rng >> odds
+    let set = c.val < s
+    if set {
+        c.rng = s
+    } else {
+        c.val -= s
+        c.rng -= s
+    }
+    refill_range(mut c)
+    set
+}
+
+/// ec_dec_icdf: a symbol from a falling table that ends in 0.
+priv fn read_symbol(mut c: RangeCoder, table: [u8], bits: u32) -> i32 {
+    let s = c.rng
+    let r = s >> bits
+    let i: u64 = 0
+    loop {
+        let t = s
+        s = r * table[i].to_u32()
+        if c.val >= s {
+            c.val -= s
+            c.rng = t - s
+            refill_range(mut c)
+            return i.to_i32()
+        }
+        i += 1
+    }
+}
+
+/// ec_dec_uint: a number below total, each as likely.
+priv fn read_number(mut c: RangeCoder, total: u32) -> u32 {
+    let most = total - 1
+    let bits = bit_length(most)
+    if bits <= 8 {
+        let s = read_share(mut c, total)
+        took_share(mut c, s, s + 1, total)
+        return s
+    }
+    let ft = (most >> (bits - 8)) + 1
+    let s = read_share(mut c, ft)
+    took_share(mut c, s, s + 1, ft)
+    let t = s << (bits - 8) | read_plain(mut c, bits - 8)
+    if t <= most { return t }
+    c.bad = true
+    most
+}
+
+/// ec_dec_bits: plain bits from the end.
+priv fn read_plain(mut c: RangeCoder, bits: u32) -> u32 {
+    while c.end_bits < bits {
+        let v: u64 = 0
+        if c.end_offs < c.storage {
+            c.end_offs += 1
+            v = c.buf[c.storage - c.end_offs].to_u64()
+        }
+        c.end_window |= v << c.end_bits.to_u64()
+        c.end_bits += 8
+    }
+    let v = (c.end_window & ((1u64 << bits.to_u64()) - 1)).to_u32()
+    c.end_window >>= bits.to_u64()
+    c.end_bits -= bits
+    c.total_bits += bits.to_i32()
+    v
+}
+
+/// Reads a flag, or writes the given one.
+priv fn code_flag(mut c: RangeCoder, set: bool, odds: u32) -> bool {
+    if !c.writing { return read_flag(mut c, odds) }
+    write_flag(mut c, set, odds)
+    set
+}
+
+/// Reads a number below total, or writes the given one.
+priv fn code_number(mut c: RangeCoder, v: u32, total: u32) -> u32 {
+    if !c.writing { return read_number(mut c, total) }
+    write_number(mut c, v, total)
+    v
+}
+
+/// Reads plain bits, or writes the given ones.
+priv fn code_plain(mut c: RangeCoder, v: u32, bits: u32) -> u32 {
+    if !c.writing { return read_plain(mut c, bits) }
+    write_plain(mut c, v, bits)
+    v
+}
+
+/// ec_laplace_decode
+priv fn read_laplace(mut c: RangeCoder, start: u32, decay: u32) -> i32 {
+    let fs = start
+    let val: i32 = 0
+    let fl: u32 = 0
+    c.ext = c.rng >> 15
+    let fm = 32768 - std.num.min(c.val / c.ext + 1, 32768u32)
+    if fm >= fs {
+        val += 1
+        fl = fs
+        fs = ((32736 - fs) * (16384 - decay) >> 15) + 1
+        while fs > 1 && fm >= fl + 2 * fs {
+            fs *= 2
+            fl += fs
+            fs = ((fs - 2) * decay >> 15) + 1
+            val += 1
+        }
+        if fs <= 1 {
+            let di = (fm - fl) >> 1
+            val += di.to_i32()
+            fl += 2 * di
+        }
+        if fm < fl + fs { val = -val } else { fl += fs }
+    }
+    took_share(mut c, fl, std.num.min(fl + fs, 32768u32), 32768)
+    val
+}
+
+/// ec_tell: bits used so far, rounded up.
+@inline
+priv fn bits_used(c: RangeCoder) -> i32 { c.total_bits - bit_length(c.rng).to_i32() }
+
+const EIGHTHS: [u32; 8] = [35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535]
+
+/// ec_tell_frac: eighths of a bit used so far.
+priv fn eighths_used(c: RangeCoder) -> i32 {
+    let l = bit_length(c.rng)
+    let r = c.rng >> (l - 16)
+    let b = (r >> 12) - 8
+    if r > EIGHTHS[b.to_u64()] { b += 1 }
+    c.total_bits * 8 - (l * 8 + b).to_i32()
+}

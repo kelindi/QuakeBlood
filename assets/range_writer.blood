@@ -1,0 +1,229 @@
+/// entenc.c of libopus: the writing half of the range coder.
+namespace assets
+
+/// ec_enc_init with room for size bytes
+priv fn start_writing(mut c: RangeCoder, size: u64) {
+    c.buf.resize_u8(size, 0)
+    c.storage = size
+    c.end_offs = 0
+    c.end_window = 0
+    c.end_bits = 0
+    c.total_bits = 33
+    c.offs = 0
+    c.rng = CODE_TOP
+    c.val = 0
+    c.ext = 0
+    c.rem = -1
+    c.bad = false
+    c.writing = true
+}
+
+/// ec_write_byte
+priv fn put_front(mut c: RangeCoder, v: u32) {
+    if c.offs + c.end_offs >= c.storage {
+        c.bad = true
+        return
+    }
+    c.buf[c.offs] = (v & 255).to_u8()
+    c.offs += 1
+}
+
+/// ec_write_byte_at_end
+priv fn put_back(mut c: RangeCoder, v: u8) {
+    if c.offs + c.end_offs >= c.storage {
+        c.bad = true
+        return
+    }
+    c.end_offs += 1
+    c.buf[c.storage - c.end_offs] = v
+}
+
+/// ec_enc_carry_out
+priv fn carry_out(mut c: RangeCoder, v: u32) {
+    if v == 255 {
+        c.ext += 1
+        return
+    }
+    let carry = v >> 8
+    if c.rem >= 0 { put_front(mut c, c.rem.to_u32() + carry) }
+    while c.ext > 0 {
+        put_front(mut c, 255 + carry)
+        c.ext -= 1
+    }
+    c.rem = (v & 255).to_i32()
+}
+
+/// ec_enc_normalize
+priv fn push_range(mut c: RangeCoder) {
+    while c.rng <= CODE_BOTTOM {
+        carry_out(mut c, c.val >> 23)
+        c.val = (c.val << 8) & (CODE_TOP - 1)
+        c.rng <<= 8
+        c.total_bits += 8
+    }
+}
+
+/// ec_encode
+priv fn write_share(mut c: RangeCoder, low: u32, high: u32, total: u32) {
+    let r = c.rng / total
+    if low > 0 {
+        c.val += c.rng - r * (total - low)
+        c.rng = r * (high - low)
+    } else {
+        c.rng -= r * (total - high)
+    }
+    push_range(mut c)
+}
+
+/// ec_enc_bit_logp
+priv fn write_flag(mut c: RangeCoder, set: bool, odds: u32) {
+    let s = c.rng >> odds
+    if set {
+        c.val += c.rng - s
+        c.rng = s
+    } else {
+        c.rng -= s
+    }
+    push_range(mut c)
+}
+
+/// ec_enc_icdf
+priv fn write_symbol(mut c: RangeCoder, v: u64, table: [u8], bits: u32) {
+    let r = c.rng >> bits
+    if v > 0 {
+        c.val += c.rng - r * table[v - 1].to_u32()
+        c.rng = r * (table[v - 1] - table[v]).to_u32()
+    } else {
+        c.rng -= r * table[v].to_u32()
+    }
+    push_range(mut c)
+}
+
+/// ec_enc_uint
+priv fn write_number(mut c: RangeCoder, v: u32, total: u32) {
+    let most = total - 1
+    let bits = bit_length(most)
+    if bits <= 8 {
+        write_share(mut c, v, v + 1, total)
+        return
+    }
+    let low = bits - 8
+    write_share(mut c, v >> low, (v >> low) + 1, (most >> low) + 1)
+    write_plain(mut c, v & ((1u32 << low) - 1), low)
+}
+
+/// ec_enc_bits
+priv fn write_plain(mut c: RangeCoder, v: u32, bits: u32) {
+    if c.end_bits + bits > 32 {
+        while c.end_bits >= 8 {
+            put_back(mut c, (c.end_window & 255).to_u8())
+            c.end_window >>= 8
+            c.end_bits -= 8
+        }
+    }
+    c.end_window |= v.to_u64() << c.end_bits.to_u64()
+    c.end_bits += bits
+    c.total_bits += bits.to_i32()
+}
+
+/// ec_laplace_encode. Returns the number it could write, which may be nearer to 0 than v.
+priv fn write_laplace(mut c: RangeCoder, v: i32, start: u32, decay: u32) -> i32 {
+    let low: u32 = 0
+    let share = start
+    let wrote = v
+    if v != 0 {
+        let size = std.i32.abs(v)
+        low = share
+        share = (32736 - share) * (16384 - decay) >> 15
+        let i: i32 = 1
+        while share > 0 && i < size {
+            share *= 2
+            low += share + 2
+            share = share * decay >> 15
+            i += 1
+        }
+        if share == 0 {
+            let negative: i32 = if v < 0 { 1 } else { 0 }
+            let most = ((32768 - low).to_i32() + negative) >> 1
+            let more = std.num.min(size - i, most - 1)
+            low += (2 * more + 1 - negative).to_u32()
+            share = std.num.min(1, 32768 - low)
+            wrote = if v < 0 { -(i + more) } else { i + more }
+        } else {
+            share += 1
+            if v > 0 { low += share }
+        }
+    }
+    // ec_encode_bin
+    let r = c.rng >> 15
+    if low > 0 {
+        c.val += c.rng - r * (32768 - low)
+        c.rng = r * share
+    } else {
+        c.rng -= r * (32768 - share)
+    }
+    push_range(mut c)
+    wrote
+}
+
+/// ec_enc_shrink
+priv fn shrink_writing(mut c: RangeCoder, size: u64) {
+    c.buf.copy_within(size - c.end_offs, c.storage - c.end_offs, c.end_offs)
+    c.storage = size
+}
+
+/// Makes to the same as from, which has room for as many bytes.
+priv fn copy_writer(mut to: RangeCoder, from: RangeCoder) {
+    to.buf.resize_u8(from.buf.len(), 0)
+    to.buf.copy_from_slice(0, from.buf, 0, from.offs)
+    let back = from.storage - from.end_offs
+    to.buf.copy_from_slice(back, from.buf, back, from.end_offs)
+    to.storage = from.storage
+    to.end_offs = from.end_offs
+    to.end_window = from.end_window
+    to.end_bits = from.end_bits
+    to.total_bits = from.total_bits
+    to.offs = from.offs
+    to.rng = from.rng
+    to.val = from.val
+    to.ext = from.ext
+    to.rem = from.rem
+    to.bad = from.bad
+    to.writing = true
+}
+
+/// ec_enc_done
+priv fn finish_writing(mut c: RangeCoder) {
+    let left = 32 - bit_length(c.rng).to_i32()
+    let mask = (CODE_TOP - 1) >> left.to_u32()
+    let end = (c.val + mask) & ~mask
+    if (end | mask) >= c.val + c.rng {
+        left += 1
+        mask >>= 1
+        end = (c.val + mask) & ~mask
+    }
+    while left > 0 {
+        carry_out(mut c, end >> 23)
+        end = (end << 8) & (CODE_TOP - 1)
+        left -= 8
+    }
+    if c.rem >= 0 || c.ext > 0 { carry_out(mut c, 0) }
+    while c.end_bits >= 8 {
+        put_back(mut c, (c.end_window & 255).to_u8())
+        c.end_window >>= 8
+        c.end_bits -= 8
+    }
+    if c.bad { return }
+    for i in c.offs..c.storage - c.end_offs { c.buf[i] = 0 }
+    if c.end_bits > 0 {
+        if c.end_offs >= c.storage {
+            c.bad = true
+            return
+        }
+        if c.offs + c.end_offs >= c.storage && -left < c.end_bits.to_i32() {
+            c.end_window &= (1u64 << (-left).to_u64()) - 1
+            c.bad = true
+        }
+        c.buf[c.storage - c.end_offs - 1] |= (c.end_window & 255).to_u8()
+    }
+}

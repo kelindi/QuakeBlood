@@ -1,0 +1,496 @@
+/// celt_encoder.c and the writing half of quant_bands.c of libopus: one channel of sound at 48000 Hz
+/// becomes frames of CELT, as libopus writes them at complexity 6.
+namespace assets
+
+/// CELTEncoder
+priv struct CeltWriter {
+    /// Bits a second to aim for.
+    rate: i32
+    /// The last 120 samples after the pitch filter, and the last 1024 before it.
+    tail: Vec<f32>
+    past: Vec<f32>
+    filter_period: u64
+    filter_gain: f32
+    filter_tapset: u64
+    emphasis: f32
+    peak: f32
+    /// oldBandE and energyError
+    energy: Vec<f32>
+    missed: Vec<f32>
+    average: f32
+    alone_cost: f32
+    spreading: Spreading
+    sudden_frames: u32
+    last_coded: u64
+    /// vbr_reservoir, vbr_drift, vbr_offset and vbr_count
+    reservoir: i32
+    drift: i32
+    offset: i32
+    frames: i32
+    work: BandWork
+    shares: BandShares
+    transforms: CeltTransforms
+    changes: Vec<i32>
+    trial: RangeCoder
+    trial_energy: Vec<f32>
+    /// Emphasised sound, the sound before it for the pitch filter, the spectrum and spare memory
+    sound: Vec<f32>
+    whole: Vec<Vec<f32>>
+    freq: Vec<f32>
+    tmp: Vec<f32>
+    tmp_1: Vec<f32>
+}
+
+priv fn new_celt_writer() -> CeltWriter {
+    let e = CeltWriter { rate: 0, tail: Vec.filled(120, 0.0f32), past: Vec.filled(PERIOD, 0.0f32), filter_period: 0, filter_gain: 0.0, filter_tapset: 0, emphasis: 0.0, peak: 0.0, energy: Vec.filled(21, 0.0f32), missed: Vec.filled(21, 0.0f32), average: 0.0, alone_cost: 1.0, spreading: Spreading { spread: 2, average: 256, high_average: 0, tapset: 0 }, sudden_frames: 0, last_coded: 0, reservoir: 0, drift: 0, offset: 0, frames: 0, work: new_band_work(), shares: new_shares(), transforms: new_transforms(), changes: Vec.filled(21, 0i32), trial: new_range_coder(), trial_energy: Vec.filled(21, 0.0f32), sound: Vec.filled(1080, 0.0f32), whole: [Vec.filled(PERIOD + 960, 0.0f32)], freq: Vec.filled(960, 0.0f32), tmp: Vec.filled(1080, 0.0f32), tmp_1: Vec.filled(1080, 0.0f32) }
+    e
+}
+
+/// OPUS_RESET_STATE
+priv fn reset_celt_writer(mut e: CeltWriter) {
+    for v in mut e.tail { v = 0.0 }
+    for v in mut e.past { v = 0.0 }
+    for v in mut e.energy { v = 0.0 }
+    for v in mut e.missed { v = 0.0 }
+    e.filter_period = 0
+    e.filter_gain = 0.0
+    e.filter_tapset = 0
+    e.emphasis = 0.0
+    e.peak = 0.0
+    e.average = 0.0
+    e.alone_cost = 1.0
+    e.spreading = Spreading { spread: 2, average: 256, high_average: 0, tapset: 0 }
+    e.sudden_frames = 0
+    e.last_coded = 0
+    e.reservoir = 0
+    e.drift = 0
+    e.offset = 0
+    e.frames = 0
+}
+
+/// celt_maxabs16
+priv fn loudest(x: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for v in x { most = std.f32.max(most, std.f32.abs(v)) }
+    most
+}
+
+/// celt_encode_with_ec with a varying rate within bounds: writes 120 << length samples, between -1 and
+/// 1, into c, which start_writing has given room for the most bytes allowed. Returns how many it used.
+priv fn write_celt(mut e: CeltWriter, mut c: RangeCoder, pcm: [f32], length: u32) -> u64 {
+    let lm = length.to_u64()
+    let half_steps = length.to_i32()
+    let n = 120u64 << lm
+    let f = CeltShape { start: 0, end: 21, channels: 1, length }
+    let bytes = std.num.min(c.storage.to_i32(), 1275)
+    let target_rate = (e.rate * n.to_i32() + 3000) / 6000
+    let wanted = target_rate >> 6
+    let short_cost = 60 * ((400i32 >> half_steps) - 50)
+    let fair_rate = std.num.min((bytes * 400 << (3 - half_steps)) - short_cost, e.rate - short_cost)
+    bytes = std.num.min(bytes, std.num.max(2, (2 * target_rate - e.reservoir) >> 6))
+    shrink_writing(mut c, bytes.to_u64())
+    // silence
+    let peak = std.f32.max(e.peak, loudest(pcm[0..n - 120]))
+    e.peak = loudest(pcm[n - 120..n])
+    let silent = std.f32.max(peak, e.peak) <= 1.0 / 65536.0
+    write_flag(mut c, silent, 15)
+    if silent {
+        bytes = std.num.min(bytes, 2)
+        wanted = bytes
+        shrink_writing(mut c, bytes.to_u64())
+        c.total_bits += bytes * 8 - bits_used(c)
+    }
+    let room = bytes
+    let total = bytes * 8
+    // celt_preemphasis
+    for i in 0..n {
+        let x = pcm[i] * 32768.0
+        e.sound[120 + i] = x - e.emphasis
+        e.emphasis = 0.85000610 * x
+    }
+    let filtered = write_pitch(mut e, mut c, n, total, room > 12 && !silent, room)
+    // how sudden it is, and the spectrum
+    let (transient, sudden) = hear_transient(e.sound, n + 120, mut e.tmp)
+    let kept_whole = lm == 0 || bits_used(c) + 3 > total
+    if kept_whole { transient = false }
+    listen(mut e, lm, transient)
+    let loud = loudness(e.freq, lm)
+    let drift = follow_average(mut e, loud, if transient { 0.5 * half_steps.to_f32() } else { 0.0 })
+    let sharp = loud
+    if !kept_whole && !transient && grew_louder(loud, e.energy) {
+        transient = true
+        listen(mut e, lm, true)
+        loud = loudness(e.freq, lm)
+        for i in 0..21u64 { sharp[i] += 0.5 * half_steps.to_f32() }
+        sudden = 0.2
+    }
+    if !kept_whole { write_flag(mut c, transient, 3) }
+    even_out(mut e, lm)
+    // where the bits should go
+    let needs = weigh_bands(loud, sharp, e.energy, half_steps, transient, wanted)
+    let choice: u64 = 0
+    if wanted >= 15 {
+        choice = choose_changes(e.work.mem, lm, transient, std.num.max(80, 20480 / wanted + 2), sudden, needs.importance, mut e.changes, mut e.tmp, mut e.tmp_1)
+    } else {
+        for v in mut e.changes { v = if transient { 1 } else { 0 } }
+    }
+    for i in 0..21u64 { if std.f32.abs(loud[i] - e.energy[i]) < 2.0 { loud[i] -= e.missed[i] * 0.25 } }
+    write_loudness(mut e, mut c, f, loud, total, room)
+    write_changes(mut c, mut e.changes, f, transient, choice)
+    if bits_used(c) + 4 <= total {
+        if transient || room < 10 { e.spreading.spread = 2 } else { choose_spread(e.work.mem, lm, mut e.spreading, filtered, needs.weights) }
+        write_symbol(mut c, e.spreading.spread.to_u64(), SPREAD_ODDS, 5)
+    }
+    find_caps(mut e.shares, f)
+    let boosted = write_boosts(mut e.shares, mut c, f, needs.boosts, total * 8)
+    let trim: u64 = 5
+    if eighths_used(c) + 48 <= total * 8 - boosted {
+        trim = choose_trim(loud, sudden, fair_rate)
+        write_symbol(mut c, trim, TRIM_ODDS, 7)
+    }
+    bytes = settle_size(mut e, needs, FrameSize { bytes, target_rate, used: eighths_used(c), boosted, fair_rate, sudden, drift, length: half_steps, silent })
+    shrink_writing(mut c, bytes.to_u64())
+    // the bands themselves
+    let bits = bytes * 64 - eighths_used(c) - 1
+    let kept: i32 = if transient && lm >= 2 && bits >= (half_steps + 2) * 8 { 8 } else { 0 }
+    e.shares.intensity = 0
+    e.shares.dual = false
+    share_bits(mut c, mut e.shares, f, trim.to_i32(), bits - kept, e.last_coded, 20)
+    e.last_coded = if e.last_coded > 0 { std.num.min(e.last_coded + 1, std.num.max(e.last_coded - 1, e.shares.coded)) } else { e.shares.coded }
+    write_fine_loudness(mut e, mut c)
+    code_bands(mut c, mut e.work, f, e.shares, if transient { 1u32 << length } else { 1 }, e.spreading.spread, e.changes, bytes * 64 - kept)
+    if kept > 0 { write_plain(mut c, if e.sudden_frames < 2 { 1 } else { 0 }, 1) }
+    write_last_loudness(mut e, mut c, bytes * 8 - bits_used(c))
+    for i in 0..21u64 {
+        e.missed[i] = std.f32.max(-0.5, std.f32.min(0.5, e.missed[i]))
+        if silent { e.energy[i] = -28.0 }
+    }
+    e.sudden_frames = if transient || kept_whole { e.sudden_frames + 1 } else { 0 }
+    finish_writing(mut c)
+    bytes.to_u64()
+}
+
+/// run_prefilter, and the part of celt_encode_with_ec that writes what it did: takes the pitch out of
+/// the sound, which the decoder puts back.
+priv fn write_pitch(mut e: CeltWriter, mut c: RangeCoder, n: u64, total: i32, allowed: bool, room: i32) -> bool {
+    for i in 0..PERIOD { e.whole[0][i] = e.past[i] }
+    for i in 0..n { e.whole[0][PERIOD + i] = e.sound[120 + i] }
+    let pitch: u64 = 15
+    let gain: f32 = 0.0
+    if allowed {
+        let x = half_rate(e.whole, 1, PERIOD + n)
+        let found = PERIOD - search_pitch(x, PERIOD / 2, n, PERIOD - 45)
+        let (p, g) = true_pitch(x, n, found, e.filter_period, e.filter_gain)
+        pitch = std.num.min(p, PERIOD - 2)
+        gain = 0.7 * g
+    }
+    let enough: f32 = 0.2
+    if std.i64.abs(pitch.to_i64() - e.filter_period.to_i64()) * 10 > pitch.to_i64() { enough += 0.2 }
+    if room < 25 { enough += 0.1 }
+    if room < 35 { enough += 0.1 }
+    if e.filter_gain > 0.4 { enough -= 0.1 }
+    if e.filter_gain > 0.55 { enough -= 0.1 }
+    let on = gain >= std.f32.max(enough, 0.2)
+    let step: u32 = 0
+    if on {
+        if std.f32.abs(gain - e.filter_gain) < 0.1 { gain = e.filter_gain }
+        step = std.num.clamp(std.f32.floor(0.5 + gain * 32.0 / 3.0).to_i32() - 1, 0i32, 7).to_u32()
+        gain = 0.09375 * (step + 1).to_f32()
+    } else {
+        gain = 0.0
+    }
+    let tapset = e.spreading.tapset
+    e.filter_period = std.num.max(e.filter_period, 15)
+    for i in 0..120u64 { e.sound[i] = e.tail[i] }
+    remove_pitch(e.whole[0], PERIOD, mut e.sound, 120, n, PitchFilter { period: pitch, old_period: e.filter_period, gain: -gain, old_gain: -e.filter_gain, tapset, old_tapset: e.filter_tapset })
+    for i in 0..120u64 { e.tail[i] = e.sound[n + i] }
+    for i in 0..PERIOD { e.past[i] = e.whole[0][n + i] }
+    e.filter_period = pitch
+    e.filter_gain = gain
+    e.filter_tapset = tapset
+    if on {
+        write_flag(mut c, true, 1)
+        let v = pitch.to_u32() + 1
+        let octave = bit_length(v) - 5
+        write_number(mut c, octave, 6)
+        write_plain(mut c, v - (16u32 << octave), 4 + octave)
+        write_plain(mut c, step, 3)
+        write_symbol(mut c, tapset, SMALL_ODDS, 2)
+    } else if bits_used(c) + 16 <= total {
+        write_flag(mut c, false, 1)
+    }
+    on
+}
+
+/// comb_filter from one place to another
+priv fn remove_pitch(x: Vec<f32>, at: u64, mut y: Vec<f32>, to: u64, n: u64, p: PitchFilter) {
+    for i in 0..n { y[to + i] = x[at + i] }
+    if p.old_gain == 0.0 && p.gain == 0.0 { return }
+    let t0 = std.num.max(p.old_period, 15)
+    let t1 = std.num.max(p.period, 15)
+    let (g00, g01, g02) = filter_taps(p.old_gain, p.old_tapset)
+    let (g10, g11, g12) = filter_taps(p.gain, p.tapset)
+    let fading: u64 = if p.old_gain == p.gain && t0 == t1 && p.old_tapset == p.tapset { 0 } else { 120 }
+    for k in 0..fading {
+        let i = at + k
+        let f = WINDOW[k] * WINDOW[k]
+        y[to + k] = x[i] + (1.0 - f) * g00 * x[i - t0] + (1.0 - f) * g01 * (x[i - t0 + 1] + x[i - t0 - 1]) + (1.0 - f) * g02 * (x[i - t0 + 2] + x[i - t0 - 2]) + f * g10 * x[i - t1] + f * g11 * (x[i - t1 + 1] + x[i - t1 - 1]) + f * g12 * (x[i - t1 + 2] + x[i - t1 - 2])
+    }
+    if p.gain == 0.0 { return }
+    for k in fading..n {
+        let i = at + k
+        y[to + k] = x[i] + g10 * x[i - t1] + g11 * (x[i - t1 + 1] + x[i - t1 - 1]) + g12 * (x[i - t1 + 2] + x[i - t1 - 2])
+    }
+}
+
+/// compute_mdcts: the spectrum of the frame, whole or as interleaved short blocks.
+priv fn listen(mut e: CeltWriter, lm: u64, transient: bool) {
+    if transient {
+        let blocks = 1u64 << lm
+        for b in 0..blocks { spectrum_of(e.transforms, e.sound, b * 120, mut e.freq, b, blocks, 3, mut e.tmp) }
+    } else {
+        spectrum_of(e.transforms, e.sound, 0, mut e.freq, 0, 1, 3 - lm, mut e.tmp)
+    }
+}
+
+/// compute_band_energies
+@inline
+priv fn band_energy(freq: Vec<f32>, lm: u64, i: u64) -> f32 {
+    let from = BANDS[i] << lm
+    std.f32.sqrt(1e-27 + dot(freq, from, freq, from, (BANDS[i + 1] - BANDS[i]) << lm))
+}
+
+/// amp2Log2 of compute_band_energies
+priv fn loudness(freq: Vec<f32>, lm: u64) -> [f32; 21] {
+    let out: [f32; 21] = [0.0; 21]
+    for i in 0..21u64 { out[i] = quick_log2(band_energy(freq, lm, i)) - BAND_MEANS[i] }
+    out
+}
+
+/// normalise_bands: the shapes of the bands without their loudness.
+priv fn even_out(mut e: CeltWriter, lm: u64) {
+    for i in 0..21u64 {
+        let g = 1.0 / (1e-27 + band_energy(e.freq, lm, i))
+        for j in BANDS[i] << lm..BANDS[i + 1] << lm { e.work.mem[j] = e.freq[j] * g }
+    }
+}
+
+/// temporal_vbr: how much louder this frame is than those before.
+priv fn follow_average(mut e: CeltWriter, loud: [f32], offset: f32) -> f32 {
+    let follow: f32 = -10.0
+    let sum: f32 = 0.0
+    for v in loud {
+        follow = std.f32.max(follow - 1.0, v - offset)
+        sum += follow
+    }
+    let drift = std.f32.min(3.0, std.f32.max(-1.5, sum / 21.0 - e.average))
+    e.average += 0.02 * drift
+    drift
+}
+
+/// quant_coarse_energy: tries with and without the frame before, and keeps the cheaper.
+priv fn write_loudness(mut e: CeltWriter, mut c: RangeCoder, f: CeltShape, loud: [f32], total: i32, room: i32) {
+    let change: f32 = 0.0
+    for i in 0..21u64 {
+        let d = loud[i] - e.energy[i]
+        change += d * d
+    }
+    change = std.f32.min(200.0, change)
+    let two = bits_used(c) + 3 <= total
+    let steepest = std.f32.min(16.0, 0.125 * room.to_f32())
+    let missed: [f32; 21] = [0.0; 21]
+    let trial_missed: [f32; 21] = [0.0; 21]
+    let bad_alone: i32 = 0
+    if two {
+        copy_writer(mut e.trial, c)
+        for i in 0..21u64 { e.trial_energy[i] = e.energy[i] }
+        bad_alone = try_loudness(mut e.trial, mut e.trial_energy, mut trial_missed, f, loud, total, true, steepest)
+    }
+    let bad = try_loudness(mut c, mut e.energy, mut missed, f, loud, total, false, steepest)
+    if two && (bad_alone < bad || bad_alone == bad && eighths_used(c) > eighths_used(e.trial)) {
+        copy_writer(mut c, e.trial)
+        for i in 0..21u64 { e.energy[i] = e.trial_energy[i] }
+        missed = trial_missed
+        e.alone_cost = change
+    } else {
+        let k = FORECAST[f.length.to_u64()]
+        e.alone_cost = k * k * e.alone_cost + change
+    }
+    for i in 0..21u64 { e.missed[i] = missed[i] }
+}
+
+/// quant_coarse_energy_impl. Returns how far it had to stray.
+priv fn try_loudness(mut c: RangeCoder, mut energy: Vec<f32>, mut missed: [f32; 21], f: CeltShape, loud: [f32], total: i32, alone: bool, steepest: f32) -> i32 {
+    let lm = f.length.to_u64()
+    if bits_used(c) + 3 <= total { write_flag(mut c, alone, 3) }
+    let odds = lm * 84
+    let coef = FORECAST[lm]
+    let beta = CARRY[lm]
+    if alone {
+        odds += 42
+        coef = 0.0
+        beta = CARRY_ALONE
+    }
+    let strayed: i32 = 0
+    let prev: f32 = 0.0
+    for i in 0..21u64 {
+        let old = std.f32.max(-9.0, energy[i])
+        let want = loud[i] - coef * old - prev
+        let qi = std.f32.floor(0.5 + want).to_i32()
+        let lowest = std.f32.max(-28.0, energy[i]) - steepest
+        if qi < 0 && loud[i] < lowest { qi = std.num.min(0, qi + (lowest - loud[i]).to_i32()) }
+        let first = qi
+        let tell = bits_used(c)
+        let left = total - tell - 3 * (21 - i.to_i32())
+        if i != 0 && left < 30 {
+            if left < 24 { qi = std.num.min(1, qi) }
+            if left < 16 { qi = std.num.max(-1, qi) }
+        }
+        if total - tell >= 15 {
+            qi = write_laplace(mut c, qi, LOUDNESS_ODDS[odds + i * 2] << 7, LOUDNESS_ODDS[odds + i * 2 + 1] << 6)
+        } else if total - tell >= 2 {
+            qi = std.num.max(-1, std.num.min(qi, 1))
+            write_symbol(mut c, if qi < 0 { 1 } else { 2 * qi.to_u64() }, SMALL_ODDS, 2)
+        } else if total - tell >= 1 {
+            qi = std.num.min(0, qi)
+            write_flag(mut c, qi != 0, 1)
+        } else {
+            qi = -1
+        }
+        let q = qi.to_f32()
+        missed[i] = want - q
+        strayed += std.i32.abs(first - qi)
+        energy[i] = coef * old + prev + q
+        prev = prev + q - beta * q
+    }
+    strayed
+}
+
+/// quant_fine_energy
+priv fn write_fine_loudness(mut e: CeltWriter, mut c: RangeCoder) {
+    for i in 0..21u64 {
+        let bits = e.shares.fine[i]
+        if bits <= 0 { continue }
+        let most = 1i32 << bits
+        let q = std.num.clamp(std.f32.floor((e.missed[i] + 0.5) * most.to_f32()).to_i32(), 0i32, most - 1)
+        write_plain(mut c, q.to_u32(), bits.to_u32())
+        let offset = (q.to_f32() + 0.5) * (1i32 << (14 - bits)).to_f32() * (1.0 / 16384.0) - 0.5
+        e.energy[i] += offset
+        e.missed[i] -= offset
+    }
+}
+
+/// quant_energy_finalise
+priv fn write_last_loudness(mut e: CeltWriter, mut c: RangeCoder, bits: i32) {
+    let left = bits
+    for later in [false, true] {
+        for i in 0..21u64 {
+            if left < 1 { break }
+            if e.shares.fine[i] >= 8 || e.shares.later[i] != later { continue }
+            let up = !(e.missed[i] < 0.0)
+            write_plain(mut c, if up { 1 } else { 0 }, 1)
+            let offset = (if up { 0.5f32 } else { -0.5 }) * (1i32 << (13 - e.shares.fine[i])).to_f32() * (1.0 / 16384.0)
+            e.energy[i] += offset
+            e.missed[i] -= offset
+            left -= 1
+        }
+    }
+}
+
+/// tf_encode. Turns the choices in changes into what the bands need.
+priv fn write_changes(mut c: RangeCoder, mut changes: Vec<i32>, f: CeltShape, transient: bool, choice: u64) {
+    let budget = c.storage.to_i32() * 8
+    let tell = bits_used(c)
+    let odds: u32 = if transient { 2 } else { 4 }
+    let choose = f.length > 0 && tell + odds.to_i32() + 1 <= budget
+    if choose { budget -= 1 }
+    let row = f.length.to_u64() * 8
+    if transient { row += 4 }
+    let changed: u64 = 0
+    let now: i32 = 0
+    for i in 0..21u64 {
+        if tell + odds.to_i32() <= budget {
+            write_flag(mut c, changes[i] != now, odds)
+            tell = bits_used(c)
+            now = changes[i]
+            if now != 0 { changed = 1 }
+        } else {
+            changes[i] = now
+        }
+        odds = if transient { 4 } else { 5 }
+    }
+    if choose && TIME_FREQUENCY[row + changed] != TIME_FREQUENCY[row + 2 + changed] {
+        write_flag(mut c, choice == 1, 1)
+        row += 2 * choice
+    }
+    for v in mut changes { v = TIME_FREQUENCY[row + v.to_u64()] }
+}
+
+/// The part of celt_encode_with_ec that writes the extra bits of bands. Returns their sum in eighths.
+priv fn write_boosts(mut s: BandShares, mut c: RangeCoder, f: CeltShape, boosts: [i32], total: i32) -> i32 {
+    let odds: u32 = 6
+    let sum: i32 = 0
+    let tell = eighths_used(c)
+    for i in 0..21u64 {
+        let width = band_width(i) << f.length.to_i32()
+        let step = std.num.min(width << 3, std.num.max(48, width))
+        let now = odds
+        let boost: i32 = 0
+        let j: i32 = 0
+        while tell + (now << 3).to_i32() < total - sum && boost < s.caps[i] {
+            let more = j < boosts[i]
+            write_flag(mut c, more, now)
+            tell = eighths_used(c)
+            if !more { break }
+            boost += step
+            sum += step
+            now = 1
+            j += 1
+        }
+        if j > 0 { odds = std.num.max(2, odds - 1) }
+        s.offsets[i] = boost
+    }
+    sum
+}
+
+/// What settle_size needs to know of a frame.
+@derive(Copy)
+priv struct FrameSize { bytes: i32, target_rate: i32, used: i32, boosted: i32, fair_rate: i32, sudden: f32, drift: f32, length: i32, silent: bool }
+
+/// compute_vbr and the part of celt_encode_with_ec around it: how many bytes this frame gets.
+priv fn settle_size(mut e: CeltWriter, needs: BandNeeds, s: FrameSize) -> i32 {
+    let bytes = std.num.min(s.bytes, 1275i32 >> (3 - s.length))
+    let base = s.target_rate - 480 + (e.offset >> (3 - s.length))
+    let target = base + needs.total - (19i32 << s.length)
+    target += ((s.sudden - 0.044) * target.to_f32()).to_i32()
+    let deepest = ((60i32 << s.length << 3).to_f32() * needs.depth).to_i32()
+    target = std.num.min(target, std.num.max(deepest, target >> 2))
+    target = base + (0.67f32 * (target - base).to_f32()).to_i32()
+    if s.sudden < 0.2 {
+        let amount = 0.0000031f32 * std.num.clamp(96000 - s.fair_rate, 0i32, 32000).to_f32()
+        target += (s.drift * amount * target.to_f32()).to_i32()
+    }
+    target = std.num.min(2 * base, target) + s.used
+    let least = ((s.used + s.boosted + 63) >> 6) + 2
+    let out = std.num.min(bytes, std.num.max(least, (target + 32) >> 6))
+    let delta = target - s.target_rate
+    target = out << 6
+    if s.silent {
+        out = 2
+        target = 128
+        delta = 0
+    }
+    let alpha: f32 = 0.001
+    if e.frames < 970 {
+        e.frames += 1
+        alpha = 1.0 / (e.frames + 20).to_f32()
+    }
+    e.reservoir += target - s.target_rate
+    e.drift += (alpha * (delta * (1i32 << (3 - s.length)) - e.offset - e.drift).to_f32()).to_i32()
+    e.offset = -e.drift
+    if e.reservoir < 0 {
+        if !s.silent { out += -e.reservoir / 64 }
+        e.reservoir = 0
+    }
+    std.num.min(bytes, out)
+}

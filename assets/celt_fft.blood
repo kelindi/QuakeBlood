@@ -1,0 +1,310 @@
+/// kiss_fft.c and mdct.c of libopus: from a spectrum back to sound.
+namespace assets
+
+/// The radix and the size below it of each step of a transform, first to last.
+@derive(Copy)
+priv struct FftStep { radix: u64, size: u64, copies: u64 }
+
+/// kiss_fft_state and mdct_lookup for blocks of 960, 480, 240 and 120 samples.
+priv struct CeltTransforms { steps: Vec<Vec<FftStep>>, order: Vec<Vec<u32>> }
+
+priv fn new_transforms() -> CeltTransforms {
+    let radixes: Vec<Vec<u64>> = [[5, 3, 4, 2, 4], [5, 3, 4, 4], [5, 3, 2, 4], [5, 3, 4]]
+    let steps: Vec<Vec<FftStep>> = []
+    let order: Vec<Vec<u32>> = []
+    for s in 0..4u64 {
+        let size = 480u64 >> s
+        let list: Vec<FftStep> = []
+        let left = size
+        let copies: u64 = 1
+        for r in radixes[s] {
+            left /= r
+            list.push(FftStep { radix: r, size: left, copies })
+            copies *= r
+        }
+        let places: Vec<u32> = []
+        for i in 0..size {
+            let rest = i
+            let to: u64 = 0
+            for step in list {
+                to += rest % step.radix * step.size
+                rest /= step.radix
+            }
+            places.push(to.to_u32())
+        }
+        steps.push(move list)
+        order.push(move places)
+    }
+    CeltTransforms { steps, order }
+}
+
+/// opus_fft_impl on pairs of numbers from x[at].
+priv fn run_fft(t: CeltTransforms, kind: u64, mut x: Vec<f32>, at: u64) {
+    let i = t.steps[kind].len()
+    while i > 0 {
+        i -= 1
+        let s = t.steps[kind][i]
+        let apart = s.size * s.radix
+        let stride = s.copies << kind
+        match s.radix {
+            2 => { for c in 0..s.copies { fft_two(mut x, at + c * 16) } },
+            3 => { for c in 0..s.copies { fft_three(mut x, at + c * apart * 2, s.size, stride) } },
+            4 => {
+                if s.size == 1 {
+                    for c in 0..s.copies { fft_last_four(mut x, at + c * 8) }
+                } else {
+                    for c in 0..s.copies { fft_four(mut x, at + c * apart * 2, s.size, stride) }
+                }
+            },
+            _ => { for c in 0..s.copies { fft_five(mut x, at + c * apart * 2, s.size, stride) } },
+        }
+    }
+}
+
+const HALF_ROOT: f32 = 0.7071067812
+
+/// kf_bfly2, which only ever has four pairs
+priv fn fft_two(mut x: Vec<f32>, a: u64) {
+    for j in 0..4u64 {
+        let p = a + j * 2
+        let r = x[p + 8]
+        let i = x[p + 9]
+        let tr = r
+        let ti = i
+        if j == 1 {
+            tr = (r + i) * HALF_ROOT
+            ti = (i - r) * HALF_ROOT
+        } else if j == 2 {
+            tr = i
+            ti = -r
+        } else if j == 3 {
+            tr = (i - r) * HALF_ROOT
+            ti = -(i + r) * HALF_ROOT
+        }
+        x[p + 8] = x[p] - tr
+        x[p + 9] = x[p + 1] - ti
+        x[p] += tr
+        x[p + 1] += ti
+    }
+}
+
+/// kf_bfly4 with m of 1
+priv fn fft_last_four(mut x: Vec<f32>, a: u64) {
+    let r0 = x[a] - x[a + 4]
+    let i0 = x[a + 1] - x[a + 5]
+    x[a] += x[a + 4]
+    x[a + 1] += x[a + 5]
+    let r1 = x[a + 2] + x[a + 6]
+    let i1 = x[a + 3] + x[a + 7]
+    x[a + 4] = x[a] - r1
+    x[a + 5] = x[a + 1] - i1
+    x[a] += r1
+    x[a + 1] += i1
+    r1 = x[a + 2] - x[a + 6]
+    i1 = x[a + 3] - x[a + 7]
+    x[a + 2] = r0 + i1
+    x[a + 3] = i0 - r1
+    x[a + 6] = r0 - i1
+    x[a + 7] = i0 + r1
+}
+
+/// kf_bfly4
+priv fn fft_four(mut x: Vec<f32>, a: u64, m: u64, stride: u64) {
+    for j in 0..m {
+        let p = a + j * 2
+        let q = p + m * 2
+        let s = q + m * 2
+        let u = s + m * 2
+        let t = j * stride * 2
+        let r0 = x[q] * FFT_WAVES[t] - x[q + 1] * FFT_WAVES[t + 1]
+        let i0 = x[q] * FFT_WAVES[t + 1] + x[q + 1] * FFT_WAVES[t]
+        let r1 = x[s] * FFT_WAVES[t * 2] - x[s + 1] * FFT_WAVES[t * 2 + 1]
+        let i1 = x[s] * FFT_WAVES[t * 2 + 1] + x[s + 1] * FFT_WAVES[t * 2]
+        let r2 = x[u] * FFT_WAVES[t * 3] - x[u + 1] * FFT_WAVES[t * 3 + 1]
+        let i2 = x[u] * FFT_WAVES[t * 3 + 1] + x[u + 1] * FFT_WAVES[t * 3]
+        let r5 = x[p] - r1
+        let i5 = x[p + 1] - i1
+        x[p] += r1
+        x[p + 1] += i1
+        let r3 = r0 + r2
+        let i3 = i0 + i2
+        let r4 = r0 - r2
+        let i4 = i0 - i2
+        x[s] = x[p] - r3
+        x[s + 1] = x[p + 1] - i3
+        x[p] += r3
+        x[p + 1] += i3
+        x[q] = r5 + i4
+        x[q + 1] = i5 - r4
+        x[u] = r5 - i4
+        x[u + 1] = i5 + r4
+    }
+}
+
+/// kf_bfly3
+priv fn fft_three(mut x: Vec<f32>, a: u64, m: u64, stride: u64) {
+    let turn = FFT_WAVES[stride * m * 2 + 1]
+    for j in 0..m {
+        let p = a + j * 2
+        let q = p + m * 2
+        let s = q + m * 2
+        let t = j * stride * 2
+        let r1 = x[q] * FFT_WAVES[t] - x[q + 1] * FFT_WAVES[t + 1]
+        let i1 = x[q] * FFT_WAVES[t + 1] + x[q + 1] * FFT_WAVES[t]
+        let r2 = x[s] * FFT_WAVES[t * 2] - x[s + 1] * FFT_WAVES[t * 2 + 1]
+        let i2 = x[s] * FFT_WAVES[t * 2 + 1] + x[s + 1] * FFT_WAVES[t * 2]
+        let r3 = r1 + r2
+        let i3 = i1 + i2
+        let r0 = (r1 - r2) * turn
+        let i0 = (i1 - i2) * turn
+        let r = x[p] - r3 * 0.5
+        let i = x[p + 1] - i3 * 0.5
+        x[p] += r3
+        x[p + 1] += i3
+        x[s] = r + i0
+        x[s + 1] = i - r0
+        x[q] = r - i0
+        x[q + 1] = i + r0
+    }
+}
+
+/// kf_bfly5
+priv fn fft_five(mut x: Vec<f32>, a: u64, m: u64, stride: u64) {
+    let yar = FFT_WAVES[stride * m * 2]
+    let yai = FFT_WAVES[stride * m * 2 + 1]
+    let ybr = FFT_WAVES[stride * m * 4]
+    let ybi = FFT_WAVES[stride * m * 4 + 1]
+    for j in 0..m {
+        let p0 = a + j * 2
+        let p1 = p0 + m * 2
+        let p2 = p1 + m * 2
+        let p3 = p2 + m * 2
+        let p4 = p3 + m * 2
+        let t = j * stride * 2
+        let r0 = x[p0]
+        let i0 = x[p0 + 1]
+        let r1 = x[p1] * FFT_WAVES[t] - x[p1 + 1] * FFT_WAVES[t + 1]
+        let i1 = x[p1] * FFT_WAVES[t + 1] + x[p1 + 1] * FFT_WAVES[t]
+        let r2 = x[p2] * FFT_WAVES[t * 2] - x[p2 + 1] * FFT_WAVES[t * 2 + 1]
+        let i2 = x[p2] * FFT_WAVES[t * 2 + 1] + x[p2 + 1] * FFT_WAVES[t * 2]
+        let r3 = x[p3] * FFT_WAVES[t * 3] - x[p3 + 1] * FFT_WAVES[t * 3 + 1]
+        let i3 = x[p3] * FFT_WAVES[t * 3 + 1] + x[p3 + 1] * FFT_WAVES[t * 3]
+        let r4 = x[p4] * FFT_WAVES[t * 4] - x[p4 + 1] * FFT_WAVES[t * 4 + 1]
+        let i4 = x[p4] * FFT_WAVES[t * 4 + 1] + x[p4 + 1] * FFT_WAVES[t * 4]
+        let r7 = r1 + r4
+        let i7 = i1 + i4
+        let r10 = r1 - r4
+        let i10 = i1 - i4
+        let r8 = r2 + r3
+        let i8 = i2 + i3
+        let r9 = r2 - r3
+        let i9 = i2 - i3
+        x[p0] = r0 + (r7 + r8)
+        x[p0 + 1] = i0 + (i7 + i8)
+        let r5 = r0 + (r7 * yar + r8 * ybr)
+        let i5 = i0 + (i7 * yar + i8 * ybr)
+        let r6 = i10 * yai + i9 * ybi
+        let i6 = -(r10 * yai + r9 * ybi)
+        x[p1] = r5 - r6
+        x[p1 + 1] = i5 - i6
+        x[p4] = r5 + r6
+        x[p4 + 1] = i5 + i6
+        let r11 = r0 + (r7 * ybr + r8 * yar)
+        let i11 = i0 + (i7 * ybr + i8 * yar)
+        let r12 = i9 * yai - i10 * ybi
+        let i12 = r10 * ybi - r9 * yai
+        x[p2] = r11 + r12
+        x[p2 + 1] = i11 + i12
+        x[p3] = r11 - r12
+        x[p3 + 1] = i11 - i12
+    }
+}
+
+/// Where the cosines of a length start in MDCT_WAVES.
+priv fn waves_at(kind: u64) -> u64 { 1920 - (1920u64 >> kind) }
+
+/// clt_mdct_backward: every stride-th number of from[at..] becomes sound at out[to..], blended with
+/// the 120 samples there from the block before. kind halves the length of 960 that many times.
+priv fn sound_of(t: CeltTransforms, from: Vec<f32>, at: u64, stride: u64, mut out: Vec<f32>, to: u64, kind: u64) {
+    let n2 = 960u64 >> kind
+    let n4 = n2 / 2
+    let w = waves_at(kind)
+    let y = to + 60
+    for i in 0..n4 {
+        let rev = y + t.order[kind][i].to_u64() * 2
+        let a = from[at + i * 2 * stride]
+        let b = from[at + stride * (n2 - 1 - i * 2)]
+        out[rev + 1] = b * MDCT_WAVES[w + i] + a * MDCT_WAVES[w + n4 + i]
+        out[rev] = a * MDCT_WAVES[w + i] - b * MDCT_WAVES[w + n4 + i]
+    }
+    run_fft(t, kind, mut out, y)
+    for i in 0..(n4 + 1) >> 1 {
+        let low = y + i * 2
+        let high = y + n2 - 2 - i * 2
+        let re = out[low + 1]
+        let im = out[low]
+        let t0 = MDCT_WAVES[w + i]
+        let t1 = MDCT_WAVES[w + n4 + i]
+        let yr = re * t0 + im * t1
+        let yi = re * t1 - im * t0
+        re = out[high + 1]
+        im = out[high]
+        out[low] = yr
+        out[high + 1] = yi
+        t0 = MDCT_WAVES[w + n4 - i - 1]
+        t1 = MDCT_WAVES[w + n2 - i - 1]
+        yr = re * t0 + im * t1
+        yi = re * t1 - im * t0
+        out[high] = yr
+        out[low + 1] = yi
+    }
+    for i in 0..60u64 {
+        let a = out[to + 119 - i]
+        let b = out[to + i]
+        out[to + i] = WINDOW[119 - i] * b - WINDOW[i] * a
+        out[to + 119 - i] = WINDOW[i] * b + WINDOW[119 - i] * a
+    }
+}
+
+/// clt_mdct_forward: the sound at from[at..], 120 samples longer than the block, becomes every stride-th
+/// number of out[to..]. work holds the numbers on the way.
+priv fn spectrum_of(t: CeltTransforms, from: Vec<f32>, at: u64, mut out: Vec<f32>, to: u64, stride: u64, kind: u64, mut work: Vec<f32>) {
+    let n2 = 960u64 >> kind
+    let n4 = n2 / 2
+    let w = waves_at(kind)
+    let scale = MDCT_SCALES[kind]
+    for i in 0..n4 {
+        let up = at + 60 + 2 * i
+        let down = at + 59 + n2 - 2 * i
+        let re = from[down]
+        let im = from[up]
+        if i < 30 {
+            let w1 = WINDOW[60 + 2 * i]
+            let w2 = WINDOW[59 - 2 * i]
+            re = w2 * from[up + n2] + w1 * from[down]
+            im = w1 * from[up] - w2 * from[down - n2]
+        } else if i >= n4 - 30 {
+            let k = 2 * (i + 30 - n4)
+            let w1 = WINDOW[k]
+            let w2 = WINDOW[119 - k]
+            re = -(w1 * from[up - n2]) + w2 * from[down]
+            im = w2 * from[up] + w1 * from[down + n2]
+        }
+        let t0 = MDCT_WAVES[w + i]
+        let t1 = MDCT_WAVES[w + n4 + i]
+        let place = t.order[kind][i].to_u64() * 2
+        work[place] = scale * (re * t0 - im * t1)
+        work[place + 1] = scale * (im * t0 + re * t1)
+    }
+    run_fft(t, kind, mut work, 0)
+    for i in 0..n4 {
+        let re = work[2 * i]
+        let im = work[2 * i + 1]
+        let t0 = MDCT_WAVES[w + i]
+        let t1 = MDCT_WAVES[w + n4 + i]
+        out[to + 2 * i * stride] = im * t1 - re * t0
+        out[to + (n2 - 1 - 2 * i) * stride] = re * t1 + im * t0
+    }
+}
+
+const MDCT_SCALES: [f32; 4] = [0.002083333, 0.004166667, 0.008333333, 0.016666667]

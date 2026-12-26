@@ -1,0 +1,234 @@
+/// PLC.c and CNG.c of SILK in libopus: sound for lost frames, and quiet noise beneath it.
+namespace assets
+
+/// The rooms silk_decode_core and silk_PLC_conceal work in.
+priv struct SilkRoom {
+    /// sLTP, sLTP_Q15, sLPC_Q14 with the 16 numbers before it, and pulses
+    before: Vec<i32>
+    repeat: Vec<i32>
+    synth: Vec<i32>
+    pulses: Vec<i32>
+}
+
+priv fn new_silk_room() -> SilkRoom { SilkRoom { before: Vec.filled(320, 0i32), repeat: Vec.filled(640, 0i32), synth: Vec.filled(336, 0i32), pulses: Vec.filled(320, 0i32) } }
+
+/// silk_PLC_Reset, when the rate has changed
+priv fn reset_loss(mut s: SilkChannel) {
+    if s.rate == s.loss.rate { return }
+    s.loss.lag = (s.length << 7).to_i32()
+    s.loss.gains = [65536; 2]
+    s.loss.part = 20
+    s.loss.parts = 2
+    s.loss.rate = s.rate
+}
+
+/// silk_PLC for a frame that came: silk_PLC_update
+@overflow(wrap)
+priv fn note_frame(mut s: SilkChannel) {
+    reset_loss(mut s)
+    s.kind = s.said.kind
+    let best: i32 = 0
+    for i in 0..5u64 { s.loss.repeats[i] = 0 }
+    if s.said.kind == 2 {
+        let last = s.parts - 1
+        for j in 0..s.parts {
+            if (j * s.part).to_i32() >= s.plan.lags[last] { break }
+            let sum: i32 = 0
+            for i in 0..5u64 { sum += s.plan.repeats[(last - j) * 5 + i] }
+            if sum > best {
+                best = sum
+                s.loss.lag = s.plan.lags[last - j] << 8
+            }
+        }
+        best = low_short(best)
+        if best < 11469 {
+            best = (low_short(best) * low_short((11469i32 << 10) / std.num.max(best, 1))) >> 10
+        } else if best > 15565 {
+            best = (low_short(best) * low_short((15565i32 << 14) / best)) >> 14
+        }
+        s.loss.repeats[2] = low_short(best)
+    } else {
+        s.loss.lag = (s.rate * 18) << 8
+    }
+    for i in 0..s.order { s.loss.filter[i] = s.plan.filter_2[i] }
+    s.loss.repeat_scale = s.plan.repeat_scale
+    s.loss.gains = [s.plan.gains[s.parts - 2], s.plan.gains[s.parts - 1]]
+    s.loss.part = s.part
+    s.loss.parts = s.parts
+}
+
+/// silk_PLC_energy for one of the last two parts of the frame
+@overflow(wrap)
+priv fn drive_energy(s: SilkChannel, mut room: SilkRoom, k: u64, gain: i32) -> (i32, i32) {
+    let from = (k + s.parts - 2) * s.part
+    for i in 0..s.part { room.before[i] = to_short(mul_long(s.drive[from + i], gain) >> 8) }
+    energy_of(room.before, 0, s.part)
+}
+
+/// silk_PLC for a lost frame: silk_PLC_conceal
+@overflow(wrap)
+priv fn conceal_frame(mut s: SilkChannel, mut room: SilkRoom, mut out: Vec<i32>, at: u64) {
+    reset_loss(mut s)
+    let gain_0 = s.loss.gains[0] >> 6
+    let gain_1 = s.loss.gains[1] >> 6
+    if s.fresh { wipe(mut s.loss.filter) }
+    let (energy_1, shift_1) = drive_energy(s, mut room, 0, gain_0)
+    let (energy_2, shift_2) = drive_energy(s, mut room, 1, gain_1)
+    let whole = s.loss.parts * s.loss.part
+    let noise_end = if (energy_1 >> shift_2) < (energy_2 >> shift_1) { whole - s.loss.part } else { whole }
+    let noise_from = std.u64.saturating_sub(noise_end, 128)
+    let noise = s.loss.noise
+    let again = s.lost > 0
+    let hold: i32 = if again { 31130 } else { 32440 }
+    let fade: i32 = if s.kind == 2 { if again { 26214 } else { 31130 } } else if again { 29491 } else { 32440 }
+    soften_short(mut s.loss.filter, s.order, 64881)
+    if !again {
+        noise = 16384
+        if s.kind == 2 {
+            for i in 0..5u64 { noise = low_short(noise - s.loss.repeats[i]) }
+            noise = std.num.max(3277, noise)
+            noise = low_short((noise * s.loss.repeat_scale) >> 14)
+        } else {
+            let g = std.num.min((1i32 << 30) >> 3, filter_gain(s.loss.filter, s.order))
+            g = std.num.max((1i32 << 30) >> 8, g) << 3
+            fade = mul_short(g, fade) >> 14
+        }
+    }
+    let seed = s.loss.seed
+    let lag = shift_round(s.loss.lag, 8).to_u64()
+    let from = s.memory - lag - s.order - 2
+    take_expected(s.past, from, s.memory - from, s.loss.filter, s.order, mut room.before, from)
+    let inverse = std.num.min(rough_inverse(s.loss.gains[1], 46), std.i32.MAX >> 1)
+    for i in from + s.order..s.memory { room.repeat[i] = mul_short(inverse, room.before[i]) }
+    let place = s.memory
+    for _ in 0..s.parts {
+        for _ in 0..s.part {
+            let v: i32 = 2
+            for j in 0..5u64 { v = add_mul_short(v, room.repeat[place + 2 - lag - j], s.loss.repeats[j]) }
+            seed = next_noise(seed)
+            let pick = ((seed >> 25) & 127).to_u64()
+            room.repeat[place] = add_mul_short(v, s.drive[noise_from + pick], noise) << 2
+            place += 1
+        }
+        for j in 0..5u64 { s.loss.repeats[j] = (hold * s.loss.repeats[j]) >> 15 }
+        noise = low_short((noise * low_short(fade)) >> 15)
+        s.loss.lag = std.num.min(add_mul_short(s.loss.lag, s.loss.lag, 655), (18 * s.rate) << 8)
+        lag = shift_round(s.loss.lag, 8).to_u64()
+    }
+    for i in 0..16u64 { room.synth[i] = s.tail[i] }
+    for i in 0..s.length {
+        let v = expect_next(room.synth, i + 16, s.loss.filter, s.order)
+        room.synth[16 + i] = add_full(room.repeat[s.memory + i], shift_full(v, 4))
+        out[at + i] = to_short(shift_round(mul_long(room.synth[16 + i], gain_1), 8))
+    }
+    for i in 0..16u64 { s.tail[i] = room.synth[s.length + i] }
+    s.loss.seed = seed
+    s.loss.noise = noise
+    s.plan.lags = [lag.to_i32(); 4]
+    s.lost += 1
+}
+
+/// The sum over the last numbers before synth[at] that every SILK filter runs on.
+@inline
+@overflow(wrap)
+priv fn expect_next(synth: [i32], at: u64, filter: [i32], order: u64) -> i32 {
+    let v = (order >> 1).to_i32()
+    for j in 0..order { v = add_mul_short(v, synth[at - 1 - j], filter[j]) }
+    v
+}
+
+/// silk_PLC_glue_frames: the first frame after a loss must not come in louder at once
+@overflow(wrap)
+priv fn join_after_loss(mut s: SilkChannel, mut out: Vec<i32>, at: u64) {
+    if s.lost > 0 {
+        let (energy, shift) = energy_of(out, at, s.length)
+        s.loss.energy = energy
+        s.loss.energy_shift = shift
+        s.loss.after = true
+        return
+    }
+    if !s.loss.after { return }
+    s.loss.after = false
+    let (energy, shift) = energy_of(out, at, s.length)
+    if shift > s.loss.energy_shift {
+        s.loss.energy >>= shift - s.loss.energy_shift
+    } else if shift < s.loss.energy_shift {
+        energy >>= s.loss.energy_shift - shift
+    }
+    if energy <= s.loss.energy { return }
+    let z = zeros_above(s.loss.energy) - 1
+    s.loss.energy <<= z
+    energy >>= std.num.max(24 - z, 0)
+    let gain = rough_root(s.loss.energy / std.num.max(energy, 1)) << 4
+    let step = ((65536 - gain) / s.length.to_i32()) << 2
+    for i in 0..s.length {
+        out[at + i] = mul_short(gain, out[at + i])
+        gain += step
+        if gain > 65536 { break }
+    }
+}
+
+/// silk_CNG_Reset
+priv fn reset_hiss(mut s: SilkChannel) {
+    let step = 32767 / (s.order.to_i32() + 1)
+    for i in 0..s.order { s.hiss_shape[i] = step * (i.to_i32() + 1) }
+    s.hiss_gain = 0
+    s.hiss_seed = 3176576
+    s.hiss_rate = s.rate
+}
+
+/// silk_CNG: learns what silence sounds like, and adds it to lost frames
+@overflow(wrap)
+priv fn add_hiss(mut s: SilkChannel, mut room: SilkRoom, mut out: Vec<i32>, at: u64) {
+    if s.rate != s.hiss_rate { reset_hiss(mut s) }
+    if s.lost == 0 {
+        if s.kind == 0 { learn_hiss(mut s) }
+        for i in 0..s.order { s.hiss_tail[i] = 0 }
+        return
+    }
+    let gain = mul_long(s.loss.noise, s.loss.gains[1])
+    let smooth = s.hiss_gain
+    if gain >= 1 << 21 || smooth > 1 << 23 {
+        gain = (gain >> 16) * (gain >> 16)
+        gain = rough_root((smooth >> 16) * (smooth >> 16) - (gain << 5)) << 16
+    } else {
+        gain = mul_long(gain, gain)
+        gain = rough_root(mul_long(smooth, smooth) - (gain << 5)) << 8
+    }
+    gain >>= 6
+    let mask: i32 = 255
+    while mask > s.length.to_i32() { mask >>= 1 }
+    for i in 0..16u64 { room.synth[i] = s.hiss_tail[i] }
+    for i in 0..s.length {
+        s.hiss_seed = next_noise(s.hiss_seed)
+        room.synth[16 + i] = s.hiss[((s.hiss_seed >> 24) & mask).to_u64()]
+    }
+    // Lost frames have no use for the plan's filter, so it lends its room.
+    shape_to_filter(mut s.plan.filter_1, s.hiss_shape, s.order)
+    for i in 0..s.length {
+        let v = expect_next(room.synth, i + 16, s.plan.filter_1, s.order)
+        room.synth[16 + i] = add_full(room.synth[16 + i], shift_full(v, 4))
+        out[at + i] = to_short(out[at + i] + to_short(shift_round(mul_long(room.synth[16 + i], gain), 8)))
+    }
+    for i in 0..16u64 { s.hiss_tail[i] = room.synth[s.length + i] }
+}
+
+/// The part of silk_CNG that listens to frames of silence.
+@overflow(wrap)
+priv fn learn_hiss(mut s: SilkChannel) {
+    for i in 0..s.order { s.hiss_shape[i] = low_short(s.hiss_shape[i] + mul_short(s.old_shape[i] - s.hiss_shape[i], 16348)) }
+    let most: i32 = 0
+    let loudest: u64 = 0
+    for i in 0..s.parts {
+        if s.plan.gains[i] > most {
+            most = s.plan.gains[i]
+            loudest = i
+        }
+    }
+    s.hiss.copy_within(s.part, 0, (s.parts - 1) * s.part)
+    for i in 0..s.part { s.hiss[i] = s.drive[loudest * s.part + i] }
+    for i in 0..s.parts {
+        s.hiss_gain += mul_short(s.plan.gains[i] - s.hiss_gain, 4634)
+        if mul_long(s.hiss_gain, 46396) > s.plan.gains[i] { s.hiss_gain = s.plan.gains[i] }
+    }
+}

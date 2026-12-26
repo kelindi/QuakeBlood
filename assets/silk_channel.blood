@@ -1,0 +1,265 @@
+/// The state of one SILK channel, and decode_indices.c, decode_pulses.c, shell_coder.c, code_signs.c and
+/// decode_pitch.c of SILK in libopus: reading what a frame says.
+namespace assets
+
+/// silk_decoder_state with silk_decoder_control, silk_CNG_struct and silk_PLC_struct. Rates are in
+/// thousands of samples a second, numbers in Q notation as in the C code.
+priv struct SilkChannel {
+    /// prev_gain_Q16
+    gain: i32
+    /// exc_Q14: what drives the filters
+    drive: Vec<i32>
+    /// sLPC_Q14_buf
+    tail: Vec<i32>
+    /// outBuf
+    past: Vec<i32>
+    last_lag: i32
+    /// LastGainIndex
+    gain_step: i32
+    rate: i32
+    /// nb_subfr, subfr_length, frame_length, ltp_mem_length and LPC_order
+    parts: u64
+    part: u64
+    length: u64
+    memory: u64
+    order: u64
+    /// prevNLSF_Q15
+    old_shape: [i32; 16]
+    fresh: bool
+    /// nFramesDecoded and nFramesPerPacket
+    done: i32
+    frames: i32
+    /// ec_prevSignalType and ec_prevLagIndex
+    read_kind: i32
+    read_lag: i32
+    /// VAD_flags, LBRR_flag and LBRR_flags
+    voice: [bool; 3]
+    has_spare: bool
+    spare: [bool; 3]
+    resampler: SilkResampler
+    said: SilkFrame
+    plan: SilkPlan
+    /// silk_CNG_struct
+    hiss: Vec<i32>
+    hiss_shape: [i32; 16]
+    hiss_tail: Vec<i32>
+    hiss_gain: i32
+    hiss_seed: i32
+    hiss_rate: i32
+    /// lossCnt and prevSignalType
+    lost: i32
+    kind: i32
+    /// silk_PLC_struct
+    loss: SilkLoss
+}
+
+/// SideInfoIndices. kind is 0 for silence, 1 for unvoiced and 2 for voiced sound.
+priv struct SilkFrame {
+    kind: i32
+    /// quantOffsetType
+    rough: i32
+    gains: [i32; 4]
+    /// NLSFIndices
+    shape: [i32; 17]
+    /// NLSFInterpCoef_Q2
+    blend: i32
+    lag: i32
+    contour: i32
+    /// PERIndex, LTPIndex and LTP_scaleIndex
+    period: i32
+    repeats: [i32; 4]
+    repeat_scale: i32
+    seed: i32
+}
+
+/// silk_decoder_control
+priv struct SilkPlan {
+    lags: [i32; 4]
+    gains: [i32; 4]
+    /// PredCoef_Q12, for the first and the second half
+    filter_1: Vec<i32>
+    filter_2: Vec<i32>
+    /// LTPCoef_Q14
+    repeats: Vec<i32>
+    repeat_scale: i32
+}
+
+/// silk_PLC_struct
+priv struct SilkLoss {
+    /// pitchL_Q8
+    lag: i32
+    repeats: Vec<i32>
+    filter: Vec<i32>
+    after: bool
+    seed: i32
+    /// randScale_Q14
+    noise: i32
+    energy: i32
+    energy_shift: i32
+    repeat_scale: i32
+    gains: [i32; 2]
+    rate: i32
+    parts: u64
+    part: u64
+}
+
+/// silk_init_decoder and silk_reset_decoder with silk_CNG_Reset and silk_PLC_Reset
+priv fn new_silk_channel() -> SilkChannel {
+    let said = SilkFrame { kind: 0, rough: 0, gains: [0; 4], shape: [0; 17], blend: 0, lag: 0, contour: 0, period: 0, repeats: [0; 4], repeat_scale: 0, seed: 0 }
+    let plan = SilkPlan { lags: [0; 4], gains: [0; 4], filter_1: Vec.filled(16, 0i32), filter_2: Vec.filled(16, 0i32), repeats: Vec.filled(20, 0i32), repeat_scale: 0 }
+    let loss = SilkLoss { lag: 0, repeats: Vec.filled(5, 0i32), filter: Vec.filled(16, 0i32), after: false, seed: 0, noise: 0, energy: 0, energy_shift: 0, repeat_scale: 0, gains: [65536; 2], rate: 0, parts: 2, part: 20 }
+    SilkChannel { gain: 65536, drive: Vec.filled(320, 0i32), tail: Vec.filled(16, 0i32), past: Vec.filled(480, 0i32), last_lag: 0, gain_step: 0, rate: 0, parts: 0, part: 0, length: 0, memory: 0, order: 0, old_shape: [0; 16], fresh: true, done: 0, frames: 0, read_kind: 0, read_lag: 0, voice: [false; 3], has_spare: false, spare: [false; 3], resampler: new_silk_resampler(16), said, plan: move plan, hiss: Vec.filled(320, 0i32), hiss_shape: [0; 16], hiss_tail: Vec.filled(16, 0i32), hiss_gain: 0, hiss_seed: 3176576, hiss_rate: 0, lost: 0, kind: 0, loss: move loss }
+}
+
+priv fn wipe(mut v: Vec<i32>) { for x in mut v { x = 0 } }
+
+/// silk_decoder_set_fs, for sound put out at 48000 Hz
+priv fn set_silk_rate(mut s: SilkChannel, rate: i32) {
+    s.part = 5 * rate.to_u64()
+    s.length = s.parts * s.part
+    if s.rate == rate { return }
+    s.resampler = new_silk_resampler(rate)
+    s.memory = 20 * rate.to_u64()
+    s.order = if rate == 16 { 16 } else { 10 }
+    s.fresh = true
+    s.last_lag = 100
+    s.gain_step = 10
+    s.kind = 0
+    wipe(mut s.past)
+    wipe(mut s.tail)
+    s.rate = rate
+}
+
+/// silk_NLSF_unpack for number i of shape first: where its odds start and how it leans on the next one
+priv fn shape_pick(order: u64, first: u64, i: u64) -> (u64, i32) {
+    let wide = order == 16
+    let at = first * order / 2 + i / 2
+    let entry = if wide { WIDE_PICKS[at].to_u64() } else { NARROW_PICKS[at].to_u64() }
+    if i % 2 == 1 { entry >>= 4 }
+    let lean = i + (entry & 1) * (order - 1)
+    (9 * (entry >> 1 & 7), if wide { WIDE_LEANS[lean].to_i32() } else { NARROW_LEANS[lean].to_i32() })
+}
+
+/// silk_decode_indices. alone: this frame says everything itself; scaled: it says how far to trust the
+/// sound before it.
+priv fn read_silk_frame(mut s: SilkChannel, mut c: RangeCoder, voice: bool, follow: SilkFollow) {
+    let f = s.said.clone()
+    let v = if voice { read_symbol(mut c, SILK_VOICE_ODDS, 8) + 2 } else { read_symbol(mut c, [230, 0], 8) }
+    f.kind = v >> 1
+    f.rough = v & 1
+    if follow == .Follows {
+        f.gains[0] = read_symbol(mut c, SILK_GAIN_STEP_ODDS, 8)
+    } else {
+        let k = 8 * f.kind.to_u64()
+        f.gains[0] = read_symbol(mut c, SILK_GAIN_ODDS[k..k + 8], 8) << 3
+        f.gains[0] += read_symbol(mut c, SILK_EIGHTHS, 8)
+    }
+    for i in 1..s.parts { f.gains[i] = read_symbol(mut c, SILK_GAIN_STEP_ODDS, 8) }
+    let k = 32 * (f.kind >> 1).to_u64()
+    let wide = s.order == 16
+    f.shape[0] = if wide { read_symbol(mut c, WIDE_SHAPE_ODDS[k..k + 32], 8) } else { read_symbol(mut c, NARROW_SHAPE_ODDS[k..k + 32], 8) }
+    for i in 0..s.order {
+        let (at, _) = shape_pick(s.order, f.shape[0].to_u64(), i)
+        let v = if wide { read_symbol(mut c, WIDE_REST_ODDS[at..at + 9], 8) } else { read_symbol(mut c, NARROW_REST_ODDS[at..at + 9], 8) }
+        if v == 0 { v -= read_symbol(mut c, SILK_FAR_ODDS, 8) } else if v == 8 { v += read_symbol(mut c, SILK_FAR_ODDS, 8) }
+        f.shape[i + 1] = v - 4
+    }
+    f.blend = if s.parts == 4 { read_symbol(mut c, SILK_BLEND_ODDS, 8) } else { 4 }
+    if f.kind == 2 { read_silk_repeats(mut s, mut c, mut f, follow) }
+    s.read_kind = f.kind
+    f.seed = read_symbol(mut c, [192, 128, 64, 0], 8)
+    s.said = f
+}
+
+/// CODE_CONDITIONALLY, CODE_INDEPENDENTLY and CODE_INDEPENDENTLY_NO_LTP_SCALING
+@derive(Copy, Eq)
+priv enum SilkFollow { Follows, Alone, AloneUnscaled }
+
+const SILK_EIGHTHS: [u8; 8] = [224, 192, 160, 128, 96, 64, 32, 0]
+
+/// The part of silk_decode_indices about voiced sound.
+priv fn read_silk_repeats(mut s: SilkChannel, mut c: RangeCoder, mut f: SilkFrame, follow: SilkFollow) {
+    let step = if follow == .Follows && s.read_kind == 2 { read_symbol(mut c, SILK_LAG_STEP_ODDS, 8) } else { 0 }
+    if step > 0 {
+        f.lag = low_short(s.read_lag + step - 9)
+    } else {
+        f.lag = read_symbol(mut c, SILK_LAG_ODDS, 8) * (s.rate >> 1)
+        f.lag += if s.rate == 16 { read_symbol(mut c, SILK_EIGHTHS, 8) } else if s.rate == 12 { read_symbol(mut c, [213, 171, 128, 85, 43, 0], 8) } else { read_symbol(mut c, [192, 128, 64, 0], 8) }
+    }
+    s.read_lag = f.lag
+    let at: u64 = if s.parts == 4 { 0 } else { 45 }
+    let n: u64 = if s.parts == 4 { 34 } else { 12 }
+    if s.rate == 8 {
+        at += n
+        n = if s.parts == 4 { 11 } else { 3 }
+    }
+    f.contour = read_symbol(mut c, SILK_CONTOUR_ODDS[at..at + n], 8)
+    f.period = read_symbol(mut c, SILK_PERIOD_ODDS, 8)
+    let size = 8u64 << f.period.to_u64()
+    for k in 0..s.parts { f.repeats[k] = read_symbol(mut c, SILK_REPEAT_ODDS[size - 8..size * 2 - 8], 8) }
+    f.repeat_scale = if follow == .Alone { read_symbol(mut c, [128, 64, 0], 8) } else { 0 }
+}
+
+/// silk_decode_pitch: how far back each part of the frame repeats
+priv fn plan_lags(mut s: SilkChannel) {
+    let least = 2 * s.rate
+    let c = s.said.contour.to_u64()
+    for k in 0..s.parts {
+        let by = if s.rate == 8 { if s.parts == 4 { SILK_LAGS_8K[k * 11 + c] } else { SILK_SHORT_LAGS_8K[k * 3 + c] } } else if s.parts == 4 { SILK_LAGS[k * 34 + c] } else { SILK_SHORT_LAGS[k * 12 + c] }
+        s.plan.lags[k] = std.num.clamp(least + s.said.lag + by.to_i32(), least, 18 * s.rate)
+    }
+}
+
+/// silk_decode_pulses with silk_decode_signs
+@overflow(wrap)
+priv fn read_silk_pulses(mut c: RangeCoder, mut out: Vec<i32>, kind: i32, rough: i32, length: u64) {
+    let sums: [i32; 20] = [0; 20]
+    let shifts: [i32; 20] = [0; 20]
+    let voiced = 9 * (kind >> 1).to_u64()
+    let level = 18 * read_symbol(mut c, SILK_LEVEL_ODDS[voiced..voiced + 9], 8).to_u64()
+    let blocks = (length + 15) / 16
+    for i in 0..blocks {
+        sums[i] = read_symbol(mut c, SILK_PULSE_ODDS[level..level + 18], 8)
+        while sums[i] == 17 {
+            shifts[i] += 1
+            let from: u64 = if shifts[i] == 10 { 163 } else { 162 }
+            sums[i] = read_symbol(mut c, SILK_PULSE_ODDS[from..180], 8)
+        }
+    }
+    for i in 0..blocks { split_pulses(mut c, mut out, 16 * i, 16, sums[i]) }
+    for i in 0..blocks {
+        if shifts[i] > 0 {
+            for k in 0..16u64 {
+                let v = out[16 * i + k]
+                for _ in 0..shifts[i] { v = v << 1 | read_symbol(mut c, [120, 0], 8) }
+                out[16 * i + k] = low_short(v)
+            }
+            sums[i] |= shifts[i] << 5
+        }
+    }
+    let row = 7 * (rough + kind * 2).to_u64()
+    for i in 0..(length + 8) / 16 {
+        if sums[i] > 0 {
+            let odds = [SILK_SIGN_ODDS[row + std.num.min(sums[i] & 31, 6).to_u64()], 0]
+            for k in 16 * i..16 * i + 16 {
+                if out[k] > 0 && read_symbol(mut c, odds, 8) == 0 { out[k] = -out[k] }
+            }
+        }
+    }
+}
+
+/// silk_shell_decoder: shares sum pulses out between out[at..][..n], half by half
+priv fn split_pulses(mut c: RangeCoder, mut out: Vec<i32>, at: u64, n: u64, sum: i32) {
+    if n == 1 {
+        out[at] = sum
+        return
+    }
+    let first: i32 = 0
+    if sum > 0 {
+        let table: u64 = if n == 16 { 456 } else if n == 8 { 304 } else if n == 4 { 152 } else { 0 }
+        let from = table + SILK_SHELL_STARTS[sum.to_u64()].to_u64()
+        first = read_symbol(mut c, SILK_SHELL_ODDS[from..table + 152], 8)
+    }
+    split_pulses(mut c, mut out, at, n / 2, first)
+    split_pulses(mut c, mut out, at + n / 2, n / 2, sum - first)
+}

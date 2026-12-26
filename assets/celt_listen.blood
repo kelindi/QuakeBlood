@@ -1,0 +1,382 @@
+/// The analysis half of celt_encoder.c, bands.c and pitch.c of libopus, for one channel: what a frame
+/// sounds like, and so how to spend its bits.
+namespace assets
+
+/// inv_table
+const MASKING: [i32; 128] = [
+    255, 255, 156, 110, 86, 70, 59, 51, 45, 40, 37, 33, 31, 28, 26, 25, 23, 22, 21, 20, 19, 18, 17, 16, 16, 15, 15, 14, 13, 13, 12, 12,
+    12, 12, 11, 11, 11, 10, 10, 10, 9, 9, 9, 9, 9, 9, 8, 8, 8, 8, 8, 7, 7, 7, 7, 7, 7, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2,
+]
+
+/// celt_log2
+@inline
+priv fn quick_log2(x: f32) -> f32 {
+    let bits = x.to_bits()
+    let whole = (bits >> 23).to_i32() - 127
+    let f = std.f32.from_bits((bits & 0x7fffff) | 0x3f800000) - 1.5
+    f = -0.41445418 + f * (0.95909232 + f * (-0.33951290 + f * 0.16541097))
+    (1 + whole).to_f32() + f
+}
+
+/// transient_analysis: whether a sudden sound starts in this frame, and tf_estimate, how sudden it is.
+priv fn hear_transient(x: Vec<f32>, len: u64, mut tmp: Vec<f32>) -> (bool, f32) {
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    for i in 0..len {
+        let v = x[i]
+        tmp[i] = a + v
+        let old = a
+        a = a - v + 0.5 * b
+        b = v - old
+    }
+    for i in 0..12u64 { tmp[i] = 0.0 }
+    let half = len / 2
+    let mean: f32 = 0.0
+    a = 0.0
+    for i in 0..half {
+        let e = tmp[2 * i] * tmp[2 * i] + tmp[2 * i + 1] * tmp[2 * i + 1]
+        mean += e
+        a = e + (1.0f32 - 0.0625) * a
+        tmp[i] = 0.0625 * a
+    }
+    a = 0.0
+    let most: f32 = 0.0
+    for k in 0..half {
+        let i = half - 1 - k
+        a = tmp[i] + 0.875 * a
+        tmp[i] = 0.125 * a
+        most = std.f32.max(most, 0.125 * a)
+    }
+    mean = std.f64.sqrt((mean * most).to_f64() * 0.5 * half.to_f64()).to_f32()
+    let norm = half.to_f32() / (1e-15 + mean)
+    let hidden: i32 = 0
+    let i: u64 = 12
+    while i + 5 < half {
+        let id = std.f32.max(0.0, std.f32.min(127.0, std.f32.floor(64.0 * norm * (tmp[i] + 1e-15))))
+        hidden += MASKING[id.to_u64()]
+        i += 4
+    }
+    let sudden = 64 * hidden * 4 / (6 * (half.to_i32() - 17))
+    let strength = std.f32.max(0.0, std.f32.sqrt((27 * sudden).to_f32()) - 42.0)
+    let e = (0.0069f32 * std.f32.min(163.0, strength)).to_f64() - 0.139
+    (sudden > 200, std.f64.sqrt(std.f64.max(0.0, e)).to_f32())
+}
+
+/// patch_transient_decision: a sudden sound shows in how much louder the bands got.
+priv fn grew_louder(now: [f32], before: Vec<f32>) -> bool {
+    let wide: [f32; 21] = [0.0; 21]
+    wide[0] = before[0]
+    for i in 1..21u64 { wide[i] = std.f32.max(wide[i - 1] - 1.0, before[i]) }
+    for k in 1..21u64 { wide[20 - k] = std.f32.max(wide[20 - k], wide[21 - k] - 1.0) }
+    let sum: f32 = 0.0
+    for i in 2..20u64 { sum += std.f32.max(0.0, std.f32.max(0.0, now[i]) - std.f32.max(0.0, wide[i])) }
+    sum / 18.0 > 1.0
+}
+
+/// second_check
+const PITCH_CHECKS: [u64; 16] = [0, 0, 3, 2, 3, 2, 5, 2, 3, 2, 3, 2, 5, 2, 3, 2]
+
+/// remove_doubling: whether a pitch found is in truth a multiple of a shorter one. x is at half rate and
+/// starts 512 samples before the frame. Returns the pitch and its gain.
+priv fn true_pitch(x: Vec<f32>, frame: u64, found: u64, old_period: u64, old_gain: f32) -> (u64, f32) {
+    let most: u64 = 512
+    let n = frame / 2
+    let t0 = std.num.min(found / 2, most - 1)
+    let before = (old_period / 2).to_i64()
+    let xx = dot(x, most, x, most, n)
+    let energies: Vec<f32> = Vec.with_capacity(most + 1)
+    energies.push(xx)
+    let yy = xx
+    for i in 1..most + 1 {
+        yy = yy + x[most - i] * x[most - i] - x[most + n - i] * x[most + n - i]
+        energies.push(std.f32.max(0.0, yy))
+    }
+    let best_xy = dot(x, most, x, most - t0, n)
+    let best_yy = energies[t0]
+    let g0 = best_xy / std.f32.sqrt(1.0 + xx * best_yy)
+    let g = g0
+    let t = t0
+    for k in 2..16u64 {
+        let t1 = (2 * t0 + k) / (2 * k)
+        if t1 < 7 { break }
+        let t2 = if k != 2 { (2 * PITCH_CHECKS[k] * t0 + k) / (2 * k) } else if t1 + t0 > most { t0 } else { t0 + t1 }
+        let xy = 0.5 * (dot(x, most, x, most - t1, n) + dot(x, most, x, most - t2, n))
+        let both = 0.5 * (energies[t1] + energies[t2])
+        let g1 = xy / std.f32.sqrt(1.0 + xx * both)
+        let apart = std.i64.abs(t1.to_i64() - before)
+        let kept: f32 = if apart <= 1 { old_gain } else if apart <= 2 && 5 * k * k < t0 { 0.5 * old_gain } else { 0.0 }
+        let enough = std.f32.max(0.3, 0.7 * g0 - kept)
+        if t1 < 21 { enough = std.f32.max(0.4, 0.85 * g0 - kept) } else if t1 < 14 { enough = std.f32.max(0.5, 0.9 * g0 - kept) }
+        if g1 > enough {
+            best_xy = xy
+            best_yy = both
+            t = t1
+            g = g1
+        }
+    }
+    best_xy = std.f32.max(0.0, best_xy)
+    let gain: f32 = if best_yy <= best_xy { 1.0 } else { best_xy / (best_yy + 1.0) }
+    let c0 = dot(x, most, x, most + 1 - t, n)
+    let c1 = dot(x, most, x, most - t, n)
+    let c2 = dot(x, most, x, most - 1 - t, n)
+    let pitch = 2 * t
+    if c2 - c0 > 0.7 * (c1 - c0) { pitch += 1 } else if c0 - c2 > 0.7 * (c1 - c2) { pitch -= 1 }
+    (std.num.max(pitch, 15), std.f32.min(gain, g))
+}
+
+/// What dynalloc_analysis finds out: which bands deserve more bits.
+priv struct BandNeeds { boosts: [i32; 21], importance: [i32; 21], weights: [i32; 21], total: i32, depth: f32 }
+
+/// median_of_5
+priv fn middle_of_5(x: [f32], at: u64) -> f32 {
+    let t0 = std.f32.min(x[at], x[at + 1])
+    let t1 = std.f32.max(x[at], x[at + 1])
+    let t2 = x[at + 2]
+    let t3 = std.f32.min(x[at + 3], x[at + 4])
+    let t4 = std.f32.max(x[at + 3], x[at + 4])
+    if t0 > t3 {
+        let a = t0
+        t0 = t3
+        t3 = a
+        a = t1
+        t1 = t4
+        t4 = a
+    }
+    if t2 > t1 {
+        if t1 < t3 { std.f32.min(t2, t3) } else { std.f32.min(t4, t1) }
+    } else {
+        if t2 < t3 { std.f32.min(t1, t3) } else { std.f32.min(t2, t4) }
+    }
+}
+
+/// median_of_3
+priv fn middle_of_3(x: [f32], at: u64) -> f32 {
+    let low = std.f32.min(x[at], x[at + 1])
+    let high = std.f32.max(x[at], x[at + 1])
+    let v = x[at + 2]
+    if high < v { high } else if low < v { v } else { low }
+}
+
+/// dynalloc_analysis for sound of 16 bits, with a rate that varies within bounds. sharp is bandLogE2.
+priv fn weigh_bands(loud: [f32], sharp: [f32], before: Vec<f32>, lm: i32, transient: bool, bytes: i32) -> BandNeeds {
+    let needs = BandNeeds { boosts: [0; 21], importance: [13; 21], weights: [0; 21], total: 0, depth: -31.9 }
+    let noise: [f32; 21] = [0.0; 21]
+    for i in 0..21u64 {
+        let k = (i + 5).to_i32()
+        noise[i] = 0.0625 * BAND_LOGS[i].to_f32() + 0.5 + -7.0 - BAND_MEANS[i] + 0.0062 * (k * k).to_f32()
+    }
+    let above: [f32; 21] = [0.0; 21]
+    let mask: [f32; 21] = [0.0; 21]
+    for i in 0..21u64 {
+        above[i] = loud[i] - noise[i]
+        mask[i] = above[i]
+        needs.depth = std.f32.max(needs.depth, above[i])
+    }
+    for i in 1..21u64 { mask[i] = std.f32.max(mask[i], mask[i - 1] - 2.0) }
+    for k in 1..21u64 { mask[20 - k] = std.f32.max(mask[20 - k], mask[21 - k] - 3.0) }
+    for i in 0..21u64 {
+        let over = above[i] - std.f32.max(std.f32.max(0.0, needs.depth - 12.0), mask[i])
+        let shift = std.num.min(5, std.num.max(0, -std.f32.floor(0.5 + over).to_i32()))
+        needs.weights[i] = 32i32 >> shift
+    }
+    if bytes < 30 + 5 * lm { return needs }
+    let e: [f32; 21] = [0.0; 21]
+    for i in 0..21u64 { e[i] = if lm == 0 && i < 8 { std.f32.max(sharp[i], before[i]) } else { sharp[i] } }
+    let f: [f32; 21] = [0.0; 21]
+    f[0] = e[0]
+    let last: u64 = 0
+    for i in 1..21u64 {
+        if e[i] > e[i - 1] + 0.5 { last = i }
+        f[i] = std.f32.min(f[i - 1] + 1.5, e[i])
+    }
+    for k in 0..last {
+        let i = last - 1 - k
+        f[i] = std.f32.min(f[i], std.f32.min(f[i + 1] + 2.0, e[i]))
+    }
+    for i in 2..19u64 { f[i] = std.f32.max(f[i], middle_of_5(e, i - 2) - 1.0) }
+    let edge = middle_of_3(e, 0) - 1.0
+    f[0] = std.f32.max(f[0], edge)
+    f[1] = std.f32.max(f[1], edge)
+    edge = middle_of_3(e, 18) - 1.0
+    f[19] = std.f32.max(f[19], edge)
+    f[20] = std.f32.max(f[20], edge)
+    for i in 0..21u64 {
+        f[i] = std.f32.max(0.0, loud[i] - std.f32.max(f[i], noise[i]))
+        needs.importance[i] = std.f32.floor(0.5 + 13.0 * quick_exp2(std.f32.min(f[i], 4.0))).to_i32()
+        if !transient { f[i] = 0.5 * f[i] }
+        if i < 8 { f[i] *= 2.0 }
+        if i >= 12 { f[i] = 0.5 * f[i] }
+    }
+    for i in 0..21u64 {
+        let v = std.f32.min(f[i], 4.0)
+        let width = band_width(i) << lm
+        let boost: i32 = 0
+        let bits: i32 = 0
+        if width < 6 {
+            boost = v.to_i32()
+            bits = boost * width << 3
+        } else if width > 48 {
+            boost = (v * 8.0).to_i32()
+            bits = (boost * width << 3) / 8
+        } else {
+            boost = (v * width.to_f32() / 6.0).to_i32()
+            bits = boost * 6 << 3
+        }
+        if !transient && (needs.total + bits) >> 6 > 2 * bytes / 3 {
+            let cap = (2 * bytes / 3) << 6
+            needs.boosts[i] = cap - needs.total
+            needs.total = cap
+            break
+        }
+        needs.boosts[i] = boost
+        needs.total += bits
+    }
+    needs
+}
+
+/// l1_metric
+priv fn spikiness(x: Vec<f32>, n: u64, level: i32, bias: f32) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..n { sum += std.f32.abs(x[i]) }
+    sum + level.to_f32() * bias * sum
+}
+
+/// What each band pays to follow one row of TIME_FREQUENCY.
+@inline
+priv fn change_cost(importance: i32, metric: i32, row: u64) -> i32 { importance * std.i32.abs(metric - 2 * TIME_FREQUENCY[row]) }
+
+/// tf_analysis: whether each band is best coded with sharp timing or sharp pitch. Fills in changes and
+/// returns tf_select.
+priv fn choose_changes(x: Vec<f32>, lm: u64, transient: bool, lambda: i32, sudden: f32, importance: [i32], mut changes: Vec<i32>, mut tmp: Vec<f32>, mut tmp_1: Vec<f32>) -> u64 {
+    let bias = 0.04 * std.f32.max(-0.25, 0.5 - sudden)
+    let metric: [i32; 21] = [0; 21]
+    let levels = lm.to_i32()
+    for i in 0..21u64 {
+        let wide = BANDS[i + 1] - BANDS[i]
+        let n = wide << lm
+        let narrow = wide == 1
+        for j in 0..n { tmp[j] = x[(BANDS[i] << lm) + j] }
+        let least = spikiness(tmp, n, if transient { levels } else { 0 }, bias)
+        let best: i32 = 0
+        if transient && !narrow {
+            for j in 0..n { tmp_1[j] = tmp[j] }
+            pair_up(mut tmp_1, 0, n >> lm, 1u64 << lm)
+            let v = spikiness(tmp_1, n, levels + 1, bias)
+            if v < least {
+                least = v
+                best = -1
+            }
+        }
+        let steps = if transient || narrow { lm } else { lm + 1 }
+        for k in 0..steps {
+            pair_up(mut tmp, 0, n >> k, 1u64 << k)
+            let level = if transient { levels - k.to_i32() - 1 } else { k.to_i32() + 1 }
+            let v = spikiness(tmp, n, level, bias)
+            if v < least {
+                least = v
+                best = k.to_i32() + 1
+            }
+        }
+        metric[i] = if transient { 2 * best } else { -2 * best }
+        if narrow && (metric[i] == 0 || metric[i] == -2 * levels) { metric[i] -= 1 }
+    }
+    let row = lm * 8 + if transient { 4 } else { 0 }
+    let first = if transient { 0 } else { lambda }
+    let costs: [i32; 2] = [0; 2]
+    for s in 0..2u64 {
+        let r = row + 2 * s
+        let c0 = change_cost(importance[0], metric[0], r)
+        let c1 = change_cost(importance[0], metric[0], r + 1) + first
+        for i in 1..21u64 {
+            let a = std.num.min(c0, c1 + lambda)
+            let b = std.num.min(c0 + lambda, c1)
+            c0 = a + change_cost(importance[i], metric[i], r)
+            c1 = b + change_cost(importance[i], metric[i], r + 1)
+        }
+        costs[s] = std.num.min(c0, c1)
+    }
+    let choice: u64 = if costs[1] < costs[0] && transient { 1 } else { 0 }
+    let r = row + 2 * choice
+    let c0 = change_cost(importance[0], metric[0], r)
+    let c1 = change_cost(importance[0], metric[0], r + 1) + first
+    let path_0: [i32; 21] = [0; 21]
+    let path_1: [i32; 21] = [0; 21]
+    for i in 1..21u64 {
+        path_0[i] = if c0 < c1 + lambda { 0 } else { 1 }
+        path_1[i] = if c0 + lambda < c1 { 0 } else { 1 }
+        let a = std.num.min(c0, c1 + lambda)
+        let b = std.num.min(c0 + lambda, c1)
+        c0 = a + change_cost(importance[i], metric[i], r)
+        c1 = b + change_cost(importance[i], metric[i], r + 1)
+    }
+    changes[20] = if c0 < c1 { 0 } else { 1 }
+    for k in 1..21u64 {
+        let i = 20 - k
+        changes[i] = if changes[i + 1] == 1 { path_1[i + 1] } else { path_0[i + 1] }
+    }
+    choice
+}
+
+/// What spreading_decision remembers of the frames before.
+@derive(Copy)
+priv struct Spreading { spread: i32, average: i32, high_average: i32, tapset: u64 }
+
+/// spreading_decision: how far to spread the pulses of each band, and how the pitch filter should fall
+/// off if there is one.
+priv fn choose_spread(x: Vec<f32>, lm: u64, mut s: Spreading, filtered: bool, weights: [i32]) {
+    if (BANDS[21] - BANDS[20]) << lm <= 8 {
+        s.spread = 0
+        return
+    }
+    let sum: i32 = 0
+    let high: i32 = 0
+    let bands: i32 = 0
+    for i in 0..21u64 {
+        let n = (BANDS[i + 1] - BANDS[i]) << lm
+        if n <= 8 { continue }
+        let c0: i32 = 0
+        let c1: i32 = 0
+        let c2: i32 = 0
+        for j in 0..n {
+            let v = x[(BANDS[i] << lm) + j]
+            let e = v * v * n.to_f32()
+            if e < 0.25 { c0 += 1 }
+            if e < 0.0625 { c1 += 1 }
+            if e < 0.015625 { c2 += 1 }
+        }
+        let wide = n.to_i32()
+        if i > 17 { high += 32 * (c1 + c0) / wide }
+        let rank: i32 = 0
+        if 2 * c2 >= wide { rank += 1 }
+        if 2 * c1 >= wide { rank += 1 }
+        if 2 * c0 >= wide { rank += 1 }
+        sum += rank * weights[i]
+        bands += weights[i]
+    }
+    if filtered {
+        if high != 0 { high = high / 4 }
+        s.high_average = (s.high_average + high) >> 1
+        high = s.high_average
+        if s.tapset == 2 { high += 4 } else if s.tapset == 0 { high -= 4 }
+        s.tapset = if high > 22 { 2 } else if high > 18 { 1 } else { 0 }
+    }
+    sum = (sum << 8) / bands
+    sum = (sum + s.average) >> 1
+    s.average = sum
+    sum = (3 * sum + ((3 - s.spread) << 7) + 64 + 2) >> 2
+    s.spread = if sum < 80 { 3 } else if sum < 256 { 2 } else if sum < 384 { 1 } else { 0 }
+}
+
+/// alloc_trim_analysis: whether low or high bands should get more.
+priv fn choose_trim(loud: [f32], sudden: f32, rate: i32) -> u64 {
+    let trim: f32 = 5.0
+    if rate < 64000 { trim = 4.0 } else if rate < 80000 { trim = 4.0 + 0.0625 * ((rate - 64000) >> 10).to_f32() }
+    let diff: f32 = 0.0
+    for i in 0..20u64 { diff += loud[i] * (2 * i.to_i32() - 19).to_f32() }
+    diff /= 20.0
+    trim -= std.f32.max(-2.0, std.f32.min(2.0, (diff + 1.0) / 6.0))
+    trim -= 2.0 * sudden
+    std.num.clamp(std.f32.floor(0.5 + trim).to_i32(), 0i32, 10).to_u64()
+}

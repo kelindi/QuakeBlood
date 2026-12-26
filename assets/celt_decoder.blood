@@ -1,0 +1,325 @@
+/// celt_decoder.c of libopus: the half of Opus for music, at 48000 Hz.
+namespace assets
+
+/// DECODE_BUFFER_SIZE: how much past sound is kept, before the 120 samples that blend into the next.
+const HISTORY: u64 = 2048
+
+/// The pitch filter that runs over the finished sound, and the one before it.
+@derive(Copy)
+priv struct PitchFilter { period: u64, old_period: u64, gain: f32, old_gain: f32, tapset: u64, old_tapset: u64 }
+
+/// CELTDecoder
+priv struct CeltDecoder {
+    /// Channels put out, which the caller fixed, and channels in the packets.
+    channels: i32
+    coded_channels: i32
+    start: u64
+    end: u64
+    no_inversion: bool
+    seed: u32
+    last_pitch: u64
+    /// loss_duration, in 2.5 ms
+    lost: i32
+    skip_repeat: bool
+    fold_first: bool
+    filter: PitchFilter
+    emphasis: [f32; 2]
+    mem: Vec<Vec<f32>>
+    lpc: Vec<f32>
+    /// oldBandE, oldLogE, oldLogE2 and backgroundLogE
+    energy: Vec<f32>
+    before_1: Vec<f32>
+    before_2: Vec<f32>
+    background: Vec<f32>
+    work: BandWork
+    shares: BandShares
+    transforms: CeltTransforms
+    changes: Vec<i32>
+    freq: Vec<f32>
+}
+
+/// celt_decoder_init
+priv fn new_celt_decoder(channels: i32) -> CeltDecoder {
+    let mem: Vec<Vec<f32>> = []
+    for _ in 0..channels { mem.push(Vec.filled(HISTORY + 120, 0.0f32)) }
+    let d = CeltDecoder { channels, coded_channels: channels, start: 0, end: 21, no_inversion: channels == 1, seed: 0, last_pitch: 0, lost: 0, skip_repeat: true, fold_first: false, filter: PitchFilter { period: 0, old_period: 0, gain: 0.0, old_gain: 0.0, tapset: 0, old_tapset: 0 }, emphasis: [0.0; 2], mem: move mem, lpc: Vec.filled(48, 0.0f32), energy: Vec.filled(42, 0.0f32), before_1: Vec.filled(42, -28.0f32), before_2: Vec.filled(42, -28.0f32), background: Vec.filled(42, 0.0f32), work: new_band_work(), shares: new_shares(), transforms: new_transforms(), changes: Vec.filled(21, 0i32), freq: Vec.filled(960, 0.0f32) }
+    d
+}
+
+/// OPUS_RESET_STATE. The bands and channels in use stay as they are.
+priv fn reset_celt(mut d: CeltDecoder) {
+    d.seed = 0
+    d.last_pitch = 0
+    d.lost = 0
+    d.skip_repeat = true
+    d.fold_first = false
+    d.filter = PitchFilter { period: 0, old_period: 0, gain: 0.0, old_gain: 0.0, tapset: 0, old_tapset: 0 }
+    d.emphasis = [0.0; 2]
+    for m in 0..d.mem.len() { for i in 0..HISTORY + 120 { d.mem[m][i] = 0.0 } }
+    for i in 0..48u64 { d.lpc[i] = 0.0 }
+    for i in 0..42u64 {
+        d.energy[i] = 0.0
+        d.before_1[i] = -28.0
+        d.before_2[i] = -28.0
+        d.background[i] = 0.0
+    }
+}
+
+/// celt_decode_with_ec for a packet that never came
+priv fn celt_lost(mut d: CeltDecoder, mut out: Vec<f32>, at: u64, length: u32) {
+    let n = 120u64 << length.to_u64()
+    invent_sound(mut d, n, length)
+    let_out(mut d, mut out, at, n)
+}
+
+/// celt_decode_with_ec: one frame of 120 << length samples for each channel into out[at..]. The
+/// coder may already have given its first part to SILK. False if the frame ran out of bits.
+priv fn celt_decode(mut d: CeltDecoder, mut c: RangeCoder, mut out: Vec<f32>, at: u64, length: u32) -> bool {
+    let len = c.storage.to_i32()
+    if len <= 1 {
+        celt_lost(mut d, mut out, at, length)
+        return true
+    }
+    let f = CeltShape { start: d.start, end: d.end, channels: d.coded_channels, length }
+    let n = 120u64 << length.to_u64()
+    if d.lost == 0 { d.skip_repeat = false }
+    if f.channels == 1 { for i in 0..21u64 { d.energy[i] = std.f32.max(d.energy[i], d.energy[21 + i]) } }
+    let total = len * 8
+    let tell = bits_used(c)
+    let silence = false
+    if tell >= total { silence = true } else if tell == 1 { silence = read_flag(mut c, 15) }
+    if silence {
+        tell = total
+        c.total_bits += tell - bits_used(c)
+    }
+    let gain: f32 = 0.0
+    let period: u64 = 0
+    let tapset: u64 = 0
+    if f.start == 0 && tell + 16 <= total {
+        if read_flag(mut c, 1) {
+            let octave = read_number(mut c, 6)
+            period = ((16u32 << octave) + read_plain(mut c, 4 + octave) - 1).to_u64()
+            let qg = read_plain(mut c, 3)
+            if bits_used(c) + 2 <= total { tapset = read_symbol(mut c, SMALL_ODDS, 2).to_u64() }
+            gain = 0.09375 * (qg + 1).to_f32()
+        }
+        tell = bits_used(c)
+    }
+    let transient = false
+    if length > 0 && tell + 3 <= total {
+        transient = read_flag(mut c, 3)
+        tell = bits_used(c)
+    }
+    let alone = tell + 3 <= total && read_flag(mut c, 3)
+    if !alone && d.lost != 0 { forget_energy(mut d, f) }
+    read_loudness(mut c, mut d.energy, f, alone)
+    let blocks: u32 = if transient { 1u32 << length } else { 1 }
+    let spare = read_middle(mut d, mut c, f, transient, blocks)
+    if spare.anti_collapse { refill_blocks(mut d.work, f, d.shares, d.energy, d.before_1, d.before_2, d.work.seed) }
+    if silence { for i in 0..f.channels.to_u64() * 21 { d.energy[i] = -28.0 } }
+    if d.fold_first { fold_ending(mut d, n) }
+    synthesize(mut d, f, transient, silence)
+    filter_pitch(mut d, n, period, gain, tapset)
+    remember_energy(mut d, f, transient)
+    d.seed = c.rng
+    let_out(mut d, mut out, at, n)
+    d.lost = 0
+    d.fold_first = false
+    bits_used(c) <= total
+}
+
+@derive(Copy)
+priv struct FrameEnd { anti_collapse: bool }
+
+/// The middle of celt_decode_with_ec: from tf_decode to unquant_energy_finalise.
+priv fn read_middle(mut d: CeltDecoder, mut c: RangeCoder, f: CeltShape, transient: bool, blocks: u32) -> FrameEnd {
+    let len = c.storage.to_i32()
+    let total = len * 8
+    read_time_frequency(mut c, mut d.changes, f, transient)
+    let spread: i32 = 2
+    if bits_used(c) + 4 <= total { spread = read_symbol(mut c, SPREAD_ODDS, 5) }
+    find_caps(mut d.shares, f)
+    let odds: u32 = 6
+    total *= 8
+    let tell = eighths_used(c)
+    for i in f.start..f.end {
+        let width = f.channels * band_width(i) << f.length.to_i32()
+        let quanta = std.num.min(width * 8, std.num.max(48, width))
+        let now = odds
+        let boost: i32 = 0
+        while tell + now.to_i32() * 8 < total && boost < d.shares.caps[i] {
+            let more = read_flag(mut c, now)
+            tell = eighths_used(c)
+            if !more { break }
+            boost += quanta
+            total -= quanta
+            now = 1
+        }
+        d.shares.offsets[i] = boost
+        if boost > 0 { odds = std.num.max(2, odds - 1) }
+    }
+    let trim = if tell + 48 <= total { read_symbol(mut c, TRIM_ODDS, 7) } else { 5 }
+    let bits = len * 64 - eighths_used(c) - 1
+    let kept: i32 = if transient && f.length >= 2 && bits >= (f.length.to_i32() + 2) * 8 { 8 } else { 0 }
+    share_bits(mut c, mut d.shares, f, trim, bits - kept, 0, 0)
+    read_fine_loudness(mut c, mut d.energy, f, d.shares)
+    let n = 120u64 << f.length.to_u64()
+    for m in mut d.mem { m.copy_within(0, n, HISTORY - n + 120) }
+    d.work.seed = d.seed
+    d.work.no_inversion = d.no_inversion
+    code_bands(mut c, mut d.work, f, d.shares, blocks, spread, d.changes, len * 64 - kept)
+    let anti_collapse = kept > 0 && read_plain(mut c, 1) != 0
+    read_last_loudness(mut c, mut d.energy, f, d.shares, len * 8 - bits_used(c))
+    FrameEnd { anti_collapse }
+}
+
+/// The part of celt_decode_with_ec that lowers old loudness after lost packets.
+priv fn forget_energy(mut d: CeltDecoder, f: CeltShape) {
+    let missing = std.num.min(10, d.lost >> f.length.to_i32())
+    let safety: f32 = if f.length == 0 { 1.5 } else if f.length == 1 { 0.5 } else { 0.0 }
+    for c in 0..2u64 {
+        for i in f.start..f.end {
+            let k = c * 21 + i
+            let e0 = d.energy[k]
+            let e1 = d.before_1[k]
+            let e2 = d.before_2[k]
+            if e0 < std.f32.max(e1, e2) {
+                let slope = std.f32.max(e1 - e0, 0.5 * (e2 - e0))
+                e0 -= std.f32.max(0.0, (1 + missing).to_f32() * slope)
+                d.energy[k] = std.f32.max(-20.0, e0)
+            } else {
+                d.energy[k] = std.f32.min(std.f32.min(e0, e1), e2)
+            }
+            d.energy[k] -= safety
+        }
+    }
+}
+
+/// The part of celt_decode_with_ec that keeps the loudness for the next frames.
+priv fn remember_energy(mut d: CeltDecoder, f: CeltShape, transient: bool) {
+    if f.channels == 1 { for i in 0..21u64 { d.energy[21 + i] = d.energy[i] } }
+    let rise = std.num.min(160, d.lost + (1i32 << f.length.to_i32())).to_f32() * 0.001
+    for i in 0..42u64 {
+        if transient {
+            d.before_1[i] = std.f32.min(d.before_1[i], d.energy[i])
+        } else {
+            d.before_2[i] = d.before_1[i]
+            d.before_1[i] = d.energy[i]
+        }
+        d.background[i] = std.f32.min(d.background[i] + rise, d.energy[i])
+    }
+    for i in 0..42u64 {
+        let band = i % 21
+        if band >= f.start && band < f.end { continue }
+        d.energy[i] = 0.0
+        d.before_1[i] = -28.0
+        d.before_2[i] = -28.0
+    }
+}
+
+/// denormalise_bands: a channel's shapes times their loudness
+priv fn scale_bands(mut d: CeltDecoder, f: CeltShape, c: u64, silence: bool, half: bool) {
+    let m = f.length.to_u64()
+    let n = 120u64 << m
+    let from = if silence { 0 } else { BANDS[f.start] << m }
+    let to = if silence { 0 } else { BANDS[f.end] << m }
+    if !half {
+        for i in 0..from { d.freq[i] = 0.0 }
+        for i in to..n { d.freq[i] = 0.0 }
+    }
+    if silence { return }
+    for i in f.start..f.end {
+        let g = quick_exp2(std.f32.min(32.0, d.energy[c * 21 + i] + BAND_MEANS[i]))
+        for j in BANDS[i] << m..BANDS[i + 1] << m {
+            let v = d.work.mem[c * SHAPE_2 + j] * g
+            d.freq[j] = if half { 0.5 * d.freq[j] + 0.5 * v } else { v }
+        }
+    }
+}
+
+/// celt_synthesis: from shapes and loudness to sound, blended with the end of the block before.
+priv fn synthesize(mut d: CeltDecoder, f: CeltShape, transient: bool, silence: bool) {
+    let n = 120u64 << f.length.to_u64()
+    let at = HISTORY - n
+    let blocks: u64 = if transient { 1u64 << f.length.to_u64() } else { 1 }
+    let kind: u64 = if transient { 3 } else { 3 - f.length.to_u64() }
+    for c in 0..d.channels.to_u64() {
+        if c < f.channels.to_u64() { scale_bands(mut d, f, c, silence, false) }
+        if d.channels == 1 && f.channels == 2 { scale_bands(mut d, f, 1, silence, true) }
+        for b in 0..blocks { sound_of(d.transforms, d.freq, b, blocks, mut d.mem[c], at + 120 * b, kind) }
+    }
+}
+
+/// The strengths of the three taps of comb_filter.
+priv fn filter_taps(gain: f32, tapset: u64) -> (f32, f32, f32) {
+    match tapset {
+        0 => (gain * 0.3066406250, gain * 0.2170410156, gain * 0.1296386719),
+        1 => (gain * 0.4638671875, gain * 0.2680664062, gain * 0.0),
+        _ => (gain * 0.7998046875, gain * 0.1000976562, gain * 0.0),
+    }
+}
+
+/// The post-filter part of celt_decode_with_ec
+priv fn filter_pitch(mut d: CeltDecoder, n: u64, period: u64, gain: f32, tapset: u64) {
+    let p = d.filter
+    p.period = std.num.max(p.period, 15)
+    p.old_period = std.num.max(p.old_period, 15)
+    let at = HISTORY - n
+    for m in mut d.mem {
+        comb(mut m, at, 120, p)
+        if n > 120 { comb(mut m, at + 120, n - 120, PitchFilter { period, old_period: p.period, gain, old_gain: p.gain, tapset, old_tapset: p.tapset }) }
+    }
+    d.filter = if n > 120 { PitchFilter { period, old_period: period, gain, old_gain: gain, tapset, old_tapset: tapset } } else { PitchFilter { period, old_period: p.period, gain, old_gain: p.gain, tapset, old_tapset: p.tapset } }
+}
+
+/// comb_filter in place: adds what was heard a period ago, fading from the old filter to the new.
+priv fn comb(mut x: Vec<f32>, at: u64, n: u64, p: PitchFilter) {
+    if p.old_gain == 0.0 && p.gain == 0.0 { return }
+    let t0 = std.num.max(p.old_period, 15)
+    let t1 = std.num.max(p.period, 15)
+    let (g00, g01, g02) = filter_taps(p.old_gain, p.old_tapset)
+    let (g10, g11, g12) = filter_taps(p.gain, p.tapset)
+    let x1 = x[at - t1 + 1]
+    let x2 = x[at - t1]
+    let x3 = x[at - t1 - 1]
+    let x4 = x[at - t1 - 2]
+    let fading: u64 = if p.old_gain == p.gain && t0 == t1 && p.old_tapset == p.tapset { 0 } else { 120 }
+    for i in at..at + fading {
+        let x0 = x[i - t1 + 2]
+        let f = WINDOW[i - at] * WINDOW[i - at]
+        x[i] = x[i] + (1.0 - f) * g00 * x[i - t0] + (1.0 - f) * g01 * (x[i - t0 + 1] + x[i - t0 - 1]) + (1.0 - f) * g02 * (x[i - t0 + 2] + x[i - t0 - 2]) + f * g10 * x2 + f * g11 * (x1 + x3) + f * g12 * (x0 + x4)
+        x4 = x3
+        x3 = x2
+        x2 = x1
+        x1 = x0
+    }
+    if p.gain == 0.0 { return }
+    // comb_filter_const
+    let from = at + fading
+    x4 = x[from - t1 - 2]
+    x3 = x[from - t1 - 1]
+    x2 = x[from - t1]
+    x1 = x[from - t1 + 1]
+    for i in from..at + n {
+        let x0 = x[i - t1 + 2]
+        x[i] = x[i] + g10 * x2 + g11 * (x1 + x3) + g12 * (x0 + x4)
+        x4 = x3
+        x3 = x2
+        x2 = x1
+        x1 = x0
+    }
+}
+
+/// deemphasis: the last n samples, with the treble back down, between -1 and 1.
+priv fn let_out(mut d: CeltDecoder, mut out: Vec<f32>, at: u64, n: u64) {
+    let ch = d.channels.to_u64()
+    for c in 0..ch {
+        let m = d.emphasis[c]
+        for j in 0..n {
+            let t = d.mem[c][HISTORY - n + j] + 1e-30 + m
+            m = 0.8500061 * t
+            out[at + j * ch + c] = t * (1.0 / 32768.0)
+        }
+        d.emphasis[c] = m
+    }
+}

@@ -88,7 +88,7 @@ pub struct Vfs {
     priv wanted_paks: Vec<WantedPak> = []
 }
 
-/// FS_InitFilesystem for one base game folder, such as "eliminate". Mount archives next.
+/// FS_InitFilesystem for one base game folder, such as "baseq3". Mount archives next.
 pub fn Vfs.new(base_game: str) -> Vfs fails { FsError } {
     check_game(base_game)?
     let fs = Vfs { game: base_game.clone(), base_game: base_game.clone(), games: [base_game.clone()] }
@@ -127,7 +127,7 @@ pub fn Vfs.mount_pak(mut fs: Vfs, game: str, file_name: str, move bytes: Vec<u8>
     rebuild_mounts(mut fs)
 }
 
-/// Adds or replaces a loose file supplied by the host, such as "eliminate/autoexec.cfg". The path
+/// Adds or replaces a loose file supplied by the host, such as "baseq3/autoexec.cfg". The path
 /// starts with the game folder. It isn't reported as a change.
 pub fn Vfs.put_loose(mut fs: Vfs, path: str, move data: Vec<u8>) { fs.put(path, move data, false) }
 

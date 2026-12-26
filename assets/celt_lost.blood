@@ -1,0 +1,307 @@
+/// celt_decode_lost, pitch.c and celt_lpc.c of libopus: making something up for a packet that never came.
+namespace assets
+
+/// celt_decode_lost for n samples, before the sound is let out
+priv fn invent_sound(mut d: CeltDecoder, n: u64, length: u32) {
+    let start = d.start
+    if d.lost >= 40 || start != 0 || d.skip_repeat { invent_noise(mut d, n, length) } else { repeat_pitch(mut d, n) }
+    d.lost = std.num.min(10000, d.lost + (1i32 << length.to_i32()))
+}
+
+/// The half of celt_decode_lost that fades into noise.
+priv fn invent_noise(mut d: CeltDecoder, n: u64, length: u32) {
+    let ch = d.channels.to_u64()
+    let last = std.num.max(d.start, d.end)
+    for c in 0..ch { d.mem[c].copy_within(0, n, HISTORY - n + 120) }
+    if d.fold_first { fold_ending(mut d, n) }
+    let decay: f32 = if d.lost == 0 { 1.5 } else { 0.5 }
+    for c in 0..ch {
+        for i in d.start..d.end {
+            let k = c * 21 + i
+            d.energy[k] = std.f32.max(d.background[k], d.energy[k] - decay)
+        }
+    }
+    let seed = d.seed
+    for c in 0..ch {
+        for i in d.start..last {
+            let at = c * SHAPE_2 + (BANDS[i] << length.to_u64())
+            let size = (BANDS[i + 1] - BANDS[i]) << length.to_u64()
+            for j in at..at + size {
+                seed = next_seed(seed)
+                d.work.mem[j] = (seed.cast_signed() >> 20).to_f32()
+            }
+            renormalise(mut d.work.mem, at, size, 1.0)
+        }
+    }
+    d.seed = seed
+    synthesize(mut d, CeltShape { start: d.start, end: last, channels: d.channels, length }, false, false)
+    d.fold_first = false
+    d.skip_repeat = true
+}
+
+/// prefilter_and_fold: turns the ending made up for the last block into one the next can blend with.
+priv fn fold_ending(mut d: CeltDecoder, n: u64) {
+    let at = HISTORY - n
+    for c in 0..d.channels.to_u64() {
+        let t: [f32; 120] = [0.0; 120]
+        let g = -d.filter.gain
+        let period = std.num.max(d.filter.period, 15)
+        let (g0, g1, g2) = filter_taps(g, d.filter.tapset)
+        for i in 0..120u64 {
+            let k = at + i
+            let v = d.mem[c][k]
+            if g != 0.0 { v = v + g0 * d.mem[c][k - period] + g1 * (d.mem[c][k - period + 1] + d.mem[c][k - period - 1]) + g2 * (d.mem[c][k - period + 2] + d.mem[c][k - period - 2]) }
+            t[i] = v
+        }
+        for i in 0..60u64 { d.mem[c][at + i] = WINDOW[i] * t[119 - i] + WINDOW[119 - i] * t[i] }
+    }
+}
+
+/// MAX_PERIOD and CELT_LPC_ORDER
+const PERIOD: u64 = 1024
+const ORDER: u64 = 24
+
+/// The half of celt_decode_lost that repeats the last pitch period, softer each time.
+priv fn repeat_pitch(mut d: CeltDecoder, n: u64) {
+    let fade: f32 = 1.0
+    if d.lost == 0 { d.last_pitch = find_pitch(d.mem, d.channels) } else { fade = 0.8 }
+    let pitch = d.last_pitch
+    let used = std.num.min(2 * pitch, PERIOD)
+    let from = HISTORY - n
+    let len = n + 120
+    for c in 0..d.channels.to_u64() {
+        let exc: Vec<f32> = Vec.with_capacity(PERIOD + ORDER)
+        for i in 0..PERIOD + ORDER { exc.push(d.mem[c][HISTORY - PERIOD - ORDER + i]) }
+        if d.lost == 0 {
+            let ac = autocorrelate(exc, ORDER, PERIOD, ORDER, true)
+            ac[0] *= 1.0001
+            for i in 1..ORDER + 1 {
+                let k = i.to_f32()
+                ac[i] -= ac[i] * (0.008f32 * 0.008) * k * k
+            }
+            let lpc = predictor(ac, ORDER)
+            for i in 0..ORDER { d.lpc[c * ORDER + i] = lpc[i] }
+        }
+        // what is left after prediction
+        let rest: Vec<f32> = Vec.with_capacity(used)
+        for i in 0..used {
+            let k = ORDER + PERIOD - used + i
+            let sum = exc[k]
+            for j in 0..ORDER { sum += d.lpc[c * ORDER + ORDER - 1 - j] * exc[k + j - ORDER] }
+            rest.push(sum)
+        }
+        for i in 0..used { exc[ORDER + PERIOD - used + i] = rest[i] }
+        let e1: f32 = 1.0
+        let e2: f32 = 1.0
+        let half = used >> 1
+        for i in 0..half {
+            let e = exc[ORDER + PERIOD - half + i]
+            e1 += e * e
+            e = exc[ORDER + PERIOD - 2 * half + i]
+            e2 += e * e
+        }
+        let decay = std.f32.sqrt(std.f32.min(e1, e2) / e2)
+        d.mem[c].copy_within(0, n, HISTORY - n)
+        let offset = PERIOD - pitch
+        let loud = fade * decay
+        let s1: f32 = 0.0
+        let j: u64 = 0
+        for i in 0..len {
+            if j >= pitch {
+                j -= pitch
+                loud = loud * decay
+            }
+            d.mem[c][from + i] = loud * exc[ORDER + offset + j]
+            let t = d.mem[c][HISTORY - PERIOD - n + offset + j]
+            s1 += t * t
+            j += 1
+        }
+        resonate(mut d.mem[c], from, len, d.lpc, c * ORDER)
+        settle_level(mut d.mem[c], from, len, s1)
+    }
+    d.fold_first = true
+}
+
+/// The end of celt_decode_lost: keeps the made-up sound from growing louder than what it repeats.
+priv fn settle_level(mut m: Vec<f32>, from: u64, len: u64, s1: f32) {
+    let s2: f32 = 0.0
+    for i in from..from + len { s2 += m[i] * m[i] }
+    if !(s1 > 0.2 * s2) {
+        for i in from..from + len { m[i] = 0.0 }
+        return
+    }
+    if !(s1 < s2) { return }
+    let ratio = std.f32.sqrt((s1 + 1.0) / (s2 + 1.0))
+    for i in 0..120u64 { m[from + i] = (1.0 - WINDOW[i] * (1.0 - ratio)) * m[from + i] }
+    for i in from + 120..from + len { m[i] = ratio * m[i] }
+}
+
+/// celt_iir, four samples at a time because the order of the sums matters
+priv fn resonate(mut m: Vec<f32>, from: u64, len: u64, lpc: Vec<f32>, at: u64) {
+    let y: Vec<f32> = Vec.filled(len + ORDER, 0.0f32)
+    for i in 0..ORDER { y[i] = -m[from - ORDER + i] }
+    for b in 0..len / 4 {
+        let i = b * 4
+        for k in 0..4u64 {
+            let sum = m[from + i + k]
+            for j in 0..ORDER - k { sum += lpc[at + ORDER - 1 - j] * y[i + k + j] }
+            for j in 0..k { sum += y[i + ORDER + k - 1 - j] * lpc[at + j] }
+            y[i + ORDER + k] = -sum
+            m[from + i + k] = sum
+        }
+    }
+}
+
+/// _celt_autocorr of n numbers from x[at], with the ends faded or not
+priv fn autocorrelate(x: Vec<f32>, at: u64, n: u64, lags: u64, faded: bool) -> Vec<f32> {
+    let xx: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { xx.push(x[at + i]) }
+    if faded {
+        for i in 0..120u64 {
+            xx[i] = x[at + i] * WINDOW[i]
+            xx[n - i - 1] = x[at + n - i - 1] * WINDOW[i]
+        }
+    }
+    let fast = n - lags
+    let out: Vec<f32> = []
+    for k in 0..lags + 1 {
+        let sum = dot(xx, 0, xx, k, fast)
+        let rest: f32 = 0.0
+        for i in k + fast..n { rest += xx[i] * xx[i - k] }
+        out.push(sum + rest)
+    }
+    out
+}
+
+/// _celt_lpc
+priv fn predictor(ac: Vec<f32>, order: u64) -> Vec<f32> {
+    let lpc: Vec<f32> = Vec.filled(order, 0.0f32)
+    let error = ac[0]
+    if !(ac[0] > 1e-10) { return lpc }
+    for i in 0..order {
+        let rr: f32 = 0.0
+        for j in 0..i { rr += lpc[j] * ac[i - j] }
+        rr += ac[i + 1]
+        let r = -(rr / error)
+        lpc[i] = r
+        for j in 0..(i + 1) >> 1 {
+            let a = lpc[j]
+            let b = lpc[i - 1 - j]
+            lpc[j] = a + r * b
+            lpc[i - 1 - j] = b + r * a
+        }
+        error = error - r * r * error
+        if error <= 0.001 * ac[0] { break }
+    }
+    lpc
+}
+
+/// celt_plc_pitch_search
+priv fn find_pitch(mem: Vec<Vec<f32>>, channels: i32) -> u64 {
+    let x = half_rate(mem, channels, HISTORY)
+    let len = HISTORY - 720
+    let most: u64 = 620
+    720 - search_pitch(x, 360, len, most)
+}
+
+/// pitch_downsample
+priv fn half_rate(mem: Vec<Vec<f32>>, channels: i32, len: u64) -> Vec<f32> {
+    let half = len / 2
+    let out: Vec<f32> = Vec.filled(half, 0.0f32)
+    for c in 0..channels.to_u64() {
+        for i in 1..half {
+            let v = 0.25 * mem[c][2 * i - 1] + 0.25 * mem[c][2 * i + 1] + 0.5 * mem[c][2 * i]
+            out[i] = if c == 0 { v } else { out[i] + v }
+        }
+        let v = 0.25 * mem[c][1] + 0.5 * mem[c][0]
+        out[0] = if c == 0 { v } else { out[0] + v }
+    }
+    let ac = autocorrelate(out, 0, half, 4, false)
+    ac[0] *= 1.0001
+    for i in 1..5u64 {
+        let k = i.to_f32()
+        ac[i] -= ac[i] * (0.008 * k) * (0.008 * k)
+    }
+    let lpc = predictor(ac, 4)
+    let t: f32 = 1.0
+    for i in 0..4u64 {
+        t = 0.9 * t
+        lpc[i] = lpc[i] * t
+    }
+    let n0 = lpc[0] + 0.8
+    let n1 = lpc[1] + 0.8 * lpc[0]
+    let n2 = lpc[2] + 0.8 * lpc[1]
+    let n3 = lpc[3] + 0.8 * lpc[2]
+    let n4 = 0.8 * lpc[3]
+    let m: [f32; 5] = [0.0; 5]
+    for i in 0..half {
+        let v = out[i]
+        let sum = v + n0 * m[0] + n1 * m[1] + n2 * m[2] + n3 * m[3] + n4 * m[4]
+        m[4] = m[3]
+        m[3] = m[2]
+        m[2] = m[1]
+        m[1] = m[0]
+        m[0] = v
+        out[i] = sum
+    }
+    out
+}
+
+/// pitch_search of y against y[at..]
+priv fn search_pitch(y: Vec<f32>, at: u64, len: u64, most: u64) -> u64 {
+    let x4: Vec<f32> = []
+    let y4: Vec<f32> = []
+    for j in 0..len >> 2 { x4.push(y[at + 2 * j]) }
+    for j in 0..(len + most) >> 2 { y4.push(y[2 * j]) }
+    let match_4: Vec<f32> = []
+    for i in 0..most >> 2 { match_4.push(dot(x4, 0, y4, i, len >> 2)) }
+    let (a, b) = best_pitches(match_4, y4, len >> 2)
+    let found: Vec<f32> = Vec.filled(most >> 1, 0.0f32)
+    for i in 0..most >> 1 {
+        if std.i64.abs(i.to_i64() - 2 * a.to_i64()) > 2 && std.i64.abs(i.to_i64() - 2 * b.to_i64()) > 2 { continue }
+        found[i] = std.f32.max(-1.0, dot(y, at, y, i, len >> 1))
+    }
+    let (best, _) = best_pitches(found, y, len >> 1)
+    if best == 0 || best >= (most >> 1) - 1 { return 2 * best }
+    let before = found[best - 1]
+    let here = found[best]
+    let after = found[best + 1]
+    if after - before > 0.7 * (here - before) { return 2 * best - 1 }
+    if before - after > 0.7 * (here - after) { return 2 * best + 1 }
+    2 * best
+}
+
+/// find_best_pitch
+priv fn best_pitches(found: Vec<f32>, y: Vec<f32>, len: u64) -> (u64, u64) {
+    let syy: f32 = 1.0
+    let num_0: f32 = -1.0
+    let num_1: f32 = -1.0
+    let den_0: f32 = 0.0
+    let den_1: f32 = 0.0
+    let best_0: u64 = 0
+    let best_1: u64 = 1
+    for j in 0..len { syy += y[j] * y[j] }
+    for i in 0..found.len() {
+        if found[i] > 0.0 {
+            let v = found[i] * 1e-12
+            let num = v * v
+            if num * den_1 > num_1 * syy {
+                if num * den_0 > num_0 * syy {
+                    num_1 = num_0
+                    den_1 = den_0
+                    best_1 = best_0
+                    num_0 = num
+                    den_0 = syy
+                    best_0 = i
+                } else {
+                    num_1 = num
+                    den_1 = syy
+                    best_1 = i
+                }
+            }
+        }
+        syy += y[i + len] * y[i + len] - y[i] * y[i]
+        syy = std.f32.max(1.0, syy)
+    }
+    (best_0, best_1)
+}

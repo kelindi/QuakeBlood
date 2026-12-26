@@ -1,0 +1,569 @@
+/// info.c and opusfile.c of opusfile 0.12: reading Ogg Opus files from start to end.
+namespace assets
+
+/// OpusHead, for files with one stream
+@derive(Copy)
+priv struct OpusHead {
+    channels: u64
+    /// Samples at the start that are not to be heard.
+    skip: i64
+    gain: i32
+    streams: u32
+    coupled: u32
+    /// mapping: the decoded channel each channel gets, or 255 for silence
+    from: [u8; 2]
+}
+
+/// OggOpusLink: one of the files that may be chained together. Granule positions count samples; as in C
+/// they wrap to negative numbers after the largest one, and -1 means none.
+priv struct OpusLink { serial: u32, at: u64, data_at: u64, head: OpusHead, start: i64, end: i64, before: i64 }
+
+/// A packet ready to decode: its place in the stream's bytes and how long it lasts.
+@derive(Copy)
+priv struct OpusPiece { from: u64, to: u64, length: i64, granule: i64, last: bool }
+
+/// OggOpusFile
+priv struct OpusStream {
+    file: Vec<u8>
+    links: Vec<OpusLink>
+    /// cur_link, and whether its pages are being read (OP_INITSET)
+    link: u64
+    open: bool
+    at: u64
+    ogg: OggStream
+    pieces: Vec<OpusPiece>
+    piece: u64
+    /// prev_packet_gp and cur_discard_count
+    granule: i64
+    skip: i64
+    codec: OpusDecoder
+    /// od_buffer: sound from ready to made waits to be read
+    pcm: Vec<f32>
+    ready: u64
+    made: u64
+    samples: i64
+    dither: Dither
+}
+
+/// clip_state, dither_a, dither_b, dither_mute, dither_seed and state_channel_count
+priv struct Dither { clip: [f32; 2], a: [f32; 8], b: [f32; 8], quiet: i32, seed: u32, channels: u64 }
+
+/// opus_head_parse. .None: not an Opus stream.
+priv fn read_opus_head(d: [u8]) -> Option<OpusHead> fails { BadStream } {
+    if d.len() < 8 || d[0..8] != b"OpusHead" { return .None }
+    if d.len() < 19 { fail BadStream { why: "header cut short" } }
+    if d[8] > 15 { fail BadStream { why: "unknown version" } }
+    let channels = d[9].to_u64()
+    let head = OpusHead { channels, skip: q.read_u16(d, 10).to_i64(), gain: q.read_i16(d, 16), streams: 1, coupled: 0, from: [0, 1] }
+    if d[18] == 0 {
+        if channels < 1 || channels > 2 || d[8] <= 1 && d.len() > 19 { fail BadStream { why: "bad header" } }
+        head.coupled = d[9].to_u32() - 1
+        return .Some(head)
+    }
+    if d[18] != 1 || channels < 1 || channels > 8 { fail BadStream { why: "unknown channel layout" } }
+    let size = 21 + channels
+    if d.len() < size || d[8] <= 1 && d.len() > size { fail BadStream { why: "bad header" } }
+    head.streams = d[19].to_u32()
+    head.coupled = d[20].to_u32()
+    if head.streams < 1 || head.coupled > head.streams { fail BadStream { why: "bad header" } }
+    for i in 21..size { if d[i].to_u32() >= head.streams + head.coupled && d[i] != 255 { fail BadStream { why: "bad header" } } }
+    for i in 0..std.num.min(channels, 2) { head.from[i] = d[21 + i] }
+    .Some(head)
+}
+
+/// opus_tags_parse, which only checks: nothing here uses the comments.
+priv fn check_opus_tags(d: [u8]) fails { BadStream } {
+    if d.len() < 16 || d[0..8] != b"OpusTags" { fail BadStream { why: "missing comments" } }
+    let bad = BadStream { why: "damaged comments" }
+    let at: u64 = 12 + q.read_u32(d, 8).to_u64()
+    if at + 4 > d.len() { fail bad }
+    let count = q.read_u32(d, at).to_u64()
+    at += 4
+    if count > (d.len() - at) / 4 { fail bad }
+    for i in 0..count {
+        if count - i > (d.len() - at) / 4 { fail bad }
+        let size = q.read_u32(d, at).to_u64()
+        at += 4
+        if size > d.len() - at { fail bad }
+        at += size
+    }
+}
+
+/// op_granpos_add. .None: out of range.
+@overflow(wrap)
+priv fn add_granule(g: i64, by: i64) -> Option<i64> {
+    if by > 0 && g < 0 && g >= -1 - by { return .None }
+    if by < 0 && g >= 0 && g < -by { return .None }
+    .Some(g + by)
+}
+
+/// op_granpos_diff: a - b, where negative positions come after the others. .None: too far apart.
+@overflow(wrap)
+priv fn granule_gap(a: i64, b: i64) -> Option<i64> {
+    let d = a - b
+    if a < 0 && b >= 0 && d < 0 || a >= 0 && b < 0 && d > 0 { return .None }
+    .Some(d)
+}
+
+/// op_granpos_cmp: whether a comes after b
+priv fn granule_after(a: i64, b: i64) -> bool { if (a < 0) == (b < 0) { a > b } else { a < 0 } }
+
+/// op_get_next_page with a limit the whole page must lie before.
+priv fn page_before(d: [u8], mut at: u64, limit: u64) -> Option<OggPage> {
+    let end = std.num.min(limit, d.len())
+    next_page(d[0..end], mut at, end)
+}
+
+/// op_fetch_headers: the headers of the link that starts at the next page, and the numbers of all
+/// streams that start with it.
+priv fn read_opus_headers(d: [u8], mut at: u64, mut ogg: OggStream, mut serials: Vec<u32>) -> OpusHead fails { BadStream } {
+    serials.clear()
+    let near: u64 = 65536
+    let .Some(page) = page_before(d, mut at, at + near) else { fail BadStream { why: "not an Ogg file" } }
+    let head: Option<OpusHead> = .None
+    while page_flags(d, page) & FIRST != 0 {
+        let serial = page_serial(d, page)
+        if serials.contains(serial) { fail BadStream { why: "two streams with one number" } }
+        serials.push(serial)
+        if head.is_none() {
+            ogg = new_ogg_stream(serial)
+            add_page(mut ogg, d, page)
+            if next_packet(mut ogg) is .Packet(p) { head = read_opus_head(ogg.data[p.start..p.end])? }
+        }
+        let .Some(next) = page_before(d, mut at, at + near) else { fail BadStream { why: "cut short" } }
+        page = next
+    }
+    let .Some(found) = head else { fail BadStream { why: "not an Opus stream" } }
+    if page_serial(d, page) == ogg.serial { add_page(mut ogg, d, page) }
+    loop {
+        match next_packet(mut ogg) {
+            .Hole => fail BadStream { why: "missing comments" },
+            .Packet(p) => {
+                check_opus_tags(ogg.data[p.start..p.end])?
+                // nothing else may lie on the page where the comments end
+                if d[page.start + page.header - 1] == 255 || !(next_packet(mut ogg) is .None) { fail BadStream { why: "damaged comments" } }
+                return found
+            },
+            .None => {
+                loop {
+                    let .Some(next) = page_before(d, mut at, at + near) else { fail BadStream { why: "cut short" } }
+                    page = next
+                    if page_serial(d, page) == ogg.serial { break }
+                    if page_flags(d, page) & FIRST != 0 { fail BadStream { why: "cut short" } }
+                }
+                add_page(mut ogg, d, page)
+            },
+        }
+    }
+}
+
+/// op_collect_audio_packets: the packets that are complete, and how long they last. .None after a hole.
+priv fn collect_pieces(mut ogg: OggStream, mut pieces: Vec<OpusPiece>) -> Option<i64> {
+    let total: i64 = 0
+    pieces.clear()
+    loop {
+        match next_packet(mut ogg) {
+            .None => { return .Some(total) },
+            .Hole => { return .None },
+            .Packet(p) => {
+                let length = (opus_samples(ogg.data[p.start..p.end]) ?? 0).to_i64()
+                if length > 0 {
+                    pieces.push(OpusPiece { from: p.start, to: p.end, length, granule: p.granule, last: p.last })
+                    total += length
+                } else if !pieces.is_empty() {
+                    pieces[pieces.len() - 1].granule = p.granule
+                }
+            },
+        }
+    }
+}
+
+/// op_find_initial_pcm_offset: reads the first page with sound, where the link's samples start to count.
+priv fn find_opus_start(d: [u8], mut at: u64, mut ogg: OggStream, mut link: OpusLink, mut pieces: Vec<OpusPiece>) fails { BadStream } {
+    let bad = BadStream { why: "bad sample position" }
+    let total: i64 = 0
+    pieces.clear()
+    while pieces.is_empty() {
+        let next = next_page(d, mut at, d.len())
+        let ended = if next is .Some(p) { page_flags(d, p) & FIRST != 0 } else { true }
+        if ended {
+            if link.head.skip > 0 { fail bad }
+            link.start = 0
+            link.end = 0
+            return
+        }
+        let .Some(page) = next else { return }
+        if page_serial(d, page) != ogg.serial { continue }
+        add_page(mut ogg, d, page)
+        loop {
+            if collect_pieces(mut ogg, mut pieces) is .Some(n) {
+                total = n
+                break
+            }
+        }
+    }
+    let end = pieces[pieces.len() - 1].granule
+    let last = pieces[pieces.len() - 1].last
+    if end == -1 { fail bad }
+    let start: i64 = 0
+    if add_granule(end, -total) is .Some(g) {
+        start = g
+    } else if !last || granule_after(link.head.skip, end) {
+        fail bad
+    }
+    let before = start
+    let n = pieces.len()
+    for i in 0..n {
+        let length = pieces[i].length
+        if last {
+            let left = length - (granule_gap(end, before) ?? 0)
+            if left > 0 {
+                if left > length {
+                    pieces.truncate(i)
+                    break
+                }
+                before = end
+                pieces[i].granule = end
+                pieces[i].last = true
+                continue
+            }
+        }
+        before = add_granule(before, length) ?? before
+        pieces[i].granule = before
+    }
+    link.start = start
+}
+
+/// op_open1 and op_open2
+priv fn open_opus(move file: Vec<u8>) -> OpusStream fails { BadStream } {
+    let at: u64 = 0
+    let ogg = new_ogg_stream(0)
+    let serials: Vec<u32> = []
+    let head = read_opus_headers(file, mut at, mut ogg, mut serials)?
+    let link = OpusLink { serial: ogg.serial, at: 0, data_at: at, head, start: 0, end: -1, before: 0 }
+    let pieces: Vec<OpusPiece> = []
+    find_opus_start(file, mut at, mut ogg, mut link, mut pieces)?
+    let links = find_opus_links(file, link, serials)?
+    if head.streams != 1 { fail BadStream { why: "only one stream may hold the sound" } }
+    if head.channels > 2 { fail BadStream { why: "more than two channels" } }
+    let last = links[links.len() - 1]
+    let samples = last.before + (granule_gap(last.end, last.start) ?? 0) - last.head.skip
+    let codec = new_opus_decoder(head.coupled.to_i32() + 1)
+    codec.gain = head.gain
+    OpusStream { file: move file, link: 0, open: true, at, ogg: move ogg, pieces: move pieces, piece: 0, granule: links[0].start, skip: head.skip, codec: move codec, pcm: Vec.filled(11520, 0.0f32), ready: 0, made: 0, samples, dither: new_dither(links[0].serial), links: move links }
+}
+
+priv fn new_dither(seed: u32) -> Dither { Dither { clip: [0.0; 2], a: [0.0; 8], b: [0.0; 8], quiet: 0, seed, channels: 0 } }
+
+/// op_open_seekable2, op_bisect_forward_serialno and op_find_final_pcm_offset: where the first link ends
+/// and which others follow it. C looks from the end in jumps; so does this for files with one link.
+priv fn find_opus_links(d: [u8], first: OpusLink, move serials: Vec<u32>) -> Vec<OpusLink> fails { BadStream } {
+    let links: Vec<OpusLink> = [first.clone()]
+    if last_granule(d, first.serial, serials) is .Some(g) {
+        if g != -1 {
+            if links[0].end == -1 { end_opus_link(mut links[0], g)? }
+            return links
+        }
+    }
+    let at = first.data_at
+    let last: i64 = -1
+    let end = d.len()
+    let total: i64 = 0
+    loop {
+        let next = next_page(d, mut at, end)
+        let n = links.len() - 1
+        let fresh = if next is .Some(p) { !serials.contains(page_serial(d, p)) } else { false }
+        if next is .Some(p) {
+            if !fresh {
+                if page_serial(d, p) == links[n].serial && page_granule(d, p) != -1 { last = page_granule(d, p) }
+                continue
+            }
+        }
+        if links[n].end == -1 {
+            if last == -1 { fail BadStream { why: "no sound in the file" } }
+            end_opus_link(mut links[n], last)?
+            total += (granule_gap(links[n].end, links[n].start) ?? 0) - links[n].head.skip
+        }
+        let .Some(page) = next else { return links }
+        at = page.start
+        let ogg = new_ogg_stream(0)
+        let head = read_opus_headers(d, mut at, mut ogg, mut serials)?
+        if head.streams != 1 || head.channels > 2 { fail BadStream { why: "a later part has more than two channels" } }
+        let link = OpusLink { serial: ogg.serial, at: page.start, data_at: at, head, start: 0, end: -1, before: total }
+        let pieces: Vec<OpusPiece> = []
+        let look = at
+        find_opus_start(d, mut look, mut ogg, mut link, mut pieces)?
+        links.push(link)
+        last = -1
+    }
+}
+
+priv fn end_opus_link(mut link: OpusLink, end: i64) fails { BadStream } {
+    let length = granule_gap(end, link.start) ?? -1
+    if length < link.head.skip { fail BadStream { why: "bad sample position" } }
+    link.end = end
+}
+
+/// op_fetch_and_process_page: the packets of the next page with sound. False at the end, or once after a
+/// hole.
+priv fn next_opus_page(mut s: OpusStream) -> bool {
+    let quiet = false
+    loop {
+        let .Some(page) = next_page(s.file, mut s.at, s.file.len()) else { return false }
+        let serial = page_serial(s.file, page)
+        if s.open && serial != s.links[s.link].serial {
+            if page_flags(s.file, page) & FIRST == 0 { continue }
+            // op_decode_clear
+            s.open = false
+            s.pieces.clear()
+            s.piece = 0
+            s.ready = 0
+            s.made = 0
+            s.granule = -1
+        }
+        if !s.open {
+            if !find_opus_link(mut s, page, serial) { continue }
+            if page.start <= s.links[s.link].data_at {
+                s.granule = s.links[s.link].start
+                s.skip = s.links[s.link].head.skip
+                quiet = true
+            }
+        }
+        add_page(mut s.ogg, s.file, page)
+        let hole = false
+        let total: i64 = 0
+        s.piece = 0
+        loop {
+            if collect_pieces(mut s.ogg, mut s.pieces) is .Some(n) {
+                total = n
+                break
+            }
+            if !quiet {
+                hole = true
+                s.granule = -1
+            }
+        }
+        if !s.pieces.is_empty() { time_pieces(mut s, total) }
+        if hole { return false }
+        if !s.pieces.is_empty() { return true }
+    }
+}
+
+/// The part of op_fetch_and_process_page that enters the link a page belongs to, with op_make_decode_ready.
+priv fn find_opus_link(mut s: OpusStream, page: OggPage, serial: u32) -> bool {
+    let next = s.link
+    if s.links[s.link].serial != serial {
+        let found: Option<u64> = .None
+        if s.link + 1 < s.links.len() && s.links[s.link + 1].serial == serial {
+            found = .Some(s.link + 1)
+        } else {
+            // op_get_link_from_serialno
+            for i in 0..s.links.len() { if s.links[i].at <= page.start { found = if s.links[i].serial == serial { .Some(i) } else { .None } } }
+        }
+        let .Some(i) = found else { return false }
+        next = i
+    }
+    let old = s.links[s.link].head
+    s.link = next
+    s.ogg = new_ogg_stream(serial)
+    let head = s.links[s.link].head
+    if head.coupled == old.coupled && head.channels == old.channels && head.from == old.from { reset_opus(mut s.codec) } else { s.codec = new_opus_decoder(head.coupled.to_i32() + 1) }
+    s.codec.gain = head.gain
+    s.dither.seed = serial
+    s.dither.channels = 0
+    s.open = true
+    true
+}
+
+/// The part of op_fetch_and_process_page that says when each packet ends.
+priv fn time_pieces(mut s: OpusStream, total: i64) {
+    let link = s.links[s.link]
+    let n = s.pieces.len()
+    let end = s.pieces[n - 1].granule
+    let last = s.pieces[n - 1].last
+    let before = s.granule
+    if before == -1 {
+        if last {
+            // the end is no place to start again from
+            s.pieces.clear()
+            return
+        }
+        before = link.start
+        if end != -1 { before = add_granule(end, -total) ?? before }
+        s.skip = 3840
+        if granule_gap(before, link.start) is .Some(gap) { if gap >= 0 && gap <= std.num.max(0, link.head.skip - 3840) { s.skip = link.head.skip - gap } }
+    }
+    if end == -1 { end = add_granule(before, total) ?? link.end }
+    if last {
+        if granule_gap(end, before) is .Some(gap) {
+            if gap < total {
+                s.granule = before
+                cut_pieces(mut s.pieces, before, end, gap)
+                return
+            }
+        }
+    }
+    s.granule = add_granule(end, -total) ?? 0
+    let left = total
+    for i in 0..n {
+        let now = add_granule(end, -left) ?? 0
+        left -= s.pieces[i].length
+        s.pieces[i].granule = add_granule(now, s.pieces[i].length) ?? now
+    }
+}
+
+/// The last page may say that the sound stops inside a packet.
+@overflow(wrap)
+priv fn cut_pieces(mut pieces: Vec<OpusPiece>, before: i64, end: i64, gap: i64) {
+    let now = before
+    let left = gap
+    for i in 0..pieces.len() {
+        let length = pieces[i].length
+        let over = if left < 0 && std.i64.MAX + left < length { length + 1 } else { length - left }
+        if over > 0 {
+            if over > length {
+                pieces.truncate(i)
+                return
+            }
+            now = end
+            pieces[i].last = true
+        } else {
+            now = add_granule(now, length) ?? now
+        }
+        pieces[i].granule = now
+        left = granule_gap(end, now) ?? left
+    }
+}
+
+/// S_OggOpus_CodecReadStream and op_read: adds up to size bytes of 16 bit samples to out and returns how
+/// many. Less than asked means the end, or a damaged place in the file, after which the next call goes on.
+priv fn read_opus(mut s: OpusStream, mut out: Vec<u8>, size: u64) -> u64 {
+    let ch = s.links[0].head.channels
+    let left = size / (2 * ch)
+    let whole = left
+    while left > 0 {
+        if s.open && s.ready < s.made {
+            let n = std.num.min(s.made - s.ready, left)
+            put_shorts(mut s, mut out, n, ch)
+            s.ready += n
+            left -= n
+            continue
+        }
+        if s.open && s.piece < s.pieces.len() {
+            if !next_opus_packet(mut s) { break }
+            continue
+        }
+        if !next_opus_page(mut s) { break }
+    }
+    (whole - left) * 2 * ch
+}
+
+/// The part of op_read_native that decodes the next packet. False if it is damaged.
+priv fn next_opus_packet(mut s: OpusStream) -> bool {
+    let p = s.pieces[s.piece]
+    s.piece += 1
+    let length = p.length
+    if p.last {
+        if !granule_after(p.granule, s.granule) {
+            length = 0
+        } else if granule_gap(p.granule, s.granule) is .Some(gap) {
+            length = std.num.min(length, gap)
+        }
+    }
+    s.granule = p.granule
+    let .Some(n) = decode_opus(mut s.codec, s.ogg.data[p.from..p.to], mut s.pcm) else { return false }
+    let head = s.links[s.link].head
+    let ch = s.codec.channels
+    let want = s.links[0].head.channels
+    if want != ch || head.channels != ch || head.from != [0, 1] { arrange_channels(mut s.pcm, n, ch, head, want) }
+    let skip = std.num.min(length, s.skip)
+    s.skip -= skip
+    s.ready = skip.to_u64()
+    s.made = length.to_u64()
+    true
+}
+
+/// Moves each decoded channel to where the header wants it. Where a later part of a chained file has
+/// another number of channels than the first, C hands out jumbled sound; here it is mixed to fit.
+priv fn arrange_channels(mut pcm: Vec<f32>, n: u64, ch: u64, head: OpusHead, want: u64) {
+    let had = pcm[0..n * ch].to_vec()
+    for i in 0..n {
+        let v: [f32; 2] = [0.0; 2]
+        for c in 0..head.channels { if head.from[c] != 255 { v[c] = had[i * ch + head.from[c].to_u64()] } }
+        if head.channels == 1 { v[1] = v[0] }
+        if want == 1 {
+            pcm[i] = if head.channels == 1 { v[0] } else { (v[0] + v[1]) * 0.5 }
+        } else {
+            pcm[2 * i] = v[0]
+            pcm[2 * i + 1] = v[1]
+        }
+    }
+}
+
+const DITHER_B: [f32; 4] = [2.2374, -0.7339, -0.1251, -0.6033]
+const DITHER_A: [f32; 4] = [0.9030, 0.0116, -0.5853, -0.2571]
+
+/// op_float2short_filter: the next n samples as 16 bits, with noise shaped to hide the rounding
+@overflow(wrap)
+priv fn put_shorts(mut s: OpusStream, mut out: Vec<u8>, n: u64, ch: u64) {
+    let at = s.ready * ch
+    let quiet = s.dither.quiet
+    if s.dither.channels != ch {
+        s.dither.clip = [0.0; 2]
+        quiet = 65
+    }
+    s.dither.channels = ch
+    soften_peaks(mut s.pcm, at, n, ch, mut s.dither.clip)
+    if quiet > 64 { s.dither.a = [0.0; 8] }
+    let seed = s.dither.seed
+    for i in 0..n {
+        let silent = true
+        for c in 0..ch {
+            let v = s.pcm[at + i * ch + c]
+            if v != 0.0 { silent = false }
+            v *= 32753.0
+            let k = c * 4
+            let wrong: f32 = 0.0
+            for j in 0..4u64 { wrong += DITHER_B[j] * s.dither.b[k + j] - DITHER_A[j] * s.dither.a[k + j] }
+            let j: u64 = 3
+            while j > 0 {
+                s.dither.a[k + j] = s.dither.a[k + j - 1]
+                s.dither.b[k + j] = s.dither.b[k + j - 1]
+                j -= 1
+            }
+            s.dither.a[k] = wrong
+            v -= wrong
+            let noise: f32 = 0.0
+            if quiet <= 16 {
+                seed = seed * 96314165 + 907633515
+                noise = seed.to_f32() * TINY
+                seed = seed * 96314165 + 907633515
+                noise -= seed.to_f32() * TINY
+            }
+            let short = round_away(std.f32.max(-32768.0, std.f32.min(v + noise, 32767.0)))
+            out.push_u16_le((short & 0xffff).to_u16())
+            s.dither.b[k] = if quiet > 16 { 0.0 } else { std.f32.max(-1.5, std.f32.min(short.to_f32() - v, 1.5)) }
+        }
+        quiet += 1
+        if !silent { quiet = 0 }
+    }
+    s.dither.quiet = std.num.min(quiet, 65)
+    s.dither.seed = seed
+}
+
+/// op_float2int without lrintf
+@inline
+priv fn round_away(v: f32) -> i32 { if v < 0.0 { (v - 0.5).to_i32() } else { (v + 0.5).to_i32() } }
+
+/// 1 / (1 << 32)
+const TINY: f32 = 2.3283064365386963e-10
+
+/// S_OggOpus_CodecLoad: a whole Ogg Opus file.
+pub fn decode_opus_file(d: [u8]) -> Sound fails { BadSound } {
+    let s = open_opus(d.to_vec()) catch { BadStream { why } => fail BadSound { why } }
+    let channels = s.links[0].head.channels
+    let data: Vec<u8> = []
+    read_opus(mut s, mut data, std.num.min(s.samples.to_u64(), 1u64 << 40) * channels * 2)
+    if data.is_empty() { fail BadSound { why: "no sound in the file" } }
+    Sound { rate: 48000, width: 2, channels: channels.to_u32(), samples: data.len() / (2 * channels), data }
+}

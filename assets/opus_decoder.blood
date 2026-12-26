@@ -1,0 +1,380 @@
+/// opus_decoder.c and the packet reading of opus.c in libopus: Opus packets to sound at 48000 Hz.
+namespace assets
+
+/// The halves of Opus a packet uses: speech, both, or music. None before the first packet.
+@derive(Copy, Eq)
+priv enum OpusMode { None, Silk, Hybrid, Celt }
+
+/// The first byte of a packet: opus_packet_get_mode, _get_bandwidth, _get_samples_per_frame and
+/// _get_nb_channels. end is the CELT band where the sound stops.
+@derive(Copy)
+priv struct OpusHeader { mode: OpusMode, end: u64, rate: i32, frame: u64, channels: u64 }
+
+/// OpusDecoder. Decoders for lost packets, spare frames and gains work as in C; reading the spare copy
+/// of a lost packet (decode_fec) and deep learning are left out.
+priv struct OpusDecoder {
+    channels: u64
+    silk: SilkDecoder
+    celt: CeltDecoder
+    coder: RangeCoder
+    /// Reads the short extra frames where the halves take turns.
+    extra_coder: RangeCoder
+    now: OpusHeader
+    /// internalSampleRate in thousands: what SILK last ran at.
+    silk_rate: i32
+    before: OpusMode
+    /// prev_redundancy
+    before_extra: bool
+    /// The gain to put on everything, in 1/256 dB.
+    gain: i32
+    short: Vec<i32>
+    fade: Vec<f32>
+    extra: Vec<f32>
+    /// Where each frame of the packet ends.
+    sizes: Vec<u64>
+    /// softclip_mem
+    clip: [f32; 2]
+    /// Room for opus_decode.
+    out: Vec<f32>
+}
+
+/// opus_decoder_init
+priv fn new_opus_decoder(channels: i32) -> OpusDecoder {
+    OpusDecoder { channels: channels.to_u64(), silk: new_silk_decoder(channels), celt: new_celt_decoder(channels), coder: new_range_coder(), extra_coder: new_range_coder(), now: OpusHeader { mode: .None, end: 0, rate: 16, frame: 120, channels: channels.to_u64() }, silk_rate: 16, before: .None, before_extra: false, gain: 0, short: Vec.filled(5760, 0i32), fade: Vec.filled(480, 0.0f32), extra: Vec.filled(480, 0.0f32), sizes: [], clip: [0.0; 2], out: Vec.filled(11520, 0.0f32) }
+}
+
+/// OPUS_RESET_STATE
+priv fn reset_opus(mut d: OpusDecoder) {
+    d.now = OpusHeader { mode: .None, end: 0, rate: 16, frame: 120, channels: d.channels }
+    d.before = .None
+    d.before_extra = false
+    d.clip = [0.0; 2]
+    reset_celt(mut d.celt)
+    reset_silk(mut d.silk)
+}
+
+priv fn read_opus_header(b: u8) -> OpusHeader {
+    let channels: u64 = if b & 4 != 0 { 2 } else { 1 }
+    let size = (b >> 3 & 3).to_u64()
+    if b & 0x80 != 0 {
+        let ends: [u64; 4] = [13, 17, 19, 21]
+        return OpusHeader { mode: .Celt, end: ends[(b >> 5 & 3).to_u64()], rate: 16, frame: 120 << size, channels }
+    }
+    if b & 0x60 == 0x60 { return OpusHeader { mode: .Hybrid, end: if b & 16 != 0 { 21 } else { 19 }, rate: 16, frame: if b & 8 != 0 { 960 } else { 480 }, channels } }
+    let band = (b >> 5 & 3).to_i32()
+    OpusHeader { mode: .Silk, end: if band == 0 { 13 } else { 17 }, rate: 8 + 4 * band, frame: if size == 3 { 2880 } else { 480 << size }, channels }
+}
+
+/// opus_packet_get_nb_samples for each channel. .None if the packet is damaged.
+priv fn opus_samples(d: [u8]) -> Option<u64> {
+    if d.is_empty() { return .None }
+    let count = (d[0] & 3).to_u64()
+    if count == 3 {
+        if d.len() < 2 { return .None }
+        count = (d[1] & 63).to_u64()
+    } else if count != 0 {
+        count = 2
+    } else {
+        count = 1
+    }
+    let n = count * read_opus_header(d[0]).frame
+    if n > 5760 { .None } else { .Some(n) }
+}
+
+/// parse_size: the size and how many bytes said it
+priv fn frame_size(d: [u8], at: u64) -> Option<(u64, u64)> {
+    if at >= d.len() { return .None }
+    let v = d[at].to_u64()
+    if v < 252 { return .Some((v, 1)) }
+    if at + 1 >= d.len() { return .None }
+    .Some((4 * d[at + 1].to_u64() + v, 2))
+}
+
+/// opus_packet_parse_impl: fills sizes and gives the place of the first frame. .None if the packet is
+/// damaged.
+priv fn split_packet(d: [u8], mut sizes: Vec<u64>) -> Option<u64> {
+    sizes.clear()
+    if d.is_empty() { return .None }
+    let at: u64 = 1
+    let end = d.len()
+    let last: u64 = 0
+    let kind = d[0] & 3
+    if kind == 0 {
+        last = end - at
+    } else if kind == 1 {
+        if (end - at) % 2 == 1 { return .None }
+        last = (end - at) / 2
+        sizes.push(last)
+    } else if kind == 2 {
+        let .Some((size, took)) = frame_size(d, at) else { return .None }
+        at += took
+        if size > end - at { return .None }
+        sizes.push(size)
+        last = end - at - size
+    } else {
+        if end < 2 { return .None }
+        let b = d[1]
+        let count = (b & 63).to_u64()
+        if count == 0 || read_opus_header(d[0]).frame * count > 5760 { return .None }
+        at = 2
+        if b & 0x40 != 0 {
+            loop {
+                if at >= end { return .None }
+                let p = d[at]
+                at += 1
+                let pad: u64 = if p == 255 { 254 } else { p.to_u64() }
+                if pad > end - at { return .None }
+                end -= pad
+                if p != 255 { break }
+            }
+        }
+        if b & 0x80 != 0 {
+            let used: u64 = 0
+            for _ in 1..count {
+                let .Some((size, took)) = frame_size(d[0..end], at) else { return .None }
+                at += took
+                if size > end - at { return .None }
+                sizes.push(size)
+                used += size
+            }
+            if used > end - at { return .None }
+            last = end - at - used
+        } else {
+            last = (end - at) / count
+            if last * count != end - at { return .None }
+            for _ in 1..count { sizes.push(last) }
+        }
+    }
+    if last > 1275 { return .None }
+    sizes.push(last)
+    .Some(at)
+}
+
+/// opus_decode_native for a packet that came: adds its sound to out from the start and gives the number
+/// of samples for each channel. .None if the packet is damaged.
+priv fn decode_opus(mut d: OpusDecoder, packet: [u8], mut out: Vec<f32>) -> Option<u64> {
+    let .Some(at) = split_packet(packet, mut d.sizes) else { return .None }
+    d.now = read_opus_header(packet[0])
+    let done: u64 = 0
+    for i in 0..d.sizes.len() {
+        let size = d.sizes[i]
+        let .Some(n) = decode_opus_frame(mut d, packet[at..at + size], mut out, done * d.channels, d.now.frame) else { return .None }
+        at += size
+        done += n
+    }
+    .Some(done)
+}
+
+/// opus_decode_native for lost sound: n samples for each channel, a multiple of 120.
+priv fn guess_opus(mut d: OpusDecoder, mut out: Vec<f32>, n: u64) {
+    let done: u64 = 0
+    while done < n {
+        let .Some(more) = decode_opus_frame(mut d, [], mut out, done * d.channels, n - done) else { return }
+        done += more
+    }
+}
+
+/// opus_decode_frame into out[at..], for at most room samples. A frame of less than two bytes counts as
+/// lost.
+priv fn decode_opus_frame(mut d: OpusDecoder, frame: [u8], mut out: Vec<f32>, at: u64, room: u64) -> Option<u64> {
+    let ch = d.channels
+    let lost = frame.len() <= 1
+    let n = d.now.frame
+    let mode = d.now.mode
+    if lost {
+        n = std.num.min(std.num.min(room, 5760), n)
+        mode = if d.before_extra { .Celt } else { d.before }
+        if mode == .None {
+            for i in at..at + n * ch { out[i] = 0.0 }
+            return .Some(n)
+        }
+        if n > 960 {
+            let done: u64 = 0
+            while done < n {
+                let .Some(more) = decode_opus_frame(mut d, [], mut out, at + done * ch, std.num.min(n - done, 960)) else { return .None }
+                done += more
+            }
+            return .Some(n)
+        }
+        if n < 960 { if n > 480 { n = 480 } else if mode != .Silk && n > 240 && n < 480 { n = 240 } }
+    }
+    let turn = !lost && d.before != .None && (mode == .Celt && d.before != .Celt && !d.before_extra || mode != .Celt && d.before == .Celt)
+    if turn && mode == .Celt { fill_fade(mut d, std.num.min(240, n)) }
+    if !lost { start_reading(mut d.coder, frame) }
+    if mode != .Celt { run_silk(mut d, n, lost) }
+    let extra: u64 = 0
+    let back = false
+    let len = frame.len()
+    if !lost && mode != .Celt {
+        let head = if mode == .Hybrid { 37 } else { 17 }
+        if bits_used(d.coder) + head <= 8 * len.to_i32() {
+            let has = mode == .Silk || read_flag(mut d.coder, 12)
+            if has {
+                back = read_flag(mut d.coder, 1)
+                extra = if mode == .Hybrid { read_number(mut d.coder, 256).to_u64() + 2 } else { len - ((bits_used(d.coder) + 7) >> 3).to_u64() }
+                if len < extra || (len - extra).to_i32() * 8 < bits_used(d.coder) {
+                    len = 0
+                    extra = 0
+                } else {
+                    len -= extra
+                }
+                d.coder.storage -= extra
+            }
+        }
+    }
+    if extra > 0 { turn = false }
+    if turn && mode != .Celt { fill_fade(mut d, std.num.min(240, n)) }
+    if !lost { d.celt.end = d.now.end }
+    d.celt.coded_channels = d.now.channels.to_i32()
+    if extra > 0 && back { run_extra(mut d, frame[len..len + extra]) }
+    let fine = true
+    if mode == .Silk {
+        for i in at..at + n * ch { out[i] = 0.0 }
+        if d.before == .Hybrid && !(extra > 0 && back && d.before_extra) {
+            d.celt.start = 0
+            start_reading(mut d.extra_coder, [255, 255])
+            let _ = celt_decode(mut d.celt, mut d.extra_coder, mut out, at, 0)
+        }
+    } else {
+        if mode != d.before && d.before != .None && !d.before_extra { reset_celt(mut d.celt) }
+        d.celt.start = if mode == .Celt { 0 } else { 17 }
+        let length: u32 = if n >= 960 { 3 } else if n >= 480 { 2 } else if n >= 240 { 1 } else { 0 }
+        if len <= 1 { celt_lost(mut d.celt, mut out, at, length) } else { fine = celt_decode(mut d.celt, mut d.coder, mut out, at, length) }
+    }
+    if mode != .Celt { for i in 0..n * ch { out[at + i] += (1.0 / 32768.0) * d.short[i].to_f32() } }
+    if extra > 0 && !back {
+        reset_celt(mut d.celt)
+        run_extra(mut d, frame[len..len + extra])
+        fade_over(mut out, at + (n - 120) * ch, d.extra, ch, .ToOther)
+    }
+    if extra > 0 && back && (d.before != .Silk || d.before_extra) {
+        for i in 0..120 * ch { out[at + i] = d.extra[i] }
+        fade_over(mut out, at + 120 * ch, d.extra, ch, .FromOther)
+    }
+    if turn {
+        if n >= 240 {
+            for i in 0..120 * ch { out[at + i] = d.fade[i] }
+            fade_over(mut out, at + 120 * ch, d.fade, ch, .FromOther)
+        } else {
+            fade_from_start(mut out, at, d.fade, ch)
+        }
+    }
+    if d.gain != 0 {
+        let by = quick_exp2(6.48814081e-4 * d.gain.to_f32())
+        for i in at..at + n * ch { out[i] *= by }
+    }
+    d.before = mode
+    d.before_extra = extra > 0 && !back
+    if fine { .Some(n) } else { .None }
+}
+
+/// The SILK half of a frame of n samples, into d.short.
+priv fn run_silk(mut d: OpusDecoder, n: u64, lost: bool) {
+    if d.before == .Celt { reset_silk(mut d.silk) }
+    if !lost { d.silk_rate = d.now.rate }
+    let p = SilkPacket { coded: if lost { std.num.max(d.silk.coded, 1u64) } else { d.now.channels }, rate: d.silk_rate, ms: std.num.max(10, n / 48), lost }
+    let done: u64 = 0
+    while done < n { done += silk_decode(mut d.silk, mut d.coder, p, done == 0, mut d.short, done * d.channels) }
+}
+
+/// The sound that would have come next, to fade out of when the halves take turns.
+priv fn fill_fade(mut d: OpusDecoder, n: u64) {
+    let out = move std.mem.replace(mut d.fade, [])
+    decode_opus_frame(mut d, [], mut out, 0, n)
+    d.fade = move out
+}
+
+/// A frame of 5 ms that CELT adds where the halves take turns, into d.extra.
+priv fn run_extra(mut d: OpusDecoder, frame: [u8]) {
+    d.celt.start = 0
+    start_reading(mut d.extra_coder, frame)
+    let _ = celt_decode(mut d.celt, mut d.extra_coder, mut d.extra, 0, 1)
+}
+
+@derive(Copy, Eq)
+priv enum Fade { ToOther, FromOther }
+
+/// smooth_fade over 120 samples of out[at..] and the second half of other
+priv fn fade_over(mut out: Vec<f32>, at: u64, other: [f32], ch: u64, way: Fade) {
+    for c in 0..ch {
+        for i in 0..120u64 {
+            let w = WINDOW[i] * WINDOW[i]
+            let k = i * ch + c
+            let a = if way == .ToOther { out[at + k] } else { other[120 * ch + k] }
+            let b = if way == .ToOther { other[120 * ch + k] } else { out[at + k] }
+            out[at + k] = w * b + (1.0 - w) * a
+        }
+    }
+}
+
+/// smooth_fade from the first half of other
+priv fn fade_from_start(mut out: Vec<f32>, at: u64, other: [f32], ch: u64) {
+    for i in 0..120 * ch {
+        let w = WINDOW[i / ch] * WINDOW[i / ch]
+        out[at + i] = w * out[at + i] + (1.0 - w) * other[i]
+    }
+}
+
+/// opus_pcm_soft_clip: bends peaks beyond 1 instead of cutting them, over n samples for each channel
+priv fn soften_peaks(mut x: Vec<f32>, at: u64, n: u64, ch: u64, mut mem: [f32; 2]) {
+    if n == 0 { return }
+    for i in at..at + n * ch { x[i] = std.f32.max(-2.0, std.f32.min(2.0, x[i])) }
+    for c in 0..ch { mem[c] = soften_channel(mut x, at + c, n, ch, mem[c]) }
+}
+
+priv fn soften_channel(mut x: Vec<f32>, at: u64, n: u64, step: u64, bend: f32) -> f32 {
+    let a = bend
+    // the bend of the last call goes on to where the wave crosses zero
+    for i in 0..n {
+        let v = x[at + i * step]
+        if v * a >= 0.0 { break }
+        x[at + i * step] = v + a * v * v
+    }
+    let here: u64 = 0
+    let first = x[at]
+    loop {
+        let i = here
+        while i < n && !(x[at + i * step] > 1.0 || x[at + i * step] < -1.0) { i += 1 }
+        if i == n { return 0.0 }
+        let v = x[at + i * step]
+        let peak = i
+        let start = i
+        let end = i
+        let most = std.f32.abs(v)
+        while start > 0 && v * x[at + (start - 1) * step] >= 0.0 { start -= 1 }
+        while end < n && v * x[at + end * step] >= 0.0 {
+            if std.f32.abs(x[at + end * step]) > most {
+                most = std.f32.abs(x[at + end * step])
+                peak = end
+            }
+            end += 1
+        }
+        let special = start == 0 && v * x[at] >= 0.0
+        a = (most - 1.0) / (most * most)
+        a += a * 2.4e-7
+        if v > 0.0 { a = -a }
+        for k in start..end {
+            let v = x[at + k * step]
+            x[at + k * step] = v + a * v * v
+        }
+        if special && peak >= 2 {
+            let offset = first - x[at]
+            let less = offset / peak.to_f32()
+            for k in here..peak {
+                offset -= less
+                x[at + k * step] = std.f32.max(-1.0, std.f32.min(1.0, x[at + k * step] + offset))
+            }
+        }
+        here = end
+        if here == n { return a }
+    }
+}
+
+/// lrintf: the nearest whole number, or the even one of two
+@inline
+priv fn nearest_even(v: f32) -> i32 {
+    let low = std.f32.floor(v)
+    let part = v - low
+    let n = low.to_i32()
+    if part > 0.5 || part == 0.5 && (n & 1) == 1 { n + 1 } else { n }
+}

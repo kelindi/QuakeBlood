@@ -1,0 +1,356 @@
+/// rate.c, quant_bands.c and tf_decode of libopus: how the bits of a frame are shared out and how
+/// loud each band is.
+namespace assets
+
+/// What clt_compute_allocation decides for each band.
+priv struct BandShares {
+    /// pulses: eighths of a bit for the shape
+    shape: Vec<i32>
+    /// ebits: whole bits that refine the loudness
+    fine: Vec<i32>
+    /// fine_priority
+    later: Vec<bool>
+    balance: i32
+    /// From this band up both channels share one shape.
+    intensity: u64
+    /// Whether the channels are coded apart.
+    dual: bool
+    /// Bands from here up get no shape bits.
+    coded: u64
+    offsets: Vec<i32>
+    caps: Vec<i32>
+    low: Vec<i32>
+    high: Vec<i32>
+    least: Vec<i32>
+}
+
+priv fn new_shares() -> BandShares {
+    BandShares { shape: Vec.filled(21, 0i32), fine: Vec.filled(21, 0i32), later: Vec.filled(21, false), balance: 0, intensity: 0, dual: false, coded: 0, offsets: Vec.filled(21, 0i32), caps: Vec.filled(21, 0i32), low: Vec.filled(21, 0i32), high: Vec.filled(21, 0i32), least: Vec.filled(21, 0i32) }
+}
+
+/// Which bands a frame has, how many channels, and its length as a power of 2 of 2.5 ms (LM).
+@derive(Copy)
+priv struct CeltShape { start: u64, end: u64, channels: i32, length: u32 }
+
+@inline
+@overflow(wrap)
+priv fn band_width(i: u64) -> i32 { (BANDS[i + 1] - BANDS[i]).to_i32() }
+
+/// init_caps
+priv fn find_caps(mut s: BandShares, f: CeltShape) {
+    for i in 0..21u64 {
+        let n = band_width(i) << f.length.to_i32()
+        let k = 21 * (2 * f.length.to_u64() + f.channels.to_u64() - 1) + i
+        s.caps[i] = (PULSE_CAPS[k].to_i32() + 64) * f.channels * n >> 2
+    }
+}
+
+/// The bits a row of BAND_SHARES gives a band.
+@inline
+priv fn row_bits(f: CeltShape, row: u64, i: u64) -> i32 { f.channels * band_width(i) * BAND_SHARES[row * 21 + i] << f.length.to_i32() >> 2 }
+
+/// clt_compute_allocation. Offsets and caps are filled in, and so are intensity and dual when
+/// writing. prev and bandwidth only matter then.
+priv fn share_bits(mut c: RangeCoder, mut s: BandShares, f: CeltShape, trim: i32, bits: i32, prev: u64, bandwidth: u64) {
+    let total = std.num.max(bits, 0)
+    let ch = f.channels
+    let lm = f.length.to_i32()
+    let skip_start = f.start
+    let skip_bits: i32 = if total >= 8 { 8 } else { 0 }
+    total -= skip_bits
+    let intensity_bits: i32 = 0
+    let dual_bits: i32 = 0
+    if ch == 2 {
+        intensity_bits = LOG_EIGHTHS[f.end - f.start]
+        if intensity_bits > total {
+            intensity_bits = 0
+        } else {
+            total -= intensity_bits
+            if total >= 8 { dual_bits = 8 }
+            total -= dual_bits
+        }
+    }
+    let trims: [i32; 21] = [0; 21]
+    for i in f.start..f.end {
+        s.least[i] = std.num.max(ch * 8, (3 * band_width(i) << lm << 3) >> 4)
+        trims[i] = ch * band_width(i) * (trim - 5 - lm) * (f.end - i - 1).to_i32() * (1i32 << (lm + 3)) >> 6
+        if band_width(i) << lm == 1 { trims[i] -= ch * 8 }
+    }
+    let lo: u64 = 1
+    let hi: u64 = 10
+    while lo <= hi {
+        let mid = (lo + hi) >> 1
+        let done = false
+        let sum: i32 = 0
+        for k in 0..f.end - f.start {
+            let i = f.end - 1 - k
+            let b = row_bits(f, mid, i)
+            if b > 0 { b = std.num.max(0, b + trims[i]) }
+            b += s.offsets[i]
+            if b >= s.least[i] || done {
+                done = true
+                sum += std.num.min(b, s.caps[i])
+            } else if b >= ch * 8 {
+                sum += ch * 8
+            }
+        }
+        if sum > total { hi = mid - 1 } else { lo = mid + 1 }
+    }
+    hi = lo
+    lo -= 1
+    for i in f.start..f.end {
+        let a = row_bits(f, lo, i)
+        let b = if hi >= 11 { s.caps[i] } else { row_bits(f, hi, i) }
+        if a > 0 { a = std.num.max(0, a + trims[i]) }
+        if b > 0 { b = std.num.max(0, b + trims[i]) }
+        if lo > 0 { a += s.offsets[i] }
+        b += s.offsets[i]
+        if s.offsets[i] > 0 { skip_start = i }
+        s.low[i] = a
+        s.high[i] = std.num.max(0, b - a)
+    }
+    settle_bits(mut c, mut s, f, Reserved { total, skip: skip_bits, intensity: intensity_bits, dual: dual_bits, start: skip_start }, prev, bandwidth)
+}
+
+/// Bits put aside for choices that come before the bands.
+@derive(Copy)
+priv struct Reserved { total: i32, skip: i32, intensity: i32, dual: i32, start: u64 }
+
+/// interp_bits2pulses
+@overflow(wrap)
+priv fn settle_bits(mut c: RangeCoder, mut s: BandShares, f: CeltShape, kept: Reserved, prev: u64, bandwidth: u64) {
+    let total = kept.total
+    let ch = f.channels
+    let floor = ch * 8
+    let intensity_bits = kept.intensity
+    let dual_bits = kept.dual
+    let lo: i32 = 0
+    let hi: i32 = 64
+    for _ in 0..6u64 {
+        let mid = (lo + hi) >> 1
+        if mixed_bits(s, f, mid) > total { hi = mid } else { lo = mid }
+    }
+    let sum: i32 = 0
+    let done = false
+    for k in 0..f.end - f.start {
+        let i = f.end - 1 - k
+        let b = s.low[i] + (lo * s.high[i] >> 6)
+        if b < s.least[i] && !done { b = if b >= floor { floor } else { 0 } } else { done = true }
+        b = std.num.min(b, s.caps[i])
+        s.shape[i] = b
+        sum += b
+    }
+    let coded = f.end
+    loop {
+        let j = coded - 1
+        if j <= kept.start {
+            total += kept.skip
+            break
+        }
+        let wide = (BANDS[coded] - BANDS[f.start]).to_i32()
+        let left = total - sum
+        let each = share_of(left, wide)
+        left -= wide * each
+        let rem = std.num.max(left - (BANDS[j] - BANDS[f.start]).to_i32(), 0)
+        let width = band_width(j)
+        let b = s.shape[j] + each * width + rem
+        if b >= std.num.max(s.least[j], floor + 8) {
+            let stop = false
+            if c.writing {
+                let depth: i32 = if coded <= 17 { 0 } else if j < prev { 7 } else { 9 }
+                stop = coded <= f.start + 2 || (b > (depth * width << f.length.to_i32() << 3) >> 4 && j <= bandwidth)
+            }
+            if code_flag(mut c, stop, 1) { break }
+            sum += 8
+            b -= 8
+        }
+        sum -= s.shape[j] + intensity_bits
+        if intensity_bits > 0 { intensity_bits = LOG_EIGHTHS[j - f.start] }
+        sum += intensity_bits
+        s.shape[j] = if b >= floor { floor } else { 0 }
+        sum += s.shape[j]
+        coded -= 1
+    }
+    if intensity_bits > 0 {
+        if s.intensity > coded { s.intensity = coded }
+        s.intensity = f.start + code_number(mut c, (s.intensity - f.start).to_u32(), (coded + 1 - f.start).to_u32()).to_u64()
+    } else {
+        s.intensity = 0
+    }
+    if s.intensity <= f.start {
+        total += dual_bits
+        dual_bits = 0
+    }
+    s.dual = if dual_bits > 0 { code_flag(mut c, s.dual, 1) } else { false }
+    let wide = (BANDS[coded] - BANDS[f.start]).to_i32()
+    let left = total - sum
+    let each = share_of(left, wide)
+    left -= wide * each
+    for j in f.start..coded { s.shape[j] += each * band_width(j) }
+    for j in f.start..coded {
+        let b = std.num.min(left, band_width(j))
+        s.shape[j] += b
+        left -= b
+    }
+    s.coded = coded
+    split_fine(mut s, f)
+}
+
+/// celt_udiv, which takes a number below 0 as a huge one
+@overflow(wrap)
+priv fn share_of(left: i32, wide: i32) -> i32 { (left.cast_unsigned() / wide.to_u32()).cast_signed() }
+
+/// How many bits a mix of the two chosen rows would take, in 64ths of the way to the higher.
+priv fn mixed_bits(s: BandShares, f: CeltShape, mid: i32) -> i32 {
+    let sum: i32 = 0
+    let done = false
+    let floor = f.channels * 8
+    for k in 0..f.end - f.start {
+        let i = f.end - 1 - k
+        let b = s.low[i] + (mid * s.high[i] >> 6)
+        if b >= s.least[i] || done {
+            done = true
+            sum += std.num.min(b, s.caps[i])
+        } else if b >= floor {
+            sum += floor
+        }
+    }
+    sum
+}
+
+/// The end of interp_bits2pulses: how much of each band's share refines its loudness.
+priv fn split_fine(mut s: BandShares, f: CeltShape) {
+    let ch = f.channels
+    let stereo = ch - 1
+    let balance: i32 = 0
+    for j in f.start..s.coded {
+        let n = band_width(j) << f.length.to_i32()
+        let bit = s.shape[j] + balance
+        let excess: i32 = 0
+        if n > 1 {
+            excess = std.num.max(bit - s.caps[j], 0)
+            let b = bit - excess
+            let den = ch * n
+            if ch == 2 && n > 2 && !s.dual && j < s.intensity { den += 1 }
+            let logs = den * (BAND_LOGS[j] + f.length.to_i32() * 8)
+            let offset = (logs >> 1) - den * 21
+            if n == 2 { offset += den * 8 >> 2 }
+            if b + offset < den * 16 { offset += logs >> 2 } else if b + offset < den * 24 { offset += logs >> 3 }
+            let e = std.num.max(0, b + offset + den * 4) / den >> 3
+            if ch * e > b >> 3 { e = b >> stereo >> 3 }
+            e = std.num.min(e, 8)
+            s.fine[j] = e
+            s.later[j] = e * den * 8 >= b + offset
+            s.shape[j] = b - ch * e * 8
+        } else {
+            excess = std.num.max(0, bit - ch * 8)
+            s.shape[j] = bit - excess
+            s.fine[j] = 0
+            s.later[j] = true
+        }
+        if excess > 0 {
+            let extra = std.num.min(excess >> (stereo + 3), 8 - s.fine[j])
+            s.fine[j] += extra
+            let taken = extra * ch * 8
+            s.later[j] = taken >= excess - balance
+            excess -= taken
+        }
+        balance = excess
+    }
+    s.balance = balance
+    for j in s.coded..f.end {
+        s.fine[j] = s.shape[j] >> stereo >> 3
+        s.shape[j] = 0
+        s.later[j] = s.fine[j] < 1
+    }
+}
+
+const FORECAST: [f32; 4] = [0.8984375, 0.796875, 0.6484375, 0.5]
+const CARRY: [f32; 4] = [0.920013427734375, 0.67999267578125, 0.3699951171875, 0.20001220703125]
+const CARRY_ALONE: f32 = 0.149993896484375
+
+/// unquant_coarse_energy. alone means that the frame doesn't build on the one before.
+priv fn read_loudness(mut c: RangeCoder, mut energy: Vec<f32>, f: CeltShape, alone: bool) {
+    let lm = f.length.to_u64()
+    let odds = lm * 84
+    let coef = FORECAST[lm]
+    let beta = CARRY[lm]
+    if alone {
+        odds += 42
+        coef = 0.0
+        beta = CARRY_ALONE
+    }
+    let prev: [f32; 2] = [0.0; 2]
+    let budget = c.storage.to_i32() * 8
+    for i in f.start..f.end {
+        for ch in 0..f.channels.to_u64() {
+            let left = budget - bits_used(c)
+            let qi: i32 = -1
+            if left >= 15 {
+                qi = read_laplace(mut c, LOUDNESS_ODDS[odds + i * 2] << 7, LOUDNESS_ODDS[odds + i * 2 + 1] << 6)
+            } else if left >= 2 {
+                let v = read_symbol(mut c, SMALL_ODDS, 2)
+                qi = (v >> 1) ^ -(v & 1)
+            } else if left >= 1 {
+                qi = if read_flag(mut c, 1) { -1 } else { 0 }
+            }
+            let q = qi.to_f32()
+            let k = i + ch * 21
+            let old = if energy[k] < -9.0 { -9.0 } else { energy[k] }
+            energy[k] = coef * old + prev[ch] + q
+            prev[ch] = prev[ch] + q - beta * q
+        }
+    }
+}
+
+/// unquant_fine_energy
+priv fn read_fine_loudness(mut c: RangeCoder, mut energy: Vec<f32>, f: CeltShape, s: BandShares) {
+    for i in f.start..f.end {
+        let bits = s.fine[i]
+        if bits <= 0 { continue }
+        for ch in 0..f.channels.to_u64() {
+            let q = read_plain(mut c, bits.to_u32())
+            energy[i + ch * 21] += (q.to_f32() + 0.5) * (1i32 << (14 - bits)).to_f32() * (1.0 / 16384.0) - 0.5
+        }
+    }
+}
+
+/// unquant_energy_finalise: spends the last bits on loudness.
+priv fn read_last_loudness(mut c: RangeCoder, mut energy: Vec<f32>, f: CeltShape, s: BandShares, bits: i32) {
+    let left = bits
+    for later in [false, true] {
+        for i in f.start..f.end {
+            if left < f.channels { break }
+            if s.fine[i] >= 8 || s.later[i] != later { continue }
+            for ch in 0..f.channels.to_u64() {
+                let q = read_plain(mut c, 1)
+                energy[i + ch * 21] += (q.to_f32() - 0.5) * (1i32 << (13 - s.fine[i])).to_f32() * (1.0 / 16384.0)
+                left -= 1
+            }
+        }
+    }
+}
+
+/// tf_decode: whether each band favours sharp timing or sharp pitch.
+priv fn read_time_frequency(mut c: RangeCoder, mut to: Vec<i32>, f: CeltShape, transient: bool) {
+    let budget = c.storage.to_i32() * 8
+    let tell = bits_used(c)
+    let odds: u32 = if transient { 2 } else { 4 }
+    let choose = f.length > 0 && tell + odds.to_i32() + 1 <= budget
+    if choose { budget -= 1 }
+    let row = f.length.to_u64() * 8
+    if transient { row += 4 }
+    let changed: u64 = 0
+    let now: u64 = 0
+    for i in f.start..f.end {
+        if tell + odds.to_i32() <= budget {
+            if read_flag(mut c, odds) { now ^= 1 }
+            tell = bits_used(c)
+            changed |= now
+        }
+        to[i] = now.to_i32()
+        odds = if transient { 4 } else { 5 }
+    }
+    if choose && TIME_FREQUENCY[row + changed] != TIME_FREQUENCY[row + 2 + changed] && read_flag(mut c, 1) { row += 2 }
+    for i in f.start..f.end { to[i] = TIME_FREQUENCY[row + to[i].to_u64()] }
+}
