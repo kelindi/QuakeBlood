@@ -64,13 +64,13 @@ async function play(name, compiled) {
   for (const p of PAKS) if (!e.qb_pak(files, ...put(Buffer.from(p + '.pk3')), ...put(readFileSync(join(arena, 'baseoa', p + '.pk3'))))) throw new Error('cannot mount ' + p)
   const h = e.qb_match(files, ...put(readFileSync(join(source, 'oracle/scripts', name + '.txt'))), ...put(handles))
   if (!h) throw new Error(name + ': ' + taken)
-  const times = []
+  const times = [], slow = []
   let modules = 0, last = 0
   while (e.qb_begin(h)) {
     const start = performance.now()
     e.qb_serve(h)
     const took = performance.now() - start
-    if (e.qb_clock(h) >= TIMED_FROM) times.push(took)
+    if (e.qb_clock(h) >= TIMED_FROM) times.push(took), slow.push([took, e.qb_clock(h)])
     if (e.qb_finish(h) && compiled) {
       const base = e.qb_compile(h)
       if (!base) throw new Error(name + ': the game does not compile')
@@ -92,6 +92,7 @@ async function play(name, compiled) {
   const mean = (times.reduce((a, b) => a + b, 0) / times.length).toFixed(3)
   console.log(name.padEnd(20), (compiled ? 'compiled' : 'interpreted').padEnd(12), (equal ? 'equals C' : 'DIFFERS at line ' + (same + 1)).padEnd(10),
     `${times.length} frames: mean ${mean} ms, median ${at(0.5)}, 99% ${at(0.99)}, longest ${at(1)}; ${(e.memory.buffer.byteLength / 1048576).toFixed(0)} MB`)
+  if (process.env.SLOW) for (const [took, clock] of slow.sort((a, b) => b[0] - a[0]).slice(0, 10)) console.log(`  ${took.toFixed(2)} ms at clock ${clock}`)
 }
 
 const names = process.argv.slice(2)

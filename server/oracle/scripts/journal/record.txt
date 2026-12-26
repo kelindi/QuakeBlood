@@ -1,0 +1,9 @@
++set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set sv_pure 0 +set vm_game 1 +set sv_maxclients 12 +set journal 1 +map oa_dm1
+1500 console addbot grism 3
+1900 console addbot merman 4
+2300 console addbot sarge 2
+5000 console exec nothing.cfg
+6000 console set g_gravity 500
+9000 console map_restart 0
+10500 console map oa_dm6
+16000 end

@@ -232,7 +232,7 @@ priv fn connectionless_packet(mut s: Server, from: q.NetAdr) needs { vm.Native, 
     match name {
         "getstatus" => answer_status(mut s, from)?
         "getinfo" => answer_info(mut s, from)?
-        "getchallenge" => get_challenge(mut s, from)?
+        "getchallenge" => get_challenge(mut s, from)
         "connect" => direct_connect(mut s, from)?
         "ipauthorize" => authorize_packet(mut s, from)
         "rcon" => remote_command(mut s, from)?

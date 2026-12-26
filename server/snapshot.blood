@@ -66,6 +66,7 @@ priv fn write_server_commands(mut s: Server, i: u64) {
 }
 
 /// What SV_AddEntitiesVisibleFromPoint carries around: the entities found so far, by number.
+@derive(Copy)
 priv struct View {
     client: i32
     count: u64 = 0

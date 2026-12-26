@@ -264,6 +264,7 @@ pub fn Server.game_changed(mut s: Server) needs { vm.Native, assets.PakSource } 
 }
 
 priv fn finish_game_change(mut s: Server) needs { vm.Native, assets.PakSource } fails { q.ComError } {
+    probe_default_config(mut s)?
     s.vars.restart(true)?
     run_configs(mut s)?
     configure_net(mut s)?

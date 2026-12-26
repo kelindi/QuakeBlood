@@ -325,6 +325,7 @@ priv fn spawn_server(mut s: Server, name: str, kill_bots: bool) needs { vm.Nativ
     let now = milliseconds(mut s)?
     s.level.checksum_feed = random_key(mut s) ^ now
     s.fs.set_checksum_feed(s.level.checksum_feed)
+    probe_default_config(mut s)?
     load_collision(mut s, name)?
     s.vars.set("mapname", name)?
     s.vars.set("sv_mapChecksum", "${s.stage.field.map.checksum.to_i32()}")?

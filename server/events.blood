@@ -173,6 +173,15 @@ priv fn open_or_zero(mut s: Server, name: str, how: assets.FileMode) -> i32 {
     if (try s.fs.open(name, how)) is .Ok(o) { o.handle } else { 0 }
 }
 
+/// FS_Restart asks how long default.cfg is, and the journal keeps the answer.
+priv fn probe_default_config(mut s: Server) needs { assets.PakSource } fails { q.ComError } {
+    if s.com.journaling == 2 { let _ = read_exactly(mut s, s.com.journal_data, 8)? }
+    if s.com.journaling != 1 { return }
+    let out: Vec<u8> = []
+    out.push_u64_le(s.fs.file_length("default.cfg") ?? 0)
+    if (try s.fs.write(s.com.journal_data, out)) is .Err(_) { fail journal_error("Write to com_journalDataFile failed") }
+}
+
 /// FS_ReadFile for a script, which the journal keeps a copy of.
 priv fn read_config(mut s: Server, name: str) -> Option<Vec<u8>> needs { assets.PakSource } fails { q.ComError } {
     let scripted = name.contains(".cfg")

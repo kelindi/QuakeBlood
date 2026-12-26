@@ -42,7 +42,7 @@ priv fn is_base_pak(pak: str, base: str, count: u64) -> bool {
 }
 
 /// Opens the file a client asked for. The text is why it can't be had, and .None means the host is still fetching it.
-priv fn open_download(mut s: Server, i: u64) -> Option<str> fails { q.ComError } {
+priv fn open_download(mut s: Server, i: u64) -> Option<str> {
     let name = q.text(s.clients[i].download.name)
     let pak = ""
     let referenced = false
@@ -139,7 +139,7 @@ priv fn refuse(mut s: Server, why: str) {
 priv fn write_download(mut s: Server, i: u64) -> bool needs { vm.Native, assets.PakSource } fails { q.ComError } {
     if s.clients[i].download.name.len() == 0 { return false }
     if s.clients[i].download.handle == 0 {
-        if open_download(mut s, i)? is .Some(why) {
+        if open_download(mut s, i) is .Some(why) {
             refuse(mut s, why)
             s.clients[i].download.name.clear()
             s.clients[i].download.asked = .None

@@ -32,11 +32,12 @@ priv fn sample_files() -> assets.Vfs needs { std.sys.Fs, assets.PakSource } fail
 
 /// Plays a script to its end. `handles` lists where the game keeps the numbers of its variables, and `game` is
 /// another program than the one in the archives.
-priv fn play(path: str, handles: str, game: Option<str>, full_from: Option<str>, dump: Option<str>) -> Match
+priv fn play(path: str, handles: str, game: Option<str>, extra: Vec<(str, Vec<u8>)>, full_from: Option<str>, dump: Option<str>) -> Match
     needs { std.sys.Fs, vm.Native, assets.PakSource } fails { std.sys.IoError, std.Malformed, assets.FsError, assets.BadPak, q.ComError } {
     let script = std.sys.Fs.read_text(path)?
     let fs = sample_files()?
     if game is .Some(program) { fs.put_loose("baseoa/vm/qagame.qvm", std.sys.Fs.read(program)?) }
+    for f in extra { fs.put_loose(f.0, f.1.clone()) }
     let m = Match.new(script, std.sys.Fs.read_text(handles)?, move fs)?
     if full_from is .Some(from) { m.full_from = .Some(q.atoi(from)) }
     if dump is .Some(d) { m.dump = .Some(d.split(":").map { x => q.atoi(x) }) }
@@ -58,7 +59,7 @@ priv fn check_script(name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, 
         "arena" => .Some("${q.TEAM_ARENA_QVM_DIR}/qagame.qvm")
         _ => .None
     }
-    let m = play("server/oracle/scripts/$name.txt", "server/oracle/fixtures/$part/handles.txt", game, if folder.is_some() { .Some(std.sys.Env.var("QB_FROM") ?? "0") } else { .None }, std.sys.Env.var("QB_DUMP"))?
+    let m = play("server/oracle/scripts/$name.txt", "server/oracle/fixtures/$part/handles.txt", game, [], if folder.is_some() { .Some(std.sys.Env.var("QB_FROM") ?? "0") } else { .None }, std.sys.Env.var("QB_DUMP"))?
     if folder is .Some(dir) {
         std.sys.Fs.write("$dir/$name.b.console", m.s.take_console())?
         std.sys.write_text("$dir/$name.b.txt", std.text.join(m.report, "\n"))?
@@ -69,7 +70,12 @@ priv fn check_script(name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, 
         std.sys.Stdio.eprintln("$path, the C server's recording, is missing: make it with server/oracle/build.sh OUTDIR fixtures")
         assert false
     }
-    let expected = std.sys.Fs.read_text(path)?.split("\n")
+    compare(m, name)?
+}
+
+/// The report must be the C server's, line for line, and both players must have understood everything.
+priv fn compare(m: Match, name: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let expected = std.sys.Fs.read_text("server/oracle/fixtures/$name.txt")?.split("\n")
     // some lines have line ends in them
     let got = std.text.join(m.report, "\n").split("\n")
     for i in 0..got.len() {
@@ -97,6 +103,31 @@ test "a host's commands keep their own words" {
     assert got == ["1000 first a \"b c\"", "1001 second d"]
 }
 
+test "events are recorded as C records them, and C's recording can be played back" {
+    provide { std.sys.Host, PakFiles, Interpreted } {
+        let (scripts, fixtures) = ("server/oracle/scripts/journal", "server/oracle/fixtures")
+        let events = std.sys.Fs.read("$fixtures/journal/journal.dat")?
+        let configs = std.sys.Fs.read("$fixtures/journal/journaldata.dat")?
+        let m = play("$scripts/record.txt", "$fixtures/handles.txt", .None, [], .None, .None)?
+        compare(m, "journal/record")?
+        assert m.s.fs.read_file("journal.dat")? == .Some(events.clone())
+        assert m.s.fs.read_file("journaldata.dat")? == .Some(configs.clone())
+        // nothing is typed this time, yet the same bots join and the same commands run
+        let files: Vec<(str, Vec<u8>)> = [("baseoa/journal.dat", move events), ("baseoa/journaldata.dat", move configs)]
+        compare(play("$scripts/replay.txt", "$fixtures/handles.txt", .None, files, .None, .None)?, "journal/replay")?
+    }
+}
+
+test "speech reaches the other player" {
+    provide { std.sys.Host, PakFiles, Interpreted } {
+        let m = play("server/oracle/scripts/more/second.txt", "server/oracle/fixtures/more/handles.txt", .None, [], .None, .None)?
+        compare(m, "more/second")?
+        assert m.second.voices >= 10
+        assert m.p.voices >= 1
+        assert m.second.snapshots > 200 && m.second.deltas > 100
+    }
+}
+
 /// Archives of which one can stop being readable. The box holds the number of reads it still allows.
 priv layer Failing(left: u64): assets.PakSource needs { std.sys.Fs } {
     fn read_pak(key: str, at: u64, mut out: [u8]) -> bool {
@@ -113,21 +144,21 @@ priv layer Failing(left: u64): assets.PakSource needs { std.sys.Fs } {
     }
 }
 
-/// Plays a download from an archive that can be read "reads" more times once the match has begun.
-priv fn cut_download(left: u64, reads: u64) -> Match needs { std.sys.Fs, vm.Native, assets.PakSource }
-    fails { std.sys.IoError, std.Malformed, assets.FsError, assets.BadPak, q.ComError } {
+/// Plays a download, which begins at 7200, from an archive that can be read "reads" more times after "from".
+priv fn cut_download(left: u64, from: i32, reads: u64) -> Match needs { std.sys.Fs, vm.Native, assets.PakSource }
+    fails { std.sys.IoError, assets.FsError, assets.BadPak, q.ComError } {
     let script = std.text.join([
         r"+set net_enabled 0 +set net_qport 77 +set com_basegame baseoa +set vm_game 1 +set sv_allowDownload 1 +set sv_pure 1 +set sv_dlRate 150 +map oa_dm1",
         r"4000 connect \name\Tester\rate\25000\snaps\40\model\sarge\cl_guid\0123456789ABCDEF0123456789ABCDEF",
         r"5000 pure",
-        r"6000 client download baseoa/pak6-patch085.pk3",
+        r"6200 client download baseoa/pak6-patch085.pk3",
         r"9000 end",
     ], "\n")
     let m = Match.new(script, "", sample_files()?)?
     while m.begin()? {
         m.serve()
         let _ = m.finish()?
-        if m.s.net.now >= 7500 && m.s.net.now < 7550 { std.hot.with_box_mut<u64, ()>(left) { n => n = reads } }
+        if m.s.net.now >= from && m.s.net.now < from + 50 { std.hot.with_box_mut<u64, ()>(left) { n => n = reads } }
     }
     m
 }
@@ -135,10 +166,25 @@ priv fn cut_download(left: u64, reads: u64) -> Match needs { std.sys.Fs, vm.Nati
 test "a download from an archive that breaks is not passed off as whole" {
     let left = std.hot.box_new<u64>(1000000)
     provide { std.sys.Host, Failing(left), Interpreted } {
-        let m = cut_download(left, 20)?
+        let m = cut_download(left, 7500, 20)?
         assert m.p.downloaded.len() > 0
         assert m.p.stage == .Off
         for line in m.report { assert !line.starts_with("downloaded") }
+    }
+    let _ = std.hot.box_into_inner<u64>(left)
+}
+
+test "a download from an archive that can't be read at all is refused" {
+    let left = std.hot.box_new<u64>(1000000)
+    provide { std.sys.Host, Failing(left), Interpreted } {
+        let m = cut_download(left, 6500, 0)?
+        assert m.p.downloaded.len() == 0
+        // told why, once, and still in the game
+        let told: u64 = 0
+        for line in m.report { if line == "download refused: File \"baseoa/pak6-patch085.pk3\" can't be read on the server.\n" { told += 1 } }
+        assert told == 1
+        assert m.p.stage == .Playing && m.p.fault == ""
+        assert m.s.clients[0].state == .Active && m.s.clients[0].download.name.len() == 0
     }
     let _ = std.hot.box_into_inner<u64>(left)
 }
@@ -161,17 +207,16 @@ test "the stock team game's own game types" { provide { std.sys.Host, PakFiles, 
 /// with what the C server writes for the same script.
 test "scripts of a folder" {
     provide { std.sys.Host, PakFiles, Interpreted } {
-        if std.sys.Env.var("QB_SCRIPTS") is .Some(dir) {
-            for entry in std.sys.Fs.list(dir)? {
-                if !entry.name.ends_with(".txt") || entry.name == "handles.txt" || entry.name.contains(".b.") || entry.name.contains(".c.") { continue }
-                let name = entry.name[0..entry.name.len() - 4].clone()
-                let handles = if std.sys.Fs.exists("$dir/handles.txt")? { "$dir/handles.txt" } else { "server/oracle/fixtures/handles.txt" }
-                let game: Option<str> = if std.sys.Fs.exists("$dir/qagame.qvm")? { .Some("$dir/qagame.qvm") } else { .None }
-                let m = play("$dir/$name.txt", handles, game, std.sys.Env.var("QB_FROM"), std.sys.Env.var("QB_DUMP"))?
-                std.sys.Fs.write("$dir/$name.b.console", m.s.take_console())?
-                if m.p.fault.len() + m.second.fault.len() > 0 { m.report.push("client fault: ${m.p.fault} ${m.second.fault}") }
-                std.sys.write_text("$dir/$name.b.txt", std.text.join(m.report, "\n"))?
-            }
+        let .Some(dir) = std.sys.Env.var("QB_SCRIPTS") else { return }
+        for entry in std.sys.Fs.list(dir)? {
+            if !entry.name.ends_with(".txt") || entry.name == "handles.txt" || entry.name.contains(".b.") || entry.name.contains(".c.") { continue }
+            let name = entry.name[0..entry.name.len() - 4].clone()
+            let handles = if std.sys.Fs.exists("$dir/handles.txt")? { "$dir/handles.txt" } else { "server/oracle/fixtures/handles.txt" }
+            let game: Option<str> = if std.sys.Fs.exists("$dir/qagame.qvm")? { .Some("$dir/qagame.qvm") } else { .None }
+            let m = play("$dir/$name.txt", handles, game, [], std.sys.Env.var("QB_FROM"), std.sys.Env.var("QB_DUMP"))?
+            std.sys.Fs.write("$dir/$name.b.console", m.s.take_console())?
+            if m.p.fault.len() + m.second.fault.len() > 0 { m.report.push("client fault: ${m.p.fault} ${m.second.fault}") }
+            std.sys.write_text("$dir/$name.b.txt", std.text.join(m.report, "\n"))?
         }
     }
 }
@@ -192,21 +237,26 @@ test "ten minutes of long_am_galmevish2" { provide { std.sys.Host, PakFiles, Int
 /// QB_BENCH=script times the server's frames, without the scripted player and the reports.
 test "time of a server frame" {
     provide { std.sys.Host, PakFiles, Interpreted } {
-        if std.sys.Env.var("QB_BENCH") is .Some(name) {
-            let m = Match.new(std.sys.Fs.read_text("server/oracle/scripts/$name.txt")?, "", sample_files()?)?
-            let times: Vec<u64> = []
-            while m.begin()? {
-                let start = std.sys.Clock.now()
-                m.serve()
-                let took = std.sys.Clock.now() - start
-                if m.s.net.now >= 30000 { times.push(took) }
-                let _ = m.finish()?
+        let .Some(name) = std.sys.Env.var("QB_BENCH") else { return }
+        let m = Match.new(std.sys.Fs.read_text("server/oracle/scripts/$name.txt")?, "", sample_files()?)?
+        let times: Vec<u64> = []
+        let clocks: Vec<(u64, i32)> = []
+        while m.begin()? {
+            let start = std.sys.Clock.now()
+            m.serve()
+            let took = std.sys.Clock.now() - start
+            if m.s.net.now >= 30000 {
+                times.push(took)
+                clocks.push((took, m.s.net.now))
             }
-            times.sort()
-            let sum: u64 = 0
-            for t in times { sum += t }
-            let n = times.len()
-            std.sys.Stdio.eprintln("$name: $n frames, mean ${sum / n / 1000} us, median ${times[n / 2] / 1000} us, 99% ${times[n * 99 / 100] / 1000} us, longest ${times[n - 1] / 1000} us")
+            let _ = m.finish()?
         }
+        times.sort()
+        let sum: u64 = 0
+        for t in times { sum += t }
+        let n = times.len()
+        std.sys.Stdio.eprintln("$name: $n frames, mean ${sum / n / 1000} us, median ${times[n / 2] / 1000} us, 99% ${times[n * 99 / 100] / 1000} us, longest ${times[n - 1] / 1000} us")
+        clocks.sort_by { a, b => b.0.cmp(a.0) }
+        for c in clocks.view_of()[0..std.num.min(n, 10)] { std.sys.Stdio.eprintln("  ${c.0 / 1000} us at clock ${c.1}") }
     }
 }

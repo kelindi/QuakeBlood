@@ -59,6 +59,13 @@ if [[ $2 == fixtures ]]; then
   }
   play $out/base $here/scripts/*.txt
   play $out/base $here/scripts/more/*.txt
+  # events and scripts recorded by C, and played back; pointers in the recording are cleared
+  mkdir -p $here/fixtures/journal; rm -rf $out/home; mkdir $out/home
+  for s in record replay; do
+    $out/oracle $here/scripts/journal/$s.txt $out/base $out/home > $here/fixtures/journal/$s.txt 2> $out/$s.console
+    [[ $s == record ]] && cp $out/home/baseoa/journal*.dat $here/fixtures/journal/
+  done
+  perl -0777 -i -ne 'while (length) { my $h = substr($_, 0, 32, ""); my $n = unpack("V", substr($h, 16, 4)); print substr($h, 0, 20), "\0" x 12, substr($_, 0, $n, ""); }' $here/fixtures/journal/journal.dat
   # the same content under the stock game programs
   for set in stock:QVM_DIR arena:TEAM_ARENA_QVM_DIR; do
     base=$out/base-${set%:*}; rm -rf $base; mkdir -p $base/baseoa/vm

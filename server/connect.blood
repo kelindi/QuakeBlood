@@ -33,7 +33,7 @@ priv fn clipped(s: [u8], size: u64) -> [u8] from { s } { s[0..std.num.min(s.len(
 
 /// SV_GetChallenge: answers "getchallenge" with a number the client must repeat when it connects, so that nobody
 /// can connect with a false address.
-priv fn get_challenge(mut s: Server, from: q.NetAdr) fails { q.ComError } {
+priv fn get_challenge(mut s: Server, from: q.NetAdr) {
     if s.vars.value("g_gametype") == SINGLE_PLAYER || s.vars.value("ui_singlePlayerActive") != 0.0 { return }
     if rate_limit_address(mut s, from, 10, 1000) {
         debug_print(mut s, "SV_GetChallenge: rate limit from ${from.to_text()} exceeded, dropping request\n")

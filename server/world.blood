@@ -286,6 +286,7 @@ priv fn leaf_cluster(map: cm.Map, leaf: i32) -> i32 fails { q.ComError } {
 }
 
 /// areaParms_t
+@derive(Copy)
 priv struct AreaQuery {
     mins: q.Vec3
     maxs: q.Vec3

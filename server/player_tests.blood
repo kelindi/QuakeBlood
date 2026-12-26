@@ -79,7 +79,7 @@ pub const SERVER_ADR: q.NetAdr = .Ip { ip: [198, 51, 100, 1], port: 27960 }
 pub const SECOND_ADR: q.NetAdr = .Ip { ip: [203, 0, 113, 7], port: 27005 }
 
 pub fn Player.connect(mut p: Player, mut s: Server, info: str, legacy: bool) {
-    p = Player { wire: p.wire, quiet: p.quiet, server: p.server, info: info.clone(), legacy }
+    p = Player { voices: p.voices, wire: p.wire, quiet: p.quiet, server: p.server, info: info.clone(), legacy }
     if p.server == .Loopback { return p.ask(mut s) }
     p.stage = .Challenging
     s.net.out_of_band_print(.Client, p.server, "getchallenge 0 Quake3Arena")
