@@ -7,14 +7,7 @@ fn sample_painter(mut files: Paks, c: Config, base: render.Settings) -> Painter 
     c.share(mut settings)
     let registry = render.Registry.new_with(settings)
     for name in files.fs.list_files("scripts", ".shader") { registry.add_script("scripts/$name", files.read_file("scripts/$name") ?? []) }
-    // One listing stops at 4096 names, as in C.
-    for ext in ["jpg", "tga", "png"] {
-        for folder in ["[a-l]", "[m-m]", "[n-s]", "[t-t]", "[u-z]"] {
-            let names = files.fs.list_matching("$folder*.$ext")
-            assert names.len() < 4000
-            for name in names { registry.images.add_file(name) }
-        }
-    }
+    for name in files.fs.all_names() { registry.images.add_file(name) }
     registry.load_external()
     let p = Painter.new(move registry)
     p.resize(render.Gpu {}, 640, 480)
@@ -59,9 +52,13 @@ struct Stage {
     torso: u32
     head: u32
     gun: u32
+    /// Skins for the player's three parts.
+    skins: [u32; 3]
     disc: u32
     core: u32
     light: bool = false
+    /// Adds an entity without a model, which shows as three lines.
+    lines: bool = true
     /// RF_* bits for the player.
     looks: i32 = 0i32
 }
@@ -75,6 +72,7 @@ fn Stage.new<M: Materials>(mut r: Renderer, mut files: Paks, mut m: M) -> Stage 
         torso: r.register_model("models/players/sarge/upper.md3", mut files, mut m)
         head: r.register_model("models/players/sarge/head.md3", mut files, mut m)
         gun: r.register_model("models/weapons2/shotgun/shotgun.md3", mut files, mut m)
+        skins: [r.register_skin("models/players/sarge/lower_default.skin", mut files, mut m), r.register_skin("models/players/sarge/upper_default.skin", mut files, mut m), r.register_skin("models/players/sarge/head_default.skin", mut files, mut m)]
         disc: m.register(b"railDisc", LIGHTMAP_NONE, LIGHTMAP_NONE, true)
         core: m.register(b"railCore", LIGHTMAP_NONE, LIGHTMAP_NONE, true)
     }
@@ -85,15 +83,18 @@ fn Stage.view(s: Stage, time: i32) -> RefDef { RefDef { width: 640, height: 480,
 fn Stage.add_to(s: Stage, mut r: Renderer) {
     let axis = facing_axis(s.yaw, 5.0)
     let origin = s.origin
-    let lower = RefEntity { model: s.legs, origin: origin.ma(90.0, facing_axis(s.yaw, 0.0).forward).ma(20.0, axis.left), axis: facing_axis(s.yaw + 150.0, 0.0), frame: 112, old_frame: 113, backlerp: 0.5, renderfx: s.looks, shadow_plane: origin.z - 24.0 }
+    let lower = RefEntity { model: s.legs, custom_skin: s.skins[0], origin: origin.ma(90.0, facing_axis(s.yaw, 0.0).forward).ma(20.0, axis.left), axis: facing_axis(s.yaw + 150.0, 0.0), frame: 112, old_frame: 113, backlerp: 0.5, renderfx: s.looks, shadow_plane: origin.z - 24.0 }
     let upper = r.attach(lower, s.torso, b"tag_torso")
+    upper.custom_skin = s.skins[1]
     upper.renderfx = s.looks
     upper.shadow_plane = lower.shadow_plane
     upper.frame = 151
     upper.old_frame = 151
     r.add_entity(lower)
     r.add_entity(upper)
-    r.add_entity(r.attach(upper, s.head, b"tag_head"))
+    let top = r.attach(upper, s.head, b"tag_head")
+    top.custom_skin = s.skins[2]
+    r.add_entity(top)
     r.add_entity(r.attach(upper, s.gun, b"tag_weapon"))
     let rail = RefEntity { kind: .RailRings, custom_shader: s.disc, old_origin: origin.ma(60.0, axis.forward).ma(-20.0, axis.left), origin: origin.ma(260.0, axis.forward).ma(-60.0, axis.left), rgba: 0xff40ff40u32 }
     r.add_entity(rail)
@@ -101,7 +102,7 @@ fn Stage.add_to(s: Stage, mut r: Renderer) {
     rail.custom_shader = s.core
     rail.rgba = 0xff4040ff
     r.add_entity(rail)
-    r.add_entity(RefEntity { origin: origin.ma(70.0, axis.forward).ma(45.0, axis.left), axis: test_axis(1, 1) })
+    if s.lines { r.add_entity(RefEntity { origin: origin.ma(70.0, axis.forward).ma(45.0, axis.left), axis: test_axis(1, 1) }) }
     if !s.light { return }
     let _ = r.add_light(origin.ma(80.0, axis.forward), 250.0, q.Vec3.new(1.0, 0.6, 0.3), false)
 }

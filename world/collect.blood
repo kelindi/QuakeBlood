@@ -229,11 +229,11 @@ priv fn Renderer.part_shader(r: Renderer, e: RefEntity, kind: ModelKind, lod: u6
     let model = r.models.get(e.model)
     match kind {
         .Mesh => {
-            if skinned { return r.skins.list[skin].shader_for(model.mesh(lod).surfaces[n].name) }
+            if skinned { return r.skins.list[skin].shader_for(model.mesh(lod).surfaces[n].name.view_of()) }
             model.mesh(lod).shader(n, e.skin_num)
         }
-        .Bones => if skinned { r.skins.list[skin].shader_for(model.mdr.surfaces(lod)[n].name) } else { model.mdr.surfaces(lod)[n].shader }
-        _ => if skinned { r.skins.list[skin].shader_for(model.iqm.surfaces[n].name) } else { model.iqm.surfaces[n].shader }
+        .Bones => if skinned { r.skins.list[skin].shader_for(model.mdr.surfaces(lod)[n].name.view_of()) } else { model.mdr.surfaces(lod)[n].shader }
+        _ => if skinned { r.skins.list[skin].shader_for(model.iqm.surfaces[n].name.view_of()) } else { model.iqm.surfaces[n].shader }
     }
 }
 

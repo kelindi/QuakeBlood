@@ -27,9 +27,9 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | be_aas_* including reach and debug | aas | done | not yet run against the real cm and server; per-frame reachability cost unmeasured |
 | be_ai_*, be_ea, be_interface, l_* | bot | done | crouch, ladder, BFG-jump and func_bobbing movement compared only on made-up navigation; unused helpers and debug-only messages left out |
 | tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | part | merged, materials compared with C; TrueType fonts missing (off in stock builds) |
-| tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | part | merged; NOTHING compiled or drawn by a real GPU yet; DDS loading and r_imageUpsample to connect |
+| tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | part | all programs compile and maps draw in Chromium on Metal; no side by side pictures with stock yet; DDS loading and r_imageUpsample to connect |
 | tr_postprocess, tr_flares, tr_shadows, sun shadows, SSAO, HDR tonemap, bokeh, cubemaps, normal/parallax/specular/PBR modes | render + world | wip | |
-| tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | part | merged and compared with C; adapter to render in progress |
+| tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | done | draw lists equal gl2 on 29 frames; stereo and flares not compared with C |
 | tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | done | MDR and IQM compared on synthetic models only |
 | common | server | part | first version merged |
 | sv_* | server | part | bot matches compared byte for byte with C; longer runs, ioq3ded comparison and frame costs in progress |

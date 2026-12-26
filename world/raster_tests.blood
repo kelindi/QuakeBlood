@@ -1,0 +1,480 @@
+/// A small software rasterizer: carries out a render.Frame as a graphics card would, so that whole
+/// pictures can be looked at. It knows the generic, fog, dynamic light and textured colour programs, and
+/// lightall as it is with r_normalMapping 0 and r_specularMapping 0; other programs are counted and left out.
+namespace world
+
+struct Texture { width: u64 = 0u64, height: u64 = 0u64, clamp: bool = false, rgba: Vec<u8> = [] }
+
+/// A corner after the vertex program: clip position, then s, t, lightmap s and t, and the colour.
+@derive(Copy)
+struct SoftVert { p: [f32; 4] = [0.0f32; 4], x: [f32; 8] = [0.0f32; 8] }
+
+struct Soft {
+    width: u64
+    height: u64
+    rgba: Vec<u8> = []
+    depth: Vec<f32> = []
+    /// By image number.
+    textures: Vec<Texture> = []
+    /// Sixteen words for each uniform.
+    uniforms: Vec<f32> = []
+    /// Draws whose program or stencil work this does not know.
+    skipped: u32 = 0u32
+}
+
+fn Soft.new(width: u64, height: u64) -> Soft {
+    Soft { width, height, rgba: std.Vec.zeroed_u8(width * height * 4), depth: std.Vec.filled(width * height, 1.0f32), uniforms: std.Vec.filled(74 * 16, 0.0f32) }
+}
+
+/// Decodes what the registry asked for and takes all finished pixels. Returns how many files had to be read.
+fn Soft.load(mut s: Soft, mut p: Painter, mut files: Paks) -> u32 needs { std.sys.Stdio } fails { render.BadPixels } {
+    let read: u32 = 0
+    while p.registry.images.wanted.len() > 0 {
+        let id = p.registry.images.wanted.pop() ?? 0
+        let path = p.registry.images.list[id.to_u64()].path.clone()
+        let kind = if path.ends_with(".jpg") || path.ends_with(".jpeg") { assets.PictureKind.Jpeg } else if path.ends_with(".png") { assets.PictureKind.Png } else { assets.PictureKind.Tga }
+        let data = files.read_file(path) ?? []
+        let found = (try assets.decode_picture(data, kind)).ok() ?? Option.None
+        if found is .Some(picture) {
+            p.registry.images.accept(id, picture.width, picture.height, picture.pixels.clone())?
+        } else {
+            std.sys.Stdio.eprintln("cannot decode $path")
+            p.registry.images.reject(id)
+        }
+        read += 1
+    }
+    for up in p.registry.images.uploads {
+        while s.textures.len() <= up.image.to_u64() { s.textures.push(Texture {}) }
+        if up.format != .Rgba8 { continue }
+        s.textures[up.image.to_u64()] = Texture { width: up.width.to_u64(), height: up.height.to_u64(), clamp: up.clamp, rgba: up.pixels.clone() }
+    }
+    p.registry.images.uploads.clear()
+    read
+}
+
+@inline
+fn wrap_to(x: i32, n: u64, clamp: bool) -> u64 {
+    let size = n.to_i32()
+    if clamp { return std.num.clamp(x, 0i32, size - 1).to_u64() }
+    (((x % size) + size) % size).to_u64()
+}
+
+/// Bilinear, without mipmaps. An image that never came is white.
+fn Soft.sample(s: Soft, image: u32, u: f32, v: f32) -> [f32; 4] {
+    let out: [f32; 4] = [1.0f32; 4]
+    if image.to_u64() >= s.textures.len() || s.textures[image.to_u64()].width == 0 { return out }
+    let (w, h, clamp) = (s.textures[image.to_u64()].width, s.textures[image.to_u64()].height, s.textures[image.to_u64()].clamp)
+    let x = std.f32.clamp(u, -4000.0, 4000.0) * w.to_f32() - 0.5
+    let y = std.f32.clamp(v, -4000.0, 4000.0) * h.to_f32() - 0.5
+    let (fx, fy) = (std.f32.floor(x), std.f32.floor(y))
+    let (kx, ky) = (x - fx, y - fy)
+    let (x0, x1) = (wrap_to(fx.to_i32(), w, clamp), wrap_to(fx.to_i32() + 1, w, clamp))
+    let (y0, y1) = (wrap_to(fy.to_i32(), h, clamp), wrap_to(fy.to_i32() + 1, h, clamp))
+    let (a, b, c, d) = ((y0 * w + x0) * 4, (y0 * w + x1) * 4, (y1 * w + x0) * 4, (y1 * w + x1) * 4)
+    let texels = s.textures[image.to_u64()].rgba.view_of()
+    for i in 0..4 {
+        let top = texels[a + i].to_f32() * (1.0 - kx) + texels[b + i].to_f32() * kx
+        let low = texels[c + i].to_f32() * (1.0 - kx) + texels[d + i].to_f32() * kx
+        out[i] = (top * (1.0 - ky) + low * ky) / 255.0
+    }
+    out
+}
+
+@inline
+fn Soft.u(s: Soft, name: u32, i: u64) -> f32 { s.uniforms[name.to_u64() * 16 + i] }
+@inline
+fn Soft.int(s: Soft, name: u32) -> i32 { s.u(name, 0).to_bits().to_i32() }
+@inline
+fn Soft.vec(s: Soft, name: u32) -> q.Vec3 { q.Vec3.new(s.u(name, 0), s.u(name, 1), s.u(name, 2)) }
+@inline
+fn Soft.plane(s: Soft, name: u32, p: q.Vec3) -> f32 { p.dot(s.vec(name)) + s.u(name, 3) }
+
+fn Soft.read_uniforms(mut s: Soft, f: render.Frame, pass: render.Pass) {
+    for i in 0..s.uniforms.len() { s.uniforms[i] = 0.0 }
+    let at = pass.uniforms.to_u64()
+    let end = at + pass.uniform_words.to_u64()
+    while at < end {
+        let name = f.uniforms[at]
+        let n = render.uniform_size(name).to_u64()
+        for i in 0..n { s.uniforms[name.to_u64() * 16 + i] = std.f32.from_bits(f.uniforms[at + 1 + i]) }
+        at += n + 1
+    }
+}
+
+fn fract(x: f32) -> f32 { x - std.f32.floor(x) }
+fn sine(x: f32) -> f32 { std.f64.sin(x.to_f64()).to_f32() }
+fn unit(v: q.Vec3) -> q.Vec3 { v.scale(1.0 / std.f32.max(std.f32.sqrt(v.dot(v)), 0.000001)) }
+
+/// DeformPosition
+fn Soft.deform(s: Soft, p: q.Vec3, normal: q.Vec3, tex_s: f32) -> q.Vec3 {
+    let gen = s.int(render.U_DEFORM_GEN)
+    if gen == 0 { return p }
+    let d = render.U_DEFORM_PARAMS
+    let spread = s.u(d, 4)
+    let phase = if gen == 7 { s.u(d, 2) * tex_s } else { s.u(d, 2) + p.dot(q.Vec3.new(spread, spread, spread)) }
+    let value = phase + s.u(render.U_TIME, 0) * s.u(d, 3)
+    let func = match gen {
+        1 => sine(value * 6.2831855)
+        2 => if fract(value) < 0.5 { 1.0f32 } else { -1.0f32 }
+        3 => std.f32.abs(fract(value + 0.75) - 0.5) * 4.0 - 1.0
+        4 => fract(value)
+        5 => 1.0 - fract(value)
+        _ => sine(value)
+    }
+    p.ma(s.u(d, 0) + func * s.u(d, 1), normal)
+}
+
+/// CalcFog
+fn Soft.fog(s: Soft, p: q.Vec3) -> f32 {
+    let along = s.plane(render.U_FOG_DISTANCE, p) * 8.0
+    let t = s.plane(render.U_FOG_DEPTH, p)
+    let eye = s.u(render.U_FOG_EYE_T, 0)
+    let outside: f32 = if eye < 0.0 { 1.0 } else { 0.0 }
+    let fogged: f32 = if t >= outside { 1.0 } else { 0.0 }
+    t += 0.000001
+    along * t * (fogged / (t - eye * outside))
+}
+
+/// GenTexCoords and ModTexCoords
+fn Soft.tex_coords(s: Soft, v: render.Vertex, p: q.Vec3) -> (f32, f32) {
+    let (x, y) = match s.int(render.U_TC_GEN) {
+        2 => (v.lm_s, v.lm_t)
+        4 => {
+            let to = unit(s.vec(render.U_LOCAL_VIEW_ORIGIN).sub(p))
+            let ref = to.ma(-2.0 * to.dot(v.normal), v.normal)
+            (ref.y * -0.5 + 0.5, ref.z * 0.5 + 0.5)
+        }
+        6 => (p.dot(s.vec(render.U_TC_GEN_S)), p.dot(s.vec(render.U_TC_GEN_T)))
+        _ => (v.s, v.t)
+    }
+    for i in 0..4u32 {
+        let (a, b) = (render.U_DIFFUSE_TEX_MATRIX0 + i * 2, render.U_DIFFUSE_TEX_MATRIX0 + i * 2 + 1)
+        let turn = s.u(b, 3) * 6.2831855
+        let nx = x * s.u(a, 0) + y * s.u(a, 1) + s.u(a, 2) + s.u(a, 3) * sine((p.x + p.z) * 0.0061359233 + turn)
+        let ny = x * s.u(b, 0) + y * s.u(b, 1) + s.u(b, 2) + s.u(a, 3) * sine(p.y * 0.0061359233 + turn)
+        x = nx
+        y = ny
+    }
+    (x, y)
+}
+
+/// The vertex programs' main().
+fn Soft.vertex(s: Soft, pass: render.Pass, v: render.Vertex, m: [f32]) -> SoftVert {
+    let out = SoftVert {}
+    let flags = pass.defines
+    let deformed = match pass.program {
+        render.PROGRAM_GENERIC => (flags & render.GENERIC_DEFORM) != 0
+        render.PROGRAM_FOG | render.PROGRAM_DLIGHT => (flags & 1) != 0
+        _ => false
+    }
+    let p = if deformed { s.deform(v.xyz, v.normal, v.s) } else { v.xyz }
+    for i in 0..4 { out.p[i] = m[i] * p.x + m[i + 4] * p.y + m[i + 8] * p.z + m[i + 12] }
+    out.x[0] = v.s
+    out.x[1] = v.t
+    out.x[2] = v.lm_s
+    out.x[3] = v.lm_t
+    for i in 0..4 { out.x[4 + i] = ((v.rgba >> (i * 8).to_u32()) & 255).to_f32() / 255.0 * s.u(render.U_VERT_COLOR, i) + s.u(render.U_BASE_COLOR, i) }
+    match pass.program {
+        render.PROGRAM_GENERIC => {
+            if (flags & render.GENERIC_TCGEN_TCMOD) != 0 {
+                let (x, y) = s.tex_coords(v, p)
+                out.x[0] = x
+                out.x[1] = y
+            }
+            if (flags & render.GENERIC_RGBAGEN) != 0 {
+                if s.int(render.U_COLOR_GEN) == 11 {
+                    let light = std.f32.clamp(v.normal.dot(s.vec(render.U_MODEL_LIGHT_DIR)), 0.0, 1.0)
+                    for i in 0..3 { out.x[4 + i] = std.f32.clamp(s.u(render.U_DIRECTED_LIGHT, i) * light + s.u(render.U_AMBIENT_LIGHT, i), 0.0, 1.0) }
+                }
+                let viewer = s.vec(render.U_LOCAL_VIEW_ORIGIN).sub(p)
+                let gen = s.int(render.U_ALPHA_GEN)
+                if gen == 6 {
+                    let light = unit(q.Vec3.new(-960.0, 1980.0, 96.0).sub(p))
+                    let back = light.ma(-2.0 * light.dot(v.normal), v.normal).scale(-1.0)
+                    let a = std.f32.clamp(back.dot(unit(viewer)), 0.0, 1.0)
+                    out.x[7] = a * a * a * a
+                } else if gen == 8 { out.x[7] = std.f32.clamp(std.f32.sqrt(viewer.dot(viewer)) / s.u(render.U_PORTAL_RANGE, 0), 0.0, 1.0) }
+            }
+            if (flags & render.GENERIC_FOG) != 0 {
+                let k = std.f32.sqrt(std.f32.clamp(s.fog(p), 0.0, 1.0))
+                for i in 0..4 { out.x[4 + i] *= 1.0 - s.u(render.U_FOG_COLOR_MASK, i) * k }
+            }
+        }
+        render.PROGRAM_LIGHTALL => {
+            if (flags & render.LIGHT_TCGEN_TCMOD) != 0 {
+                let (x, y) = s.tex_coords(v, p)
+                out.x[0] = x
+                out.x[1] = y
+            }
+            if (flags & render.LIGHT_TYPE_MASK) == render.LIGHT_VECTOR {
+                let (at, normal) = (p, v.normal)
+                if (flags & render.LIGHT_ENTITY) != 0 {
+                    let mm = render.U_MODEL_MATRIX
+                    at = q.Vec3.new(s.u(mm, 0) * p.x + s.u(mm, 4) * p.y + s.u(mm, 8) * p.z + s.u(mm, 12), s.u(mm, 1) * p.x + s.u(mm, 5) * p.y + s.u(mm, 9) * p.z + s.u(mm, 13), s.u(mm, 2) * p.x + s.u(mm, 6) * p.y + s.u(mm, 10) * p.z + s.u(mm, 14))
+                    let n = v.normal
+                    normal = q.Vec3.new(s.u(mm, 0) * n.x + s.u(mm, 4) * n.y + s.u(mm, 8) * n.z, s.u(mm, 1) * n.x + s.u(mm, 5) * n.y + s.u(mm, 9) * n.z, s.u(mm, 2) * n.x + s.u(mm, 6) * n.y + s.u(mm, 10) * n.z)
+                }
+                let w = s.u(render.U_LIGHT_ORIGIN, 3)
+                let to = s.vec(render.U_LIGHT_ORIGIN).ma(-w, at)
+                let square = to.dot(to)
+                let radius = s.u(render.U_LIGHT_RADIUS, 0)
+                let fade = std.f32.clamp((0.5 * radius * radius / square - 1.5) * w + 1.0, 0.0, 1.0)
+                let facing = std.f32.clamp(unit(normal).dot(to) / std.f32.sqrt(square), 0.0, 1.0)
+                for i in 0..3 { out.x[4 + i] *= s.u(render.U_DIRECTED_LIGHT, i) * fade * facing + s.u(render.U_AMBIENT_LIGHT, i) }
+            }
+        }
+        render.PROGRAM_FOG => {
+            let a = s.u(render.U_COLOR, 3)
+            for i in 0..3 { out.x[4 + i] = s.u(render.U_COLOR, i) }
+            out.x[7] = s.fog(p) * a * a
+        }
+        render.PROGRAM_DLIGHT => {
+            let to = s.vec(render.U_DLIGHT_INFO).sub(p)
+            let k = s.u(render.U_DLIGHT_INFO, 3)
+            out.x[0] = to.x * k + 0.5
+            out.x[1] = to.y * k + 0.5
+            let shade = if to.dot(v.normal) >= 0.0 { std.f32.clamp(2.0 * (1.0 - std.f32.abs(to.z) * k), 0.0, 1.0) } else { 0.0f32 }
+            for i in 0..4 { out.x[4 + i] = s.u(render.U_COLOR, i) * shade }
+        }
+        _ => { for i in 0..4 { out.x[4 + i] = s.u(render.U_COLOR, i) } }
+    }
+    out
+}
+
+/// The fragment programs' main(); .None for a discarded pixel.
+fn Soft.fragment(s: Soft, pass: render.Pass, x: [f32; 8]) -> Option<[f32; 4]> {
+    if pass.program == render.PROGRAM_FOG { return .Some([x[4], x[5], x[6], std.f32.sqrt(std.f32.clamp(x[7], 0.0, 1.0))]) }
+    let c = s.sample(pass.image, x[0], x[1])
+    for i in 0..4 { c[i] *= x[4 + i] }
+    match s.int(render.U_ALPHA_TEST) {
+        1 => { if c[3] == 0.0 { return .None } }
+        2 => { if c[3] >= 0.5 { return .None } }
+        3 => { if c[3] < 0.5 { return .None } }
+        _ => {}
+    }
+    if pass.program == render.PROGRAM_LIGHTALL && (pass.defines & render.LIGHT_TYPE_MASK) == render.LIGHT_LIGHTMAP {
+        let light = s.sample(pass.lightmap, x[2], x[3])
+        for i in 0..3 { c[i] *= light[i] }
+    }
+    .Some(c)
+}
+
+/// glBlendFunc's factor for one channel.
+fn blend_factor(mode: u32, src: [f32; 4], dst: [f32; 4], i: u64, other: [f32; 4]) -> f32 {
+    match mode {
+        1 => 0.0
+        2 => 1.0
+        3 => other[i]
+        4 => 1.0 - other[i]
+        5 => src[3]
+        6 => 1.0 - src[3]
+        7 => dst[3]
+        8 => 1.0 - dst[3]
+        _ => if i == 3 { 1.0 } else { std.f32.min(src[3], 1.0 - dst[3]) }
+    }
+}
+
+/// Depth test, fragment program and blending for one pixel.
+fn Soft.pixel(mut s: Soft, pass: render.Pass, at: u64, depth: f32, x: [f32; 8]) {
+    let state = pass.state
+    if (state & render.GLS_DEPTHTEST_DISABLE) == 0 {
+        let old = s.depth[at]
+        let ok = if (state & render.GLS_DEPTHFUNC_EQUAL) != 0 { depth == old } else if (state & render.GLS_DEPTHFUNC_GREATER) != 0 { depth > old } else { depth <= old }
+        if !ok { return }
+    }
+    let .Some(src) = s.fragment(pass, x) else { return }
+    if (state & render.GLS_DEPTHMASK_TRUE) != 0 { s.depth[at] = depth }
+    let dst: [f32; 4] = [0.0f32; 4]
+    for i in 0..4 {
+        src[i] = std.f32.clamp(src[i], 0.0, 1.0)
+        dst[i] = s.rgba[at * 4 + i].to_f32() / 255.0
+    }
+    let (from, to) = (state & render.GLS_SRCBLEND_BITS, (state & render.GLS_DSTBLEND_BITS) >> 4)
+    for i in 0..4 {
+        let c = src[i]
+        if (state & render.GLS_BLEND_BITS) != 0 { c = src[i] * blend_factor(from, src, dst, i, dst) + dst[i] * blend_factor(to, src, dst, i, src) }
+        s.rgba[at * 4 + i] = (std.f32.clamp(c, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+    }
+}
+
+fn Soft.triangle(mut s: Soft, v: render.ViewRect, d: render.Draw, pass: render.Pass, corners: [SoftVert; 3]) {
+    let near: [SoftVert; 5] = [corners[0]; 5]
+    let count: u64 = 0
+    for i in 0..3 {
+        let (a, b) = (corners[i], corners[(i + 1) % 3])
+        let (da, db) = (a.p[3] + a.p[2], b.p[3] + b.p[2])
+        if da > 0.0001 {
+            near[count] = a
+            count += 1
+        }
+        if (da > 0.0001) != (db > 0.0001) {
+            let k = (da - 0.0001) / (da - db)
+            for n in 0..4 { near[count].p[n] = a.p[n] + (b.p[n] - a.p[n]) * k }
+            for n in 0..8 { near[count].x[n] = a.x[n] + (b.x[n] - a.x[n]) * k }
+            count += 1
+        }
+    }
+    if count < 3 { return }
+    let xs: [f32; 5] = [0.0f32; 5]
+    let ys: [f32; 5] = [0.0f32; 5]
+    for i in 0..count {
+        if near[i].p[3] <= 0.0 { return }
+        xs[i] = v.x + (near[i].p[0] / near[i].p[3] * 0.5 + 0.5) * v.width
+        ys[i] = v.y + (near[i].p[1] / near[i].p[3] * 0.5 + 0.5) * v.height
+    }
+    for n in 1..count - 1 {
+        let area = (xs[n] - xs[0]) * (ys[n + 1] - ys[0]) - (xs[n + 1] - xs[0]) * (ys[n] - ys[0])
+        if area == 0.0 || (d.cull == 0 && area > 0.0) || (d.cull == 1 && area < 0.0) { continue }
+        let left = std.f32.max(std.f32.floor(std.f32.min(xs[0], std.f32.min(xs[n], xs[n + 1]))), v.x).to_u64()
+        let right = std.f32.max(std.f32.min(std.f32.ceil(std.f32.max(xs[0], std.f32.max(xs[n], xs[n + 1]))), v.x + v.width), 0.0).to_u64()
+        let low = std.f32.max(std.f32.floor(std.f32.min(ys[0], std.f32.min(ys[n], ys[n + 1]))), v.y).to_u64()
+        let high = std.f32.max(std.f32.min(std.f32.ceil(std.f32.max(ys[0], std.f32.max(ys[n], ys[n + 1]))), v.y + v.height), 0.0).to_u64()
+        let (a, b, c) = (near[0], near[n], near[n + 1])
+        let (za, zb, zc) = (a.p[2] / a.p[3], b.p[2] / b.p[3], c.p[2] / c.p[3])
+        let shift: f32 = 0.0
+        if (d.flags & render.DRAW_POLYGON_OFFSET) != 0 {
+            let across = ((zb - za) * (ys[n + 1] - ys[0]) - (zc - za) * (ys[n] - ys[0])) / area
+            let up = ((zc - za) * (xs[n] - xs[0]) - (zb - za) * (xs[n + 1] - xs[0])) / area
+            shift = std.f32.max(std.f32.abs(across), std.f32.abs(up)) * 0.5 + 2.0 / 16777216.0
+        }
+        for y in low..std.num.max(low, high) {
+            for x in left..std.num.max(left, right) {
+                let (px, py) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+                let k1 = ((px - xs[0]) * (ys[n + 1] - ys[0]) - (xs[n + 1] - xs[0]) * (py - ys[0])) / area
+                let k2 = ((xs[n] - xs[0]) * (py - ys[0]) - (px - xs[0]) * (ys[n] - ys[0])) / area
+                let k0 = 1.0f32 - k1 - k2
+                if k0 < 0.0 || k1 < 0.0 || k2 < 0.0 { continue }
+                let depth = (k0 * za + k1 * zb + k2 * zc) * 0.5 + 0.5 - shift
+                if (d.flags & render.DRAW_SKY) != 0 { depth = 1.0 } else if (d.flags & render.DRAW_NEAREST) != 0 { depth = 0.0 } else if (d.flags & render.DRAW_DEPTH_HACK) != 0 { depth *= 0.3 }
+                let (w0, w1, w2) = (k0 / a.p[3], k1 / b.p[3], k2 / c.p[3])
+                let sum = w0 + w1 + w2
+                let at: [f32; 8] = [0.0f32; 8]
+                for i in 0..8 { at[i] = (a.x[i] * w0 + b.x[i] * w1 + c.x[i] * w2) / sum }
+                s.pixel(pass, (s.height - 1 - y) * s.width + x, depth, at)
+            }
+        }
+    }
+}
+
+/// One line three pixels wide.
+fn Soft.line(mut s: Soft, v: render.ViewRect, pass: render.Pass, a: SoftVert, b: SoftVert) {
+    for step in 0..400 {
+        let c: [f32; 4] = [0.0f32; 4]
+        for k in 0..4 { c[k] = a.p[k] + (b.p[k] - a.p[k]) * step.to_f32() / 400.0 }
+        if c[3] <= 1.0 { continue }
+        let (x, y) = (v.x + (c[0] / c[3] * 0.5 + 0.5) * v.width, v.y + (c[1] / c[3] * 0.5 + 0.5) * v.height)
+        if x < 1.0 || y < 1.0 || x >= s.width.to_f32() - 2.0 || y >= s.height.to_f32() - 2.0 { continue }
+        for n in 0..9u64 { s.pixel(pass, (s.height - 1 - (y.to_u64() + n / 3 - 1)) * s.width + x.to_u64() + n % 3 - 1, c[2] / c[3] * 0.5 + 0.5, a.x) }
+    }
+}
+
+/// Everything the frame draws into the scene's target.
+fn Soft.draw(mut s: Soft, f: render.Frame, mesh: StaticMesh) {
+    let seen: u64 = 0
+    for d in f.draws {
+        while seen <= d.view.to_u64() {
+            s.clear(f.views[seen])
+            seen += 1
+        }
+        let v = f.views[d.view.to_u64()]
+        if v.target != render.TARGET_RENDER { continue }
+        for n in 0..d.pass_count {
+            let pass = f.passes[(d.first_pass + n).to_u64()]
+            if pass.program > render.PROGRAM_TEXTURE_COLOR || (d.flags & (render.DRAW_STENCIL_UP | render.DRAW_STENCIL_DOWN | render.DRAW_STENCIL_TEST)) != 0 {
+                s.skipped += 1
+                continue
+            }
+            s.read_uniforms(f, pass)
+            let m = f.matrices.view_of()[d.matrix.to_u64() * 16..d.matrix.to_u64() * 16 + 16]
+            let sides: u64 = if (d.flags & render.DRAW_LINES) != 0 { 2 } else { 3 }
+            let i = d.first_index.to_u64()
+            while i + sides <= d.first_index.to_u64() + d.index_count.to_u64() {
+                let corners: [SoftVert; 3] = [SoftVert {}; 3]
+                for k in 0..sides {
+                    let vert = if d.mesh != 0 { mesh.vertices[mesh.indices[i + k].to_u64()] } else { f.vertices[f.indices[i + k].to_u64()] }
+                    corners[k] = s.vertex(pass, vert, m)
+                }
+                if sides == 2 { s.line(v, pass, corners[0], corners[1]) } else { s.triangle(v, d, pass, corners) }
+                i += sides
+            }
+        }
+    }
+}
+
+fn Soft.clear(mut s: Soft, v: render.ViewRect) {
+    if v.target != render.TARGET_RENDER { return }
+    if (v.flags & render.VIEW_CLEAR_DEPTH) != 0 { for i in 0..s.depth.len() { s.depth[i] = 1.0 } }
+    if (v.flags & render.VIEW_CLEAR_COLOR) == 0 { return }
+    let color = [v.red, v.green, v.blue, v.alpha]
+    for i in 0..s.rgba.len() { s.rgba[i] = (std.f32.clamp(color[i % 4], 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+}
+
+@overflow(wrap)
+fn png_chunk(mut out: std.bytes.Bytes, kind: [u8], body: [u8]) {
+    out.push_u32_be(body.len().to_u32())
+    let crc: u32 = 0xffffffff
+    for part in 0..2 {
+        let bytes = if part == 0 { kind } else { body }
+        for c in bytes {
+            crc ^= c.to_u32()
+            for _ in 0..8 { crc = if (crc & 1) != 0 { (crc >> 1) ^ 0xedb88320 } else { crc >> 1 } }
+        }
+        out.push_bytes(bytes)
+    }
+    out.push_u32_be(~crc)
+}
+
+/// An uncompressed PNG.
+fn Soft.png(p: Soft) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"\x89PNG\r\n\x1a\n")
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(p.width.to_u32())
+    head.push_u32_be(p.height.to_u32())
+    head.push_bytes(b"\x08\x02\x00\x00\x00")
+    png_chunk(mut out, b"IHDR", head)
+    let body = std.bytes.Bytes.new()
+    body.push_bytes(b"\x78\x01")
+    let (low, high) = (1u32, 0u32)
+    let row = p.width * 3 + 1
+    for y in 0..p.height {
+        body.push_byte(if y + 1 == p.height { 1 } else { 0 })
+        body.push_u16_le(row.to_u16())
+        body.push_u16_le(~row.to_u16())
+        body.push_byte(0)
+        high = (high + low) % 65521
+        for i in y * p.width * 4..(y + 1) * p.width * 4 {
+            if i % 4 == 3 { continue }
+            let c = p.rgba[i]
+            body.push_byte(c)
+            low = (low + c.to_u32()) % 65521
+            high = (high + low) % 65521
+        }
+    }
+    body.push_u32_be((high << 16) | low)
+    png_chunk(mut out, b"IDAT", body)
+    png_chunk(mut out, b"IEND", [])
+    out.view_of().to_vec()
+}
+
+test "pictures from start points" {
+    provide { std.sys.Host } {
+        let files = sample_paks()?
+        std.sys.Fs.make_dir_all("out")?
+        for name in ["oa_dm1", "oa_dm7", "oa_ctf2", "wrackdm17", "ce1m7", "hydronex2"] {
+            let c = Config { hdr: false }
+            let p = sample_painter(mut files, c, render.Settings { normal_mapping: false, specular_mapping: false })
+            let r = Renderer.new(c)
+            r.load_world(name, files.read_file("maps/$name.bsp") ?? [], mut files, mut p)?
+            let stage = Stage.new(mut r, mut files, mut p)
+            stage.light = true
+            let f = render.Frame {}
+            painted_frame(mut r, mut p, mut f, stage, 1000)?
+            let s = Soft.new(640, 480)
+            let read = s.load(mut p, mut files)?
+            s.draw(f, r.world.mesh)
+            std.sys.Fs.write("out/world-$name.png", s.png())?
+            std.sys.Stdio.eprintln("$name: $read image files, ${r.stats.batches} batches, ${f.draws.len()} draws, ${f.passes.len()} passes, ${s.skipped} draws left out")
+        }
+    }
+}

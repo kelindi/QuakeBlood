@@ -89,7 +89,7 @@ priv fn Painter.upload_pages(mut m: Painter, pages: [LightmapPage], name: str) -
     let out: Vec<u32> = []
     for i in 0..pages.len() {
         let (w, h) = (pages[i].width.to_u32(), pages[i].height.to_u32())
-        let title = "*$name$i"
+        let title = if m.registry.settings.lightmap_cols > 0 { "_fat$name$i" } else { "*$name$i" }
         let flags = render.IMGFLAG_NOLIGHTSCALE | render.IMGFLAG_CLAMPTOEDGE
         let made = if pages[i].rgba16.len() > 0 {
             let bytes = std.bytes.Bytes.with_capacity(pages[i].rgba16.len() * 2)
@@ -104,6 +104,13 @@ priv fn Painter.upload_pages(mut m: Painter, pages: [LightmapPage], name: str) -
 }
 
 fn text_of(name: [u8]) -> str { std.text.from_utf8_slice(name) ?? "" }
+
+/// ColorBytes4: the fog pass takes its colour from bytes.
+fn in_bytes(c: q.Vec3) -> q.Vec3 {
+    let out = c
+    for i in 0..3 { out.set(i, (std.num.clamp(c.at(i) * 255.0, 0.0f32, 255.0f32).to_i32() & 255).to_f32() / 255.0) }
+    out
+}
 
 /// Where a view's pixels go; .None when its target does not exist.
 priv fn Painter.target_of(m: Painter, s: ViewState) -> Option<u32> {
@@ -172,10 +179,10 @@ impl Materials for Painter {
     }
 
     fn set_lightmaps(mut m: Self, atlas: Atlas, pages: [LightmapPage], deluxe: [LightmapPage]) {
-        m.registry.lightmaps = m.upload_pages(pages, "lightmap")
-        m.registry.deluxemaps = m.upload_pages(deluxe, "deluxemap")
         m.registry.settings.lightmap_cols = atlas.cols.to_i32()
         m.registry.settings.lightmap_rows = atlas.rows.to_i32()
+        m.registry.lightmaps = m.upload_pages(pages, "lightmap")
+        m.registry.deluxemaps = m.upload_pages(deluxe, "deluxemap")
     }
 
     fn sky_light(m: Self) -> SkyLight {
@@ -196,7 +203,7 @@ impl Materials for Painter {
         if m.registry.exposure_limits[0] != m.registry.exposure_limits[0] { m.registry.exposure_limits = [-2.0, 2.0] }
         m.context.fogs.clear()
         for f in w.fogs {
-            m.context.fogs.push(render.Fog { color: f.color, tc_scale: f.tc_scale, has_surface: f.has_surface, normal: f.surface.normal, dist: f.surface.dist })
+            m.context.fogs.push(render.Fog { color: in_bytes(f.color), tc_scale: f.tc_scale, has_surface: f.has_surface, normal: f.surface.normal, dist: f.surface.dist })
         }
         m.context.cubemaps.clear()
         for i in 0..w.cubemaps.len() {

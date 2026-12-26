@@ -1,0 +1,29 @@
+oa_dm1 280.0 1416.0 -120.0 180.0 5 1000 light=1 looks=256
+oa_dm7 448.0 -672.0 160.0 0.0 5 1000 light=1 looks=256
+oa_ctf2 333.0 610.0 703.0 1.9e-5 5 1000 light=1 looks=256
+wrackdm17 632.0 416.0 432.0 0.0 5 1000 light=1 looks=256
+ce1m7 704.0 -360.0 280.0 90.0 5 1000 light=1 looks=256
+hydronex2 -192.0 -5216.0 -40.0 -3.50824e-15 5 1000 light=1 looks=256
+oa_koth1 512.0 864.0 -152.0 300.0 5 12345 light=1 looks=256
+kaos2 -600.0 456.0 -392.0 0.0 5 12345 light=1 looks=256
+czest2ctf 112.0 0.0 256.0 180.0 5 12345 light=1 looks=256
+islanddm 464.0 16.0 672.0 0.0 5 12345 light=1 looks=256
+am_galmevish2 -640.0 320.0 24.0 -45.0 5 12345 light=1 looks=256
+oa_dm6 232.0 -1512.0 40.0 180.0 5 12345 light=1 looks=256
+oa_shine 896.0 256.0 -360.0 270.0 5 12345 light=1 looks=256
+ps9ctf -4224.0 -128.0 288.0 0.0 5 12345 light=1 looks=256
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_hdr=0 r_normalMapping=0 r_specularMapping=0
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_vertexLight=1 r_fastsky=1
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 cg_shadows=3
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 cg_shadows=4
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_forceSun=1
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_forceSun=1 r_sunlightMode=2
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_depthPrepass=0
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_dlightMode=1
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_dlightMode=2
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_lightmap=1
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_cubeMapping=1 probes=1
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 cg_shadows=2 r_hdr=0
+ce1m7 128.0 -360.0 280.0 90.0 5 777 light=1 r_forceSun=1 cg_shadows=4 looks=256
+islanddm 464.0 16.0 672.0 0.0 5 777 light=1 r_forceSun=1 r_drawSunRays=1
+wrackdm17 -768.0 -448.0 296.0 180.0 5 50000 r_showsky=1 light=0

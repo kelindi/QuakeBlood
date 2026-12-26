@@ -1,0 +1,264 @@
+/// Compares every draw call of whole frames with what world/oracle/frames_oracle.c saw renderergl2 make:
+/// target, shader, entity, program and its permutation, state bits, culling, images, uniforms, index counts.
+namespace world
+
+/// A Painter that also notes which shader and entity each draw was for.
+struct Recorder {
+    p: Painter
+    notes: Vec<Note> = []
+    entity: u32 = 1023u32
+}
+
+/// From the frame's draw number `first` on.
+@derive(Copy)
+struct Note { first: u64, shader: u32, entity: u32, special: Special = Special.None }
+
+impl Materials for Recorder {
+    fn register(mut m: Self, name: [u8], lightmap: i32, real_lightmap: i32, mip: bool) -> u32 { m.p.register(name, lightmap, real_lightmap, mip) }
+    fn info(m: Self, shader: u32) -> ShaderInfo { m.p.info(shader) }
+    fn remap(mut m: Self, from: [u8], to: [u8], time_offset: str) { m.p.remap(from, to, time_offset) }
+    fn needs_vertices(m: Self, shader: u32) -> bool { m.p.needs_vertices(shader) }
+    fn stencil_shadow(m: Self) -> u32 { m.p.stencil_shadow() }
+    fn projection_shadow(m: Self) -> u32 { m.p.projection_shadow() }
+    fn begin_world(mut m: Self) { m.p.begin_world() }
+    fn set_lightmaps(mut m: Self, atlas: Atlas, pages: [LightmapPage], deluxe: [LightmapPage]) { m.p.set_lightmaps(atlas, pages, deluxe) }
+    fn finish_world(mut m: Self, w: World) { m.p.finish_world(w) }
+    fn sky_light(m: Self) -> SkyLight { m.p.sky_light() }
+    fn begin_scene(mut m: Self, scene: SceneState) { m.p.begin_scene(scene) }
+    fn end_scene(mut m: Self, mut frame: render.Frame) { m.p.end_scene(mut frame) }
+    fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, dlights: [Dlight], shadows: [PlayerShadow]) -> Rounds { m.p.begin_view(mut frame, state, dlights, shadows) }
+    fn end_depth(mut m: Self, mut frame: render.Frame) { m.p.end_depth(mut frame) }
+    fn end_view(mut m: Self, mut frame: render.Frame, sky_drawn: bool) { m.p.end_view(mut frame, sky_drawn) }
+    fn begin_entity(mut m: Self, entity: EntityState) {
+        m.entity = entity.number
+        m.p.begin_entity(entity)
+    }
+    fn add_flare(mut m: Self, surface: u32, fog: u32, point: q.Vec3, color: q.Vec3, normal: q.Vec3) { m.p.add_flare(surface, fog, point, color, normal) }
+    fn emit(mut m: Self, mut frame: render.Frame, batch: Batch, ranges: [IndexRange]) {
+        m.notes.push(Note { first: frame.draws.len(), shader: batch.shader, entity: m.entity })
+        m.p.emit(mut frame, batch, ranges)
+    }
+    fn emit_special(mut m: Self, mut frame: render.Frame, batch: Batch, kind: Special, verts: [render.Vertex], indices: [u32]) {
+        m.notes.push(Note { first: frame.draws.len(), shader: batch.shader, entity: m.entity, special: kind })
+        m.p.emit_special(mut frame, batch, kind, verts, indices)
+    }
+}
+
+/// One way of drawing, and how many indices were drawn that way.
+struct PassLine { count: u64 = 0u64, words: Vec<str> = [] }
+
+/// What was drawn for one shader and entity in a row, however it was cut into draw calls.
+struct Group { key: str = "", passes: Vec<PassLine> = [] }
+
+/// The frame buffer object's name in C.
+fn target_name(t: u32) -> str {
+    if t >= render.TARGET_PSHADOW { return "_shadowmap${t - render.TARGET_PSHADOW}" }
+    if t >= render.TARGET_SUN_SHADOW { return "_sunshadowmap" }
+    ["canvas", "_render", "_msaaResolve", "screenScratch", "_sunRays", "_screenshadow", "_texturescratch0", "_texturescratch1", "_calclevels", "_targetlevels", "_quarter0", "_quarter1", "_hdrDepth", "_screenssao", "_renderCubeFbo", ""][t.to_u64()].clone()
+}
+
+fn hex_word(x: u32) -> str {
+    let out = hex(x)
+    while out.len() > 1 && out.starts_with("0") { out = out[1..].clone() }
+    out
+}
+
+/// A uniform's numbers as text, or "=" for each one the pass leaves alone.
+fn uniform_words(f: render.Frame, p: render.Pass, name: u32, mut out: Vec<str>) {
+    let at = p.uniforms.to_u64()
+    let end = at + p.uniform_words.to_u64()
+    while at < end {
+        if f.uniforms[at] == name {
+            for i in 0..4 {
+                let x = std.f32.from_bits(f.uniforms[at + 1 + i])
+                out.push("$x")
+            }
+            return
+        }
+        at += render.uniform_size(f.uniforms[at]).to_u64() + 1
+    }
+    for _ in 0..4 { out.push("=") }
+}
+
+fn Recorder.image_word(m: Recorder, image: u32) -> str {
+    if image == render.NO_IMAGE { return "=" }
+    let name = m.p.registry.images.list[image.to_u64()].name.clone()
+    if name.len() == 0 { "?" } else { name }
+}
+
+/// Without r_hdr C draws straight to the screen, where this port always has a render target. Its stencil
+/// shadows (r_shadows 2) are renderergl1's, because renderergl2 has none, so they are left out here.
+fn Recorder.groups(m: Recorder, f: render.Frame) -> Vec<Group> {
+    let out: Vec<Group> = []
+    let note: u64 = 0
+    for n in 0..f.draws.len() {
+        while note + 1 < m.notes.len() && m.notes[note + 1].first <= n { note += 1 }
+        let d = f.draws[n]
+        for k in d.first_pass..d.first_pass + d.pass_count {
+            let p = f.passes[k.to_u64()]
+            let scene = p.program <= render.PROGRAM_DLIGHT || p.program == render.PROGRAM_SHADOW_FILL || p.program == render.PROGRAM_PSHADOW
+            let special = m.notes.len() > 0 && m.notes[note].special == .SkySide && p.program == render.PROGRAM_TEXTURE_COLOR
+            if special { scene = true }
+            let what = if scene && m.notes.len() > 0 { "${m.p.registry.shaders[m.notes[note].shader.to_u64()].name} ${m.notes[note].entity}" } else { "- -1" }
+            if what.starts_with("<stencil shadow>") || (d.flags & (render.DRAW_STENCIL_UP | render.DRAW_STENCIL_DOWN | render.DRAW_STENCIL_TEST)) != 0 { continue }
+            let target = f.views[d.view.to_u64()].target
+            if target == render.TARGET_RENDER && !m.p.registry.settings.hdr { target = render.TARGET_CANVAS }
+            let key = "${target_name(target)} $what"
+            let words: Vec<str> = [if p.program == render.PROGRAM_DEPTH_BLUR { "depthBlur" } else { render.program_name(p.program) }, "${p.defines}", hex_word(p.state), "${d.cull}", m.image_word(p.image), m.image_word(p.lightmap)]
+            // C draws the outer sky box with lightall, which without light is this program.
+            if special { words[0] = "lightall" }
+            // For the sun's picture C leaves the last model's permutation on, with nothing to blend.
+            if target == render.TARGET_SUN_RAYS && scene {
+                key = "_sunRays gfx/2d/sunflare 5"
+                words[1] = "4"
+            }
+            for u in [if special { render.U_COLOR } else { render.U_BASE_COLOR }, render.U_VERT_COLOR, if special { render.U_BASE_COLOR } else { render.U_COLOR }, render.U_DIFFUSE_TEX_MATRIX0, render.U_DIFFUSE_TEX_MATRIX1] { uniform_words(f, p, u, mut words) }
+            if out.len() == 0 || out[out.len() - 1].key != key || !scene { out.push(Group { key }) }
+            let g = out.len() - 1
+            let found = false
+            for i in 0..out[g].passes.len() {
+                if out[g].passes[i].words.eq(words) {
+                    out[g].passes[i].count += d.index_count.to_u64()
+                    found = true
+                    break
+                }
+            }
+            if !found { out[g].passes.push(PassLine { count: d.index_count.to_u64(), words }) }
+        }
+    }
+    out
+}
+
+fn to_f32(text: str) -> Option<f32> { if text == "=" { .None } else { .Some(parse_float(std.bytes.of_str(text))) } }
+
+/// "" when the passes agree. C leaves culling on for quads that cover the screen, which changes nothing.
+/// What this port leaves unset was left over from an earlier pass in C.
+fn pass_difference(got: PassLine, want: PassLine) -> str {
+    if got.count != want.count { return "index count" }
+    for i in 0..got.words.len() {
+        if got.words[i] == "=" { continue }
+        if i >= 6 {
+            let (a, b) = (to_f32(got.words[i]) ?? 0.0, to_f32(want.words[i]) ?? 0.0)
+            if std.f32.abs(a - b) > 0.0001 + std.f32.abs(b) * 0.00002 { return "uniform" }
+        } else if got.words[i] != want.words[i] && !(i == 3 && got.words[3] == "2" && got.words[0] != "lightall" && got.words[0] != "generic") {
+            return ["program", "permutation", "state", "cull", "image", "lightmap"][i].clone()
+        }
+    }
+    ""
+}
+
+fn Group.show(g: Group) -> str {
+    let out = g.key.clone()
+    for p in g.passes { out = "$out\n      ${p.count} ${sentence(p.words)}" }
+    out
+}
+
+fn sentence(words: [str]) -> str {
+    let out = ""
+    for w in words { out = if out.len() == 0 { w.clone() } else { "$out $w" } }
+    out
+}
+
+/// Reads the groups of the next frame in the fixture.
+fn read_groups(lines: [str], mut at: u64) -> Vec<Group> {
+    let out: Vec<Group> = []
+    while at < lines.len() && !lines[at].starts_with("frame ") {
+        let words = lines[at].split(" ")
+        at += 1
+        if words[0] == "group" {
+            out.push(Group { key: sentence(words[1..]) })
+        } else if words[0] == "pass" {
+            let last = out.len() - 1
+            let rest: Vec<str> = []
+            for w in words[2..] { rest.push(w.clone()) }
+            out[last].passes.push(PassLine { count: std.text.parse_u64(words[1]) ?? 0, words: rest })
+        }
+    }
+    out
+}
+
+test "whole frames draw what the C renderer draws" {
+    provide { std.sys.Host } {
+        let files = sample_paks()?
+        let lines = std.sys.Fs.read_text("world/oracle/frames.txt")?.split("\n")
+        let at: u64 = 0
+        let (frames, groups, passes, wrong) = (0u64, 0u64, 0u64, 0u64)
+        while at < lines.len() && lines[at].starts_with("frame ") {
+            let place = lines[at].clone()
+            let words = place.split(" ")
+            at += 1
+            let want = read_groups(lines, mut at)
+            let c = Config {}
+            let settings = render.Settings {}
+            let (light, looks, probes) = (false, 0i32, false)
+            for w in words[8..] {
+                let pair = w.split("=")
+                let value = parse_float(std.bytes.of_str(pair[1]))
+                match pair[0] {
+                    "light" => light = value != 0.0
+                    "looks" => looks = value.to_i32()
+                    "probes" => probes = value != 0.0
+                    "r_normalMapping" => settings.normal_mapping = value != 0.0
+                    "r_specularMapping" => settings.specular_mapping = value != 0.0
+                    "r_drawSunRays" => settings.draw_sun_rays = value != 0.0
+                    "r_fastsky" => c.fast_sky = value != 0.0
+                    "r_showsky" => c.show_sky = value != 0.0
+                    "cg_shadows" => c.shadows = value.to_i32()
+                    _ => { assert c.apply(pair[0], value) }
+                }
+            }
+            let m = Recorder { p: sample_painter(mut files, c, settings) }
+            let r = Renderer.new(c)
+            r.load_world(words[1], files.read_file("maps/${words[1]}.bsp") ?? [], mut files, mut m)?
+            let got: Vec<Group> = []
+            let f = render.Frame {}
+            if probes {
+                r.render_probes(mut m, mut f)?
+                got = m.groups(f)
+            }
+            let stage = Stage.new(mut r, mut files, mut m)
+            stage.light = light
+            stage.looks = looks
+            stage.lines = false
+            stage.origin = q.Vec3.new(to_f32(words[2]) ?? 0.0, to_f32(words[3]) ?? 0.0, to_f32(words[4]) ?? 0.0)
+            stage.yaw = to_f32(words[5]) ?? 0.0
+            for _ in 0..2 {
+                f.clear()
+                m.notes.clear()
+                m.p.begin_frame(mut f, .Center)
+                r.begin_frame()
+                r.clear_scene()
+                stage.add_to(mut r)
+                r.render_scene(stage.view(parse_float(std.bytes.of_str(words[7])).to_i32()), mut m, mut f)?
+                m.p.end_frame(mut f)
+            }
+            for g in m.groups(f) { got.push(g.clone()) }
+            // C draws the light cubes first; nothing reads them, and this port leaves them out.
+            if c.dlight_mode == 2 { while want.len() > got.len() { let _ = want.remove(0)? } }
+            frames += 1
+            groups += want.len()
+            let shown: u64 = 0
+            for i in 0..std.num.max(got.len(), want.len()) {
+                let same = i < got.len() && i < want.len() && got[i].key == want[i].key && got[i].passes.len() == want[i].passes.len()
+                let why = "group"
+                if same {
+                    passes += want[i].passes.len()
+                    for k in 0..want[i].passes.len() {
+                        why = pass_difference(got[i].passes[k], want[i].passes[k])
+                        if why != "" {
+                            same = false
+                            break
+                        }
+                    }
+                }
+                if same { continue }
+                wrong += 1
+                shown += 1
+                if shown <= 3 { std.sys.Stdio.eprintln("$place\n  $i of ${got.len()}/${want.len()}: $why\n    got  ${if i < got.len() { got[i].show() } else { "nothing" }}\n    want ${if i < want.len() { want[i].show() } else { "nothing" }}") }
+            }
+            if shown > 0 { std.sys.Stdio.eprintln("$place: $shown groups differ") }
+        }
+        std.sys.Stdio.eprintln("$frames frames, $groups groups, $passes passes, $wrong groups differ")
+        assert frames > 0 && wrong == 0
+    }
+}
