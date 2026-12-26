@@ -1,0 +1,25 @@
+/// Game programs compiled to WebAssembly: the way to web/js/vm.js, and the maths its modules share with the
+/// interpreter, so that both give the same bits.
+namespace web
+
+pub extern service Programs {
+    /// Where a slice is in memory.
+    fn address(mem: [u8]) -> u32 = "js_vm_address"
+    fn enter(handle: u32, mut mem: [u8]) -> u32 = "js_vm_enter"
+    /// Compiles a module that works on memory from "base" on. 0 if the browser refuses it.
+    fn add(bytes: [u8], base: u32) -> u32 = "js_vm_add"
+    fn release(handle: u32) = "js_vm_release"
+}
+
+pub layer Compiled: vm.Native needs { Programs } {
+    fn enter(handle: u32, mut mem: [u8]) -> u32 { Programs.enter(handle, mut mem) }
+}
+
+@export("qb_sin")
+pub fn qb_sin(x: f64) -> f64 { std.f64.sin(x) }
+@export("qb_cos")
+pub fn qb_cos(x: f64) -> f64 { std.f64.cos(x) }
+@export("qb_atan2")
+pub fn qb_atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
+@export("qb_acos")
+pub fn qb_acos(x: f64) -> f64 { std.f64.acos(x) }

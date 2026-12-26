@@ -7,6 +7,9 @@ pub struct Engine {
     pub files: GameFiles
     pub video: Video
     pub viewer: Viewer = Viewer {}
+    pub base_game: str
+    /// None or one. It takes over the files from "files" when it starts.
+    pub game: Vec<Game> = []
 }
 
 /// An engine for one base game folder, such as "baseq3". 0 if the name cannot be one.
@@ -24,7 +27,7 @@ priv fn new_engine(base_game: str) -> Option<Engine> fails { q.ComError } {
     let vars = q.Cvars.new()
     register_render_cvars(mut vars)?
     let fs = assets.Vfs.new(base_game) catch { _ => fail q.ComError { fatal: true, message: "'$base_game' cannot be a game folder" } }
-    .Some(Engine { vars: move vars, files: GameFiles { fs: move fs }, video: Video.new() })
+    .Some(Engine { vars: move vars, files: GameFiles { fs: move fs }, video: Video.new(), base_game: base_game.clone() })
 }
 
 /// Sets a console variable as the command line does. A latched one counts from the next qb_video.
@@ -36,7 +39,9 @@ pub fn qb_set(h: u64, name: [u8], value: [u8]) -> bool {
 /// Says a console variable's text (SAY_VALUE).
 @export("qb_get")
 pub fn qb_get(h: u64, name: [u8]) needs { Page } {
-    std.hot.with_box<Engine, ()>(h) { e => Page.say(SAY_VALUE, e.vars.string(name)) }
+    std.hot.with_box<Engine, ()>(h) { e =>
+        if e.game.is_empty() { Page.say(SAY_VALUE, e.vars.string(name)) } else { Page.say(SAY_VALUE, e.game[0].c.vars.string(name)) }
+    }
 }
 
 /// Makes room for an archive of this many bytes in a game folder. The number to give with its pieces, or -1.
@@ -87,8 +92,8 @@ pub fn qb_video(h: u64, width: u32, height: u32, float_targets: bool, max_sample
         register_render_cvars(mut e.vars) catch { q.ComError { message, .. } => print("$message\n") }
         e.video.start(e.vars, mut e.files, render.Gpu { float_targets, max_samples, max_size }, width, height)
         e.video.print_warnings()
-        e.video.say_targets()
-        e.video.send_uploads()
+        e.video.screen.send_targets(e.video.painter.targets)
+        send_uploads(mut e.video.painter.registry.images)
     }
 }
 
@@ -96,7 +101,7 @@ pub fn qb_video(h: u64, width: u32, height: u32, float_targets: bool, max_sample
 pub fn qb_resize(h: u64, width: u32, height: u32) needs { Page } {
     std.hot.with_box_mut<Engine, ()>(h) { e =>
         e.video.resize(width, height)
-        e.video.say_targets()
+        e.video.screen.send_targets(e.video.painter.targets)
     }
 }
 
@@ -104,7 +109,7 @@ pub fn qb_resize(h: u64, width: u32, height: u32) needs { Page } {
 /// wanted once more.
 @export("qb_video_lost")
 pub fn qb_video_lost(h: u64) needs { Page } {
-    std.hot.with_box_mut<Engine, ()>(h) { e => e.video.resend() }
+    std.hot.with_box_mut<Engine, ()>(h) { e => if e.game.is_empty() { e.video.resend() } else { e.game[0].resend() } }
 }
 
 /// Says the name and the #define lines of a GLSL program.
@@ -112,14 +117,21 @@ pub fn qb_video_lost(h: u64) needs { Page } {
 pub fn qb_program(h: u64, program: u32, defines: u32) needs { Page } {
     std.hot.with_box<Engine, ()>(h) { e =>
         Page.say(SAY_PROGRAM, render.program_name(program))
-        Page.say(SAY_DEFINES, render.program_defines(e.video.painter.registry.settings, e.video.painter.targets, program, defines))
+        let text = if e.game.is_empty() {
+            render.program_defines(e.video.painter.registry.settings, e.video.painter.targets, program, defines)
+        } else {
+            render.program_defines(e.game[0].c.shading.registry.settings, e.game[0].c.shading.targets, program, defines)
+        }
+        Page.say(SAY_DEFINES, text)
     }
 }
 
 /// The answer to an occlusion query of the last frame.
 @export("qb_query")
 pub fn qb_query(h: u64, query: u32, seen: bool) {
-    std.hot.with_box_mut<Engine, ()>(h) { e => e.video.painter.targets.query_result(query, seen) }
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { e.video.painter.targets.query_result(query, seen) } else { e.game[0].c.shading.targets.query_result(query, seen) }
+    }
 }
 
 /// Reads up to this many pictures; how many are still to come.

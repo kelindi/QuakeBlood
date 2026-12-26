@@ -1,0 +1,302 @@
+/// The whole game in one program: a client, and a server for matches on this machine. The page steps both.
+namespace web
+
+/// What the page decides before the game starts.
+pub struct GameSettings {
+    pub base_game: str
+    /// What follows the program's name in the native engine: "+set sv_pure 0 +map q3dm1".
+    pub command_line: Vec<u8> = []
+    /// At least 16 bytes that nobody can guess.
+    pub random: Vec<u8> = []
+    pub width: u32 = 640u32
+    pub height: u32 = 480u32
+    pub gpu: render.Gpu = render.Gpu {}
+    pub sound_rate: u32 = 48000u32
+}
+
+const VERSION: str = "ioq3 1.36 blood"
+const CONFIG_FILE: str = "q3config.cfg"
+/// The client's own commands have numbers from here up (client.blood).
+const CLIENT_COMMANDS: u32 = 0x1000
+/// While the server runs, scripts that wait stay the client's.
+const LONG_WAIT: i32 = 1_000_000i32
+
+pub struct Game {
+    pub c: client.Client
+    pub s: server.Server
+    pub screen: Screen = Screen {}
+    /// Client.generation as the page knows it.
+    priv generation: u32 = 0u32
+    /// Compiled modules of game, cgame and ui; 0 for none.
+    priv modules: [u32; 3] = [0u32; 3]
+    priv packet: q.Packet
+}
+
+/// The player's own variables of CL_Init, with the values it gives them.
+priv fn player_vars() -> Vec<(str, str, u32)> {
+    let out: Vec<(str, str, u32)> = []
+    for (name, value) in [
+        ("name", "UnnamedPlayer"), ("model", "sarge"), ("headmodel", "sarge"), ("team_model", "james"), ("team_headmodel", "*james"),
+        ("color1", "4"), ("color2", "5"), ("handicap", "100"), ("sex", "male"),
+    ] { out.push((name.clone(), value.clone(), q.CVAR_USERINFO | q.CVAR_ARCHIVE)) }
+    out.push(("g_redTeam", "Stroggs", q.CVAR_SERVERINFO | q.CVAR_ARCHIVE))
+    out.push(("g_blueTeam", "Pagans", q.CVAR_SERVERINFO | q.CVAR_ARCHIVE))
+    out.push(("cg_predictItems", "1", q.CVAR_USERINFO | q.CVAR_ARCHIVE))
+    out
+}
+
+/// Com_ParseCommandLine: the commands between plus signs.
+pub fn command_lines(text: [u8]) -> Vec<Vec<u8>> {
+    let lines: Vec<Vec<u8>> = [[]]
+    let quoted = false
+    for c in q.cstr(text) {
+        if c == '"' { quoted = !quoted }
+        if (c == '+' && !quoted) || c == '\n' || c == '\r' { lines.push([]) } else { lines[lines.len() - 1].push(c) }
+    }
+    lines.retain { l => l.len() > 0 }
+    lines
+}
+
+test "a command line is cut at its plus signs" {
+    let lines = command_lines(b"+set sv_pure 0 +set name \"a+b\" +map q3dm1")
+    assert lines.len() == 3
+    assert lines[1].view_of().eq(b"set name \"a+b\" ")
+    assert lines[2].view_of().eq(b"map q3dm1")
+}
+
+/// Com_Init, over files that are mounted.
+pub fn Game.start(settings: GameSettings, move fs: assets.Vfs, now: i32) -> Game needs { Page, Programs, vm.Native } fails { q.ComError } {
+    let seed: u64 = 1
+    for i in 0..std.num.min(settings.random.len(), 8) { seed = (seed << 8) | settings.random[i].to_u64() }
+    let own = server.Settings { base_game: settings.base_game.clone(), version: VERSION, config_file: CONFIG_FILE, seed }
+    let s = server.Server.new(move own, move fs)?
+    s.net.now = now
+    // The variables come first, for the files; what else there is to do waits for the client.
+    let lines = command_lines(settings.command_line)
+    let early: Vec<u8> = []
+    for l in lines {
+        if is_set_line(l) {
+            early.push('+')
+            early.push_bytes(l)
+        }
+    }
+    s.init(early)
+    let text = s.take_console()
+    Page.say(SAY_PRINT, text)
+    for note in s.take_notes() { if note is .Fatal(why) { fail q.ComError { fatal: true, message: why.clone() } } }
+    let config = client.Config {
+        base_game: settings.base_game.clone(), game_name: s.settings.game_name.clone(), version: VERSION, config_file: CONFIG_FILE
+        width: settings.width, height: settings.height, sound_rate: settings.sound_rate, max_texture_size: settings.gpu.max_size, gpu: settings.gpu
+        game_vars: player_vars()
+    }
+    let none = assets.Vfs.new("none") catch { _ => fail q.ComError { fatal: true, message: "no file system" } }
+    let spare = q.Cvars.new()
+    let net = q.Net.new(mut spare, 0)?
+    let c = client.Client.beside(
+        move config, std.mem.replace(mut s.vars, move spare), std.mem.replace(mut s.commands, q.Commands.new()),
+        std.mem.replace(mut s.fs, move none), std.mem.replace(mut s.net, move net), now,
+    )?
+    let g = Game { c: move c, s: move s, packet: q.Packet.new() }
+    register_render_cvars(mut g.c.vars)?
+    g.c.run_config()
+    g.run_commands()?
+    // The command line has the last word over the saved settings.
+    for l in lines {
+        if !is_set_line(l) { continue }
+        let words = q.Args.new()
+        words.tokenize(l)
+        if (g.c.vars.flags(words.argv(1)) & (q.CVAR_INIT | q.CVAR_ROM)) == 0 { let _ = g.c.vars.set2(words.argv(1), .Some(words.args_from(2)), false)? }
+    }
+    g.c.start(settings.random)?
+    for l in lines {
+        if is_set_line(l) { continue }
+        g.c.cmds.add_text(l)
+        g.c.cmds.add_text("\n")
+    }
+    g
+}
+
+priv fn is_set_line(line: [u8]) -> bool { q.stricmpn(line, "set ", 4) == 0 }
+
+/// The wall clock: seconds since 1970, and the seconds to add for local time.
+pub fn Game.set_clock(mut g: Game, unix_time: i64, utc_offset: i32) {
+    if g.c.unix_time == unix_time && g.c.utc_offset == utc_offset { return }
+    g.c.unix_time = unix_time
+    g.c.utc_offset = utc_offset
+    g.s.real_time = local_time(unix_time, utc_offset)
+}
+
+/// Hands the variables, commands, files and network to the other of the two.
+priv fn Game.trade(mut g: Game) {
+    std.mem.swap(mut g.c.vars, mut g.s.vars)
+    std.mem.swap(mut g.c.cmds, mut g.s.commands)
+    std.mem.swap(mut g.c.fs, mut g.s.fs)
+    std.mem.swap(mut g.c.net, mut g.s.net)
+}
+
+/// Com_Frame: the server's part first, so that the client draws what it says at once.
+pub fn Game.frame(mut g: Game, now: i32) needs { Page, Programs, vm.Native } fails { q.ComError } {
+    let wait = g.c.cmds.wait
+    if wait > 0 { g.c.cmds.wait = LONG_WAIT }
+    g.trade()
+    let _ = g.s.step(now)
+    g.trade()
+    if wait > 0 { g.c.cmds.wait = wait }
+    g.answer_notes()?
+    g.c.begin_frame(now)?
+    g.run_commands()?
+    g.c.finish_frame()?
+    g.answer_requests()?
+    g.print_output()
+}
+
+/// Cbuf_Execute, with the server's commands.
+priv fn Game.run_commands(mut g: Game) needs { Page, Programs, vm.Native } fails { q.ComError } {
+    loop {
+        match g.c.run_commands()? {
+            .None => return
+            .Command(_) | .Game => {
+                let line = g.c.cmds.args.line.clone()
+                g.trade()
+                g.s.run_command(line)
+                g.trade()
+                g.answer_notes()?
+            }
+        }
+    }
+}
+
+/// Does what the server asks of the client and the page. The client holds the shared parts.
+priv fn Game.answer_notes(mut g: Game) needs { Page, Programs, vm.Native } fails { q.ComError } {
+    let game_loaded = false
+    for note in g.s.take_notes() {
+        match note {
+            .MapLoading => g.c.map_loading()?
+            .Disconnect { flush } => g.c.server_stopped(flush)?
+            .Unclaimed(line) => g.c.run_unclaimed(line)?
+            .Command { id, line } => if id >= CLIENT_COMMANDS { g.c.run_command(id, line)? }
+            .GameLoaded => game_loaded = true
+            .Quit => Page.say(SAY_QUIT, "")
+            .Fatal(why) => fail q.ComError { fatal: true, message: why.clone() }
+            // Sockets are the page's own business, and the input goes to the client directly.
+            .Network(_) | .Input(_) => {}
+            .Resolve { name, .. } => print("The server on this page cannot reach $name\n")
+            .NeedFile(name) => print("The server on this page cannot send $name\n")
+            .GameChanged(folder) => print("Changing to the game folder '$folder' is not possible yet\n")
+            .Environment { .. } => print("A page has no environment variables\n")
+            .Freeze { .. } => print("A page cannot freeze\n")
+        }
+    }
+    if game_loaded { g.compile_server_game() }
+}
+
+priv fn Game.answer_requests(mut g: Game) needs { Page, Programs, vm.Native } fails { q.ComError } {
+    for r in std.mem.take(mut g.c.requests) {
+        match r {
+            .Quit => Page.say(SAY_QUIT, "")
+            .KillServer(why) => {
+                g.trade()
+                g.s.shutdown_server(why)
+                g.trade()
+                g.answer_notes()?
+            }
+            .Resolve(name) => Page.say(SAY_RESOLVE, name)
+            .RestartVideo => Page.say(SAY_VIDEO, "")
+            .Compile { module, file } => g.compile(module, file)
+            .Fetch { url, name } => {
+                print("$url: downloading is not possible yet\n")
+                g.c.fetched(name, .None)?
+            }
+            .DecodeSound { sfx, name, .. } => {
+                print("$name: this kind of sound cannot be played yet\n")
+                g.c.no_sound(sfx)?
+            }
+            .OpenMusic { stream, name, .. } => {
+                print("$name: this kind of music cannot be played yet\n")
+                g.c.sound.stream_failed(stream)
+            }
+            .ReadMusic { .. } | .CloseMusic(_) => {}
+            .GameChanged(folder) => print("Changing to the game folder '$folder' is not possible yet\n")
+            .Capture => print("Recording a video is not possible yet\n")
+            // never asked for, because Config.voice is off
+            .EncodeVoice(_) | .DecodeVoice(_) => {}
+        }
+    }
+}
+
+const GAME_MODULE: u64 = 0
+const CGAME_MODULE: u64 = 1
+const UI_MODULE: u64 = 2
+
+/// Forgets the module of the program that was there before, and takes the new one's bytes. 0 if there are none
+/// or the browser refuses them; the program then goes on in the interpreter.
+priv fn Game.add_module(mut g: Game, slot: u64, bytes: [u8], base: u32) -> u32 needs { Page, Programs } {
+    if g.modules[slot] != 0 { Programs.release(g.modules[slot]) }
+    g.modules[slot] = if bytes.len() == 0 { 0u32 } else { Programs.add(bytes, base) }
+    if g.modules[slot] == 0 { print("WARNING: a game program could not be compiled and stays interpreted\n") }
+    g.modules[slot]
+}
+
+priv fn Game.compile_server_game(mut g: Game) needs { Page, Programs } {
+    let base = Programs.address(g.s.game_memory())
+    g.trade()
+    let made = g.s.compile_game(base)
+    g.trade()
+    let .Some(bytes) = made else { return }
+    let handle = g.add_module(GAME_MODULE, bytes, base)
+    if handle != 0 { g.s.use_compiled_game(.Some(handle)) }
+}
+
+/// Makes one of the client's programs, which was just loaded, run as WebAssembly.
+priv fn Game.compile(mut g: Game, module: vm.Module, file: Vec<u8>) needs { Page, Programs } {
+    let is_cgame = module == .Cgame
+    if (if is_cgame { g.c.cgame.is_empty() } else { g.c.ui.is_empty() }) { return }
+    let (bytes, base) = if is_cgame { compile_program(g.c.cgame[0], module, file) } else { compile_program(g.c.ui[0], module, file) }
+    let handle = g.add_module(if is_cgame { CGAME_MODULE } else { UI_MODULE }, bytes, base)
+    if handle == 0 { return }
+    if is_cgame { g.c.cgame[0].use_compiled(.Some(handle)) } else { g.c.ui[0].use_compiled(.Some(handle)) }
+}
+
+priv fn compile_program(m: vm.Vm, module: vm.Module, file: [u8]) -> (Vec<u8>, u32) needs { Page, Programs } {
+    let base = Programs.address(m.whole_memory())
+    let bytes: Vec<u8> = m.compile(file, .Some(module), base) catch { e => { print("$e\n")
+        [] } }
+    (bytes, base)
+}
+
+priv fn Game.print_output(mut g: Game) needs { Page } {
+    let from_server = g.s.take_console()
+    if from_server.len() > 0 { g.c.print(q.text(from_server)) }
+    if g.c.output.is_empty() { return }
+    Page.say(SAY_PRINT, g.c.output)
+    g.c.output.clear()
+}
+
+/// Hands the frame just made to the page: pictures, sound, packets and what to draw.
+pub fn Game.send(mut g: Game) needs { Page } {
+    if g.generation != g.c.generation {
+        g.generation = g.c.generation
+        g.screen.forget()
+    }
+    g.screen.send_targets(g.c.shading.targets)
+    send_uploads(mut g.c.shading.registry.images)
+    if g.c.world_changed {
+        g.c.world_changed = false
+        send_world(g.c.world.world)
+    }
+    if g.c.sound.out_frames > 0 { Page.sound(g.c.sound.out_start.to_f64(), g.c.sound.out_f32) }
+    while g.c.net.take_outgoing(mut g.packet) { Page.packet(g.packet.to.to_text_with_port(), g.packet.data) }
+    if g.c.probes.draws.len() > 0 {
+        hand_over(g.c.probes)
+        g.c.probes.clear()
+    }
+    hand_over(g.c.frame)
+}
+
+/// The page lost its WebGL context and has a new one.
+pub fn Game.resend(mut g: Game) needs { Page } {
+    g.generation = g.c.generation
+    g.screen.forget()
+    g.c.shading.registry.images.restore()
+    g.c.world_changed = true
+}

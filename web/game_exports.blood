@@ -1,0 +1,135 @@
+/// The exports for playing: starting the game, frames, input and packets.
+namespace web
+
+/// Reports an error the game can't go on from. True if there was one.
+priv fn stopped(move done: Result<(), q.ComError>) -> bool needs { Page } {
+    let .Err(e) = done else { return false }
+    Page.say(SAY_FATAL, e.message)
+    true
+}
+
+/// Starts the client and the server over the files mounted so far. False if that is impossible.
+@export("qb_start")
+pub fn qb_start(h: u64, command_line: [u8], random: [u8], width: u32, height: u32, float_targets: bool, max_samples: u32, max_size: u32, sound_rate: u32, now: i32) -> bool needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, bool>(h) { e =>
+        provide { Compiled } {
+            let settings = GameSettings {
+                base_game: e.base_game.clone(), command_line: command_line.to_vec(), random: random.to_vec(), width, height
+                gpu: render.Gpu { float_targets, max_samples, max_size }, sound_rate
+            }
+            let done = try e.start_game(settings, now)
+            !stopped(move done)
+        }
+    }
+}
+
+priv fn Engine.start_game(mut e: Engine, settings: GameSettings, now: i32) needs { Page, Programs, vm.Native } fails { q.ComError } {
+    let none = assets.Vfs.new("none") catch { _ => fail q.ComError { fatal: true, message: "no file system" } }
+    let g = Game.start(settings, std.mem.replace(mut e.files.fs, move none), now)?
+    e.game.clear()
+    e.game.push(move g)
+}
+
+/// Runs one frame and hands it to the page. "played" and "ahead" are the sound output's position and how much
+/// to mix beyond it. Gives the KEYCATCH_ bits, or -1 when the game has stopped for good.
+@export("qb_frame")
+pub fn qb_frame(h: u64, now: i32, played: f64, ahead: u32, unix_time: f64, utc_offset: i32) -> i32 needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, i32>(h) { e =>
+        if e.game.is_empty() { return -1 }
+        provide { Compiled } {
+            e.game[0].c.sound_played = played.to_i64()
+            e.game[0].c.sound_ahead = ahead
+            e.game[0].set_clock(unix_time.to_i64(), utc_offset)
+            let done = try e.game[0].frame(now)
+            if stopped(move done) { return -1 }
+            e.game[0].send()
+            e.game[0].c.keys.catcher
+        }
+    }
+}
+
+/// A key or mouse button went down or up; "key" is one of client's K_ numbers.
+@export("qb_key")
+pub fn qb_key(h: u64, key: i32, down: bool, now: i32) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        provide { Compiled } { let _ = stopped(try e.game[0].c.key(key, down, now)) }
+    }
+}
+
+@export("qb_character")
+pub fn qb_character(h: u64, character: i32) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        provide { Compiled } { let _ = stopped(try e.game[0].c.character(character)) }
+    }
+}
+
+@export("qb_mouse")
+pub fn qb_mouse(h: u64, dx: i32, dy: i32) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        provide { Compiled } { let _ = stopped(try e.game[0].c.mouse(dx, dy)) }
+    }
+}
+
+/// Where a joystick axis is, from -32768 to 32767.
+@export("qb_joystick")
+pub fn qb_joystick(h: u64, axis: u32, value: i32) {
+    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].c.joystick(axis.to_u64(), value) } }
+}
+
+/// Every key counts as let go: the page lost the keyboard.
+@export("qb_release_keys")
+pub fn qb_release_keys(h: u64) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        provide { Compiled } { let _ = stopped(try e.game[0].c.release_keys()) }
+    }
+}
+
+/// Adds a line to the command buffer, as if it stood in a script.
+@export("qb_command")
+pub fn qb_command(h: u64, line: [u8]) {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        e.game[0].c.cmds.add_text(line)
+        e.game[0].c.cmds.add_text("\n")
+    }
+}
+
+/// The canvas has another size. The menus and the game start again with it, as after vid_restart.
+@export("qb_game_resize")
+pub fn qb_game_resize(h: u64, width: u32, height: u32) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        provide { Compiled } { let _ = stopped(try e.game[0].c.resize(width, height)) }
+    }
+}
+
+/// What ctrl-v pastes.
+@export("qb_clipboard")
+pub fn qb_clipboard(h: u64, text: [u8]) {
+    std.hot.with_box_mut<Engine, ()>(h) { e => if !e.game.is_empty() { e.game[0].c.clipboard = text.to_vec() } }
+}
+
+/// A datagram from another machine, whose address is text such as "10.0.0.1:27960".
+@export("qb_packet")
+pub fn qb_packet(h: u64, from: [u8], data: [u8]) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        let .Found { adr, .. } = q.NetAdr.parse(from, .Any, 3) else { return }
+        provide { Compiled } { let _ = stopped(try e.game[0].c.receive(adr, data)) }
+    }
+}
+
+/// The answer to SAY_RESOLVE: an address, or nothing.
+@export("qb_resolved")
+pub fn qb_resolved(h: u64, name: [u8], address: [u8]) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        let found: Vec<q.NetAdr> = []
+        if q.NetAdr.parse(address, .Any, 3) is .Found { adr, .. } { found.push(adr) }
+        provide { Compiled } { let _ = stopped(try e.game[0].c.resolved(q.text(name), found)) }
+    }
+}

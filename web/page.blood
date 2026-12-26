@@ -11,6 +11,10 @@ pub extern service Page {
     fn image_failed(image: u32) = "js_image_failed"
     /// Geometry that stays on the graphics card.
     fn mesh(number: u32, vertices: [render.Vertex], indices: [u32]) = "js_mesh"
+    /// Interleaved stereo; "start" counts frames since the sound began.
+    fn sound(start: f64, samples: [f32]) = "js_sound"
+    /// A datagram for another machine, whose address is text such as "10.0.0.1:27960".
+    fn packet(to: [u8], data: [u8]) = "js_packet"
     /// The planes of a render.Frame. The page reads them after the engine has returned, so they must stay
     /// where they are until the next call.
     fn frame(vertices: [render.Vertex], indices: [u32], passes: [render.Pass], draws: [render.Draw], matrices: [f32], uniforms: [u32], views: [render.ViewRect]) = "js_frame"
@@ -30,6 +34,14 @@ pub const SAY_TARGET_BUFFERS: u32 = 5u32
 pub const SAY_MAPS: u32 = 6u32
 /// The answer to qb_get.
 pub const SAY_VALUE: u32 = 7u32
+/// Every picture and mesh the page has is out of date.
+pub const SAY_FORGET: u32 = 8u32
+/// The player left the game.
+pub const SAY_QUIT: u32 = 9u32
+/// A host name to look up: answer with qb_resolved.
+pub const SAY_RESOLVE: u32 = 10u32
+/// vid_restart: the r_ variables may have changed.
+pub const SAY_VIDEO: u32 = 11u32
 
 pub const UPLOAD_MIPMAP: u32 = 1u32
 pub const UPLOAD_CLAMP: u32 = 2u32

@@ -10,7 +10,10 @@
 // "bytes" in onSay is a view of that memory: use it or copy it before returning.
 
 // SAY_* in web/page.blood
-export const SAY = { PRINT: 0, FATAL: 1, PROGRAM: 2, DEFINES: 3, TARGET_IMAGES: 4, TARGET_BUFFERS: 5, MAPS: 6, VALUE: 7 };
+export const SAY = {
+  PRINT: 0, FATAL: 1, PROGRAM: 2, DEFINES: 3, TARGET_IMAGES: 4, TARGET_BUFFERS: 5, MAPS: 6, VALUE: 7,
+  FORGET: 8, QUIT: 9, RESOLVE: 10, VIDEO: 11,
+};
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 export const textOf = bytes => decoder.decode(bytes);

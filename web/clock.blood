@@ -1,0 +1,38 @@
+/// Local time for the game, which C gets from localtime.
+namespace web
+
+/// "utc_offset" is what to add to get local time, in seconds.
+pub fn local_time(unix_time: i64, utc_offset: i32) -> server.RealTime {
+    let t = unix_time + utc_offset.to_i64()
+    let day = floor_div(t, 86400)
+    let second = (t - day * 86400).to_i32()
+    // days since 1 March of the year 0, in eras of 400 years
+    let z = day + 719468
+    let era = floor_div(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let m = (5 * doy + 2) / 153
+    let month = if m < 10 { m + 2 } else { m - 10 }
+    let year = yoe + era * 400
+    if month < 2 { year += 1 }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let yday = if month < 2 { doy - 306 } else if leap { doy + 60 } else { doy + 59 }
+    server.RealTime {
+        unix: unix_time.to_i32(), sec: second % 60, min: second / 60 % 60, hour: second / 3600, mday: (doy - (153 * m + 2) / 5 + 1).to_i32()
+        mon: month.to_i32(), year: (year - 1900).to_i32(), wday: (day + 4 - floor_div(day + 4, 7) * 7).to_i32(), yday: yday.to_i32()
+    }
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { -((b - 1 - a) / b) } }
+
+priv fn stamp(t: server.RealTime) -> str { "${t.year + 1900}-${t.mon + 1}-${t.mday} ${t.hour}:${t.min}:${t.sec} ${t.wday} ${t.yday}" }
+
+test "local time" {
+    assert stamp(local_time(0, 0)) == "1970-1-1 0:0:0 4 0"
+    assert stamp(local_time(951782400, 0)) == "2000-2-29 0:0:0 2 59"
+    assert stamp(local_time(951868800, 0)) == "2000-3-1 0:0:0 3 60"
+    assert stamp(local_time(1735689599, 0)) == "2024-12-31 23:59:59 2 365"
+    assert stamp(local_time(1735689599, 3600)) == "2025-1-1 0:59:59 3 0"
+    assert stamp(local_time(1700000000, -18000)) == "2023-11-14 17:13:20 2 317"
+}

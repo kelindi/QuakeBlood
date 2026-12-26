@@ -24,8 +24,20 @@ const video = createVideo(canvas, { onProblem: problem });
 // for web/test/view.mjs, and for trying things in the browser's console
 const show = window.viewer = { ready: false, map: '', frames: 0, milliseconds: 0, work: 0, problems, video };
 
+// functions that only a running game calls
+const noGame = Object.fromEntries(['js_sound', 'js_packet', 'js_vm_address', 'js_vm_enter', 'js_vm_add', 'js_vm_release']
+  .map(name => [name, () => { throw new Error(name + ' was called without a game'); }]));
+
 const keys = new Set();
 let turnX = 0, turnY = 0;
+
+// Reads the pictures that materials ask for, for about this long. Gives how many are left.
+function loadPictures(engine, milliseconds) {
+  for (const end = performance.now() + milliseconds; ;) {
+    const left = engine.call('qb_pictures', 1);
+    if (!left || performance.now() > end) return left;
+  }
+}
 
 async function openMap(engine, name) {
   show.ready = false;
@@ -33,7 +45,7 @@ async function openMap(engine, name) {
   await nextFrame();
   await nextFrame();
   if (!engine.call('qb_view_map', name)) { problem('The map ' + name + ' cannot be shown'); state(''); return; }
-  for (let left; (left = video.loadPictures(50));) { state('Loading ' + name + ': ' + left + ' pictures left'); await nextFrame(); }
+  for (let left; (left = loadPictures(engine, 50));) { state('Loading ' + name + ': ' + left + ' pictures left'); await nextFrame(); }
   engine.call('qb_view_probes');
   show.map = name;
   show.ready = true;
@@ -69,9 +81,12 @@ function frames(engine) {
     if (!show.ready) return;
     try {
       const from = performance.now();
-      if (video.resize()) engine.call('qb_view_probes');
+      if (video.resize()) {
+        engine.call('qb_resize', canvas.width, canvas.height);
+        engine.call('qb_view_probes');
+      }
       video.answerQueries();
-      video.loadPictures(4);
+      loadPictures(engine, 4);
       const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1200 : 400) * seconds, held = (a, b) => (keys.has(a) - keys.has(b)) * speed;
       engine.call('qb_view_frame', Math.max(0, Math.round(now - started)), turnY, turnX, held('KeyW', 'KeyS'), held('KeyD', 'KeyA'), held('KeyE', 'KeyQ'));
       turnX = turnY = 0;
@@ -93,7 +108,7 @@ async function run() {
   wanted.game ||= (await listGames())[0] ?? '';
   if (!wanted.game) throw new Error('The server was started without a --game folder');
   const engine = show.engine = await loadEngine('quake.wasm', {
-    game: wanted.game, imports: video.imports,
+    game: wanted.game, imports: (e, later) => ({ ...noGame, ...video.imports(e, later) }),
     onSay(what, bytes) {
       if (video.say(what, bytes)) return;
       if (what === SAY.PRINT) console.log(latinOf(bytes).trimEnd());
@@ -105,7 +120,8 @@ async function run() {
   state('Reading materials');
   await nextFrame();
   for (const [command, name, ...value] of commandLines(wanted.args)) if (/^set[asu]?$/i.test(command)) engine.call('qb_set', name, value.join(' '));
-  video.start(engine);
+  const gpu = video.open(engine);
+  engine.call('qb_video', canvas.width, canvas.height, gpu.floatTargets, gpu.maxSamples, gpu.maxSize);
   engine.call('qb_maps');
   if (!maps.length) throw new Error('There are no maps in ' + wanted.game);
   $('map').append(...maps.map(name => new Option(name)));

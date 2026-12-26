@@ -2,8 +2,8 @@
 //
 //   const video = createVideo(canvas, { onProblem, onPixels });
 //   const engine = await loadEngine(url, { onSay: (what, bytes) => video.say(what, bytes), imports: video.imports });
-//   video.start(engine);                      once the game's files are mounted; again for vid_restart
-//   video.loadPictures(milliseconds);         reads wanted pictures for about this long; how many are left
+//   const gpu = video.open(engine);           makes the WebGL context and gives the canvas its size
+//   video.resize();                           before a frame: true if the canvas's size has changed
 import { SAY, textOf } from './engine.js';
 import { createBackend, framePlanes, VERTEX_WORDS } from './gl.js';
 
@@ -12,10 +12,16 @@ const MIPMAP = 1, CLAMP = 2, HALF = 4;
 
 export function createVideo(canvas, { onProblem, onPixels, onRestored } = {}) {
   let engine, back, exports, planesAt = 0, targetImages, limit = 8192;
-  const program = {}, queries = [];
+  const program = {}, queries = [], sent = new Set(), meshes = new Set();
   const said = {
     [SAY.PROGRAM]: b => { program.name = textOf(b); },
     [SAY.DEFINES]: b => { program.defines = textOf(b); },
+    [SAY.FORGET]: () => {
+      for (const image of sent) back.free(image);
+      for (const mesh of meshes) back.freeMesh(mesh);
+      sent.clear();
+      meshes.clear();
+    },
     [SAY.TARGET_IMAGES]: b => { targetImages = new Uint32Array(b.slice().buffer); },
     [SAY.TARGET_BUFFERS]: b => back.setTargets(targetImages, new Uint32Array(b.slice().buffer)),
   };
@@ -40,19 +46,23 @@ export function createVideo(canvas, { onProblem, onPixels, onRestored } = {}) {
       return {
         js_upload(image, width, height, flags, at, length) {
           const pixels = new Uint8Array(e().memory.buffer, at >>> 0, length >>> 0);
+          sent.add(image >>> 0);
           back.upload(image >>> 0, width, height, pixels, { mipmap: !!(flags & MIPMAP), clamp: !!(flags & CLAMP), half: !!(flags & HALF) });
         },
-        js_image_failed: image => back.fail(image >>> 0),
-        js_mesh: (mesh, vertices, count, indices, length) => back.uploadMesh(mesh, words(vertices, count * VERTEX_WORDS), words(indices, length)),
+        js_image_failed(image) { sent.add(image >>> 0); back.fail(image >>> 0); },
+        js_mesh(mesh, vertices, count, indices, length) {
+          meshes.add(mesh);
+          back.uploadMesh(mesh, words(vertices, count * VERTEX_WORDS), words(indices, length));
+        },
         // seven (address, length) pairs, just as framePlanes wants them in memory
         js_frame(...pairs) {
           planesAt ||= e().blood_alloc(56, 16) >>> 0;
-          words(planesAt, 14).set(pairs);
-          later(() => back.draw(framePlanes(e().memory.buffer, planesAt))); // it asks for program texts
+          // later, because drawing asks for program texts
+          later(() => { words(planesAt, 14).set(pairs); back.draw(framePlanes(e().memory.buffer, planesAt)); });
         },
       };
     },
-    start(to) {
+    open(to) {
       engine = to;
       back ??= createBackend(canvas, {
         programSource(number, defines) { engine.call('qb_program', number, defines); return program; },
@@ -63,28 +73,17 @@ export function createVideo(canvas, { onProblem, onPixels, onRestored } = {}) {
       });
       limit = Math.min(8192, back.gpu.maxSize);
       fit();
-      engine.call('qb_video', canvas.width, canvas.height, back.gpu.floatTargets, back.gpu.maxSamples, back.gpu.maxSize);
       video.setFilter();
+      return back.gpu;
     },
     // r_textureMode and the anisotropy settings
     setFilter() {
       const anisotropy = +engine.cvar('r_ext_texture_filter_anisotropic') ? +engine.cvar('r_ext_max_anisotropy') : 1;
       return back.setTextureMode(engine.cvar('r_textureMode').toUpperCase(), anisotropy);
     },
-    // Call before each frame. True if the canvas's size changed.
-    resize() {
-      if (!fit()) return false;
-      engine.call('qb_resize', canvas.width, canvas.height);
-      return true;
-    },
+    resize: fit,
     // Tells the engine what the graphics card saw of earlier frames. Call before each frame.
     answerQueries() { for (const [number, seen] of queries.splice(0)) engine.call('qb_query', number, seen); },
-    loadPictures(milliseconds) {
-      for (const end = performance.now() + milliseconds; ;) {
-        const left = engine.call('qb_pictures', 1);
-        if (!left || performance.now() > end) return left;
-      }
-    },
   };
   return video;
 }
