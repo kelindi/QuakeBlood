@@ -34,6 +34,10 @@ fn Client.render_settings(c: Client) -> render.Settings {
     let s = render.Settings {
         detail_textures: c.on("r_detailtextures"), ignore_dst_alpha: c.on("r_ignoreDstAlpha"), picmip: std.num.max(v.integer("r_picmip"), 0).to_u32()
         round_images_down: c.on("r_roundImagesDown"), gen_normal_maps: c.on("r_genNormalMaps")
+        compressed_textures: c.on("r_ext_compressed_textures"), image_upsample: std.num.max(v.integer("r_imageUpsample"), 0).to_u32(), image_upsample_max_size: std.num.max(v.integer("r_imageUpsampleMaxSize"), 0).to_u32()
+        image_upsample_type: v.integer("r_imageUpsampleType"), texture_bits: v.integer("r_texturebits"), color_mip_levels: c.on("r_colorMipLevels"), display_gamma: !c.on("r_ignorehwgamma")
+        mip_filter: if !c.on("r_classicMipMaps") { 0 } else if c.on("r_simpleMipMaps") { 1 } else { 2 }
+        dlight_backs: c.on("r_classicLights") && c.on("r_dlightBacks")
         gamma: std.f32.clamp(v.value("r_gamma"), 0.5, 3.0), intensity: std.f32.max(v.value("r_intensity"), 1.0)
         normal_mapping: c.on("r_normalMapping"), specular_mapping: c.on("r_specularMapping"), deluxe_mapping: c.on("r_deluxeMapping"), deluxe_specular: v.value("r_deluxeSpecular")
         parallax_mapping: v.integer("r_parallaxMapping"), parallax_map_offset: v.value("r_parallaxMapOffset"), parallax_map_shadows: c.on("r_parallaxMapShadows"), pbr: c.on("r_pbr")

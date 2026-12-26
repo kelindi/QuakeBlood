@@ -99,7 +99,7 @@ class Scene {
       u[2 + i * 2] = at * 4;
       u[3 + i * 2] = words.length / size;
     };
-    plane(0, Array(60).fill(1), 15, () => true);
+    plane(0, Array(64).fill(1), 16, () => true);
     plane(1, this.indices, 1, () => false);
     plane(2, this.passes, 13, () => false);
     plane(3, this.draws, 9, () => false);
@@ -272,7 +272,7 @@ test('occlusion queries answer in a later frame', () => {
 
 test('meshes, and what a bad draw list does', () => {
   const s = setup();
-  s.back.uploadMesh(3, new Float32Array(60), new Uint32Array([0, 1, 2]));
+  s.back.uploadMesh(3, new Float32Array(64), new Uint32Array([0, 1, 2]));
   const good = s.run(new Scene().view(1, 0).draw([{}], { mesh: 3, count: 3 }));
   assert.equal(named(good, 'drawElements').length, 1);
   assert.equal(named(s.run(new Scene().view(1, 0).draw([{}], { mesh: 3, count: 6 }).draw([{}], { mesh: 4 })), 'drawElements').length, 0);
@@ -301,7 +301,7 @@ test('a lost context', () => {
   // everything is quietly ignored
   s.calls.length = 0;
   s.back.upload(7, 1, 1, new Uint8Array(4));
-  s.back.uploadMesh(3, new Float32Array(60), new Uint32Array(3));
+  s.back.uploadMesh(3, new Float32Array(64), new Uint32Array(3));
   s.run(new Scene().view(1, 0).draw([{}]));
   assert.equal(s.calls.length, 0);
   s.setLost(false);
@@ -321,6 +321,43 @@ test('texture filters', () => {
   assert.ok(s.back.setTextureMode('GL_NEAREST_MIPMAP_LINEAR', 64));
   assert.deepEqual(named(s.calls, 'texParameteri').map(c => c[3]), [GL.NEAREST_MIPMAP_LINEAR, GL.NEAREST]);
   assert.equal(named(s.calls, 'texParameterf')[0][3], 16);
+});
+
+test('every kind of Upload', () => {
+  const s = setup(), wire = (format, levels, bits) => bits | levels << 8 | format << 16;
+  assert.equal(s.back.gpu.blocks, 15);
+  // three levels of 8 by 4 in DXT5, 16 bytes a block
+  const data = new Uint8Array(80).map((_, i) => i);
+  s.back.receive(7, 8, 4, wire(12, 4, 1 | 2), data);
+  const levels = named(s.calls, 'compressedTexImage2D');
+  assert.deepEqual(levels.map(c => c.slice(2, 7)), [[0, 0x83F3, 8, 4, 0], [1, 0x83F3, 4, 2, 0], [2, 0x83F3, 2, 1, 0], [3, 0x83F3, 1, 1, 0]]);
+  assert.deepEqual(levels.map(c => [c[7][0], c[7].length]), [[0, 32], [32, 16], [48, 16], [64, 16]]);
+  assert.equal(named(s.calls, 'generateMipmap').length, 0);
+  assert.ok(named(s.calls, 'texParameteri').some(c => c[2] === GL.TEXTURE_MAX_LEVEL && c[3] === 3));
+  for (let format = 8; format < 22; format++) s.back.receive(7, 4, 4, wire(format, 1, 0), new Uint8Array(16));
+  assert.equal(new Set(named(s.calls, 'compressedTexImage2D').slice(4).map(c => c[3])).size, 14);
+  // plain formats
+  s.calls.length = 0;
+  for (let format = 0; format < 6; format++) s.back.receive(8, 1, 1, wire(format, 1, 0), new Uint8Array(format === 1 ? 8 : 4));
+  assert.deepEqual(named(s.calls, 'texImage2D').map(c => [c[3], c[8], c[9].constructor.name]), [
+    [GL.RGBA8, GL.UNSIGNED_BYTE, 'Uint8Array'], [GL.RGBA16F, GL.HALF_FLOAT, 'Uint16Array'], [GL.SRGB8_ALPHA8, GL.UNSIGNED_BYTE, 'Uint8Array'],
+    [GL.RGBA8_SNORM, GL.BYTE, 'Int8Array'], [GL.RGB5_A1, GL.UNSIGNED_BYTE, 'Uint8Array'], [GL.RGBA4, GL.UNSIGNED_BYTE, 'Uint8Array']]);
+  // a cube from a file, bound where a cube belongs; anywhere else it would be an error
+  s.calls.length = 0;
+  s.back.receive(9, 2, 2, wire(0, 1, 1 | 8), new Uint8Array(96).map((_, i) => i));
+  assert.deepEqual(named(s.calls, 'texImage2D').map(c => [c[1], c[9][0]]), [0, 1, 2, 3, 4, 5].map(i => [GL.TEXTURE_CUBE_MAP_POSITIVE_X + i, i * 16]));
+  assert.deepEqual(named(s.calls, 'generateMipmap'), [['generateMipmap', GL.TEXTURE_CUBE_MAP]]);
+  const poor = setup({ extensions: [] });
+  assert.equal(poor.back.gpu.blocks, 0);
+  assert.throws(() => poor.back.receive(7, 4, 4, wire(12, 1, 0), new Uint8Array(16)), /does not allow/);
+});
+
+test('what is changed in the programs', () => {
+  const high = shaderText(true, 'lightall', '');
+  assert.ok(!/attribute vec4 attr_Color;/.test(high) && /#define attr_Color \(attr_ColorHigh/.test(high));
+  assert.match(preprocess(shaderText(true, 'dlight', '#define LIGHT_BACKS\n'), []), /dlightmod = FACES_LIGHT/);
+  assert.match(preprocess(shaderText(false, 'greyscale', '#define DISPLAY_GAMMA\n'), []), /uniform vec4 u_Color;[\s\S]*pow\(shown/);
+  assert.doesNotMatch(preprocess(shaderText(false, 'greyscale', ''), []), /pow/);
 });
 
 test('the text in front of a program', () => {

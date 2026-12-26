@@ -4,7 +4,7 @@ import { loadEngine, SAY, textOf } from './engine.js';
 import { createBackend } from './gl.js';
 
 // PROGRAM_* of render/uniforms.blood, with how many permutation bits each has.
-const BITS = [6, 7, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0];
+const BITS = [6, 7, 1, 2, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1];
 // Stock values of the settings below.
 const STOCK = {
   r_normalMapping: 1, r_specularMapping: 1, r_deluxeMapping: 1, r_deluxeSpecular: 0.3, r_pbr: 0, r_hdr: 1,
@@ -60,7 +60,7 @@ async function run() {
   for (const variant of VARIANTS) {
     setting = JSON.stringify(variant);
     for (const [name, value] of Object.entries({ ...STOCK, ...variant })) engine.call('qb_set', name, String(value));
-    engine.call('qb_video', 640, 480, back.gpu.floatTargets, back.gpu.maxSamples, back.gpu.maxSize);
+    engine.call('qb_video', 640, 480, back.gpu.floatTargets, back.gpu.maxSamples, back.gpu.maxSize, back.gpu.blocks);
     const words = what => new Uint32Array(said[what].buffer);
     back.setTargets(words(SAY.TARGET_IMAGES), words(SAY.TARGET_BUFFERS));
     for (let i = 0; i < BITS.length; i++) for (let defines = 0; defines < 1 << BITS[i]; defines++) {
@@ -75,6 +75,16 @@ async function run() {
     for (let error; (error = gl.getError());) problem(setting + ': WebGL error 0x' + error.toString(16));
     state.textContent = programs + ' programs so far, ' + problems.length + ' problems';
     await new Promise(done => setTimeout(done));
+  }
+  // every pixel format, and every kind of blocks this machine has
+  const kinds = [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+  const allowed = f => f < 8 || back.gpu.blocks & ([9, 11, 13].includes(f) ? 2 : f < 14 ? 1 : f < 18 ? 4 : 8);
+  for (const f of kinds.filter(allowed)) for (const cube of [0, 8]) {
+    const blocks = f < 8 ? 0 : [8, 9, 14, 15].includes(f) ? 8 : 16, sizes = blocks ? [4, 1, 1, 1].map(n => n * blocks) : [64, 16, 4, 1].map(n => n * (f === 1 ? 8 : 4));
+    const bytes = new Uint8Array(sizes.reduce((a, b) => a + b) * (cube ? 6 : 1));
+    back.receive(5000 + f + cube * 100, 8, 8, 1 | cube | 4 << 8 | f << 16, bytes);
+    if (f < 6 && f !== 1 && f !== 3) back.receive(5000 + f + cube * 100, 8, 8, 1 | cube | 1 << 8 | f << 16, bytes);
+    for (let error; (error = gl.getError());) problem('image format ' + f + ', cube ' + cube + ': WebGL error 0x' + error.toString(16));
   }
   return { renderer, version: gl.getParameter(gl.VERSION), gpu: back.gpu, programs, targets, problems };
 }

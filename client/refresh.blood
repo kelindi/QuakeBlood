@@ -73,7 +73,7 @@ fn Client.start_renderer(mut c: Client) {
 
 /// ScanAndLoadShaderFiles: every shader script and the names of every picture.
 fn Client.reload_scripts(mut c: Client) {
-    for name in c.fs.all_names() { if assets.PictureKind.from_extension(assets.extension(name)).is_some() { c.shading.registry.images.add_file(name) } }
+    for name in c.fs.all_names() { if assets.PictureKind.from_extension(assets.extension(name)).is_some() || assets.has_extension(name, "dds") { c.shading.registry.images.add_file(name) } }
     for name in c.fs.list_files("scripts", ".shader") {
         let path = "scripts/$name"
         // A .mtr file beside it is made for this renderer.
@@ -204,13 +204,10 @@ fn Client.load_pictures(mut c: Client) {
 
 fn Client.load_image(mut c: Client, id: u32) {
     let path = c.shading.registry.images.list[id.to_u64()].path.clone()
-    let kind = assets.PictureKind.from_extension(assets.extension(path))
-    let picture: Option<assets.Picture> = .None
-    if kind is .Some(k) {
-        if c.read_file(path) is .Some(d) { picture = assets.decode_picture(d, k) catch { assets.BadPicture { .. } => .None } }
-    }
-    if picture is .Some(p) {
-        c.shading.registry.images.accept(id, p.width, p.height, p.pixels) catch { render.BadPixels { .. } => c.shading.registry.images.reject(id) }
+    let compressed = c.shading.registry.settings.compressed_textures
+    let found: Option<assets.LoadedTexture> = c.fs.load_texture(path, compressed) catch { _ => .None }
+    if move found is .Some(p) {
+        c.shading.registry.images.accept_texture(id, move p.texture) catch { render.BadPixels { .. } => c.shading.registry.images.reject(id) }
     } else {
         c.print("WARNING: could not read picture $path\n")
         c.shading.registry.images.reject(id)

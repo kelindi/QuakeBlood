@@ -1,0 +1,264 @@
+/// Textures on their way to the GPU: DDS files, blocks, the older renderer's mipmaps and the image settings.
+/// render/oracle/mips_gl1.c and image_list.c made the expected results.
+namespace render
+
+priv fn textures(settings: Settings) -> Registry {
+    let r = Registry.new_with(settings)
+    for n in ["wall.tga", "wall.dds", "lone.dds", "plain.jpg"] { r.images.add_file("textures/$n") }
+    r.images.uploads.clear()
+    r
+}
+
+/// A texture whose bytes count up, with this many levels.
+priv fn made(format: assets.TextureFormat, width: u32, height: u32, levels: u32, faces: u32) -> assets.Texture {
+    let t = assets.Texture { width, height, format, levels, faces, data: [] }
+    let (_, end) = t.level_range(levels - 1, faces - 1)
+    for i in 0..end { t.data.push((i * 7 % 251).to_u8()) }
+    t
+}
+
+priv const FILE_FLAGS: u32 = IMGFLAG_MIPMAP | IMGFLAG_PICMIP
+
+/// The one upload that accepting a texture makes.
+priv fn taken(mut r: Registry, id: u32, move t: assets.Texture) -> Upload fails { BadPixels } {
+    r.images.uploads.clear()
+    r.images.accept_texture(id, move t)?
+    if r.images.uploads.len() != 1 { fail BadPixels {} }
+    r.images.uploads[0].clone()
+}
+
+test "the order in which files are tried" {
+    let r = textures(Settings {})
+    assert r.images.resolve("textures/wall.tga") == .Some("textures/wall.tga")
+    assert r.images.resolve("textures/wall") == .Some("textures/wall.tga")
+    assert r.images.resolve("textures/lone.tga") == .Some("textures/lone.dds")
+    // a name that asks for a DDS file still gets the others first
+    assert r.images.resolve("textures/wall.dds") == .Some("textures/wall.tga")
+    let c = textures(Settings { compressed_textures: true })
+    assert c.images.resolve("textures/wall.tga") == .Some("textures/wall.dds")
+    assert c.images.resolve("textures/plain.tga") == .Some("textures/plain.jpg")
+    // a damaged file makes way for the next
+    let id = c.images.find("textures/wall.tga", FILE_FLAGS)
+    c.images.wanted.clear()
+    c.images.reject(id)
+    assert c.images.wanted == [id] && c.images.list[id.to_u64()].path == "textures/wall.tga" && c.images.list[id.to_u64()].status == .Waiting
+    c.images.wanted.clear()
+    c.images.reject(id)
+    assert c.images.wanted.len() == 0 && c.images.list[id.to_u64()].status == .Failed
+}
+
+test "blocks go on as they are where the browser takes them" {
+    let r = textures(Settings { picmip: 1 })
+    let id = r.images.find("textures/lone.tga", FILE_FLAGS)
+    r.images.blocks = BLOCKS_S3TC
+    // 16 by 8, five levels; r_picmip leaves out the first
+    let t = made(.Bc3, 16, 8, 5, 1)
+    let up = taken(mut r, id, t.clone())?
+    assert up.format == .Blocks && up.blocks == .Bc3 && up.width == 8 && up.height == 4 && up.levels == 4 && up.mipmap
+    assert up.pixels == t.data.slice(16 * 8, t.data.len())
+    assert up.wire() == 1 | (4 << 8) | (12 << 16)
+    assert r.images.list[id.to_u64()].width == 16 && r.images.list[id.to_u64()].upload_width == 8
+    // sRGB blocks are another extension, so they are unpacked, and stay sRGB
+    let s = made(.Bc3Srgb, 16, 8, 5, 1)
+    let plain = taken(mut r, id, s.clone())?
+    assert plain.format == .Srgba8 && plain.levels == 4 && plain.pixels.len() == (32 + 8 + 2 + 1) * 4
+    assert plain.pixels.slice(0, 128) == s.unpack(1, 0).pixels
+    // without all its levels it is not mipmapped at all
+    let short = taken(mut r, id, made(.Bc1, 16, 16, 2, 1))?
+    assert !short.mipmap && short.levels == 1 && short.width == 8 && short.pixels.len() == 32
+    // WebGL wants whole blocks
+    let odd = taken(mut r, id, made(.Bc1, 20, 12, 1, 1))?
+    assert odd.format == .Blocks
+    r.images.settings.picmip = 0
+    let uneven = taken(mut r, id, made(.Bc1, 10, 12, 1, 1))?
+    assert uneven.format == .Rgba8 && uneven.pixels.len() == 10 * 12 * 4
+    // light brighter than white, and directions
+    let bright = taken(mut r, id, made(.Bc6h, 4, 4, 1, 1))?
+    assert bright.format == .Rgba16f && bright.pixels.len() == 128 && (bright.wire() >> 16) == 1
+    assert taken(mut r, id, made(.Bc5Signed, 4, 4, 1, 1))?.format == .Rgba8Signed
+    r.images.blocks = 15
+    assert taken(mut r, id, made(.Bc6h, 4, 4, 1, 1))?.format == .Blocks && taken(mut r, id, made(.Bc5Signed, 4, 4, 1, 1))?.wire() >> 16 == 17
+    // too large for the card: smaller levels do
+    r.images.max_size = 8
+    assert taken(mut r, id, made(.Bc7, 32, 32, 6, 1))?.width == 8
+}
+
+test "plain DDS files" {
+    let r = textures(Settings { picmip: 0 })
+    let id = r.images.find("textures/lone.tga", FILE_FLAGS)
+    let t = made(.Rgba8, 8, 4, 4, 1)
+    let up = taken(mut r, id, t.clone())?
+    assert up.format == .Rgba8 && up.levels == 4 && up.mipmap && up.pixels == t.data
+    // the levels no longer fit once the picture shrinks
+    r.images.settings.picmip = 1
+    let small = taken(mut r, id, t.clone())?
+    assert small.levels == 1 && small.width == 4 && small.height == 2 && small.pixels.len() == 32
+    let srgb = taken(mut r, id, made(.Rgba8Srgb, 8, 4, 1, 1))?
+    assert srgb.format == .Srgba8 && srgb.width == 4 && srgb.mipmap
+    // files that say more than they hold
+    let broken = made(.Bc1, 16, 16, 5, 1)
+    broken.data.truncate(100)
+    let refused = false
+    r.images.accept_texture(id, move broken) catch { BadPixels { .. } => { refused = true } }
+    r.images.accept_texture(9999, made(.Bc1, 4, 4, 1, 1)) catch { BadPixels { .. } => { refused = refused && true } }
+    assert refused
+}
+
+test "a cubemap from a file" {
+    let r = textures(Settings { cube_mapping: 1 })
+    r.images.add_file("cubemaps/q/002.dds")
+    assert r.images.find_cubemap("q", 1) == NO_IMAGE
+    let id = r.images.find_cubemap("q", 2)
+    assert id != NO_IMAGE
+    let t = made(.Rgba8, 4, 4, 1, 6)
+    let up = taken(mut r, id, t.clone())?
+    assert up.cube && up.mipmap && up.levels == 1 && up.pixels == t.data && up.wire() == 1 | 2 | 8 | (1 << 8)
+    let refused = false
+    r.images.accept_texture(id, made(.Rgba8, 4, 4, 1, 1)) catch { BadPixels { .. } => { refused = true } }
+    assert refused
+    // what exportCubemaps writes is what is read
+    let file = cubemap_dds(t.data, 4)?
+    let .Some(back) = assets.decode_dds(file) else { fail BadPixels {} }
+    assert back.faces == 6 && back.width == 4 && back.data == t.data
+}
+
+test "a picture without plain pixels gives no normal map" {
+    let r = textures(Settings { gen_normal_maps: true })
+    let sh = r.find_shader("textures/lone.tga", LIGHTMAP_NONE, true)
+    let st = r.shaders[sh.to_u64()].stages[0]
+    let id = st.bundle.anim.images[0]
+    assert r.has_normals(st, 0.0)
+    taken(mut r, id, made(.Bc1, 8, 8, 4, 1))?
+    assert !r.has_normals(st, 0.0)
+    // a plain one of the same name brings it back
+    r.images.uploads.clear()
+    r.images.accept(id, 8, 8, std.Vec.filled(256, 90u8))?
+    assert r.has_normals(st, 0.0) && r.images.uploads.len() == 2
+}
+
+test "small textures are enlarged, large ones and menu art are not" {
+    let r = textures(Settings { picmip: 0, image_upsample: 2, image_upsample_max_size: 64 })
+    let id = r.images.find("textures/wall.tga", FILE_FLAGS)
+    let grey: Vec<u8> = std.Vec.filled(32 * 16 * 4, 77u8)
+    r.images.accept(id, 32, 16, grey.clone())?
+    assert r.images.uploads[0].width == 64 && r.images.uploads[0].height == 32
+    r.images.uploads.clear()
+    let menu = r.images.find("textures/plain.jpg", IMGFLAG_CLAMPTOEDGE)
+    r.images.accept(menu, 32, 16, move grey)?
+    assert r.images.uploads[0].width == 32
+}
+
+test "16-bit textures and gamma in textures" {
+    let r = textures(Settings { picmip: 0, texture_bits: 16 })
+    let id = r.images.find("textures/wall.tga", FILE_FLAGS)
+    r.images.accept(id, 2, 2, std.Vec.filled(16, 255u8))?
+    r.images.accept(id, 2, 2, std.Vec.filled(16, 100u8))?
+    assert r.images.uploads[0].format == .Rgb5a1 && r.images.uploads[1].format == .Rgba4
+    // the display brightens the picture, or else the textures are made brighter
+    let bright = textures(Settings { picmip: 0, gamma: 2.0 })
+    let a = bright.images.find("textures/wall.tga", FILE_FLAGS)
+    bright.images.accept(a, 1, 1, [64u8, 64, 64, 255])?
+    bright.images.settings.display_gamma = false
+    bright.images.accept(a, 1, 1, [64u8, 64, 64, 255])?
+    assert bright.images.uploads[0].pixels[0] == 64 && bright.images.uploads[1].pixels[0] == 128
+    // as in C, a picture without mipmaps that keeps its size is left alone
+    let menu = bright.images.find("textures/plain.jpg", IMGFLAG_CLAMPTOEDGE)
+    bright.images.accept(menu, 1, 1, [64u8, 64, 64, 255])?
+    assert bright.images.uploads[2].pixels[0] == 64
+}
+
+test "the older renderer's mipmaps, with coloured levels" {
+    provide { std.sys.SystemFs } {
+        let data = std.sys.Fs.read("render/oracle/mips_gl1.bin")?
+        let at: u64 = 0
+        for i in 0..48u64 {
+            let width = q.read_u32(data, at)
+            let height = q.read_u32(data, at + 4)
+            let filter: i32 = if q.read_i32(data, at + 8) != 0 { 1 } else { 2 }
+            at += 12
+            let pixels = data.slice(at, at + width.to_u64() * height.to_u64() * 4)
+            let reg = textures(Settings { picmip: 0, mip_filter: filter, color_mip_levels: (i & 2) != 0 })
+            let id = reg.images.find("textures/wall.tga", FILE_FLAGS)
+            reg.images.accept(id, width, height, move pixels)?
+            let up = reg.images.uploads[0]
+            assert up.levels == full_levels(width, height)
+            assert up.pixels == data.slice(at, at + up.pixels.len())
+            at += up.pixels.len()
+        }
+        assert at == data.len()
+    }
+}
+
+test "imagelist, as C prints it" {
+    provide { std.sys.SystemFs } {
+        let want = std.sys.Fs.read("render/oracle/image_list.txt")?
+        let im = textures(Settings {}).images.clone()
+        im.list.clear()
+        for (name, w, h, format, blocks, mipmapped) in [
+            ("*default", 16u32, 16u32, PixelFormat.Rgba8, assets.TextureFormat.Rgba8, true),
+            ("textures/a.tga", 1024, 512, .Rgba8, .Rgba8, true),
+            ("one", 16, 16, .Rgba4, .Rgba8, false),
+            ("dxt1", 64, 32, .Blocks, .Bc1, false),
+            ("dxt5", 2048, 2048, .Blocks, .Bc3, true),
+            ("sdxt5", 64, 4, .Blocks, .Bc3Srgb, false),
+            ("rgtc", 4, 4, .Blocks, .Bc5, false),
+            ("bptc", 256, 256, .Blocks, .Bc7, false),
+            ("sbptc", 256, 256, .Blocks, .Bc7Srgb, false),
+            ("srgb", 100, 3, .Srgba8, .Rgba8, false),
+            ("_render", 1920, 1080, .Rgba16f, .Rgba8, false),
+            ("*depth", 1920, 1080, .Depth24, .Rgba8, false),
+        ] { im.list.push(Image { name: name.clone(), upload_width: w, upload_height: h, format, blocks, mipmapped }) }
+        assert std.bytes.of_str(im.listing()) == want
+    }
+}
+
+test "shaderlist, skinlist, gfxinfo and screenshot names" {
+    let r = small_registry("one\n{\n{ map textures/a.tga }\n}\nclouds\n{\nskyparms - 512 -\n}\n")
+    let one = r.register_shader("one")
+    r.register_shader("clouds")
+    r.register_skin("models/x.skin", .Some(std.bytes.of_str("h_head,one")))
+    let list = r.shader_listing(false)
+    assert list.starts_with("-----------------------\n1     gen : <default>\n") && list.contains("\n1   E gen : one\n")
+    assert list.contains("E sky : clouds\n") && list.ends_with("${r.shaders.len()} total shaders\n------------------\n")
+    assert r.shader_listing(true).len() == list.len() && one > 0
+    assert r.skin_listing().contains("  1:models/x.skin (1 surfaces)\n       h_head = one\n")
+    let info = r.gfx_info(GfxInfo { vendor: "V", extensions: ["A", "B"], width: 640, height: 480 })
+    assert info.contains("GL_VENDOR: V\n") && info.contains("GL_EXTENSIONS: A B \n") && info.contains("MODE: -1, 640 x 480 windowed hz:N/A\n") && info.contains("w/ 1 overbright bits")
+    assert plan_screenshot([], "m", "tga") == .Numbered { silent: false } && plan_screenshot(["silent"], "m", "jpg") == .Numbered { silent: true }
+    assert plan_screenshot(["levelshot"], "m", "jpg") == .Level { path: "levelshots/m.tga" }
+    assert plan_screenshot(["x"], "m", "jpg") == .File { path: "screenshots/x.jpg" }
+    assert screenshot_path(37, "tga") == "screenshots/shot0037.tga" && screenshot_path(-1, "jpg") == "screenshots/shot9999.jpg"
+    assert cubemap_path("", "q3dm", 7) == "cubemaps/q3dm/007.dds" && cubemap_path("cubemaps/a.tga", "x", 0) == "cubemaps/a.dds"
+}
+
+test "r_gamma over the finished picture, and lights on faces turned away" {
+    let r = small_registry("")
+    let t = Targets.new()
+    t.build(mut r.images, r.settings, Gpu {}, 640, 480)
+    let f = Frame {}
+    t.end_frame(mut f, r)
+    assert f.passes.len() == 0
+    r.settings.gamma = 2.0
+    t.end_frame(mut f, r)
+    assert f.passes.len() == 1 && f.passes[0].program == PROGRAM_GREYSCALE && f.passes[0].defines == GREYSCALE_GAMMA
+    assert uniform(f, f.passes[0], U_COLOR)[0] == 0.5 && uniform(f, f.passes[0], U_GREYSCALE) == [0.0f32]
+    assert program_defines(r.settings, t, PROGRAM_GREYSCALE, GREYSCALE_GAMMA).starts_with("#define DISPLAY_GAMMA\n")
+    r.settings.display_gamma = false
+    f.clear()
+    t.end_frame(mut f, r)
+    assert f.passes.len() == 0
+    assert program_defines(r.settings, t, PROGRAM_DLIGHT, 3).starts_with("#define USE_DEFORM_VERTEXES\n#define LIGHT_BACKS\n")
+}
+
+test "colours of 16 bits a channel" {
+    let v = Vertex {}
+    v.set_color([65535, 0, 257 * 100, 32768])
+    assert v.rgba == 0x7f6400ff && v.rgba_low == 0x80000000
+    let most: f64 = 0.0
+    for x in 0..=65535u32 {
+        v.set_color([x.to_u16(), 0, 0, 0])
+        let shown = ((v.rgba & 255).to_f64() + (v.rgba_low & 255).to_f64() / 256.0) / 255.0
+        most = std.num.max(most, std.f64.abs(shown - x.to_f64() / 65535.0))
+    }
+    assert most < 0.000008
+}

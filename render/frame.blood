@@ -49,17 +49,19 @@ pub fn Targets.end_frame(mut t: Targets, mut f: Frame, r: Registry) {
     let from = readable(t)
     if from != TARGET_RENDER { copy(mut f, t, TARGET_RENDER, .None, from, .None, VIEW_COPY_COLOR) }
     let grey = std.f32.clamp(o.greyscale, 0.0, 1.0)
-    if grey <= 0.0 {
+    let gamma: f32 = if o.display_gamma { std.f32.clamp(o.gamma, 0.5, 3.0) } else { 1.0 }
+    if grey <= 0.0 && gamma == 1.0 {
         copy(mut f, t, from, .None, TARGET_CANVAS, .None, VIEW_COPY_COLOR)
         return
     }
-    // RB_DrawGreyscale
+    // RB_DrawGreyscale, and the gamma ramp that GLimp_SetGamma gave the display
     let (w, h) = size_of(t, TARGET_CANVAS)
     whole_step(mut f, t, TARGET_CANVAS, 0)
     let matrix = f.add_matrix(ortho(0.0, w, h, 0.0, 0.0, 1.0))
-    let p = start_pass(f, PROGRAM_GREYSCALE, 0, GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO)
+    let p = start_pass(f, PROGRAM_GREYSCALE, if gamma != 1.0 { GREYSCALE_GAMMA } else { 0 }, GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO)
     p.image = picture(t, from)
     set_float(mut f, U_GREYSCALE, grey)
+    if gamma != 1.0 { set_vec4(mut f, U_COLOR, 1.0 / gamma, 0.0, 0.0, 0.0) }
     let corners = [q.Vec3.ZERO, q.Vec3.new(w, 0.0, 0.0), q.Vec3.new(w, h, 0.0), q.Vec3.new(0.0, h, 0.0)]
     instant_quad(mut f, matrix, corners, [0.0, 1.0, 1.0, 0.0], p, 0)
 }
@@ -184,24 +186,5 @@ pub fn level_shot(pixels: [u8], width: u32, height: u32) -> Vec<u8> fails { BadP
 /// R_SaveDDS for a cubemap: six square sides, each as read_cubemap brings it.
 pub fn cubemap_dds(sides: [u8], size: u32) -> Vec<u8> fails { BadPixels } {
     if !right_size(size, size * 6, sides.len()) { fail BadPixels {} }
-    let words = [0u32; 32]
-    words[0] = 0x20534444
-    words[1] = 0x7c
-    words[2] = 0x1007
-    words[3] = size
-    words[4] = size
-    words[19] = 0x20
-    // colour and alpha, 32 bits
-    words[20] = 0x41
-    words[22] = 32
-    words[23] = 0xff
-    words[24] = 0xff00
-    words[25] = 0xff0000
-    words[26] = 0xff000000
-    words[27] = 0x1008
-    words[28] = 0xfe00
-    let out: Vec<u8> = []
-    for w in words { for shift in [0u32, 8, 16, 24] { out.push(((w >> shift) & 255).to_u8()) } }
-    for b in sides { out.push(b) }
-    out
+    assets.encode_dds(sides, size, size, true)
 }

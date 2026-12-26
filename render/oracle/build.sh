@@ -9,7 +9,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf $tmp' EXIT
 mkdir $tmp/game
 for pak in $2/*.pk3; do unzip -qo $pak -d $tmp/game; done
-cp -R $1/renderergl2 $1/renderercommon $1/qcommon $1/asm $1/sys $tmp/ 2>/dev/null || true
+cp -R $1/renderergl1 $1/renderergl2 $1/renderercommon $1/qcommon $1/asm $1/sys $tmp/ 2>/dev/null || true
 flags=(-w -O1 -DNDEBUG -ffp-contract=off -I$tmp/renderergl2 -I$1/thirdparty/SDL2-2.32.8/include)
 link() { # NAME OBJECT...
   local name=$1; shift
@@ -36,3 +36,11 @@ done
 clang $flags -Drand=oracle_rand -c $tmp/renderercommon/tr_noise.c -o $tmp/tr_noise.o
 link math_dump $tmp/{math_dump,image_part,tr_shade_calc,tr_main,tr_surface,tr_vbo,tr_shadows,tr_extramath,tr_noise,q_shared,q_math}.o
 $tmp/math_dump > $here/math.bin
+
+# the older renderer's mipmaps, and imagelist
+clang -w -O1 -DNDEBUG -I$tmp/renderergl1 -I$1/thirdparty/SDL2-2.32.8/include -c $here/mips_gl1.c -o $tmp/mips_gl1.o
+link mips_gl1 $tmp/{mips_gl1,q_shared,q_math}.o
+$tmp/mips_gl1 > $here/mips_gl1.bin
+clang $flags -c $here/image_list.c -o $tmp/image_list.o
+link image_list $tmp/{image_list,q_shared,q_math}.o
+$tmp/image_list > $here/image_list.txt

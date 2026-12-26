@@ -219,7 +219,7 @@ async function run() {
   let args = wanted.args;
   const server = wanted.get('connect');
   if (server) args += ' +connect ' + (/^wss?:/i.test(server) ? network.addressOf(server) : server);
-  if (!engine.call('qb_start', args, random, canvas.width, canvas.height, gpu.floatTargets, gpu.maxSamples, gpu.maxSize, audio.rate, await canUseVoice(), now())) return end('The game could not start');
+  if (!engine.call('qb_start', args, random, canvas.width, canvas.height, gpu.floatTargets, gpu.maxSamples, gpu.maxSize, gpu.blocks, audio.rate, await canUseVoice(), now())) return end('The game could not start');
   started = true;
   video.setFilter();
   listenForInput(canvas, engine, now);

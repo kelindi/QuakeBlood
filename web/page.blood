@@ -5,7 +5,7 @@ namespace web
 pub extern service Page {
     /// Hands over a piece of text or data; "what" is one of the SAY_ numbers.
     fn say(what: u32, text: [u8]) = "js_say"
-    /// Rows of pixels for an image, top row first: 4 bytes a pixel, or 8 with UPLOAD_HALF.
+    /// The pixels or blocks of an image; "flags" is render.Upload.wire.
     fn upload(image: u32, width: u32, height: u32, flags: u32, pixels: [u8]) = "js_upload"
     /// The image's file could not be used: show the default one.
     fn image_failed(image: u32) = "js_image_failed"
@@ -44,10 +44,6 @@ pub const SAY_FORGET: u32 = 8u32
 pub const SAY_QUIT: u32 = 9u32
 /// vid_restart: the r_ variables may have changed.
 pub const SAY_VIDEO: u32 = 11u32
-
-pub const UPLOAD_MIPMAP: u32 = 1u32
-pub const UPLOAD_CLAMP: u32 = 2u32
-pub const UPLOAD_HALF: u32 = 4u32
 
 pub fn print(text: str) needs { Page } { Page.say(SAY_PRINT, text) }
 

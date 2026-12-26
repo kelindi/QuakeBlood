@@ -4,9 +4,10 @@ namespace render
 
 /// ProjectDlightTexture: adds a round blob of light.
 priv fn project_dlight(r: Registry, mut f: Frame, c: Context, l: Dlight, a: Shared) {
-    let p = start_pass(f, PROGRAM_DLIGHT, if deform_number(a.deform) != 0 { DLIGHT_DEFORM } else { 0 }, 0)
+    let deformed = deform_number(a.deform) != 0
+    let p = start_pass(f, PROGRAM_DLIGHT, (if deformed { DLIGHT_DEFORM } else { 0 }) | (if r.settings.dlight_backs { DLIGHT_BACKS } else { 0 }), 0)
     let at = c.to_local(l.origin.sub(c.origin))
-    if p.defines != 0 { set_deform(mut f, a) }
+    if deformed { set_deform(mut f, a) }
     set_vec4(mut f, U_COLOR, l.color.x, l.color.y, l.color.z, 1.0)
     set_vec4(mut f, U_DLIGHT_INFO, at.x, at.y, at.z, 1.0 / l.radius)
     set_int(mut f, U_ALPHA_TEST, 1)
@@ -34,14 +35,15 @@ priv fn forward_dlight(r: Registry, mut f: Frame, sh: Shader, c: Context, l: Dli
     let near = c.to_local(l.origin.sub(c.origin))
     set_vec3(mut f, U_MODEL_LIGHT_DIR, near)
     set_float(mut f, U_LIGHT_RADIUS, l.radius)
-    set_many(mut f, U_NORMAL_SCALE, st.normal_scale)
+    let normals = r.has_normals(st, a.time)
+    set_many(mut f, U_NORMAL_SCALE, if normals { st.normal_scale } else { [0.0f32; 4] })
     set_many(mut f, U_SPECULAR_SCALE, st.specular_scale)
     set_int(mut f, U_ALPHA_TEST, 0)
     if !c.is_world { set_many(mut f, U_MODEL_MATRIX, c.model_matrix()) }
     set_vec4(mut f, U_ENABLE_TEXTURES, 0.0, 0.0, 0.0, 0.0)
     if (defines & LIGHT_TCGEN_TCMOD) != 0 { set_tex_mods(mut f, r, st.bundle, c, a.time) }
     p.image = st.bundle.anim.at(a.time)
-    p.normal = if exists(st.normal) { st.normal.at(a.time) } else if r.settings.normal_mapping { r.images.white } else { NO_IMAGE }
+    p.normal = if normals { st.normal.at(a.time) } else if r.settings.normal_mapping { r.images.white } else { NO_IMAGE }
     p.specular = if exists(st.specular) { st.specular.at(a.time) } else if r.settings.specular_mapping { r.images.white } else { NO_IMAGE }
     add_pass(mut f, p)
 }

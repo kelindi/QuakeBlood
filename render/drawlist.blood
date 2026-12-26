@@ -4,8 +4,8 @@
 ///
 /// Binary layout, in words (u = u32, f = f32, s = two i16):
 ///
-///   Vertex  15  xyz f3, normal f3, s f, t f, lm_s f, lm_t f, rgba u (bytes r,g,b,a in memory order),
-///               tangent s2, light s2 (signed, 32767 is 1)
+///   Vertex  16  xyz f3, normal f3, s f, t f, lm_s f, lm_t f, rgba u (bytes r,g,b,a in memory order),
+///               tangent s2, light s2 (signed, 32767 is 1), rgba_low u
 ///   Index    1  u, relative to the start of its mesh's vertices
 ///   Pass    13  image u, state u, flags u, program u, defines u, uniforms u, uniform_words u,
 ///               lightmap u, normal u, deluxe u, specular u, shadow u, cube u
@@ -33,6 +33,22 @@ pub struct Vertex {
     pub tangent: [i16; 4] = [0i16; 4]
     /// Direction of the light that made this vertex's lightmap or vertex colour, in model space.
     pub light: [i16; 4] = [0i16; 4]
+    /// What rgba is too coarse for: each byte counts in steps of 1/256 of a step of the one in rgba. With 0
+    /// the colour is exactly rgba. See Vertex.set_color.
+    pub rgba_low: u32 = 0u32
+}
+
+/// R_VaoPackColor: a colour in 16 bits a channel, 65535 being 1, as r_hdr maps have them.
+pub fn Vertex.set_color(mut v: Vertex, color: [u16; 4]) {
+    v.rgba = 0
+    v.rgba_low = 0
+    for i in 0..4u64 {
+        // in 1/65280 steps, of which rgba holds the whole 256ths
+        let fine = (color[i].to_u32() * 256 + 128) / 257
+        let shift = (i * 8).to_u32()
+        v.rgba |= (fine >> 8) << shift
+        v.rgba_low |= (fine & 255) << shift
+    }
 }
 
 /// R_VaoPackNormal and R_VaoPackTangent for one number.

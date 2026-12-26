@@ -17,7 +17,7 @@ export const CONSTANTS = {
   BYTE: 0x1400, UNSIGNED_BYTE: 0x1401, SHORT: 0x1402, UNSIGNED_INT: 0x1405, INT: 0x1404, FLOAT: 0x1406, HALF_FLOAT: 0x140B, BOOL: 0x8B56,
   UNSIGNED_INT_24_8: 0x84FA, FLOAT_VEC2: 0x8B50, FLOAT_VEC3: 0x8B51, FLOAT_VEC4: 0x8B52, FLOAT_MAT4: 0x8B5C,
   SAMPLER_2D: 0x8B5E, SAMPLER_CUBE: 0x8B60, SAMPLER_2D_SHADOW: 0x8B62,
-  RED: 0x1903, RGBA: 0x1908, RGBA8: 0x8058, RGBA16F: 0x881A, R32F: 0x822E, DEPTH_COMPONENT: 0x1902, DEPTH_COMPONENT24: 0x81A6,
+  RED: 0x1903, RGBA: 0x1908, RGBA8: 0x8058, SRGB8_ALPHA8: 0x8C43, RGBA8_SNORM: 0x8F97, RGB5_A1: 0x8057, RGBA4: 0x8056, TEXTURE_MAX_LEVEL: 0x813D, RGBA16F: 0x881A, R32F: 0x822E, DEPTH_COMPONENT: 0x1902, DEPTH_COMPONENT24: 0x81A6,
   DEPTH_STENCIL: 0x84F9, DEPTH24_STENCIL8: 0x88F0,
   TEXTURE_2D: 0xDE1, TEXTURE_CUBE_MAP: 0x8513, TEXTURE_CUBE_MAP_POSITIVE_X: 0x8515, TEXTURE0: 0x84C0, TEXTURE_MAG_FILTER: 0x2800,
   TEXTURE_MIN_FILTER: 0x2801, TEXTURE_WRAP_S: 0x2802, TEXTURE_WRAP_T: 0x2803, TEXTURE_COMPARE_MODE: 0x884C, TEXTURE_COMPARE_FUNC: 0x884D,
@@ -35,10 +35,18 @@ const EXTENSIONS = {
   OES_texture_float_linear: ['GL_OES_texture_float_linear'],
   EXT_texture_filter_anisotropic: ['GL_EXT_texture_filter_anisotropic'],
   EXT_depth_clamp: ['GL_EXT_depth_clamp'],
+  WEBGL_compressed_texture_s3tc: ['GL_EXT_texture_compression_s3tc'],
+  WEBGL_compressed_texture_s3tc_srgb: ['GL_EXT_texture_compression_s3tc_srgb'],
+  EXT_texture_compression_rgtc: ['GL_EXT_texture_compression_rgtc'],
+  EXT_texture_compression_bptc: ['GL_EXT_texture_compression_bptc'],
 };
 const EXTENSION_VALUES = {
   EXT_texture_filter_anisotropic: { TEXTURE_MAX_ANISOTROPY_EXT: 0x84FE, MAX_TEXTURE_MAX_ANISOTROPY_EXT: 0x84FF },
   EXT_depth_clamp: { DEPTH_CLAMP_EXT: 0x864F },
+  WEBGL_compressed_texture_s3tc: { COMPRESSED_RGB_S3TC_DXT1_EXT: 0x83F0, COMPRESSED_RGBA_S3TC_DXT1_EXT: 0x83F1, COMPRESSED_RGBA_S3TC_DXT3_EXT: 0x83F2, COMPRESSED_RGBA_S3TC_DXT5_EXT: 0x83F3 },
+  WEBGL_compressed_texture_s3tc_srgb: { COMPRESSED_SRGB_S3TC_DXT1_EXT: 0x8C4C, COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT: 0x8C4D, COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT: 0x8C4E, COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT: 0x8C4F },
+  EXT_texture_compression_rgtc: { COMPRESSED_RED_RGTC1_EXT: 0x8DBB, COMPRESSED_SIGNED_RED_RGTC1_EXT: 0x8DBC, COMPRESSED_RED_GREEN_RGTC2_EXT: 0x8DBD, COMPRESSED_SIGNED_RED_GREEN_RGTC2_EXT: 0x8DBE },
+  EXT_texture_compression_bptc: { COMPRESSED_RGBA_BPTC_UNORM_EXT: 0x8E8C, COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT: 0x8E8D, COMPRESSED_RGB_BPTC_SIGNED_FLOAT_EXT: 0x8E8E, COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT: 0x8E8F },
 };
 
 function strict(methods) {
@@ -58,7 +66,7 @@ export function recorder({ extensions = Object.keys(EXTENSIONS), uniforms = () =
   let serial = 1, isLost = false;
   const note = (name, args) => calls.push([name, ...args.map(a => ArrayBuffer.isView(a) ? a.slice() : a)]);
   const plain = name => (...args) => { note(name, args); };
-  for (const name of ('activeTexture bindTexture texImage2D texSubImage2D texStorage2D texParameteri texParameterf generateMipmap deleteTexture '
+  for (const name of ('activeTexture bindTexture texImage2D texSubImage2D compressedTexImage2D texStorage2D texParameteri texParameterf generateMipmap deleteTexture '
     + 'pixelStorei polygonOffset depthFunc enable disable blendFunc blendEquation depthMask depthRange colorMask cullFace stencilFunc stencilOp '
     + 'bindVertexArray deleteVertexArray bindBuffer bufferData deleteBuffer enableVertexAttribArray vertexAttribPointer getBufferSubData drawElements '
     + 'compileShader attachShader deleteShader deleteProgram bindAttribLocation linkProgram useProgram uniform1i uniform1fv uniform2fv uniform3fv uniform4fv '

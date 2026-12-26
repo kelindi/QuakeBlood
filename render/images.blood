@@ -2,17 +2,29 @@
 ///
 /// Files are read and decoded elsewhere. Tell the registry which files exist (add_file) before any shader
 /// is registered. Finding an image then answers at once, and queues the file in "wanted"; hand the decoded
-/// pixels to accept, or call reject. Finished pixels wait in "uploads" for the browser to take.
+/// pixels to accept or accept_texture, or call reject. Finished pixels wait in "uploads" for the browser.
 namespace render
 
 pub const IMGFLAG_MIPMAP: u32 = 0x1u32
 pub const IMGFLAG_PICMIP: u32 = 0x2u32
+/// Six sides, for reflections.
+pub const IMGFLAG_CUBEMAP: u32 = 0x10u32
 pub const IMGFLAG_NOLIGHTSCALE: u32 = 0x20u32
 pub const IMGFLAG_CLAMPTOEDGE: u32 = 0x40u32
 /// Work out a normal map from the picture if there is none beside it (r_genNormalMaps).
 pub const IMGFLAG_GENNORMALMAP: u32 = 0x80u32
 /// IMGTYPE_NORMAL: the picture holds directions, which shrink differently from colours.
 pub const IMGFLAG_NORMALS: u32 = 0x10000u32
+
+/// Images.blocks: the compressed formats that the browser's GPU reads, by WebGL extension.
+/// WEBGL_compressed_texture_s3tc
+pub const BLOCKS_S3TC: u32 = 1u32
+/// WEBGL_compressed_texture_s3tc_srgb
+pub const BLOCKS_S3TC_SRGB: u32 = 2u32
+/// EXT_texture_compression_rgtc
+pub const BLOCKS_RGTC: u32 = 4u32
+/// EXT_texture_compression_bptc
+pub const BLOCKS_BPTC: u32 = 8u32
 
 @derive(Copy, Eq)
 pub enum ImageStatus {
@@ -37,6 +49,16 @@ pub struct Image {
     pub target: bool = false
     /// Worked out from this image's pixels when they arrive, instead of having a file.
     pub source: u32 = NO_IMAGE
+    /// A normal map that was to come from a picture which turned out to hold none (R_FindImageFile makes
+    /// them only from plain RGBA). Materials draw as if it had never been named.
+    pub absent: bool = false
+    /// What the GPU was given: uploadWidth, uploadHeight and internalFormat.
+    pub upload_width: u32 = 0u32
+    pub upload_height: u32 = 0u32
+    pub format: PixelFormat = .Rgba8
+    /// The kind of blocks when format is .Blocks.
+    pub blocks: assets.TextureFormat = .Rgba8
+    pub mipmapped: bool = false
     /// Kept only for images made in code, so that they survive a lost WebGL context.
     pub pixels: Vec<u8> = []
 }
@@ -47,10 +69,23 @@ pub enum PixelFormat {
     Rgba8
     /// Four half floats a pixel, for lightmaps brighter than white.
     Rgba16f
+    /// Four bytes a pixel whose colours are sRGB (GL_SRGB8_ALPHA8).
+    Srgba8
+    /// Four signed bytes a pixel (GL_RGBA8_SNORM).
+    Rgba8Signed
+    /// Four bytes a pixel, to be kept in 16 bits (r_texturebits 16): GL_RGB5_A1 and GL_RGBA4.
+    Rgb5a1
+    Rgba4
+    /// Compressed, as Upload.blocks says.
+    Blocks
+    /// Render targets only.
+    R32f
+    Depth24
+    Depth24Stencil8
 }
 
-/// Rows of pixels, top first, ready for texImage2D. Mipmapped ones are a power of two on each side; the
-/// GPU makes the smaller levels.
+/// Rows of pixels, top first, ready for texImage2D. Mipmapped ones are a power of two on each side, unless
+/// their file held its own levels; with "levels" 1 the GPU makes the smaller ones.
 pub struct Upload {
     pub image: u32 = 0u32
     pub format: PixelFormat = .Rgba8
@@ -58,7 +93,51 @@ pub struct Upload {
     pub height: u32 = 0u32
     pub mipmap: bool = false
     pub clamp: bool = false
+    /// How many levels "pixels" holds, largest first. Each is half the one before, rounded down.
+    pub levels: u32 = 1u32
+    /// Six pictures, one after the other, each with all its levels.
+    pub cube: bool = false
+    /// For format .Blocks.
+    pub blocks: assets.TextureFormat = .Rgba8
     pub pixels: Vec<u8> = []
+}
+
+/// Everything about an upload but its size, in one number for back.receive in web/js/gl.js:
+///   1 mipmap, 2 clamp, 4 half floats, 8 cube, levels << 8, format << 16.
+pub fn Upload.wire(u: Upload) -> u32 {
+    let format: u32 = match u.format {
+        .Rgba8 => 0
+        .Rgba16f => 1
+        .Srgba8 => 2
+        .Rgba8Signed => 3
+        .Rgb5a1 => 4
+        .Rgba4 => 5
+        .R32f | .Depth24 | .Depth24Stencil8 => 0
+        .Blocks => match u.blocks {
+            .Rgba8 => 0
+            .Rgba8Srgb => 2
+            .Bc1 => 8
+            .Bc1Srgb => 9
+            .Bc2 => 10
+            .Bc2Srgb => 11
+            .Bc3 => 12
+            .Bc3Srgb => 13
+            .Bc4 => 14
+            .Bc4Signed => 15
+            .Bc5 => 16
+            .Bc5Signed => 17
+            .Bc6h => 18
+            .Bc6hSigned => 19
+            .Bc7 => 20
+            .Bc7Srgb => 21
+        }
+    }
+    let bits: u32 = 0
+    if u.mipmap { bits |= 1 }
+    if u.clamp { bits |= 2 }
+    if u.format == .Rgba16f { bits |= 4 }
+    if u.cube { bits |= 8 }
+    bits | (u.levels << 8) | (format << 16)
 }
 
 /// The pixels are not width * height * 4 bytes, or the image does not exist.
@@ -75,7 +154,9 @@ pub struct Images {
     pub settings: Settings = Settings {}
     /// The largest texture side the GPU takes.
     pub max_size: u32 = 4096u32
-    priv mips: MipTables
+    /// BLOCKS_* bits: which compressed textures to pass on. The others are unpacked.
+    pub blocks: u32 = 0u32
+    priv mips: assets.MipTables
     pub default_image: u32 = 0u32
     pub white: u32 = 0u32
     pub dlight: u32 = 0u32
@@ -88,7 +169,7 @@ pub struct Images {
 
 /// R_CreateBuiltinImages
 pub fn Images.new_with(tables: Tables, settings: Settings) -> Images {
-    let im = Images { settings, mips: new_mip_tables() }
+    let im = Images { settings, mips: assets.MipTables.new() }
     im.default_image = im.built_in("*default", 16, default_pixels(), IMGFLAG_MIPMAP)
     im.white = im.built_in("*white", 8, std.Vec.filled(8 * 8 * 4, 255u8), 0)
     // for default lightmaps and the like, when overbright is on
@@ -173,12 +254,13 @@ priv fn loader(rank: u64) -> str {
         3 => "jpeg"
         4 => "pcx"
         5 => "bmp"
-        _ => "pvr"
+        6 => "pvr"
+        _ => "dds"
     }
 }
 
 priv fn loader_rank(ext: str) -> u64 {
-    for i in 0..7u64 { if ext == loader(i) { return i } }
+    for i in 0..8u64 { if ext == loader(i) { return i } }
     NO_LOADER
 }
 
@@ -200,14 +282,27 @@ pub fn strip_extension(name: str) -> str {
     name.clone()
 }
 
-/// The file R_LoadImage would use: the extension asked for, then each other kind in turn.
-pub fn Images.resolve(im: Images, name: str) -> Option<str> {
+/// The file R_LoadImage would use: the extension asked for, then each other kind in turn. A DDS file beside
+/// them comes last, or first with r_ext_compressed_textures.
+pub fn Images.resolve(im: Images, name: str) -> Option<str> { im.resolve_after(name, "") }
+
+/// The next file R_LoadImage would try once "failed" turned out to be of no use; the first if that is empty.
+priv fn Images.resolve_after(im: Images, name: str, failed: str) -> Option<str> {
     let key = file_key(name)
-    if im.files.get_view(key) is .Some(path) { return .Some(path.to_owned()) }
     let base = strip_extension(key)
-    for i in 0..7u64 {
-        let ext = loader(i)
-        if im.files.get_view("$base.$ext") is .Some(path) { return .Some(path.to_owned()) }
+    let names: Vec<str> = []
+    if im.settings.compressed_textures { names.push("$base.dds") }
+    if extension(key) != "dds" { names.push(key) }
+    for i in 0..(if im.settings.compressed_textures { 7u64 } else { 8 }) { names.push("$base.${loader(i)}") }
+    let from: u64 = 0
+    if failed.len() > 0 {
+        let old = file_key(failed)
+        while from < names.len() && names[from] != old { from += 1 }
+        from += 1
+    }
+    for i in from..names.len() {
+        if failed.len() > 0 && names[i] == file_key(failed) { continue }
+        if im.files.get_view(names[i]) is .Some(path) { return .Some(path.to_owned()) }
     }
     .None
 }
@@ -229,12 +324,24 @@ pub fn Images.find(mut im: Images, name: str, flags: u32) -> u32 {
 priv fn Images.derive_normals(mut im: Images, id: u32) {
     let needed = IMGFLAG_PICMIP | IMGFLAG_MIPMAP | IMGFLAG_GENNORMALMAP
     let flags = im.list[id.to_u64()].flags
-    if !im.settings.normal_mapping || (flags & needed) != needed || (flags & IMGFLAG_NORMALS) != 0 { return }
+    if !im.settings.normal_mapping || (flags & needed) != needed || (flags & (IMGFLAG_NORMALS | IMGFLAG_CUBEMAP)) != 0 { return }
     let name = "${strip_extension(im.list[id.to_u64()].name)}_n"
     let own = (flags & ~IMGFLAG_GENNORMALMAP) | IMGFLAG_NOLIGHTSCALE | IMGFLAG_NORMALS
     if im.find(name, own) != NO_IMAGE { return }
     im.by_name.insert(name.clone(), im.list.len().to_u32())
     im.list.push(Image { name: move name, flags: own, source: id })
+}
+
+/// The picture holds blocks or sRGB colours, from which C makes no normal map.
+fn Images.no_normals_from(mut im: Images, id: u32) {
+    if (im.list[id.to_u64()].flags & IMGFLAG_GENNORMALMAP) == 0 { return }
+    for i in 0..im.list.len() { if im.list[i].source == id { im.list[i].absent = true } }
+}
+
+/// R_LoadCubemaps: the picture of a reflection probe from cubemaps/MAP/NNN.dds, or NO_IMAGE without one. It
+/// goes into Context.cubemaps like one from Targets.add_cubemap, but nothing needs to be drawn into it.
+pub fn Images.find_cubemap(mut im: Images, map: str, number: u32) -> u32 {
+    im.find(cubemap_path("", map, number), IMGFLAG_CLAMPTOEDGE | IMGFLAG_MIPMAP | IMGFLAG_NOLIGHTSCALE | IMGFLAG_CUBEMAP)
 }
 
 /// R_CreateImage: an image made in code, such as a lightmap. Making the same name again replaces its pixels.
@@ -253,24 +360,26 @@ pub fn Images.create(mut im: Images, name: str, width: u32, height: u32, move pi
 /// Gives an image made in code new pixels (RE_UploadCinematic).
 pub fn Images.update(mut im: Images, id: u32, width: u32, height: u32, move pixels: Vec<u8>) fails { BadPixels } {
     if !right_size(width, height, pixels.len()) || id.to_u64() >= im.list.len() { fail BadPixels {} }
-    prepare(mut im, id, width, height, pixels.clone())
+    prepare(mut im, id, assets.Picture { width, height, pixels: pixels.clone() }, .Rgba8)
     im.list[id.to_u64()].pixels = move pixels
 }
 
 /// Takes the decoded RGBA pixels of a wanted image.
 pub fn Images.accept(mut im: Images, id: u32, width: u32, height: u32, move pixels: Vec<u8>) fails { BadPixels } {
     if !right_size(width, height, pixels.len()) || id.to_u64() >= im.list.len() { fail BadPixels {} }
+    let picture = assets.Picture { width, height, pixels: move pixels }
     if (im.list[id.to_u64()].flags & IMGFLAG_GENNORMALMAP) != 0 {
         for i in 0..im.list.len() {
             if im.list[i].source == id {
-                let normals = normals_from_brightness(pixels, width, height, (im.list[i].flags & IMGFLAG_CLAMPTOEDGE) != 0)
-                brighten_slopes(mut pixels, normals)
-                prepare(mut im, i.to_u32(), width, height, move normals)
+                let normals = picture.make_normal_map((im.list[i].flags & IMGFLAG_CLAMPTOEDGE) != 0)
+                picture.brighten_for(normals)
+                im.list[i].absent = false
+                prepare(mut im, i.to_u32(), move normals, .Rgba8)
                 break
             }
         }
     }
-    prepare(mut im, id, width, height, move pixels)
+    prepare(mut im, id, move picture, .Rgba8)
 }
 
 /// An image made in code from half floats, for lightmaps that hold more than white (r_hdr). There is no
@@ -283,19 +392,28 @@ pub fn Images.create_half_float(mut im: Images, name: str, width: u32, height: u
         im.list.push(Image { name: name.clone(), flags })
         im.by_name.insert(name.clone(), id)
     }
-    im.uploads.push(Upload { image: id, format: .Rgba16f, width, height, clamp: (flags & IMGFLAG_CLAMPTOEDGE) != 0, pixels: pixels.clone() })
-    let to = id.to_u64()
-    im.list[to].width = width
-    im.list[to].height = height
-    im.list[to].status = .Ready
-    im.list[to].pixels = move pixels
+    im.arrived(id, width, height)
+    im.send(Upload { image: id, format: .Rgba16f, width, height, clamp: (flags & IMGFLAG_CLAMPTOEDGE) != 0, pixels: pixels.clone() })
+    im.list[id.to_u64()].pixels = move pixels
     id
 }
 
-/// The file could not be read or decoded. The engine would have dropped the whole shader; by now others
-/// may already use its handle, so the default image is drawn in the image's place.
+/// The file could not be read or decoded. If there is another of the same name it is wanted next, as in
+/// R_LoadImage. Otherwise the engine would have dropped the whole shader; by now others may already use its
+/// handle, so the default image is drawn in the image's place.
 pub fn Images.reject(mut im: Images, id: u32) {
-    if id.to_u64() < im.list.len() { im.list[id.to_u64()].status = .Failed }
+    let at = id.to_u64()
+    if at >= im.list.len() { return }
+    if im.list[at].path.len() > 0 {
+        if im.resolve_after(im.list[at].name, im.list[at].path) is .Some(next) {
+            im.list[at].path = move next
+            im.list[at].status = .Waiting
+            im.wanted.push(id)
+            return
+        }
+    }
+    im.list[at].status = .Failed
+    im.no_normals_from(id)
 }
 
 /// After a lost WebGL context: queues every image again, files through "wanted" and the rest through "uploads".
@@ -315,7 +433,7 @@ pub fn Images.restore(mut im: Images) {
                 let clamp = (im.list[i].flags & IMGFLAG_CLAMPTOEDGE) != 0
                 im.uploads.push(Upload { image: i.to_u32(), format: .Rgba16f, width, height, clamp, pixels: move pixels })
             } else {
-                prepare(mut im, i.to_u32(), width, height, move pixels)
+                prepare(mut im, i.to_u32(), assets.Picture { width, height, pixels: move pixels }, .Rgba8)
             }
         }
     }
@@ -336,8 +454,8 @@ priv fn add_target(mut im: Images, name: str, width: u32, height: u32) -> u32 {
         im.list.push(Image { name: name.clone(), flags: IMGFLAG_CLAMPTOEDGE, target: true })
         im.by_name.insert(name.clone(), id)
     }
-    im.list[id.to_u64()].width = width
-    im.list[id.to_u64()].height = height
-    im.list[id.to_u64()].status = .Ready
+    im.arrived(id, width, height)
+    im.list[id.to_u64()].upload_width = width
+    im.list[id.to_u64()].upload_height = height
     id
 }

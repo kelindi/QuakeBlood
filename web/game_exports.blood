@@ -10,12 +10,12 @@ priv fn stopped(move done: Result<(), q.ComError>) -> bool needs { Page } {
 
 /// Starts the client and the server over the files mounted so far. False if that is impossible.
 @export("qb_start")
-pub fn qb_start(h: u64, command_line: [u8], random: [u8], width: u32, height: u32, float_targets: bool, max_samples: u32, max_size: u32, sound_rate: u32, voice: bool, now: i32) -> bool needs { Page, Programs } {
+pub fn qb_start(h: u64, command_line: [u8], random: [u8], width: u32, height: u32, float_targets: bool, max_samples: u32, max_size: u32, blocks: u32, sound_rate: u32, voice: bool, now: i32) -> bool needs { Page, Programs } {
     std.hot.with_box_mut<Engine, bool>(h) { e =>
         provide { Compiled } {
             let settings = GameSettings {
                 base_game: e.base_game.clone(), command_line: command_line.to_vec(), random: random.to_vec(), width, height
-                gpu: render.Gpu { float_targets, max_samples, max_size }, sound_rate, voice
+                gpu: render.Gpu { float_targets, max_samples, max_size, blocks }, sound_rate, voice
             }
             let done = try e.start_game(settings, now)
             !stopped(move done)

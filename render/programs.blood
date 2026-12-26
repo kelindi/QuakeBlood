@@ -37,7 +37,11 @@ pub fn program_defines(o: Settings, t: Targets, program: u32, defines: u32) -> s
         }
         PROGRAM_LIGHTALL => lightall_defines(mut out, o, defines)
         PROGRAM_FOG => on(mut out, defines, FOG_DEFORM, "USE_DEFORM_VERTEXES")
-        PROGRAM_DLIGHT => on(mut out, defines, DLIGHT_DEFORM, "USE_DEFORM_VERTEXES")
+        PROGRAM_DLIGHT => {
+            on(mut out, defines, DLIGHT_DEFORM, "USE_DEFORM_VERTEXES")
+            on(mut out, defines, DLIGHT_BACKS, "LIGHT_BACKS")
+        }
+        PROGRAM_GREYSCALE => on(mut out, defines, GREYSCALE_GAMMA, "DISPLAY_GAMMA")
         PROGRAM_PSHADOW => {
             define(mut out, "USE_PCF")
             define(mut out, "USE_DISCARD")

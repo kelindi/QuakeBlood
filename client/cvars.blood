@@ -70,7 +70,7 @@ const VARS_RY: [(str, str); 1] = [
 const VARS_Y: [(str, str); 1] = [
     ("sv_pure", "1"),
 ]
-const VARS_AL: [(str, str); 68] = [
+const VARS_AL: [(str, str); 70] = [
     ("r_allowExtensions", "1"), ("r_ext_compressed_textures", "0"), ("r_ext_multitexture", "1"),
     ("r_ext_compiled_vertex_array", "1"), ("r_ext_texture_env_add", "1"), ("r_ext_framebuffer_object", "1"),
     ("r_ext_texture_float", "1"), ("r_ext_framebuffer_multisample", "0"), ("r_arb_seamless_cube_map", "0"),
@@ -78,7 +78,7 @@ const VARS_AL: [(str, str); 68] = [
     ("r_ext_max_anisotropy", "2"), ("r_picmip", "1"), ("r_roundImagesDown", "1"), ("r_detailtextures", "1"),
     ("r_texturebits", "0"), ("r_colorbits", "0"), ("r_stencilbits", "8"), ("r_depthbits", "0"), ("r_ext_multisample", "0"),
     ("r_overBrightBits", "1"), ("r_mode", "-2"), ("r_noborder", "0"), ("r_customwidth", "1600"), ("r_customheight", "1024"),
-    ("r_customPixelAspect", "1"), ("r_simpleMipMaps", "1"), ("r_vertexLight", "0"), ("r_subdivisions", "4"),
+    ("r_customPixelAspect", "1"), ("r_simpleMipMaps", "1"), ("r_classicMipMaps", "0"), ("r_classicLights", "0"), ("r_vertexLight", "0"), ("r_subdivisions", "4"),
     ("r_stereoEnabled", "0"), ("r_greyscale", "0"), ("r_hdr", "1"), ("r_floatLightmap", "0"), ("r_ssao", "0"),
     ("r_normalMapping", "1"), ("r_specularMapping", "1"), ("r_deluxeMapping", "1"), ("r_parallaxMapping", "0"),
     ("r_parallaxMapOffset", "0"), ("r_parallaxMapShadows", "0"), ("r_cubeMapping", "0"), ("r_cubemapSize", "128"),

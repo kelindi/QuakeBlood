@@ -1,0 +1,180 @@
+/// The console commands of tr_init.c as text and plans: whoever has the console prints the text, and
+/// whoever has the files writes the pictures.
+namespace render
+
+priv fn left(n: i64, width: u64) -> str {
+    let s = "$n"
+    while s.len() < width { s = " $s" }
+    s
+}
+
+/// The format's name in the list, and the bytes of 16 pixels.
+priv fn describe(im: Image) -> (str, u64) {
+    match im.format {
+        .Rgba8 | .Rgb5a1 | .Rgba4 => ("RGBA   ", 64)
+        .Rgba8Signed => ("sRGBA8 ", 64)
+        .Srgba8 => ("sRGBA  ", 64)
+        .Rgba16f => ("RGBA16F", 128)
+        .R32f => ("R32F   ", 64)
+        .Depth24 => ("Depth24", 48)
+        .Depth24Stencil8 => ("Depth24", 64)
+        .Blocks => match im.blocks {
+            .Rgba8 | .Rgba8Srgb => ("RGBA   ", 64)
+            .Bc1 => ("DXT1   ", 8)
+            .Bc1Srgb => ("sDXT1  ", 8)
+            .Bc2 => ("DXT3   ", 16)
+            .Bc2Srgb => ("sDXT3  ", 16)
+            .Bc3 => ("DXT5   ", 16)
+            .Bc3Srgb => ("sDXT5  ", 16)
+            .Bc4 | .Bc4Signed => ("RGTC1  ", 8)
+            .Bc5 | .Bc5Signed => ("RGTC2  ", 16)
+            .Bc6h | .Bc6hSigned => ("BPTC16F", 16)
+            .Bc7 => ("BPTC   ", 16)
+            .Bc7Srgb => ("sBPTC  ", 16)
+        }
+    }
+}
+
+/// R_ImageList_f: imagelist. Formats that C shows as ???? have names here, and the 16-bit formats of
+/// r_texturebits count as 32 bits, as they do in C.
+pub fn Images.listing(im: Images) -> str {
+    let out = "\n      -w-- -h-- -type-- -size- --name-------\n"
+    let total: u64 = 0
+    for i in 0..im.list.len() {
+        let one = im.list[i]
+        let (format, bytes) = describe(one)
+        let size = one.upload_width.to_u64() * one.upload_height.to_u64() * bytes / 16
+        // mipmap adds about 50%
+        if one.mipmapped { size += size / 2 }
+        let shown = size
+        let suffix = "b "
+        for next in ["kb", "Mb", "Gb"] {
+            if shown > 1024 {
+                shown /= 1024
+                suffix = next.clone()
+            } else { break }
+        }
+        out.push("${left(i.to_i64(), 4)}: ${left(one.upload_width.to_i64(), 4)}x${left(one.upload_height.to_i64(), 4)} $format ${left(shown.to_i64(), 4)}$suffix ${one.name}\n")
+        total += size
+    }
+    out.push(" ---------\n approx $total bytes\n ${im.list.len()} total images\n\n")
+    out
+}
+
+/// R_ShaderList_f: shaderlist, by handle; with any argument, in drawing order.
+pub fn Registry.shader_listing(r: Registry, by_sort: bool) -> str {
+    let out = "-----------------------\n"
+    for i in 0..r.shaders.len() {
+        let id = if by_sort { r.sorted[i].to_u64() } else { i }
+        let sh = r.shaders[id]
+        out.push("${sh.stages.len()} ")
+        out.push(if sh.lightmap >= 0 { "L " } else { "  " })
+        out.push(if sh.explicit { "E " } else { "  " })
+        out.push(if sh.is_sky { "sky " } else { "gen " })
+        out.push(": ${sh.name}")
+        out.push(if sh.is_default { " (DEFAULTED)\n" } else { "\n" })
+    }
+    out.push("${r.shaders.len()} total shaders\n------------------\n")
+    out
+}
+
+/// R_SkinList_f: skinlist, for the skins of Registry.register_skin.
+pub fn Registry.skin_listing(r: Registry) -> str {
+    let out = "------------------\n"
+    for i in 0..r.skins.len() {
+        out.push("${left(i.to_i64(), 3)}:${r.skins[i].name} (${r.skins[i].surfaces.len()} surfaces)\n")
+        for s in r.skins[i].surfaces { out.push("       ${s.name} = ${r.shaders[r.checked(s.shader.to_i32()).to_u64()].name}\n") }
+    }
+    out.push("------------------\n")
+    out
+}
+
+/// What gfxinfo prints that only the browser and the console variables know.
+pub struct GfxInfo {
+    pub vendor: str = ""
+    pub renderer: str = ""
+    pub version: str = ""
+    /// WebGL's getSupportedExtensions
+    pub extensions: Vec<str> = []
+    pub max_texture_size: u32 = 0u32
+    /// MAX_TEXTURE_IMAGE_UNITS
+    pub texture_units: u32 = 0u32
+    /// r_mode, and the canvas
+    pub mode: i32 = -1i32
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+    pub fullscreen: bool = false
+    /// 0 when unknown, as it always is in a browser.
+    pub hertz: u32 = 0u32
+    pub texture_mode: str = "GL_LINEAR_MIPMAP_LINEAR"
+    pub finish: bool = false
+}
+
+/// GfxInfo_f: gfxinfo.
+pub fn Registry.gfx_info(r: Registry, g: GfxInfo) -> str {
+    let o = r.settings
+    let out = "\nGL_VENDOR: ${g.vendor}\nGL_RENDERER: ${g.renderer}\nGL_VERSION: ${g.version}\nGL_EXTENSIONS: "
+    for e in g.extensions { out.push("$e ") }
+    out.push("\nGL_MAX_TEXTURE_SIZE: ${g.max_texture_size}\nGL_MAX_TEXTURE_IMAGE_UNITS: ${g.texture_units}\n")
+    // what gl.js asks for: RGBA8 or better, DEPTH24_STENCIL8
+    out.push("\nPIXELFORMAT: color(32-bits) Z(24-bit) stencil(8-bits)\n")
+    let hertz = if g.hertz > 0 { "${g.hertz}" } else { "N/A" }
+    out.push("MODE: ${g.mode}, ${g.width} x ${g.height} ${if g.fullscreen { "fullscreen" } else { "windowed" }} hz:$hertz\n")
+    out.push("GAMMA: ${if o.display_gamma { "hardware" } else { "software" }} w/ ${o.overbright()} overbright bits\n")
+    out.push("texturemode: ${g.texture_mode}\npicmip: ${o.picmip}\ntexture bits: ${o.texture_bits}\n")
+    out.push("compiled vertex arrays: disabled\ntexenv add: enabled\n")
+    out.push("compressed textures: ${if r.images.blocks != 0 { "enabled" } else { "disabled" }}\n")
+    if o.vertex_light { out.push("HACK: using vertex lightmap approximation\n") }
+    if g.finish { out.push("Forcing glFinish\n") }
+    out
+}
+
+/// GfxMemInfo_f: gfxmeminfo. The extensions that tell are not open to web pages.
+pub const GFX_MEM_INFO: str = "No extension found for GPU memory info.\n"
+
+/// What a screenshot command asks for.
+@derive(Eq)
+pub enum ScreenshotPlan {
+    /// R_LevelShot: give the canvas to level_shot and write it to this file.
+    Level { path: str }
+    /// Write the canvas to this file.
+    File { path: str }
+    /// The first free screenshot_path. Silent ones print nothing.
+    Numbered { silent: bool }
+}
+
+/// R_ScreenShot_f and R_ScreenShotJPEG_f. "args" are the words after the command, "map" the world's base
+/// name; the ending is "tga" or "jpg". C also prints "Wrote PATH", except for silent ones.
+pub fn plan_screenshot(args: [str], map: str, ending: str) -> ScreenshotPlan {
+    if args.len() == 0 { return .Numbered { silent: false } }
+    if args[0] == "levelshot" { return .Level { path: "levelshots/$map.tga" } }
+    if args[0] == "silent" { return .Numbered { silent: true } }
+    if args.len() == 1 { .File { path: "screenshots/${args[0]}.$ending" } } else { .Numbered { silent: false } }
+}
+
+/// R_ScreenshotFilename. Count up from the last number used until there is no such file; C gives up at
+/// 9999 with "ScreenShot: Couldn't create a file".
+pub fn screenshot_path(number: i32, ending: str) -> str {
+    let n = if number < 0 || number > 9999 { 9999i32 } else { number }
+    let digits = "$n"
+    while digits.len() < 4 { digits = "0$digits" }
+    "screenshots/shot$digits.$ending"
+}
+
+/// Where RB_ExportCubemaps writes a probe's picture and R_LoadCubemaps looks for one: the probe's own name,
+/// or its number in the map.
+pub fn cubemap_path(name: str, map: str, number: u32) -> str {
+    if name.len() > 0 { return "${strip_extension(name)}.dds" }
+    let digits = "$number"
+    while digits.len() < 3 { digits = "0$digits" }
+    "cubemaps/$map/$digits.dds"
+}
+
+/// exportCubemaps: asks for all six sides of each probe in Context.cubemaps. The pixels of probe n come back
+/// as n * 6 + side counted from "id"; join a probe's six and give them to cubemap_dds, then write that to
+/// cubemap_path. 0 means C's "Nothing to export!".
+pub fn Targets.export_cubemaps(t: Targets, mut f: Frame, c: Context, id: u32) -> u32 {
+    if !t.has(TARGET_CUBE) { return 0 }
+    for i in 0..c.cubemaps.len() { t.read_cubemap(mut f, id + i.to_u32() * 6, c.cubemaps[i].image) }
+    c.cubemaps.len().to_u32()
+}

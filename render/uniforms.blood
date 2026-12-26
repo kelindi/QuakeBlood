@@ -132,3 +132,7 @@ pub const LIGHT_BONE_ANIMATION: u32 = 64u32
 /// FOGDEF_USE_DEFORM_VERTEXES and DLIGHTDEF_USE_DEFORM_VERTEXES
 pub const FOG_DEFORM: u32 = 1u32
 pub const DLIGHT_DEFORM: u32 = 1u32
+/// Settings.dlight_backs
+pub const DLIGHT_BACKS: u32 = 2u32
+/// Settings.display_gamma: u_Color.r is the power, 1 / r_gamma.
+pub const GREYSCALE_GAMMA: u32 = 1u32

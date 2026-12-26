@@ -7,9 +7,6 @@
 import { SAY, textOf } from './engine.js';
 import { createBackend, framePlanes, VERTEX_WORDS } from './gl.js';
 
-// UPLOAD_* in web/page.blood
-const MIPMAP = 1, CLAMP = 2, HALF = 4;
-
 // r_vidModes in tr_init.c
 const MODES = [[320, 240], [400, 300], [512, 384], [640, 480], [800, 600], [960, 720], [1024, 768], [1152, 864], [1280, 1024], [1600, 1200], [2048, 1536], [856, 480]];
 
@@ -57,7 +54,7 @@ export function createVideo(canvas, { onProblem, onPixels, onRestored, followsMo
         js_upload(image, width, height, flags, at, length) {
           const pixels = new Uint8Array(e().memory.buffer, at >>> 0, length >>> 0);
           sent.add(image >>> 0);
-          back.upload(image >>> 0, width, height, pixels, { mipmap: !!(flags & MIPMAP), clamp: !!(flags & CLAMP), half: !!(flags & HALF) });
+          back.receive(image >>> 0, width, height, flags >>> 0, pixels);
         },
         js_image_failed(image) { sent.add(image >>> 0); back.fail(image >>> 0); },
         js_mesh(mesh, vertices, count, indices, length) {

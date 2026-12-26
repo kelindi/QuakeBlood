@@ -4,7 +4,8 @@
 //   const back = createBackend(canvas, { programSource, onProblem, onQuery, onPixels, onLost, onRestored });
 //   back.gpu                               what Targets.build should know about this machine
 //   back.setTargets(images, buffers)       Targets.images and Targets.buffers, whenever version changes
-//   back.upload(image, width, height, pixels, { mipmap, clamp, half })     Images.uploads
+//   back.receive(image, width, height, wire, pixels)     Images.uploads, "wire" being Upload.wire
+//   back.upload(image, width, height, pixels, { mipmap, clamp, half })     the same for plain pixels
 //   back.fail(image)                       a picture that could not be loaded shows image 0 instead
 //   back.uploadMesh(mesh, vertices, indices), back.freeMesh(mesh)
 //   back.draw(planes)                      one Frame; see framePlanes
@@ -13,7 +14,7 @@
 
 import { SHADERS } from './gl_shaders.js';
 
-export const VERTEX_WORDS = 15, PASS_WORDS = 13, DRAW_WORDS = 9, VIEW_WORDS = 16, IMAGE_WORDS = 6, TARGET_WORDS = 8;
+export const VERTEX_WORDS = 16, PASS_WORDS = 13, DRAW_WORDS = 9, VIEW_WORDS = 16, IMAGE_WORDS = 6, TARGET_WORDS = 8;
 const NONE = 0xffffffff;
 
 // uniform_t, in order, and how many words each value takes
@@ -49,7 +50,7 @@ const UNIT_WORD = [0, 7, 8, 9, 10, 11, 12];
 
 const ATTRIBUTES = [
   ['attr_Position', 0], ['attr_TexCoord0', 1], ['attr_TexCoord1', 2], ['attr_Tangent', 3], ['attr_Normal', 4],
-  ['attr_Color', 5], ['attr_LightDirection', 7],
+  ['attr_Color', 5], ['attr_ColorHigh', 5], ['attr_ColorLow', 6], ['attr_LightDirection', 7],
 ];
 
 // GLS_*
@@ -102,6 +103,8 @@ export function createBackend(canvas, hooks = {}) {
       floatLinear: !!gl.getExtension('OES_texture_float_linear'),
       anisotropic: gl.getExtension('EXT_texture_filter_anisotropic'),
       clamp: gl.getExtension('EXT_depth_clamp'),
+      blocks: ['WEBGL_compressed_texture_s3tc', 'WEBGL_compressed_texture_s3tc_srgb', 'EXT_texture_compression_rgtc', 'EXT_texture_compression_bptc']
+        .map(name => gl.getExtension(name)),
       clear: solidTexture(gl.TEXTURE_2D, [0, 0, 0, 0]),
       white: solidTexture(gl.TEXTURE_2D, [255, 255, 255, 255]),
       blackCube: solidTexture(gl.TEXTURE_CUBE_MAP, [0, 0, 0, 255]),
@@ -113,6 +116,8 @@ export function createBackend(canvas, hooks = {}) {
       maxSamples: gl.getParameter(gl.MAX_SAMPLES),
       maxSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
       depthClamp: !!live.clamp,
+      // Images.blocks: the BLOCKS_* bits
+      blocks: live.blocks.reduce((bits, e, i) => bits | (e ? 1 << i : 0), 0),
       maxAnisotropy: live.anisotropic ? gl.getParameter(live.anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1,
     };
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -200,29 +205,81 @@ export function createBackend(canvas, hooks = {}) {
   }
 
   function upload(number, width, height, pixels, { mipmap = false, clamp = false, half = false } = {}) {
+    receive(number, width, height, (mipmap ? 1 : 0) | (clamp ? 2 : 0) | 1 << 8 | (half ? 1 : 0) << 16, pixels);
+  }
+
+  // The formats of Upload.wire: how GL keeps each, and how its pixels are laid out.
+  function pixelFormat(format) {
+    switch (format) {
+      case 0: return [gl.RGBA8, gl.UNSIGNED_BYTE];
+      case 1: return [gl.RGBA16F, gl.HALF_FLOAT];
+      case 2: return [gl.SRGB8_ALPHA8, gl.UNSIGNED_BYTE];
+      case 3: return [gl.RGBA8_SNORM, gl.BYTE];
+      case 4: return [gl.RGB5_A1, gl.UNSIGNED_BYTE];
+      case 5: return [gl.RGBA4, gl.UNSIGNED_BYTE];
+    }
+    throw new Error('unknown pixel format ' + format);
+  }
+
+  // Compressed ones: the constant, and the bytes of a block of 4 by 4 pixels.
+  function blockFormat(format) {
+    const [s3tc, srgb, rgtc, bptc] = live.blocks;
+    switch (format) {
+      case 8: return [s3tc?.COMPRESSED_RGB_S3TC_DXT1_EXT, 8];
+      case 9: return [srgb?.COMPRESSED_SRGB_S3TC_DXT1_EXT, 8];
+      case 10: return [s3tc?.COMPRESSED_RGBA_S3TC_DXT3_EXT, 16];
+      case 11: return [srgb?.COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT, 16];
+      case 12: return [s3tc?.COMPRESSED_RGBA_S3TC_DXT5_EXT, 16];
+      case 13: return [srgb?.COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT, 16];
+      case 14: return [rgtc?.COMPRESSED_RED_RGTC1_EXT, 8];
+      case 15: return [rgtc?.COMPRESSED_SIGNED_RED_RGTC1_EXT, 8];
+      case 16: return [rgtc?.COMPRESSED_RED_GREEN_RGTC2_EXT, 16];
+      case 17: return [rgtc?.COMPRESSED_SIGNED_RED_GREEN_RGTC2_EXT, 16];
+      case 18: return [bptc?.COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT, 16];
+      case 19: return [bptc?.COMPRESSED_RGB_BPTC_SIGNED_FLOAT_EXT, 16];
+      case 20: return [bptc?.COMPRESSED_RGBA_BPTC_UNORM_EXT, 16];
+      case 21: return [bptc?.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT, 16];
+    }
+    throw new Error('unknown block format ' + format);
+  }
+
+  // R_CreateImage2's half of the work: takes one Upload. "wire" is its Upload.wire.
+  function receive(number, width, height, wire, pixels) {
     if (lost) return;
+    const mipmap = !!(wire & 1), clamp = !!(wire & 2), cube = !!(wire & 8), levels = Math.max(1, wire >>> 8 & 255), format = wire >>> 16;
     let im = images.get(number);
-    const same = im && !im.fromTargets && im.width === width && im.height === height && im.half === half && im.mipmap === mipmap;
+    const same = im && !im.fromTargets && im.width === width && im.height === height && im.wire === wire && levels === 1 && !cube && format < 8;
     if (!same) {
-      if (im) gl.deleteTexture(im.texture);
-      im = { texture: gl.createTexture(), target: gl.TEXTURE_2D, width, height, mipmap, clamp, half };
+      if (im?.texture) gl.deleteTexture(im.texture);
+      im = { texture: gl.createTexture(), target: cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, width, height, mipmap, clamp, wire };
       images.set(number, im);
     }
-    const data = half ? new Uint16Array(pixels.buffer, pixels.byteOffset, pixels.byteLength >> 1) : pixels;
-    const type = half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
     edit(im);
-    if (same) gl.texSubImage2D(im.target, 0, 0, 0, width, height, gl.RGBA, type, data);
-    else {
-      gl.texImage2D(im.target, 0, half ? gl.RGBA16F : gl.RGBA8, width, height, 0, gl.RGBA, type, data);
+    const [internal, detail] = format < 8 ? pixelFormat(format) : blockFormat(format);
+    if (!internal) throw new Error('image ' + number + ' has a compressed format that Images.blocks does not allow');
+    let at = 0;
+    for (let face = 0; face < (cube ? 6 : 1); face++) for (let level = 0; level < levels; level++) {
+      const w = Math.max(1, width >> level), h = Math.max(1, height >> level), side = cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + face : im.target;
+      const size = format < 8 ? w * h * (format === 1 ? 8 : 4) : Math.ceil(w / 4) * Math.ceil(h / 4) * detail;
+      let data = levels === 1 && !cube ? pixels : pixels.subarray(at, at + size);
+      at += size;
+      if (format >= 8) { gl.compressedTexImage2D(side, level, internal, w, h, 0, data); continue; }
+      if (format === 1) data = new Uint16Array(data.buffer, data.byteOffset, data.byteLength >> 1);
+      if (format === 3) data = new Int8Array(data.buffer, data.byteOffset, data.byteLength);
+      if (same) gl.texSubImage2D(side, level, 0, 0, w, h, gl.RGBA, detail, data);
+      else gl.texImage2D(side, level, internal, w, h, 0, gl.RGBA, detail, data);
+    }
+    if (!same) {
       setFilter(im);
       setWrap(im.target, clamp);
+      if (levels > 1) gl.texParameteri(im.target, gl.TEXTURE_MAX_LEVEL, levels - 1);
     }
-    if (mipmap) gl.generateMipmap(im.target);
+    if (mipmap && levels === 1) gl.generateMipmap(im.target);
   }
 
   function fail(number) {
     const im = images.get(number);
-    if (im) gl.deleteTexture(im.texture);
+    if (im?.texture) gl.deleteTexture(im.texture);
     images.set(number, { failed: true });
   }
 
@@ -234,7 +291,10 @@ export function createBackend(canvas, hooks = {}) {
 
   // The texture to bind for an image number and a kind of sampler.
   function lookup(number, kind) {
-    if (kind === 'cube') return images.get(number)?.texture ?? targetTexture(number) ?? live.blackCube;
+    if (kind === 'cube') {
+      const im = images.get(number);
+      return (im?.target === gl.TEXTURE_CUBE_MAP ? im.texture : targetTexture(number)) ?? live.blackCube;
+    }
     if (kind === 'shadow') return images.get(number)?.texture ?? targetTexture(number) ?? live.noShadow;
     if (number === NONE) return live.white;
     let im = images.get(number);
@@ -375,6 +435,7 @@ export function createBackend(canvas, hooks = {}) {
     at(5, 4, gl.UNSIGNED_BYTE, true, 40);
     at(3, 4, gl.SHORT, true, 44);
     at(7, 4, gl.SHORT, true, 52);
+    at(6, 4, gl.UNSIGNED_BYTE, true, 60);
     gl.bindVertexArray(null);
     return m;
   }
@@ -690,7 +751,7 @@ export function createBackend(canvas, hooks = {}) {
     gl, gpu: null,
     // r_offsetfactor and r_offsetunits, read when the context starts
     offsetFactor: hooks.offsetFactor ?? -1, offsetUnits: hooks.offsetUnits ?? -2,
-    setTargets, upload, fail, free, uploadMesh, freeMesh, draw,
+    setTargets, upload, receive, fail, free, uploadMesh, freeMesh, draw,
     // Compiles a permutation ahead of time.
     warm: (program, defines) => !lost && !!getProgram(program, defines),
     // r_textureMode, and r_ext_max_anisotropy where r_ext_texture_filter_anisotropic is on. False for a name GL does not have.
@@ -712,10 +773,31 @@ export function createBackend(canvas, hooks = {}) {
   return back;
 }
 
+// What the engine's GLSL leaves to other parts of it. Each line: the file, what it says, what it says here.
+const CHANGES = [
+  // 16 bits a channel, as two attributes of 8 (Vertex.rgba and rgba_low)
+  [/^(generic|lightall)_vp$/, 'attribute vec4 attr_Color;',
+    'attribute vec4 attr_ColorHigh;\nattribute vec4 attr_ColorLow;\n#define attr_Color (attr_ColorHigh + attr_ColorLow * 0.00390625)'],
+  // Settings.dlight_backs
+  [/^dlight_vp$/, 'step(0.0, dot(dist, normal))', 'FACES_LIGHT', '#if defined(LIGHT_BACKS)\n#define FACES_LIGHT 1.0\n#else\n#define FACES_LIGHT step(0.0, dot(dist, normal))\n#endif\n'],
+  // GLimp_SetGamma's table, after the picture has been rounded to the 8 bits of a display
+  [/^greyscale_fp$/, 'gl_FragColor = color;', `#if defined(DISPLAY_GAMMA)
+    vec3 shown = floor(clamp(color.rgb, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
+    color.rgb = floor(pow(shown, vec3(u_Color.r)) * 255.0 + 0.5) / 255.0;
+#endif
+    gl_FragColor = color;`, '#if defined(DISPLAY_GAMMA)\nuniform vec4 u_Color;\n#endif\n'],
+];
+
 // The whole text of one shader: GLSL_GetShaderHeader's OpenGL ES 3 case, then the engine's file.
 export function shaderText(vertex, name, defines) {
-  const source = SHADERS[name + (vertex ? '_vp' : '_fp')];
+  const file = name + (vertex ? '_vp' : '_fp');
+  let source = SHADERS[file];
   if (source === undefined) throw new Error('there is no GLSL program called ' + name);
+  for (const [files, old, text, before = ''] of CHANGES) {
+    if (!files.test(file)) continue;
+    if (source.split(old).length !== 2) throw new Error(file + ' no longer says ' + old);
+    source = before + source.replace(old, () => text);
+  }
   // The engine asks for mediump, which phones take at its word; positions and depths need more.
   return '#version 300 es\n' + defines + 'precision highp float;\nprecision highp int;\nprecision highp sampler2DShadow;\n'
     + (vertex ? '#define attribute in\n#define varying out\n'

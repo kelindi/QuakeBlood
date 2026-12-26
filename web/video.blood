@@ -81,7 +81,8 @@ pub fn Video.load_pictures(mut v: Video, mut files: GameFiles, count: u32) -> u3
 priv fn Video.load_picture(mut v: Video, mut files: GameFiles, id: u32) needs { Page } {
     let path = v.painter.registry.images.list[id.to_u64()].path.clone()
     let why = "not found"
-    let found: Option<assets.LoadedPicture> = files.fs.load_picture(path) catch {
+    let compressed = v.painter.registry.images.settings.compressed_textures
+    let found: Option<assets.LoadedTexture> = files.fs.load_texture(path, compressed) catch {
         assets.BadPicture { why: reason } => { why = reason
             Option.None }
         assets.BadPak { why: reason, .. } => { why = reason
@@ -90,14 +91,13 @@ priv fn Video.load_picture(mut v: Video, mut files: GameFiles, id: u32) needs { 
             Option.None }
     }
     if move found is .Some(loaded) {
-        let picture = move loaded.picture
-        let accepted = try v.painter.registry.images.accept(id, picture.width, picture.height, move picture.pixels)
+        let accepted = try v.painter.registry.images.accept_texture(id, move loaded.texture)
         if accepted.is_ok() { return }
         why = "has a bad size"
     }
     print("Picture $path: $why\n")
     v.painter.registry.images.reject(id)
-    Page.image_failed(id)
+    if v.painter.registry.images.list[id.to_u64()].status == .Failed { Page.image_failed(id) }
 }
 
 /// The page lost its WebGL context and has a new one.

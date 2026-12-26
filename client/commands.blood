@@ -112,19 +112,7 @@ fn Client.write_config_command(mut c: Client) {
 }
 
 /// R_ShaderList_f
-fn Client.list_shaders(mut c: Client) {
-    let n = c.shading.registry.shaders.len()
-    for i in 0..n { c.print("${pad_left(i.to_i32(), 5)}: ${c.shading.registry.shaders[i].name}\n") }
-    c.print("$n total shaders\n")
-}
+fn Client.list_shaders(mut c: Client) { c.print(c.shading.registry.shader_listing(c.cmds.args.argc() > 1)) }
 
 /// R_ImageList_f
-fn Client.list_images(mut c: Client) {
-    let n = c.shading.registry.images.list.len()
-    for i in 0..n {
-        let im = c.shading.registry.images.list[i]
-        let line = "${pad_left(i.to_i32(), 5)}: ${pad_left(im.width.to_i32(), 4)} ${pad_left(im.height.to_i32(), 4)} ${im.name}\n"
-        c.print(line)
-    }
-    c.print("$n total images\n")
-}
+fn Client.list_images(mut c: Client) { c.print(c.shading.registry.images.listing()) }

@@ -245,8 +245,8 @@ priv fn check_pixels(mut r: Reader) {
         let w = r.i().to_u32()
         let h = r.i().to_u32()
         let image = r.bytes(w.to_u64() * h.to_u64() * 4)
-        let small = resample(image, w, h, power_of_two(w, true), power_of_two(h, true))
-        assert small == r.bytes(small.len())
+        let small = assets.Picture { width: w, height: h, pixels: move image }.resample(power_of_two(w, true), power_of_two(h, true)) catch { assets.BadPicture { .. } => assets.Picture { width: 0, height: 0, pixels: [] } }
+        assert small.pixels.len() > 0 && small.pixels == r.bytes(small.pixels.len())
     }
     for _ in 0..20u64 {
         let gamma = r.f()
@@ -256,17 +256,19 @@ priv fn check_pixels(mut r: Reader) {
         light_scale(mut ramp, gamma, intensity)
         assert ramp == r.bytes(1024)
     }
-    let mips = new_mip_tables()
+    let mips = assets.MipTables.new()
     for i in 0..60u64 {
         let w = r.i().to_u32()
         let h = r.i().to_u32()
-        let image = r.bytes(w.to_u64() * h.to_u64() * 4)
+        let image = assets.Picture { width: w, height: h, pixels: r.bytes(w.to_u64() * h.to_u64() * 4) }
         match i % 4 {
-            0 => { if w > 1 || h > 1 { halve(mips, mut image, w, h) } }
-            1 => halve_normals(mut image, w, h)
-            2 => { image = normals_from_brightness(image, w, h, false) }
-            _ => { image = normals_from_brightness(image, w, h, true) }
+            0 => image.next_mip(mips)
+            1 => image.next_normal_mip()
+            2 => { image = image.make_normal_map(false) }
+            _ => { image = image.make_normal_map(true) }
         }
-        assert image == r.bytes(image.len())
+        // C's buffer keeps its old end after halving
+        let want = r.bytes(w.to_u64() * h.to_u64() * 4)
+        assert image.pixels == want.slice(0, image.pixels.len())
     }
 }

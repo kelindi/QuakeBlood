@@ -1,0 +1,18 @@
+
+      -w-- -h-- -type-- -size- --name-------
+   0:   16x  16 RGBA       1kb *default
+   1: 1024x 512 RGBA       3Mb textures/a.tga
+   2:   16x  16 RGBA    1024b  one
+   3:   64x  32 DXT1    1024b  dxt1
+   4: 2048x2048 DXT5       6Mb dxt5
+   5:   64x   4 sDXT5    256b  sdxt5
+   6:    4x   4 RGTC2     16b  rgtc
+   7:  256x 256 BPTC      64kb bptc
+   8:  256x 256 sBPTC     64kb sbptc
+   9:  100x   3 sRGBA      1kb srgb
+  10: 1920x1080 RGBA16F   15Mb _render
+  11: 1920x1080 Depth24    5Mb *depth
+ ---------
+ approx 32382912 bytes
+ 12 total images
+

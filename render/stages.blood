@@ -274,7 +274,7 @@ priv fn add_stage(r: Registry, mut f: Frame, sh: Shader, st: Stage, c: Context, 
     } else {
         set_vec3(mut f, U_VIEW_ORIGIN, c.view_origin)
         if !c.is_world { set_many(mut f, U_MODEL_MATRIX, c.model_matrix()) }
-        set_many(mut f, U_NORMAL_SCALE, st.normal_scale)
+        set_many(mut f, U_NORMAL_SCALE, if r.has_normals(st, a.time) { st.normal_scale } else { [0.0f32; 4] })
         let shine = st.specular_scale
         if c.to_cubemap && r.settings.pbr { shine[1] = 0.0 }
         set_many(mut f, U_SPECULAR_SCALE, shine)
@@ -292,6 +292,13 @@ priv fn add_stage(r: Registry, mut f: Frame, sh: Shader, st: Stage, c: Context, 
 }
 
 priv fn exists(a: Anim) -> bool { a.images[0] != NO_IMAGE }
+
+/// Whether a stage has a normal map, and it did not turn out to be missing.
+fn Registry.has_normals(r: Registry, st: Stage, time: f64) -> bool {
+    if !exists(st.normal) { return false }
+    let image = st.normal.at(time).to_u64()
+    image >= r.images.list.len() || !r.images.list[image].absent
+}
 
 /// The textures of a lightall stage, and u_EnableTextures to say which are real.
 priv fn Registry.bind_lightall(r: Registry, mut f: Frame, mut p: Pass, st: Stage, c: Context, s: Surface, time: f64) {
@@ -322,7 +329,7 @@ priv fn Registry.bind_lightall(r: Registry, mut f: Frame, mut p: Pass, st: Stage
     p.lightmap = if exists(st.lightmap) { st.lightmap.at(time) } else { NO_IMAGE }
     let on = [0.0f32; 4]
     if light && (o.normal_mapping || o.specular_mapping) {
-        if exists(st.normal) {
+        if r.has_normals(st, time) {
             p.normal = st.normal.at(time)
             on[0] = 1.0
         } else if o.normal_mapping { p.normal = white }

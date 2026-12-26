@@ -86,6 +86,8 @@ pub struct Gpu {
     pub max_samples: u32 = 4u32
     /// MAX_TEXTURE_SIZE
     pub max_size: u32 = 4096u32
+    /// For Images.blocks: the compressed formats it reads, back.gpu.blocks in web/js/gl.js.
+    pub blocks: u32 = 0u32
 }
 
 pub struct Targets {
@@ -124,6 +126,7 @@ pub fn Targets.new() -> Targets { Targets {} }
 /// R_CreateBuiltinImages and FBO_Init for a canvas of this size. Call it again after a resize or when a
 /// "restart" setting changes.
 pub fn Targets.build(mut t: Targets, mut im: Images, o: Settings, gpu: Gpu, width: u32, height: u32) {
+    im.blocks = gpu.blocks
     t.width = std.num.max(width, 1u32)
     t.height = std.num.max(height, 1u32)
     t.version += 1
@@ -198,6 +201,14 @@ priv fn half(x: u32) -> u32 { std.num.max(x / 2, 1u32) }
 
 priv fn Targets.add(mut t: Targets, mut im: Images, name: str, format: u32, width: u32, height: u32, flags: u32) -> u32 {
     let image = add_target(mut im, name, width, height)
+    im.list[image.to_u64()].mipmapped = (flags & TARGET_IMAGE_MIPMAP) != 0
+    im.list[image.to_u64()].format = match format {
+        FORMAT_RGBA16F => .Rgba16f
+        FORMAT_R32F => .R32f
+        FORMAT_DEPTH24 => .Depth24
+        FORMAT_DEPTH24_STENCIL8 => .Depth24Stencil8
+        _ => .Rgba8
+    }
     t.images.push(TargetImage { image, format, width, height, flags })
     image
 }

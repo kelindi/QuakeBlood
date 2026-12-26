@@ -4,7 +4,7 @@ namespace web
 
 /// Name, default and flags. Those that choose among graphics drivers or window systems are kept so that
 /// configs and menus find them, though a browser has nothing for them to choose.
-const RENDER_VARS: [(str, str, u32); 158] = [
+const RENDER_VARS: [(str, str, u32); 160] = [
     ("r_allowExtensions", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
     ("r_ext_compressed_textures", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
     ("r_ext_multitexture", "1", q.CVAR_ARCHIVE | q.CVAR_LATCH),
@@ -147,6 +147,8 @@ const RENDER_VARS: [(str, str, u32); 158] = [
     ("r_logFile", "0", q.CVAR_CHEAT),
     ("r_debugSurface", "0", q.CVAR_CHEAT),
     ("r_nobind", "0", q.CVAR_CHEAT),
+    ("r_classicMipMaps", "0", q.CVAR_ARCHIVE | q.CVAR_LATCH),
+    ("r_classicLights", "0", q.CVAR_ARCHIVE),
     ("r_showtris", "0", q.CVAR_CHEAT),
     ("r_showsky", "0", q.CVAR_CHEAT),
     ("r_shownormals", "0", q.CVAR_CHEAT),
@@ -193,6 +195,15 @@ pub fn render_settings(v: q.Cvars) -> render.Settings {
         picmip: size(v, "r_picmip")
         round_images_down: on(v, "r_roundImagesDown")
         gen_normal_maps: on(v, "r_genNormalMaps")
+        compressed_textures: on(v, "r_ext_compressed_textures")
+        image_upsample: size(v, "r_imageUpsample")
+        image_upsample_max_size: size(v, "r_imageUpsampleMaxSize")
+        image_upsample_type: v.integer("r_imageUpsampleType")
+        texture_bits: v.integer("r_texturebits")
+        color_mip_levels: on(v, "r_colorMipLevels")
+        display_gamma: !on(v, "r_ignorehwgamma")
+        mip_filter: if !on(v, "r_classicMipMaps") { 0 } else if on(v, "r_simpleMipMaps") { 1 } else { 2 }
+        dlight_backs: on(v, "r_classicLights") && on(v, "r_dlightBacks")
         gamma: v.value("r_gamma")
         intensity: v.value("r_intensity")
         over_bright_bits: v.integer("r_overBrightBits")

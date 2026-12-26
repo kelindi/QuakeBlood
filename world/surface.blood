@@ -27,7 +27,9 @@ pub fn Vert.rgba(v: Vert) -> u32 {
 }
 
 pub fn Vert.output(v: Vert) -> render.Vertex {
-    render.Vertex { xyz: v.xyz, normal: v.normal, s: v.s, t: v.t, lm_s: v.lm_s, lm_t: v.lm_t, rgba: v.rgba(), tangent: v.tangent, light: v.light_dir }
+    let out = render.Vertex { xyz: v.xyz, normal: v.normal, s: v.s, t: v.t, lm_s: v.lm_s, lm_t: v.lm_t, rgba: 0, tangent: v.tangent, light: v.light_dir }
+    out.set_color([v.color[0].to_u16(), v.color[1].to_u16(), v.color[2].to_u16(), v.color[3].to_u16()])
+    out
 }
 
 @derive(Copy, Eq)

@@ -18,6 +18,26 @@ pub struct Settings {
     pub round_images_down: bool = true
     /// r_genNormalMaps: work out normal maps for pictures without one.
     pub gen_normal_maps: bool = false
+    /// r_ext_compressed_textures: prefer a DDS file to others of the same name. Without it one is still
+    /// used where there is nothing else. Nothing is compressed here: WebGL has no means to.
+    pub compressed_textures: bool = false
+    /// r_imageUpsample: double small textures this many times, up to r_imageUpsampleMaxSize.
+    pub image_upsample: u32 = 0u32
+    pub image_upsample_max_size: u32 = 1024u32
+    /// r_imageUpsampleType: 0 linear, 1 quick FCBI, 2 with curvature.
+    pub image_upsample_type: i32 = 1i32
+    /// r_texturebits: 16 keeps textures in 16 bits a pixel, with the banding of old cards.
+    pub texture_bits: i32 = 0i32
+    /// r_colorMipLevels: paint the smaller levels of every texture red, green and blue. The newer renderer
+    /// does this only for files with their own levels; here it works for all, as in the older one.
+    pub color_mip_levels: bool = false
+    /// How textures shrink with distance: 0 the GPU's own mipmaps, which average light, as in the newer
+    /// renderer; 1 and 2 as in the older one, averaging byte values, which is darker: 1 four pixels at a
+    /// time (r_simpleMipMaps 1), 2 sixteen (r_simpleMipMaps 0).
+    pub mip_filter: i32 = 0i32
+    /// r_ignorehwgamma 0: r_gamma changes the finished picture, as a display's gamma ramp did, and may be
+    /// changed at any time. When false it is worked into the textures instead.
+    pub display_gamma: bool = true
     pub gamma: f32 = 1.0
     pub intensity: f32 = 1.0
     /// r_overBrightBits and r_mapOverBrightBits
@@ -48,6 +68,9 @@ pub struct Settings {
     /// r_dlightMode: 1 lights materials with one stage per pixel. The engine's 2 also draws shadow cubemaps
     /// that none of its programs read, so here it is the same as 1.
     pub dlight_mode: i32 = 0i32
+    /// Dynamic lights also brighten the sides of things that face away from them, as in the older renderer
+    /// with r_dlightBacks 1. The newer one never does.
+    pub dlight_backs: bool = false
 
     // shadows (restart, except shadows)
     /// cg_shadows: 1 blob, 2 stencil, 3 projected, 4 shadow maps.

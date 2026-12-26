@@ -31,11 +31,7 @@ pub fn Screen.send_targets(mut s: Screen, t: render.Targets) needs { Page } {
 /// Hands over finished pictures, lightmaps and frames of videos.
 pub fn send_uploads(mut images: render.Images) needs { Page } {
     for u in images.uploads {
-        let flags: u32 = 0
-        if u.mipmap { flags |= UPLOAD_MIPMAP }
-        if u.clamp { flags |= UPLOAD_CLAMP }
-        if u.format == .Rgba16f { flags |= UPLOAD_HALF }
-        Page.upload(u.image, u.width, u.height, flags, u.pixels)
+        Page.upload(u.image, u.width, u.height, u.wire(), u.pixels)
     }
     images.uploads.clear()
 }

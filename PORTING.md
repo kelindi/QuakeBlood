@@ -14,8 +14,8 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | json.h | q | done | |
 | files, unzip, ioapi, md4 | assets | part | deferred pure-server reordering; listing root with "" and "/" |
 | tr_image_tga, _png, _jpg, _bmp, _pcx, puff | assets | done | |
-| tr_image_dds, tr_image_pvr | assets | done | render still has to load DDS files through it |
-| r_imageUpsample paths (tr_image) | assets | done | not yet used by render |
+| tr_image_dds, tr_image_pvr | assets | done | |
+| r_imageUpsample paths (tr_image) | assets | done | |
 | JPEG and PNG writing (screenshots, avi) | assets | done | |
 | snd_codec, _wav, _ogg, _opus | assets | done | |
 | snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | done | not yet run in a real browser; host must act on s_initsound and device choice; 8-bit, mono and multichannel device formats and s_alDriver dropped (Web Audio decides) |
@@ -26,8 +26,8 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | vm_x86, vm_armv7l, vm_powerpc, vm_sparc | vm | part | replaced by a WebAssembly translator, trace-identical with C in node; server, client and web still have to switch to it; no browser tried |
 | be_aas_* including reach and debug | aas | done | not yet run against the real cm and server; per-frame reachability cost unmeasured |
 | be_ai_*, be_ea, be_interface, l_* | bot | done | crouch, ladder, BFG-jump and func_bobbing movement compared only on made-up navigation; unused helpers and debug-only messages left out |
-| tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | part | merged, materials compared with C; TrueType fonts missing (off in stock builds) |
-| tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | part | all programs compile and maps draw in Chromium on Metal; no side by side pictures with stock yet; DDS loading and r_imageUpsample to connect |
+| tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | done | TrueType fonts are off in stock builds |
+| tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | part | 575 programs compile in Chromium on Metal; gfxinfo, modellist, skinlist, exportCubemaps and cubemaps from files to connect; no side by side pictures with stock |
 | tr_postprocess, tr_flares, tr_shadows, sun shadows, SSAO, HDR tonemap, bokeh, cubemaps, normal/parallax/specular/PBR modes | render + world | wip | |
 | tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | done | draw lists equal gl2 on 29 frames; stereo and flares not compared with C |
 | tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | done | MDR and IQM compared on synthetic models only |
@@ -42,6 +42,6 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | sdl_*, qal | web | todo | browser: canvas, keyboard, mouse, pointer lock, gamepad, touch, fullscreen, Web Audio |
 | sys_main, sys_unix, con_tty, con_log, null_* | host | part | works on macOS arm64 and compared with ioq3ded; Linux only compiled, never linked or run; archives held in memory (425 MB against 29 MB in C); heartbeats and downloads not tested over the network; host/socks.blood repeats q.Socks for want of a constructor |
 | sys_win32, con_win32, sys_osx, sys_autoupdater, sys_loadlib, asm/* | - | out | platform glue with no counterpart; asm speedups are covered by ordinary code |
-| renderergl1 | render | todo | not a second renderer: any look or option only it offers becomes a setting |
+| renderergl1 | render | done | its looks are settings: r_classicMipMaps, r_classicLights |
 
 Outside the engine and not planned here: the game rules (they run as compiled QVMs), and the lcc/q3asm compiler that builds them.
