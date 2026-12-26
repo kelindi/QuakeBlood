@@ -52,7 +52,22 @@ pub fn Painter.new(move registry: render.Registry) -> Painter {
 pub fn Painter.resize(mut m: Painter, gpu: render.Gpu, width: u32, height: u32) {
     m.gpu = gpu
     m.targets.build(mut m.registry.images, m.registry.settings, gpu, width, height)
-    for i in 0..m.context.cubemaps.len() { m.context.cubemaps[i].image = m.targets.add_cubemap(mut m.registry.images, i.to_u32()) }
+    for i in 0..m.context.cubemaps.len() {
+        if !m.probe_found(i.to_u32()) { m.context.cubemaps[i].image = m.targets.add_cubemap(mut m.registry.images, i.to_u32()) }
+    }
+}
+
+/// Call when pictures have been rejected (render's Images.reject): a reflection probe whose file was of no use gets a
+/// drawn picture instead, as when C cannot load it. True if there was one; then call Renderer.render_probes.
+pub fn Painter.replace_failed_probes(mut m: Painter) -> bool {
+    let any = false
+    for i in 0..m.context.cubemaps.len() {
+        let image = m.context.cubemaps[i].image
+        if image == render.NO_IMAGE || m.registry.images.list[image.to_u64()].status != .Failed { continue }
+        m.context.cubemaps[i].image = m.targets.add_cubemap(mut m.registry.images, i.to_u32())
+        any = true
+    }
+    any
 }
 
 /// RE_BeginFrame: call once, or for each eye of an anaglyph picture.
@@ -207,9 +222,16 @@ impl Materials for Painter {
         }
         m.context.cubemaps.clear()
         for i in 0..w.cubemaps.len() {
-            let image = m.targets.add_cubemap(mut m.registry.images, i.to_u32())
+            let image = m.registry.images.find_cubemap(w.base_name(), i.to_u32())
+            if image == render.NO_IMAGE || m.registry.images.list[image.to_u64()].status == .Failed { image = m.targets.add_cubemap(mut m.registry.images, i.to_u32()) }
             m.context.cubemaps.push(render.Cubemap { image, origin: w.cubemaps[i].origin, parallax_radius: w.cubemaps[i].radius })
         }
+    }
+
+    fn probe_found(m: Self, probe: u32) -> bool {
+        if probe.to_u64() >= m.context.cubemaps.len() { return false }
+        let image = m.context.cubemaps[probe.to_u64()].image
+        image != render.NO_IMAGE && !m.registry.images.list[image.to_u64()].target && m.registry.images.list[image.to_u64()].status != .Failed
     }
 
     fn begin_scene(mut m: Self, scene: SceneState) {

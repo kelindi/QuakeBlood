@@ -23,12 +23,16 @@ impl Materials for Recorder {
     fn begin_world(mut m: Self) { m.p.begin_world() }
     fn set_lightmaps(mut m: Self, atlas: Atlas, pages: [LightmapPage], deluxe: [LightmapPage]) { m.p.set_lightmaps(atlas, pages, deluxe) }
     fn finish_world(mut m: Self, w: World) { m.p.finish_world(w) }
+    fn probe_found(m: Self, probe: u32) -> bool { m.p.probe_found(probe) }
     fn sky_light(m: Self) -> SkyLight { m.p.sky_light() }
     fn begin_scene(mut m: Self, scene: SceneState) { m.p.begin_scene(scene) }
     fn end_scene(mut m: Self, mut frame: render.Frame) { m.p.end_scene(mut frame) }
     fn begin_view(mut m: Self, mut frame: render.Frame, state: ViewState, dlights: [Dlight], shadows: [PlayerShadow]) -> Rounds { m.p.begin_view(mut frame, state, dlights, shadows) }
     fn end_depth(mut m: Self, mut frame: render.Frame) { m.p.end_depth(mut frame) }
-    fn end_view(mut m: Self, mut frame: render.Frame, sky_drawn: bool) { m.p.end_view(mut frame, sky_drawn) }
+    fn end_view(mut m: Self, mut frame: render.Frame, sky_drawn: bool) {
+        if m.p.registry.settings.flares { m.notes.push(Note { first: frame.draws.len(), shader: m.p.registry.flare, entity: WORLD_ENTITY }) }
+        m.p.end_view(mut frame, sky_drawn)
+    }
     fn begin_entity(mut m: Self, entity: EntityState) {
         m.entity = entity.number
         m.p.begin_entity(entity)
@@ -88,7 +92,8 @@ fn Recorder.image_word(m: Recorder, image: u32) -> str {
 
 /// Without r_hdr C draws straight to the screen, where this port always has a render target. Its stencil
 /// shadows (r_shadows 2) are renderergl1's, because renderergl2 has none, so they are left out here.
-fn Recorder.groups(m: Recorder, f: render.Frame) -> Vec<Group> {
+/// With `detail` the passes also tell their colour mask and matrix, and flares their corners and colour.
+fn Recorder.groups(m: Recorder, f: render.Frame, detail: bool) -> Vec<Group> {
     let out: Vec<Group> = []
     let note: u64 = 0
     for n in 0..f.draws.len() {
@@ -101,6 +106,9 @@ fn Recorder.groups(m: Recorder, f: render.Frame) -> Vec<Group> {
             if special { scene = true }
             let what = if scene && m.notes.len() > 0 { "${m.p.registry.shaders[m.notes[note].shader.to_u64()].name} ${m.notes[note].entity}" } else { "- -1" }
             if what.starts_with("<stencil shadow>") || (d.flags & (render.DRAW_STENCIL_UP | render.DRAW_STENCIL_DOWN | render.DRAW_STENCIL_TEST)) != 0 { continue }
+            let step = f.views[d.view.to_u64()].flags
+            // C reads the depth where a flare is; this port asks with a pixel that nobody sees.
+            if m.p.registry.settings.flares && p.program == render.PROGRAM_TEXTURE_COLOR && (step & render.VIEW_QUERY_BEGIN) != 0 { continue }
             let target = f.views[d.view.to_u64()].target
             if target == render.TARGET_RENDER && !m.p.registry.settings.hdr { target = render.TARGET_CANVAS }
             let key = "${target_name(target)} $what"
@@ -114,19 +122,56 @@ fn Recorder.groups(m: Recorder, f: render.Frame) -> Vec<Group> {
             }
             for u in [if special { render.U_COLOR } else { render.U_BASE_COLOR }, render.U_VERT_COLOR, if special { render.U_BASE_COLOR } else { render.U_COLOR }, render.U_DIFFUSE_TEX_MATRIX0, render.U_DIFFUSE_TEX_MATRIX1] { uniform_words(f, p, u, mut words) }
             if out.len() == 0 || out[out.len() - 1].key != key || !scene { out.push(Group { key }) }
-            let g = out.len() - 1
-            let found = false
-            for i in 0..out[g].passes.len() {
-                if out[g].passes[i].words.eq(words) {
-                    out[g].passes[i].count += d.index_count.to_u64()
-                    found = true
-                    break
-                }
+            let last = out.len() - 1
+            if !detail || !scene {
+                out[last].add(d.index_count.to_u64(), words)
+                continue
             }
-            if !found { out[g].passes.push(PassLine { count: d.index_count.to_u64(), words }) }
+            matrix_words(f, d, step, if special { m.p.view.origin } else { q.Vec3.ZERO }, mut words)
+            if m.notes[note].shader != m.p.registry.flare {
+                out[last].add(d.index_count.to_u64(), words)
+                continue
+            }
+            for k in 0..d.index_count.to_u64() / 6 {
+                let one = words.clone()
+                flare_words(f, d.first_index.to_u64() + k * 6, mut one)
+                out[last].add(6, one)
+            }
         }
     }
     out
+}
+
+fn Group.add(mut g: Group, count: u64, words: Vec<str>) {
+    for i in 0..g.passes.len() {
+        if g.passes[i].words.eq(words) {
+            g.passes[i].count += count
+            return
+        }
+    }
+    g.passes.push(PassLine { count, words: words.clone() })
+}
+
+/// The channels a step writes, and the draw's matrix. C moves the sky box to the eye with its matrix, and this
+/// port with its corners; "eye" evens that out.
+fn matrix_words(f: render.Frame, d: render.Draw, step: u32, eye: q.Vec3, mut words: Vec<str>) {
+    let mask = ""
+    for bit in [render.VIEW_KEEP_RED, render.VIEW_KEEP_GREEN, render.VIEW_KEEP_BLUE, render.VIEW_KEEP_ALPHA] { mask.push(if (step & bit) != 0 { "0" } else { "1" }) }
+    words.push(mask)
+    let at = d.matrix.to_u64() * 16
+    for i in 0..12 { words.push("${f.matrices[at + i]}") }
+    for i in 0..4 {
+        let sum = f.matrices[at + 12 + i].to_f64()
+        for k in 0..3 { sum += f.matrices[at + k * 4 + i].to_f64() * eye.at(k).to_f64() }
+        words.push("${sum.to_f32()}")
+    }
+}
+
+/// Two corners of a flare on the screen, and its colour.
+fn flare_words(f: render.Frame, index: u64, mut words: Vec<str>) {
+    let (a, b) = (f.vertices[f.indices[index].to_u64()], f.vertices[f.indices[index + 2].to_u64()])
+    for x in [a.xyz.x, a.xyz.y, b.xyz.x, b.xyz.y] { words.push("$x") }
+    for i in 0u32..3u32 { words.push("${(((a.rgba >> (i * 8)) & 255).to_f32() + ((a.rgba_low >> (i * 8)) & 255).to_f32() / 256.0) / 255.0}") }
 }
 
 fn to_f32(text: str) -> Option<f32> { if text == "=" { .None } else { .Some(parse_float(std.bytes.of_str(text))) } }
@@ -147,6 +192,26 @@ fn pass_difference(got: PassLine, want: PassLine) -> str {
     ""
 }
 
+/// Puts flares in C's order, which goes by when each was first seen: light adds up the same in any order.
+fn Group.pair_flares(mut g: Group, want: Group) {
+    let count = std.num.min(g.passes.len(), want.passes.len())
+    for k in 0..count {
+        let best = k
+        let least: f32 = 1.0e9
+        for j in k..g.passes.len() {
+            let off: f32 = 0.0
+            for w in 43..45 { off += std.f32.abs((to_f32(g.passes[j].words[w]) ?? 0.0) - (to_f32(want.passes[k].words[w]) ?? 0.0)) }
+            if off < least {
+                least = off
+                best = j
+            }
+        }
+        let moved = PassLine { count: g.passes[best].count, words: g.passes[best].words.clone() }
+        g.passes[best] = PassLine { count: g.passes[k].count, words: g.passes[k].words.clone() }
+        g.passes[k] = move moved
+    }
+}
+
 fn Group.show(g: Group) -> str {
     let out = g.key.clone()
     for p in g.passes { out = "$out\n      ${p.count} ${sentence(p.words)}" }
@@ -160,12 +225,14 @@ fn sentence(words: [str]) -> str {
 }
 
 /// Reads the groups of the next frame in the fixture.
-fn read_groups(lines: [str], mut at: u64) -> Vec<Group> {
+fn read_groups(lines: [str], mut at: u64, mut listing: str) -> Vec<Group> {
     let out: Vec<Group> = []
     while at < lines.len() && !lines[at].starts_with("frame ") {
         let words = lines[at].split(" ")
         at += 1
-        if words[0] == "group" {
+        if words[0] == "text" {
+            listing.push("${lines[at - 1][5..]}\n")
+        } else if words[0] == "group" {
             out.push(Group { key: sentence(words[1..]) })
         } else if words[0] == "pass" {
             let last = out.len() - 1
@@ -175,6 +242,22 @@ fn read_groups(lines: [str], mut at: u64) -> Vec<Group> {
         }
     }
     out
+}
+
+/// modellist and skinlist after good, missing and broken files.
+fn check_listings(mut r: Renderer, mut files: Paks, mut m: Recorder, want: str) needs { std.sys.Stdio } {
+    let head = files.read_file("models/players/sarge/head.md3") ?? []
+    let broken = head.clone()
+    for i in 76..80 { broken[i] = 0 }
+    files.extra.insert("synthetic/broken.md3", broken.clone())
+    files.extra.insert("synthetic/half_1.md3", broken)
+    files.extra.insert("synthetic/half.md3", head)
+    files.extra.insert("synthetic/half_2.md3", files.read_file("models/players/sarge/head_2.md3") ?? [])
+    for name in ["models/none.md3", "synthetic/floats.mdr", "synthetic/packed.mdr", "synthetic/floats.iqm", "synthetic/bytes.iqm", "synthetic/broken.md3", "synthetic/half.md3", "models/players/sarge/lower", "models/players/sarge/lower.mdr", "models/weapons2/shotgun/shotgun.md3"] { r.register_model(name, mut files, mut m) }
+    for name in ["models/none.skin", "railCore", "textures/none/none.tga", "models/players/sarge/head_red.skin"] { r.register_skin(name, mut files, mut m) }
+    let got = "${r.model_listing()}${r.skin_listing(m.p.registry)}"
+    if got != want { std.sys.Stdio.eprintln("got\n${got}want\n$want") }
+    assert got == want
 }
 
 test "whole frames draw what the C renderer draws" {
@@ -187,16 +270,26 @@ test "whole frames draw what the C renderer draws" {
             let place = lines[at].clone()
             let words = place.split(" ")
             at += 1
-            let want = read_groups(lines, mut at)
+            let listing = ""
+            let want = read_groups(lines, mut at, mut listing)
             let c = Config {}
             let settings = render.Settings {}
-            let (light, looks, probes) = (false, 0i32, false)
+            let (light, looks, probes, probe_file, detail, rounds) = (false, 0i32, false, false, false, 2i32)
             for w in words[8..] {
                 let pair = w.split("=")
                 let value = parse_float(std.bytes.of_str(pair[1]))
                 match pair[0] {
                     "light" => light = value != 0.0
                     "looks" => looks = value.to_i32()
+                    "probefile" => probe_file = true
+                    "listing" => {}
+                    "detail" => detail = true
+                    "frames" => rounds = value.to_i32()
+                    "r_anaglyphMode" => settings.anaglyph = value.to_i32()
+                    "r_stereoSeparation" => c.stereo_separation = value
+                    "r_flares" => c.flares = true
+                    "r_flareSize" => settings.flare_size = value
+                    "r_flareCoeff" => settings.flare_coeff = value
                     "probes" => probes = value != 0.0
                     "r_normalMapping" => settings.normal_mapping = value != 0.0
                     "r_specularMapping" => settings.specular_mapping = value != 0.0
@@ -208,13 +301,18 @@ test "whole frames draw what the C renderer draws" {
                 }
             }
             let m = Recorder { p: sample_painter(mut files, c, settings) }
+            if probe_file {
+                files.extra.insert("cubemaps/oa_dm1/001.dds", std.sys.Fs.read("world/oracle/models/probe.dds")?)
+                m.p.registry.images.add_file("cubemaps/oa_dm1/001.dds")
+            }
             let r = Renderer.new(c)
             r.load_world(words[1], files.read_file("maps/${words[1]}.bsp") ?? [], mut files, mut m)?
             let got: Vec<Group> = []
             let f = render.Frame {}
             if probes {
                 r.render_probes(mut m, mut f)?
-                got = m.groups(f)
+                got = m.groups(f, detail)
+                assert m.p.probe_found(1) == probe_file && !m.p.probe_found(0)
             }
             let stage = Stage.new(mut r, mut files, mut m)
             stage.light = light
@@ -222,23 +320,32 @@ test "whole frames draw what the C renderer draws" {
             stage.lines = false
             stage.origin = q.Vec3.new(to_f32(words[2]) ?? 0.0, to_f32(words[3]) ?? 0.0, to_f32(words[4]) ?? 0.0)
             stage.yaw = to_f32(words[5]) ?? 0.0
-            for _ in 0..2 {
+            if listing.len() > 0 { check_listings(mut r, mut files, mut m, listing) }
+            let eyes: Vec<Eye> = if settings.anaglyph != 0 { [Eye.Left, Eye.Right] } else { [Eye.Center] }
+            for n in 0..rounds {
                 f.clear()
                 m.notes.clear()
-                m.p.begin_frame(mut f, .Center)
-                r.begin_frame()
-                r.clear_scene()
-                stage.add_to(mut r)
-                r.render_scene(stage.view(parse_float(std.bytes.of_str(words[7])).to_i32()), mut m, mut f)?
+                for eye in eyes {
+                    m.p.begin_frame(mut f, eye)
+                    r.begin_frame()
+                    r.clear_scene()
+                    stage.add_to(mut r)
+                    let view = stage.view(parse_float(std.bytes.of_str(words[7])).to_i32() - if rounds > 2 { (rounds - 1 - n) * 1000 } else { 0i32 })
+                    view.eye = eye
+                    r.render_scene(view, mut m, mut f)?
+                }
                 m.p.end_frame(mut f)
+                // the page's answers: nothing hides anything
+                for v in f.views { if (v.flags & render.VIEW_QUERY_BEGIN) != 0 { m.p.targets.query_result(v.source, true) } }
             }
-            for g in m.groups(f) { got.push(g.clone()) }
+            for g in m.groups(f, detail) { got.push(g.clone()) }
             // C draws the light cubes first; nothing reads them, and this port leaves them out.
             if c.dlight_mode == 2 { while want.len() > got.len() { let _ = want.remove(0)? } }
             frames += 1
             groups += want.len()
             let shown: u64 = 0
             for i in 0..std.num.max(got.len(), want.len()) {
+                if detail && i < got.len() && i < want.len() && got[i].key == "_render flareShader 1023" { got[i].pair_flares(want[i]) }
                 let same = i < got.len() && i < want.len() && got[i].key == want[i].key && got[i].passes.len() == want[i].passes.len()
                 let why = "group"
                 if same {

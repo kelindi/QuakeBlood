@@ -28,7 +28,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | be_ai_*, be_ea, be_interface, l_* | bot | done | crouch, ladder, BFG-jump and func_bobbing movement compared only on made-up navigation; unused helpers and debug-only messages left out |
 | tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | done | TrueType fonts are off in stock builds |
 | tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | part | 575 programs compile in Chromium on Metal; gfxinfo, modellist, skinlist, exportCubemaps and cubemaps from files to connect; no side by side pictures with stock |
-| tr_postprocess, tr_flares, tr_shadows, sun shadows, SSAO, HDR tonemap, bokeh, cubemaps, normal/parallax/specular/PBR modes | render + world | wip | |
+| tr_postprocess, tr_flares, tr_shadows, sun shadows, SSAO, HDR tonemap, bokeh, cubemaps, normal/parallax/specular/PBR modes | render + world | part | 39 frames equal C, with stereo and flares; flare fades arrive a frame or two late; r_stereoEnabled, and the normal, deluxe, specular, shadow and cube image slots, not compared; damaged probe files not yet replaced |
 | tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | done | draw lists equal gl2 on 29 frames; stereo and flares not compared with C |
 | tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | done | MDR and IQM compared on synthetic models only |
 | common | server | part | first version merged |

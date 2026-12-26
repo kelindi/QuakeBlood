@@ -93,6 +93,17 @@ pub fn Skins.register<F: Files, M: Materials>(mut r: Skins, name: str, mut files
     if empty { 0 } else { handle }
 }
 
+/// R_SkinList_f: skinlist. "registry" is the one whose handles the skins were registered with.
+pub fn Renderer.skin_listing(r: Renderer, registry: render.Registry) -> str {
+    let out = "------------------\n"
+    for i in 0..r.skins.list.len() {
+        out.push("${padded(i.to_i64(), 3)}:${r.skins.list[i].name} (${r.skins.list[i].surfaces.len()} surfaces)\n")
+        for s in r.skins.list[i].surfaces { out.push("       ${q.text(s.name)} = ${registry.shaders[s.shader.to_u64()].name}\n") }
+    }
+    out.push("------------------\n")
+    out
+}
+
 /// The shader a skin gives a surface; the default shader when it names none.
 pub fn Skin.shader_for(s: Skin, surface: [u8]) -> u32 {
     for one in s.surfaces {

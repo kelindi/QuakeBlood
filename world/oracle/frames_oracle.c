@@ -27,7 +27,8 @@ void (APIENTRYP qglLockArraysEXT)(GLint, GLsizei);
 void (APIENTRYP qglUnlockArraysEXT)(void);
 
 static GLuint next_name = 1, bound[64];
-static int culling, cull_face = GL_BACK, recording;
+static int culling, cull_face = GL_BACK, recording, detail;
+static GLboolean mask[4] = { 1, 1, 1, 1 };
 static uint64_t nop(void) { return 0; }
 static void bind_multi(GLenum unit, GLenum target, GLuint texture) { bound[unit - GL_TEXTURE0] = texture; }
 static void gen(GLsizei n, GLuint *out) { while (n--) *out++ = next_name++; }
@@ -40,6 +41,9 @@ static void disable(GLenum cap) { if (cap == GL_CULL_FACE) culling = 0; }
 static GLuint using;
 static void use_program(GLuint program) { using = program; }
 static void cull_side(GLenum mode) { cull_face = mode; }
+static void color_mask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) { mask[0] = r; mask[1] = g; mask[2] = b; mask[3] = a; }
+// nothing hides anything: flares read the farthest depth
+static void read_pixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void *to) { if (format == GL_DEPTH_COMPONENT) *(float *)to = 1; }
 static void get_int(GLenum what, GLint *out) {
     switch (what) {
     case GL_MAX_TEXTURE_SIZE: case GL_MAX_RENDERBUFFER_SIZE: *out = 4096; break;
@@ -71,7 +75,7 @@ static const char *image_name(GLuint texture) {
 }
 static int put_floats(char *to, shaderProgram_t *p, int uniform, int n) {
     int at = 0;
-    for (int i = 0; i < n; i++) at += sprintf(to + at, " %.5g", ((float *)(p->uniformBuffer + p->uniformBufferOffsets[uniform]))[i]);
+    for (int i = 0; i < n; i++) at += sprintf(to + at, n > 4 ? " %.8g" : " %.5g", ((float *)(p->uniformBuffer + p->uniformBufferOffsets[uniform]))[i]);
     return at;
 }
 // The program in use, and which of its permutations it is.
@@ -98,6 +102,11 @@ static void record(int count) {
     at += put_floats(key + at, p, UNIFORM_COLOR, 4);
     at += put_floats(key + at, p, UNIFORM_DIFFUSETEXMATRIX0, 4);
     at += put_floats(key + at, p, UNIFORM_DIFFUSETEXMATRIX1, 4);
+    if (detail && scene) {
+        at += sprintf(key + at, " %d%d%d%d", mask[0], mask[1], mask[2], mask[3]);
+        at += put_floats(key + at, p, UNIFORM_MODELVIEWPROJECTIONMATRIX, 16);
+        if (tess.shader == tr.flareShader) at += sprintf(key + at, " %.8g %.8g %.8g %.8g %.6g %.6g %.6g", tess.xyz[0][0], tess.xyz[0][1], tess.xyz[2][0], tess.xyz[2][1], tess.color[0][0] / 65535.0, tess.color[0][1] / 65535.0, tess.color[0][2] / 65535.0);
+    }
     if (strcmp(here, group) || !scene) { flush_group(); strcpy(group, here); }
     for (int i = 0; i < num_lines; i++) if (!strcmp(lines[i].key, key)) { lines[i].count += count; return; }
     strcpy(lines[num_lines].key, key);
@@ -113,6 +122,7 @@ void *SDL_GL_GetProcAddress(const char *name) {
         { "glCheckFramebufferStatus", complete }, { "glCheckNamedFramebufferStatusEXT", NULL }, { "glGetString", text }, { "glGetStringi", text }, { "glEnable", enable },
         { "glDisable", disable }, { "glUseProgram", use_program }, { "glCullFace", cull_side }, { "glGetIntegerv", get_int }, { "glGetShaderiv", get_object }, { "glGetProgramiv", get_object },
         { "glGetQueryObjectuiv", get_query }, { "glGetQueryObjectiv", get_query }, { "glDrawElements", draw_elements }, { "glDrawArrays", draw_arrays },
+        { "glColorMask", color_mask }, { "glReadPixels", read_pixels },
     };
     if (!strcmp(name, "glCheckNamedFramebufferStatusEXT")) return complete;
     for (int i = 0; i < ARRAY_LEN(known); i++) if (!strcmp(name, known[i].name)) return known[i].f;
@@ -144,7 +154,8 @@ TEXT(bokeh) TEXT(calclevels4x) TEXT(depthblur) TEXT(dlight) TEXT(down4x) TEXT(fo
 static unsigned long long seed;
 void oracle_srand(unsigned s) { seed = s - 1; }
 int oracle_rand(void) { seed = 6364136223846793005ULL * seed + 1; return seed >> 33; }
-static void p_printf(int level, const char *fmt, ...) { if (level < PRINT_WARNING || !getenv("ORACLE_LOUD")) return; va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); }
+static int listing;
+static void p_printf(int level, const char *fmt, ...) { if (listing) { va_list ap; va_start(ap, fmt); printf("text "); vprintf(fmt, ap); return; } if (level < PRINT_WARNING || !getenv("ORACLE_LOUD")) return; va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); }
 static __attribute__((noreturn)) void p_error(int code, const char *fmt, ...) { va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); fprintf(stderr, "\n"); exit(1); }
 void Com_Error(int code, const char *fmt, ...) { va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); fprintf(stderr, "\n"); exit(1); }
 void Com_Printf(const char *fmt, ...) {}
@@ -172,11 +183,18 @@ static void p_cvar_text(cvar_t *c, const char *d) {}
 static int p_cvar_int(const char *name) { return p_cvar(name, "0", 0)->integer; }
 static void p_command(const char *name, void (*f)(void)) {}
 static long p_read(const char *name, void **out) {
-    char path[1024]; snprintf(path, sizeof path, "%s/%s", data_dir, name);
+    char path[1024]; const char *real = name, *here = strrchr(script_list, '/'); int broken = 0;
+    // made-up files: the skeletal models, MD3s without frames, and a probe's picture
+    if (!strcmp(name, "synthetic/broken.md3") || !strcmp(name, "synthetic/half_1.md3")) { real = "models/players/sarge/head.md3"; broken = 1; }
+    if (!strcmp(name, "synthetic/half.md3")) real = "models/players/sarge/head.md3";
+    if (!strcmp(name, "synthetic/half_2.md3")) real = "models/players/sarge/head_2.md3";
+    snprintf(path, sizeof path, "%s/%s", data_dir, real);
+    if (real == name && !strncmp(name, "synthetic/", 10)) snprintf(path, sizeof path, "%.*s/models/%s", (int)(here - script_list), script_list, name + 10);
+    if (p_cvar_int("probefile") && !strcmp(name, "cubemaps/oa_dm1/001.dds")) snprintf(path, sizeof path, "%.*s/models/probe.dds", (int)(here - script_list), script_list);
     FILE *f = fopen(path, "rb");
     if (!f) { if (out) *out = NULL; return -1; }
     fseek(f, 0, SEEK_END); long n = ftell(f); rewind(f);
-    if (out) { char *b = calloc(1, n + 1); fread(b, 1, n, f); *out = b; }
+    if (out) { char *b = calloc(1, n + 1); fread(b, 1, n, f); if (broken) ((int *)b)[19] = 0; *out = b; }
     fclose(f);
     return n;
 }
@@ -245,13 +263,21 @@ int main(int argc, char **argv) {
     qhandle_t legs = re->RegisterModel(PLAYER "lower.md3"), torso = re->RegisterModel(PLAYER "upper.md3"), head = re->RegisterModel(PLAYER "head.md3"), gun = re->RegisterModel("models/weapons2/shotgun/shotgun.md3");
     qhandle_t skins[3] = { re->RegisterSkin(PLAYER "lower_default.skin"), re->RegisterSkin(PLAYER "upper_default.skin"), re->RegisterSkin(PLAYER "head_default.skin") };
     qhandle_t disc = R_FindShader("railDisc", LIGHTMAP_NONE, qtrue)->index, core = R_FindShader("railCore", LIGHTMAP_NONE, qtrue)->index;
+    if (p_cvar_int("listing")) {
+        static const char *models[] = { "models/none.md3", "synthetic/floats.mdr", "synthetic/packed.mdr", "synthetic/floats.iqm", "synthetic/bytes.iqm", "synthetic/broken.md3", "synthetic/half.md3", PLAYER "lower", PLAYER "lower.mdr", "models/weapons2/shotgun/shotgun.md3" };
+        for (int i = 0; i < ARRAY_LEN(models); i++) re->RegisterModel(models[i]);
+        re->RegisterSkin("models/none.skin"); re->RegisterSkin("railCore"); re->RegisterSkin("textures/none/none.tga"); re->RegisterSkin(PLAYER "head_red.skin");
+        listing = 1; R_Modellist_f(); R_SkinList_f(); listing = 0;
+    }
     re->EndRegistration();
+    detail = p_cvar_int("detail");
+    int frames = p_cvar_int("frames") ? p_cvar_int("frames") : 2, eyes = p_cvar_int("r_anaglyphMode") ? 2 : 1;
     vec3_t axis[3], level[3], origin = { ox, oy, oz };
     facing(yaw, pitch, axis); facing(yaw, 0, level);
-    for (int n = 0; n < 2; n++) {
-        // the first frame clears things up; the second is the one to compare
-        recording = n;
-        re->BeginFrame(STEREO_CENTER);
+    for (int n = 0; n < frames; n++) for (int eye = 0; eye < eyes; eye++) {
+        // earlier frames clear things up and let flares fade in; the last is the one to compare
+        recording = n == frames - 1;
+        re->BeginFrame(eyes == 1 ? STEREO_CENTER : eye ? STEREO_RIGHT : STEREO_LEFT);
         re->ClearScene();
         int looks = p_cvar_int("looks");
         refEntity_t lower, e; memset(&lower, 0, sizeof lower); memset(lower.shaderRGBA, 255, 4);
@@ -274,11 +300,11 @@ int main(int argc, char **argv) {
         re->AddLightToScene(origin, 0, 1, 1, 1);
         if (p_cvar_int("light")) { vec3_t at; VectorMA(origin, 80, axis[0], at); re->AddLightToScene(at, 250, 1.0f, 0.6f, 0.3f); }
         refdef_t def; memset(&def, 0, sizeof def);
-        def.width = 640; def.height = 480; def.fov_x = 90; def.fov_y = 73.739795f; def.time = time;
+        def.width = 640; def.height = 480; def.fov_x = 90; def.fov_y = 73.739795f; def.time = time - (frames - 1 - n) * 1000 * (frames > 2);
         VectorCopy(origin, def.vieworg); def.vieworg[2] += 26;
         memcpy(def.viewaxis, axis, sizeof axis);
         re->RenderScene(&def);
-        re->EndFrame(NULL, NULL);
+        if (eye == eyes - 1) re->EndFrame(NULL, NULL);
         flush_group();
     }
     return 0;

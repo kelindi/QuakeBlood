@@ -243,6 +243,8 @@ pub trait Materials {
     fn set_lightmaps(mut m: Self, atlas: Atlas, pages: [LightmapPage], deluxe: [LightmapPage])
     /// The new map is in place: its fogs and reflection probes will be drawn from now on.
     fn finish_world(mut m: Self, w: World)
+    /// True when this reflection probe of the map has a picture from a file, so none is drawn.
+    fn probe_found(m: Self, probe: u32) -> bool
     /// What the sky shaders registered since begin_world said.
     fn sky_light(m: Self) -> SkyLight
     /// Scene values for the main view that follows and for end_scene.

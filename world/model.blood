@@ -24,6 +24,10 @@ pub struct Model {
     pub iqm: Iqm = Iqm {}
     /// Kind Bones.
     pub mdr: Mdr = Mdr {}
+    /// Bytes as modellist counts them, files that turned out broken included. IQM files count as 0, as in C.
+    pub data_size: i32 = 0i32
+    /// Which file each entry of model_t.mdv came from, as modellist looks at them; 0 for none.
+    levels: [u32; 3] = [0u32; 3]
 }
 
 /// The mesh for a level of detail.
@@ -132,6 +136,7 @@ fn load_as<F: Files, M: Materials>(mut model: Model, stem: str, ext: str, mut fi
     }
     if lower_text(ext) == "mdr" {
         let .Some(data) = files.read_file("$stem.$ext") else { return false }
+        model.data_size = add_sizes(model.data_size, mdr_size(data))
         let made = try Mdr.load(data, mut m)
         match move made {
             .Ok(mdr) => {
@@ -153,6 +158,10 @@ fn load_md3_lods<F: Files, M: Materials>(mut model: Model, stem: str, ext: str, 
     while lod >= 0 {
         let file_name = if lod > 0 { "${stem}_$lod.$ext" } else { "$stem.$ext" }
         if files.read_file(file_name) is .Some(data) {
+            if data.len() >= 108 && q.read_u32(data, 0) == MD3_IDENT && q.read_i32(data, 4) == 15 {
+                model.data_size = add_sizes(model.data_size, q.read_i32(data, 104))
+                model.levels[lod.to_u64()] = lod.to_u32() + 1
+            }
             let made = try Md3.load(data, mut m)
             let ok = match move made {
                 .Ok(mesh) => {
@@ -170,11 +179,47 @@ fn load_md3_lods<F: Files, M: Materials>(mut model: Model, stem: str, ext: str, 
     if model.meshes.len() == 0 { return false }
     while lod >= 0 {
         if lod < 2 { model.lods[lod.to_u64()] = model.lods[lod.to_u64() + 1] }
+        if lod < 1 { model.levels[lod.to_u64()] = model.levels[lod.to_u64() + 1] }
         model.lod_count += 1
         lod -= 1
     }
     model.kind = ModelKind.Mesh
     true
+}
+
+@overflow(wrap)
+fn add_sizes(a: i32, b: i32) -> i32 { a + b }
+
+/// The size R_LoadMDR gives its copy of the model, packed bones unpacked; 0 when it refuses the file first.
+priv fn mdr_size(d: [u8]) -> i32 {
+    if d.len() < 104 || q.read_u32(d, 0) != MDR_IDENT || q.read_i32(d, 4) != 2 { return 0 }
+    let (frames, bones, size) = (read_i64(d, 72), read_i64(d, 76), read_i64(d, 100))
+    if size < 0 || size > d.len().to_i64() || frames < 0 || frames > size || bones < 0 || bones > size { return 0 }
+    if read_i64(d, 80) < 0 { size += frames * 16 + frames * bones * 24 }
+    if 104 + frames * (104 + (bones - 1) * 48) > size || size > 0x7fffffff { return 0 }
+    size.to_i32()
+}
+
+/// "%8i" and the like.
+fn padded(n: i64, width: u64) -> str {
+    let s = "$n"
+    while s.len() < width { s = " $s" }
+    s
+}
+
+/// R_Modellist_f: modellist.
+pub fn Renderer.model_listing(r: Renderer) -> str {
+    let out = ""
+    let total: i32 = 0
+    for i in 1..r.models.list.len() {
+        let one = r.models.list[i]
+        let files = 1i32
+        for k in 1..3 { if one.levels[k] != 0 && one.levels[k] != one.levels[k - 1] { files += 1 } }
+        out.push("${padded(one.data_size.to_i64(), 8)} : ($files) ${one.name}\n")
+        total = add_sizes(total, one.data_size)
+    }
+    out.push("${padded(total.to_i64(), 8)} : Total models\n")
+    out
 }
 
 /// R_LerpTag: where a tag is between two frames, or .None when the model lacks it.

@@ -41,6 +41,7 @@ impl Materials for TestMaterials {
     fn stencil_shadow(m: Self) -> u32 { m.stencil }
     fn projection_shadow(m: Self) -> u32 { m.projection }
     fn begin_world(mut m: Self) {}
+    fn probe_found(m: Self, probe: u32) -> bool { false }
     fn sky_light(m: Self) -> SkyLight { m.sky }
     fn begin_scene(mut m: Self, scene: SceneState) { m.scenes.push(scene.clone()) }
     fn end_scene(mut m: Self, mut frame: render.Frame) {}

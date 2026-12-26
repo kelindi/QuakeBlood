@@ -2,7 +2,7 @@
 # Rebuilds frames.txt, the draw calls of whole C frames that frame_list_tests.blood compares with.
 # usage: world/oracle/frames.sh WORK_DIR REFERENCE_CODE_DIR DATA_DIR
 # DATA_DIR holds everything but the sounds from every pk3 in the sample game's base folder, later packs over
-# earlier ones. scripts.lst is the order in which the engine's file system lists the shader scripts.
+# earlier ones; pak2-players-mature comes before pak2-players, as the engine sorts them. scripts.lst is the order in which the engine's file system lists the shader scripts.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 work=$1; ref=$2; data=$3

@@ -189,3 +189,30 @@ test "the painter fills whole frames without allocating" {
         }
     }
 }
+
+test "probe pictures from files stay through a resize, and useless ones are drawn instead" {
+    provide { std.sys.Host } {
+        let files = sample_paks()?
+        let c = Config { cube_mapping: true }
+        let p = sample_painter(mut files, c, render.Settings {})
+        p.registry.images.add_file("cubemaps/oa_dm1/001.dds")
+        let r = Renderer.new(c)
+        r.load_world("oa_dm1", files.read_file("maps/oa_dm1.bsp") ?? [], mut files, mut p)?
+        let count = r.world.cubemaps.len()
+        assert count > 2
+        let f = render.Frame {}
+        r.render_probes(mut p, mut f)?
+        let sides: u64 = 0
+        for v in f.views { if v.target == render.TARGET_CUBE && (v.flags & render.VIEW_MIPMAPS) != 0 { sides += 1 } }
+        assert sides == (count - 1) * 6
+        let image = p.context.cubemaps[1].image
+        p.resize(render.Gpu {}, 800, 600)
+        assert p.context.cubemaps[1].image == image && p.probe_found(1) && !p.probe_found(0) && !p.replace_failed_probes()
+        p.registry.images.reject(image)
+        assert !p.probe_found(1) && p.replace_failed_probes() && p.context.cubemaps[1].image != image && !p.replace_failed_probes()
+        f.clear()
+        r.render_probes(mut p, mut f)?
+        check_frame(r, p, f)
+        assert !p.probe_found(1)
+    }
+}

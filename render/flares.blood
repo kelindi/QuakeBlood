@@ -182,18 +182,19 @@ priv fn draw_flare(mut f: Frame, r: Registry, c: Context, v: View, l: Flare) {
         fog = (255.0 * (1.0 - r.tables.fog_factor(s, t))).trunc()
         if fog < 1.0 { return }
     }
-    let rgba = flare_byte(color.x, fog) | (flare_byte(color.y, fog) << 8u32) | (flare_byte(color.z, fog) << 16u32) | 0xff000000u32
+    let tint = Vertex {}
+    tint.set_color([flare_word(color.x, fog), flare_word(color.y, fog), flare_word(color.z, fog), 65535])
     let first_vertex = f.vertices.len()
     let first_index = f.indices.len()
     let base = first_vertex.to_u32()
     for i in [0u32, 1, 2, 0, 2, 3] { f.indices.push(base + i) }
     let x = l.x.to_f32()
     let y = l.y.to_f32()
-    f.vertices.push(Vertex { xyz: q.Vec3.new(x - size, y - size, 0.0), rgba })
-    f.vertices.push(Vertex { xyz: q.Vec3.new(x - size, y + size, 0.0), t: 1.0, rgba })
-    f.vertices.push(Vertex { xyz: q.Vec3.new(x + size, y + size, 0.0), s: 1.0, t: 1.0, rgba })
-    f.vertices.push(Vertex { xyz: q.Vec3.new(x + size, y - size, 0.0), s: 1.0, rgba })
+    f.vertices.push(Vertex { xyz: q.Vec3.new(x - size, y - size, 0.0), rgba: tint.rgba, rgba_low: tint.rgba_low })
+    f.vertices.push(Vertex { xyz: q.Vec3.new(x - size, y + size, 0.0), t: 1.0, rgba: tint.rgba, rgba_low: tint.rgba_low })
+    f.vertices.push(Vertex { xyz: q.Vec3.new(x + size, y + size, 0.0), s: 1.0, t: 1.0, rgba: tint.rgba, rgba_low: tint.rgba_low })
+    f.vertices.push(Vertex { xyz: q.Vec3.new(x + size, y - size, 0.0), s: 1.0, rgba: tint.rgba, rgba_low: tint.rgba_low })
     r.finish_dynamic(mut f, c, Surface { shader: r.flare }, first_vertex, first_index)
 }
 
-priv fn flare_byte(x: f32, fog: f32) -> u32 { std.f32.clamp(x * fog, 0.0, 255.0).to_u32() }
+priv fn flare_word(x: f32, fog: f32) -> u16 { std.f32.clamp(x * fog * 257.0, 0.0, 65535.0).to_u16() }

@@ -27,3 +27,13 @@ oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 cg_shadows=2 r_hdr=0
 ce1m7 128.0 -360.0 280.0 90.0 5 777 light=1 r_forceSun=1 cg_shadows=4 looks=256
 islanddm 464.0 16.0 672.0 0.0 5 777 light=1 r_forceSun=1 r_drawSunRays=1
 wrackdm17 -768.0 -448.0 296.0 180.0 5 50000 r_showsky=1 light=0
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 listing=1 r_cubeMapping=1 probes=1 probefile=1
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=4 r_anaglyphMode=1 detail=1
+ce1m7 128.0 -360.0 280.0 90.0 5 777 light=1 looks=0 r_anaglyphMode=8 r_stereoSeparation=20 detail=1
+wrackdm17 632.0 416.0 432.0 0.0 5 1000 light=1 looks=4 r_anaglyphMode=4 r_zproj=100 detail=1
+kaos2 -600.0 456.0 -392.0 0.0 5 12345 light=1 looks=256 r_flares=1 frames=4 detail=1
+oa_shine 896.0 256.0 -360.0 270.0 5 12345 light=1 looks=256 r_flares=1 frames=4 detail=1
+ps9ctf -4224.0 -128.0 288.0 0.0 5 12345 light=1 looks=256 r_flares=1 frames=4 detail=1
+oa_dm7 688.0 -600.0 350.0 270.0 5 12345 light=1 looks=256 r_flares=1 r_flareSize=60 r_flareCoeff=90 frames=4 detail=1
+kaos 0.0 -336.0 -380.0 0.0 5 12345 light=0 looks=256 r_flares=1 frames=4 detail=1
+aggressor 300.0 100.0 100.0 0.0 5 12345 light=0 looks=256 r_flares=1 frames=4 detail=1
