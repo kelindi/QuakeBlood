@@ -1,12 +1,13 @@
-// Compiles every shader program in a real browser: node web/test/shaders.mjs [metal|swiftshader|gl]
+// Compiles every shader program in a real browser: node web/test/shaders.mjs [metal|swiftshader|gl|firefox]
 // Metal is the default on a Mac, where headless Chromium has no WebGL 2 unless told which driver to take.
 import { openBrowser } from './browser.mjs';
+import { openFirefox } from './firefox.mjs';
 import { serve } from '../serve.mjs';
 
 const server = await serve({ port: 0 }), driver = process.argv[2] ?? (process.platform === 'darwin' ? 'metal' : undefined);
 let browser;
 try {
-  browser = await openBrowser({ args: driver ? ['--use-angle=' + driver, '--enable-gpu', '--ignore-gpu-blocklist'] : [] });
+  browser = driver === 'firefox' ? await openFirefox() : await openBrowser({ args: driver ? ['--use-angle=' + driver, '--enable-gpu', '--ignore-gpu-blocklist'] : [] });
   const page = await browser.openPage('http://127.0.0.1:' + server.port + '/check.html');
   const result = await page.until('window.result', 600);
   const { problems, ...facts } = result;

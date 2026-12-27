@@ -1,7 +1,14 @@
 // What the page keeps between visits: the files a game writes (settings, demos, screenshots) in IndexedDB, and
 // the archives it fetched in the browser's cache.
 
-const done = request => new Promise((ok, failed) => { request.onsuccess = () => ok(request.result); request.onerror = () => failed(request.error); });
+export const done = request => new Promise((ok, failed) => { request.onsuccess = () => ok(request.result); request.onerror = () => failed(request.error); });
+
+// Runs work(objectStore) on the database's "files" and waits until the change is on the disk.
+export async function transact(db, work) {
+  const t = db.transaction('files', 'readwrite');
+  work(t.objectStore('files'));
+  await new Promise((ok, failed) => { t.oncomplete = ok; t.onabort = t.onerror = () => failed(t.error ?? new Error('the browser refused')); });
+}
 
 // Files that belong to one base game. Without IndexedDB, as in some private windows, nothing is kept.
 export async function openStore(game, onProblem) {
@@ -14,11 +21,7 @@ export async function openStore(game, onProblem) {
   const range = IDBKeyRange.bound([game], [game, []]);
   const write = async work => {
     if (!db) return;
-    try {
-      const t = db.transaction('files', 'readwrite');
-      work(t.objectStore('files'));
-      await new Promise((ok, failed) => { t.oncomplete = ok; t.onabort = t.onerror = () => failed(t.error); });
-    } catch (error) { onProblem?.('A file could not be kept: ' + (error?.message ?? error)); }
+    try { await transact(db, work); } catch (error) { onProblem?.('A file could not be kept: ' + (error?.message ?? error)); }
   };
   return {
     // [path, bytes] of every file

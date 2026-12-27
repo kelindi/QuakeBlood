@@ -57,3 +57,7 @@ pub const ASK_SAVE: u32 = 6u32
 pub const ASK_REMOVE: u32 = 7u32
 /// Offer the file to the player as a download.
 pub const ASK_GIVE: u32 = 8u32
+/// Print the files the player added to the page, which it keeps between visits.
+pub const ASK_LIST_ADDED: u32 = 9u32
+/// Forget the added file "name".
+pub const ASK_REMOVE_ADDED: u32 = 10u32

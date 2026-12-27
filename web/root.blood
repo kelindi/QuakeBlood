@@ -101,7 +101,7 @@ pub fn qb_file(h: u64, path: [u8], data: [u8]) {
 
 /// Starts or restarts the renderer (vid_restart) for a canvas of this size.
 @export("qb_video")
-pub fn qb_video(h: u64, width: u32, height: u32, float_targets: bool, max_samples: u32, max_size: u32, blocks: u32, depth_clamp: bool) needs { Page } {
+priv fn qb_video(h: u64, width: u32, height: u32, float_targets: bool, max_samples: u32, max_size: u32, blocks: u32, depth_clamp: bool) needs { Page } {
     std.hot.with_box_mut<Engine, ()>(h) { e =>
         register_render_cvars(mut e.vars) catch { q.ComError { message, .. } => print("$message\n") }
         e.video.start(e.vars, mut e.files, render.Gpu { float_targets, max_samples, max_size, blocks, depth_clamp }, width, height)

@@ -1,7 +1,8 @@
 // The jobs the engine leaves to the page (ASK_* in web/page.blood): fetching and keeping files.
 import { ASK, latinOf } from './engine.js';
+import { sizeText } from './added.js';
 
-// host: { engine(), store, network, loadFolder(name) -> true if it brought files, say(text) }
+// host: { engine(), game, store, added, network, loadFolder(name) -> true if it brought files, say(text) }
 export function createJobs(host) {
   const call = (...args) => { if (!host.engine().dead) return host.engine().call(...args); };
   const none = new Uint8Array(0);
@@ -32,6 +33,13 @@ export function createJobs(host) {
     },
     [ASK.SAVE]: (number, path, data) => host.store.save(path, data),
     [ASK.REMOVE]: (number, path) => host.store.remove(path),
+    async [ASK.LIST_ADDED]() {
+      const files = await host.added.list(host.game);
+      host.say(files.map(({ path, file }) => path + ' (' + sizeText(file.size) + ')\n').join('') + files.length + ' added file(s)\n');
+    },
+    async [ASK.REMOVE_ADDED](number, name) {
+      host.say(await host.added.remove(host.game, name) ? name + ' is removed. The game stops using it when the page is loaded again.\n' : 'There is no added file ' + name + '\n');
+    },
     [ASK.GIVE](number, name, data) {
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([data]));

@@ -3,14 +3,15 @@ import { loadEngine, SAY, FRAME, latinOf } from './engine.js';
 import { createVideo } from './video.js';
 import { AudioPlayer } from './audio.js';
 import { createPrograms } from './vm.js';
-import { listGames, loadGame, addFiles } from './files.js';
+import { listGames, loadGame, addFiles, placeFiles, isArchive } from './files.js';
 import { openStore } from './store.js';
+import { openAdded, showAdded } from './added.js';
 import { createNetwork } from './net.js';
 import { createJobs } from './jobs.js';
 import { listenForInput } from './input.js';
 import { listenForTouch } from './touch.js';
 import { createGamepad } from './gamepad.js';
-import { settings } from './settings.js';
+import { settings, commandLines } from './settings.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), wanted = settings();
@@ -44,12 +45,12 @@ async function pixelsCame(id, pixels, width, height) {
   if (!engine.dead) engine.call('qb_jpeg', id, bytes);
 }
 
-let engine, runJob, gameFolders = [], started = false;
+let engine, runJob, added, gameFolders = [], started = false;
 const mounted = new Set();
 const video = createVideo(canvas, { onProblem: problem, onPixels: pixelsCame, followsMode: true });
 const audio = new AudioPlayer();
 const programs = createPrograms();
-const say = text => { if (!engine.dead) engine.call('qb_print', text); };
+const say = text => { if (started && !engine.dead) engine.call('qb_print', text); };
 const network = createNetwork({ onPacket: (from, bytes) => { if (!engine.dead) engine.call('qb_packet', from, bytes); }, onProblem: text => say(text + '\n') });
 // for the tests in web/test, and for trying things in the browser's console
 const show = window.game = { frames: 0, catcher: 0, slowest: 0, work: 0, log: '', problems, video, audio, programs, network, ended: false };
@@ -64,6 +65,7 @@ function end(text) {
   state(text);
   $('progress').hidden = true;
   $('again').hidden = false;
+  if (added) showAdded($('added'), added, wanted.game).catch(error => console.warn(error));
   document.exitPointerLock?.();
 }
 
@@ -136,6 +138,20 @@ function followFullscreen() {
   if (!wants && is) document.exitFullscreen();
 }
 
+// Adds files the player gave the page, and keeps them for the next visit.
+async function takeFiles(files) {
+  const taken = await addFiles(engine, placeFiles(wanted.game, files), megabytes('files'));
+  for (const { path, file } of taken) await added.keep(wanted.game, path, file);
+  return taken;
+}
+
+// Files from earlier visits. One that has gone bad must not keep the others out.
+async function restoreAdded() {
+  for (const kept of await added.list(wanted.game)) {
+    try { await addFiles(engine, [kept], megabytes(kept.path)); } catch (error) { if (engine.dead) throw error; problem(kept.path + ': ' + error.message); }
+  }
+}
+
 function takeDroppedFiles() {
   addEventListener('dragover', event => event.preventDefault());
   addEventListener('drop', async event => {
@@ -143,9 +159,9 @@ function takeDroppedFiles() {
     const files = [...event.dataTransfer.files];
     if (!files.length || !started || engine.dead) return;
     try {
-      const archive = await addFiles(engine, wanted.game, files, megabytes('files'));
-      if (archive !== null) engine.call('qb_folder_ready', 0);
-      say(files.length + ' file(s) added\n');
+      const taken = await takeFiles(files);
+      if (taken.some(f => isArchive(f.path))) engine.call('qb_folder_ready', 0);
+      say(taken.length + ' file(s) added. addedfiles lists them, and removeadded removes one.\n');
     } catch (error) { problem(error.message); }
     state('');
   });
@@ -157,7 +173,7 @@ function chooseFiles() {
   $('progress').hidden = true;
   $('choose').hidden = false;
   return new Promise(done => {
-    const take = files => { if (files.some(f => /\.pk3$/i.test(f.name))) done(files); else state('There was no pk3 file among those.'); };
+    const take = files => { if (files.some(f => isArchive(f.name))) done(files); else state('There was no pk3 file among those.'); };
     for (const id of ['files', 'folder']) $(id).addEventListener('change', event => take([...event.target.files]));
     addEventListener('dragover', event => event.preventDefault());
     addEventListener('drop', event => { event.preventDefault(); if (!started) take([...event.dataTransfer.files]); });
@@ -166,13 +182,15 @@ function chooseFiles() {
 
 async function run() {
   gameFolders = await listGames().catch(() => []);
+  added = show.added = await openAdded(text => { console.warn(text); say(text + '\n'); });
+  wanted.game ||= gameFolders[0] ?? await added.lastGame() ?? '';
+  const isServed = gameFolders.includes(wanted.game);
   let chosen = null;
-  if (!wanted.game && !gameFolders.length || wanted.game && !gameFolders.includes(wanted.game)) {
+  if (!isServed && !(await added.list(wanted.game)).some(f => isArchive(f.path))) {
     chosen = await chooseFiles();
-    const inFolder = chosen.find(f => /\.pk3$/i.test(f.name) && f.webkitRelativePath)?.webkitRelativePath.split('/').at(-2);
+    const inFolder = chosen.find(f => isArchive(f.name) && f.webkitRelativePath)?.webkitRelativePath.split('/').at(-2);
     wanted.game ||= inFolder ?? 'baseq3';
   }
-  wanted.game ||= gameFolders[0];
   engine = show.engine = await loadEngine('quake.wasm', {
     game: wanted.game,
     imports: (e, later) => ({
@@ -198,11 +216,14 @@ async function run() {
   });
   programs.attach(engine.exports);
   const store = show.store = await openStore(wanted.game, text => console.warn(text));
-  runJob = createJobs({ engine: () => engine, store, network, loadFolder, say });
+  runJob = createJobs({ engine: () => engine, game: wanted.game, store, added, network, loadFolder, say });
 
   mounted.add(wanted.game);
-  if (chosen) await addFiles(engine, wanted.game, chosen, megabytes(wanted.game));
-  else await loadGame(engine, wanted.game, megabytes(wanted.game));
+  if (isServed) await loadGame(engine, wanted.game, megabytes(wanted.game));
+  // a mod that the command line names must be there before its settings are read
+  for (const [command, name, folder] of commandLines(wanted.args)) if (command === 'set' && /^fs_(base)?game$/i.test(name)) await loadFolder(folder);
+  await restoreAdded();
+  if (chosen) await takeFiles(chosen);
   // Other folders are fetched when the game changes to them. Until then an empty archive makes them known.
   for (const name of gameFolders) if (!mounted.has(name)) engine.call('qb_file', name + '/none.pk3', new Uint8Array(0));
   for (const [path, bytes] of await store.all()) engine.call('qb_restore', path, bytes);

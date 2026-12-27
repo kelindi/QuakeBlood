@@ -82,7 +82,7 @@ pub fn Video.load_pictures(mut v: Video, mut files: GameFiles, count: u32) -> u3
 
 priv fn Video.load_picture(mut v: Video, mut files: GameFiles, id: u32) needs { Page } {
     let path = v.painter.registry.images.list[id.to_u64()].path.clone()
-    let why = "not found"
+    let why = "missing or damaged"
     let compressed = v.painter.registry.images.settings.compressed_textures
     let found: Option<assets.LoadedTexture> = files.fs.load_texture(path, compressed) catch {
         assets.BadPicture { why: reason } => { why = reason

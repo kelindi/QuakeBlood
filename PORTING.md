@@ -10,7 +10,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | cvar, cmd | q | done | owners of map, demo, bind, rcon... must register their completers |
 | msg | q | part | MSG_ReadDeltaKeyFloat / WriteDeltaKeyFloat (unused in C); change-vector report not compared with C |
 | net_chan, sv_net_chan, cl_net_chan | q | done | |
-| net_ip | q | part | logic done; sockets, DNS, multicast join and local address listing belong to the host, not written yet; SOCKS untested against C |
+| net_ip | q + host | done | sockets, DNS, multicast join and local addresses are in the host; SOCKS untested against C |
 | json.h | q | done | |
 | files, unzip, ioapi, md4 | assets | done | archives also read on demand; FS_FCreateOpenPipeFile is in the host |
 | tr_image_tga, _png, _jpg, _bmp, _pcx, puff | assets | done | |
@@ -27,7 +27,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | be_aas_* including reach and debug | aas | done | not yet run against the real cm and server; per-frame reachability cost unmeasured |
 | be_ai_*, be_ea, be_interface, l_* | bot | done | crouch, ladder, BFG-jump and func_bobbing movement compared only on made-up navigation; unused helpers and debug-only messages left out |
 | tr_shader, tr_shade, tr_shade_calc, tr_noise, tr_cmds, tr_font | render | done | TrueType fonts are off in stock builds |
-| tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | part | 575 programs compile in Chromium on Metal; gfxinfo, modellist, skinlist, exportCubemaps and cubemaps from files to connect; pictures of 9 maps and the main settings nearly equal stock (mean mostly under 0.01 of 255), once both round floats alike; multisampling and sun shadows in portals fixed since, pictures of those not repeated |
+| tr_image, tr_backend, tr_glsl, tr_vbo, tr_fbo, tr_dsa, tr_extensions, tr_init, all 30 GLSL files | render | done | 575 programs compile in Chromium and Firefox; pictures of 9 maps and the main settings nearly equal stock (mean mostly under 0.01 of 255) once both round floats alike; r_vertexLight not compared |
 | tr_postprocess, tr_flares, tr_shadows, sun shadows, SSAO, HDR tonemap, bokeh, cubemaps, normal/parallax/specular/PBR modes | render + world | part | 47 frames equal C, with stereo, flares, multisampling and portals; flare fades arrive a frame or two late; r_stereoEnabled, and the normal, deluxe, specular, shadow and cube image slots, not compared |
 | tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | done | draw lists equal gl2 on 29 frames; stereo and flares not compared with C |
 | tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | done | MDR and IQM compared on synthetic models only |
@@ -39,7 +39,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | cl_avi (video recording) | client | done | files byte for byte equal to C; the page does not offer it yet |
 | cl_http_* | web | done | fetch; the download address must allow other origins |
 | libmumblelink | - | out | shares memory with a native Mumble app; a browser page cannot |
-| sdl_*, qal | web | part | checked in headless Chromium and WebKit; pointer lock, voice, pasting, file picker, real gamepads and touch screens not checked; Firefox not tried |
+| sdl_*, qal | web | part | plays in headless Chromium, WebKit and Firefox; pointer lock, real microphones, gamepads and touch screens not checked; 2 to 4 short sound dropouts around map loads; dropped files are kept between visits |
 | sys_main, sys_unix, con_tty, con_log, null_* | host | part | works on macOS arm64 and compared with ioq3ded; Linux only compiled, never linked or run; archives read on demand (25 MB with four bots and a player; ioq3ded 28 MB with four bots); heartbeats and downloads not tested over the network; host/socks.blood repeats q.Socks for want of a constructor |
 | sys_win32, con_win32, sys_osx, sys_autoupdater, sys_loadlib, asm/* | - | out | platform glue with no counterpart; asm speedups are covered by ordinary code |
 | renderergl1 | render | done | its looks are settings: r_classicMipMaps, r_classicLights |

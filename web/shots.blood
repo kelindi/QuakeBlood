@@ -27,17 +27,27 @@ pub const READ_VIDEO_JPEG: u32 = 4u32
 const COMMAND_SCREENSHOT: u32 = 1000 // server.HOST_COMMANDS
 const COMMAND_SCREENSHOT_JPEG: u32 = 1001
 const COMMAND_SAVE_FILE: u32 = 1002
+const COMMAND_ADDED_FILES: u32 = 1003
+const COMMAND_REMOVE_ADDED: u32 = 1004
 
 pub fn add_shot_commands(mut c: q.Commands) {
     c.add("screenshot", COMMAND_SCREENSHOT)
     c.add("screenshotJPEG", COMMAND_SCREENSHOT_JPEG)
     c.add("savefile", COMMAND_SAVE_FILE)
+    c.add("addedfiles", COMMAND_ADDED_FILES)
+    c.add("removeadded", COMMAND_REMOVE_ADDED)
 }
 
-/// R_ScreenShot_f, R_ScreenShotJPEG_f, and savefile, which hands a file of the game's to the player as a download.
+/// R_ScreenShot_f and R_ScreenShotJPEG_f; savefile, which hands a file of the game's to the player as a download;
+/// addedfiles and removeadded, for the files the player gave the page.
 pub fn Game.shot_command(mut g: Game, id: u32, line: [u8]) needs { Page } {
     let words = q.Args.new()
     words.tokenize(line)
+    if id == COMMAND_ADDED_FILES { return Page.ask(ASK_LIST_ADDED, 0, "", "") }
+    if id == COMMAND_REMOVE_ADDED {
+        if words.argc() != 2 { return g.c.print("usage: removeadded <file>, as addedfiles shows it\n") }
+        return Page.ask(ASK_REMOVE_ADDED, 0, words.argv(1), "")
+    }
     if id == COMMAND_SAVE_FILE { return g.give_file(q.text(words.argv(1))) }
     let jpeg = id == COMMAND_SCREENSHOT_JPEG
     let word = q.text(words.argv(1))

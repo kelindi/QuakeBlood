@@ -55,22 +55,32 @@ export async function loadGame(engine, game, onProgress, base = 'data/') {
   });
 }
 
-// Mounts files the player chose or dropped. A file from a chosen folder says so in webkitRelativePath; others go
-// into "game". Gives the folder of the first archive, or null when there was none.
-export async function addFiles(engine, game, files, onProgress) {
-  const total = files.reduce((n, f) => n + f.size, 0);
-  let got = 0, first = null;
-  for (const file of files) {
+// The place of files the player chose or dropped: [{ path, file }], with a path from above the game folders. A file
+// from a chosen folder says where it was in webkitRelativePath; others go into "game".
+export function placeFiles(game, files) {
+  return files.map(file => {
     const parts = (file.webkitRelativePath || file.name).split('/').filter(p => p && p !== '.');
-    const count = n => onProgress?.(got += n, total);
-    if (/\.pk3$/i.test(file.name)) {
-      const folder = parts.length > 1 ? parts.at(-2) : game;
-      if (await mountPak(engine, folder, file.name, file.size, file.stream(), count)) first ??= folder;
-      continue;
-    }
-    const path = parts.length > 1 ? parts.join('/') : game + '/' + (/\.dm_\d+$/i.test(file.name) ? 'demos/' : '') + file.name;
-    engine.call('qb_file', path, new Uint8Array(await file.arrayBuffer()));
-    count(file.size);
-  }
-  return first;
+    if (/\.pk3$/i.test(file.name)) return { path: (parts.length > 1 ? parts.at(-2) : game) + '/' + file.name, file };
+    return { path: parts.length > 1 ? parts.join('/') : game + '/' + (/\.dm_\d+$/i.test(file.name) ? 'demos/' : '') + file.name, file };
+  });
 }
+
+// Brings placed files into the engine, and gives those that it took.
+export async function addFiles(engine, placed, onProgress) {
+  const total = placed.reduce((n, { file }) => n + file.size, 0), taken = [];
+  let got = 0;
+  const count = n => onProgress?.(got += n, total);
+  for (const { path, file } of placed) {
+    if (isArchive(path)) {
+      const [folder, name] = path.split('/');
+      if (!await mountPak(engine, folder, name, file.size, file.stream(), count)) continue;
+    } else {
+      engine.call('qb_file', path, new Uint8Array(await file.arrayBuffer()));
+      count(file.size);
+    }
+    taken.push({ path, file });
+  }
+  return taken;
+}
+
+export const isArchive = path => /\.pk3$/i.test(path);

@@ -49,7 +49,8 @@ export function listenForInput(canvas, engine, now) {
   addEventListener('blur', release);
   document.addEventListener('paste', event => {
     if (engine.dead) return;
-    engine.call('qb_clipboard', event.clipboardData.getData('text'));
+    // the first line, as Sys_GetClipboardData gives
+    engine.call('qb_clipboard', /[^\n\r\b]+/.exec(event.clipboardData.getData('text'))?.[0] ?? '');
     character(22);
   });
 

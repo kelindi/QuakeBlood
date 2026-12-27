@@ -5,6 +5,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 #loading { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none }
 #loading button, #loading label { pointer-events: auto }
 #loading label { display: block; margin: 8px }
+#added { margin-top: 24px; max-height: 50vh; overflow: auto; pointer-events: auto }
 #loading [hidden], #loading[hidden] { display: none }
 #touch button { position: fixed; width: 72px; height: 72px; border: 1px solid #fff6; border-radius: 50%; background: #0004; color: #fffc; font: inherit; touch-action: none; user-select: none; -webkit-user-select: none }
 #touch .fire { right: 24px; bottom: 32px; width: 92px; height: 92px }
