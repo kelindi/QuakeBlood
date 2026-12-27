@@ -86,10 +86,12 @@ impl Files for NoFiles {
 
 test "every map loads" {
     provide { std.sys.Host } {
-        for entry in std.sys.Fs.list("${q.GAME_DATA}/maps")? {
-            if !entry.name.ends_with(".bsp") { continue }
-            let name = entry.name
-            let data = std.sys.Fs.read("${q.GAME_DATA}/maps/$name")?
+        let paks = sample_paks()?
+        let names: Vec<str> = []
+        for p in paks.fs.paks { for e in p.entries { if e.name.starts_with("maps/") && e.name.ends_with(".bsp") && !names.contains(e.name) { names.push(e.name.clone()) } } }
+        assert names.len() >= 72
+        for name in names {
+            let data = paks.fs.read_file(name)? ?? []
             let m = TestMaterials {}
             let files = NoFiles {}
             let w = World.load(name, data, Config {}, [], sine_table(), mut files, mut m)?

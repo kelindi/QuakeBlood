@@ -10,5 +10,3 @@ pub const TEAM_ARENA_QVM_DIR: str = ".reference/build/Release/missionpack/vm"
 /// OpenArena 0.8.8 (GPL), a free game on the Quake 3 engine: baseoa/*.pk3 and missionpack/*.pk3.
 /// 100 maps with bot data, models, shaders, sounds, Ogg music, QVMs and recorded demos.
 pub const OPENARENA: str = ".reference/openarena/data/openarena-0.8.8"
-/// Sample maps, models, textures and sounds from a third-party Quake 3 mod. Test content only.
-pub const GAME_DATA: str = ".reference/sample/baseq3"

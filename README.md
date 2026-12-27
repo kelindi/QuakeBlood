@@ -46,7 +46,6 @@ Many tests also read files that are not in this repository. Put them in `.refere
 | `.reference/ioq3` | the ioquake3 sources, upstream commit 2d3151f |
 | `.reference/build/Release` | a Release build of them, with `baseq3/vm` and `missionpack/vm` |
 | `.reference/openarena/data/openarena-0.8.8` | OpenArena 0.8.8, unpacked |
-| `.reference/sample/baseq3` | loose files of a mod that is not public; the few tests that read them fail without it |
 
 Then run `sh aas/oracle/unpack.sh` once. Without these files, the tests that need them fail with `IoError`.
 

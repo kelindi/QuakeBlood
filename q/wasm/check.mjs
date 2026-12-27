@@ -70,9 +70,8 @@ async function run(bytes) {
   const { exports: e } = await WebAssembly.instantiate(module, imports)
   e.__wasm_call_ctors?.()
   // every file the tests read, under the name they use
-  const data = /GAME_DATA: str = "(.*)"/.exec(readFileSync(join(source, 'paths.blood'), 'utf8'))[1]
   const files = readdirSync(join(source, 'oracle/expected')).map((f) => 'q/oracle/expected/' + f)
-  files.push('q/oracle/script.txt', data + '/maps/onrail.bsp')
+  files.push('q/oracle/script.txt', 'out/aas-maps/oa_dm1.bsp')
   const blob = Buffer.concat(files.map((f) => {
     const d = readFileSync(resolve(dirname(source), f))
     return Buffer.concat([Buffer.from(f + ' ' + d.length + '\n'), d])

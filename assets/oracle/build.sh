@@ -6,9 +6,8 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 path() { sed -n "s/^pub const $1: str = \"\(.*\)\"/\1/p" "$HERE/../../q/paths.blood"; }
-SRC=$(path C_SOURCE)
-OA=$(path OPENARENA)
-SAMPLE=$(path GAME_DATA)
+SRC=$PWD/$(path C_SOURCE)
+OA=$PWD/$(path OPENARENA)
 OUT=$(cd "$HERE/../fixtures" && pwd)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -67,7 +66,11 @@ cc craft_*.o renderercommon_tr_image_jpg.c.o thirdparty_jpeg-9f_*.o qcommon_q_ma
 ./craft "$OUT"
 ./oracle files "$OA" "$T/home" "$OUT" baseoa
 ./oracle openarena "$OA" "$T/home" "$OUT" baseoa "for p in '$OA'/baseoa/*.pk3; do unzip -Z1 \"\$p\"; done" mips
-# the sample mod's loose folder, for its PNG files
-mkdir -p "$T/sample"
-ln -s "$SAMPLE" "$T/sample/sample"
-./oracle sample "$T/sample" "$T/home" "$OUT" sample "cd '$SAMPLE' && find . -type f | sed 's/^\.\///'"
+# made-up PNG files, as OpenArena has only a few
+rm -rf "$OUT/png"
+python3 -I "$HERE/make_png.py" "$OUT/png"
+mkdir -p "$T/loose/loose"
+cp "$OUT"/png/*.png "$T/loose/loose/"
+echo > "$T/loose/loose/default.cfg" # the file system wants one
+./oracle png "$T/loose" "$T/home" "$OUT" loose "cd '$OUT/png' && find . -type f | sed 's/^\.\///'"
+rm "$OUT/sounds_png.txt" # there are none

@@ -18,7 +18,7 @@ test "tokens" {
 
 test "reads a real map header" {
     provide { std.sys.SystemFs } {
-        let data = std.sys.Fs.read("${GAME_DATA}/maps/onrail.bsp")?
+        let data = std.sys.Fs.read("out/aas-maps/oa_dm1.bsp")?
         assert read_i32(data, 4) == 46
     }
 }

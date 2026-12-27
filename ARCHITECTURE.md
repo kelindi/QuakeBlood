@@ -45,6 +45,6 @@ A port of the Quake 3 engine (ioquake3) to Blood, running in the browser as WebA
 
 ## Testing
 
-Tests sit beside the code and use the sample content through `q.GAME_DATA`. Where numbers matter, compare against the C engine: compile the relevant C files with Apple clang into a small program under `<package>/oracle/`, have it print results for fixed inputs, commit its output as a fixture, and assert Blood gives the same. Check in the oracle source and how to rebuild it.
+Tests sit beside the code and use OpenArena through `q.OPENARENA`. Where numbers matter, compare against the C engine: compile the relevant C files with Apple clang into a small program under `<package>/oracle/`, have it print results for fixed inputs, commit its output as a fixture, and assert Blood gives the same. Check in the oracle source and how to rebuild it.
 
 Toolchain: `source tools/env.sh`. Native work uses Apple clang (don't set BLOOD_CC); `qb_wasm` builds the browser module.
