@@ -201,7 +201,8 @@ priv fn Registry.emit(r: Registry, mut f: Frame, c: Context, s: Surface, handle:
         view: current_view(f)
     }
     if d.pass_count > 0 { f.draws.push(d) }
-    f.last = key
+    // a material without passes left no draw that the batch's next range could join
+    f.last = if d.pass_count > 0 { key } else { Batch {} }
     if c.depth_fill || (!r.settings.show_tris && !r.settings.show_normals) { return }
     // these go between surfaces, so nothing can join this draw any more
     f.last = Batch {}

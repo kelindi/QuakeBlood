@@ -701,7 +701,7 @@ export function createBackend(canvas, hooks = {}) {
     const mesh = draws[at], first = draws[at + 1], count = draws[at + 2], firstPass = draws[at + 3], matrix = draws[at + 5], flags = draws[at + 7];
     const m = mesh === 0 ? live.dynamic : meshes.get(mesh);
     if (!m) { problem('draw list names mesh ' + mesh + ', which was never uploaded'); return; }
-    if (first + count > m.count) { problem('draw list reads past the end of mesh ' + mesh); return; }
+    if (first + count > m.count) { problem('draw list reads past the end of mesh ' + mesh + ': ' + first + ' + ' + count + ' of ' + m.count); return; }
     if (live.state.mesh !== m) { gl.bindVertexArray(m.vao); live.state.mesh = m; }
     setCull(draws[at + 6]);
     setDrawFlags(flags);

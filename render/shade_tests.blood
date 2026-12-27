@@ -60,6 +60,18 @@ test "surfaces that share everything share a draw" {
     assert f.draws[2].index_count == 6 && f.draws[3].first_index == 30
 }
 
+test "a material without passes lends no draw to its next range" {
+    let r = small_registry("nothing\n{\n    surfaceparm nolightmap\n}\n")
+    let f = Frame {}
+    let c = Context {}
+    let sh = r.find_shader("nothing", LIGHTMAP_NONE, true)
+    r.draw_surface(mut f, c, Surface { shader: r.find_shader("textures/a.tga", 0, true) }, square(), SQUARE)
+    let mesh = square()
+    r.draw_mesh(mut f, c, Surface { shader: sh }, MeshRange { mesh: 3, first_index: 0, index_count: 3 }, mesh, SQUARE)
+    r.draw_mesh(mut f, c, Surface { shader: sh }, MeshRange { mesh: 3, first_index: 30, index_count: 3 }, mesh, SQUARE)
+    assert f.draws.len() == 1 && f.passes.len() == 1
+}
+
 test "an animated material on a mesh needs no vertices, a bent one gets a copy" {
     let r = small_registry("""
 scrolling
