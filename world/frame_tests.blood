@@ -76,6 +76,17 @@ test "without visibility data every leaf shows" {
     }
 }
 
+test "a missing model shows nothing where the game asks for that" {
+    let m = TestMaterials {}
+    let r = Renderer.new(Config { hide_missing_models: true })
+    r.begin_frame()
+    r.clear_scene()
+    r.add_entity(RefEntity { model: 12345, origin: q.Vec3.new(50.0, 0.0, 0.0) })
+    let out = render.Frame {}
+    r.render_scene(RefDef { width: 64, height: 64, flags: RDF_NOWORLDMODEL }, mut m, mut out)?
+    assert m.emitted.len() == 0 && m.specials.len() == 0 && out.indices.len() == 0
+}
+
 test "a missing model shows three coloured lines" {
     let m = TestMaterials {}
     let r = Renderer.new(Config {})

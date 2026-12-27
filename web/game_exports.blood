@@ -15,7 +15,7 @@ priv fn qb_start(h: u64, command_line: [u8], random: [u8], width: u32, height: u
         provide { Compiled, assets.PakSource.None } {
             let settings = GameSettings {
                 base_game: e.base_game.clone(), command_line: command_line.to_vec(), random: random.to_vec(), width, height
-                gpu: render.Gpu { float_targets, max_samples, max_size, blocks, depth_clamp }, sound_rate
+                gpu: render.Gpu { float_targets, max_samples, max_size, blocks, depth_clamp }, sound_rate, options: e.options
             }
             let done = try e.start_game(settings, now)
             !stopped(move done)
@@ -130,7 +130,31 @@ pub fn qb_packet(h: u64, from: [u8], data: [u8]) needs { Page, Programs } {
     std.hot.with_box_mut<Engine, ()>(h) { e =>
         if e.game.is_empty() { return }
         let .Found { adr, .. } = q.NetAdr.parse(from, .Any, 3) else { return }
-        provide { Compiled } { let _ = stopped(try e.game[0].c.receive(adr, data)) }
+        provide { Compiled, assets.PakSource.None } { let _ = stopped(try e.game[0].receive(adr, data)) }
+    }
+}
+
+/// The player at this address has left without a word, as the page noticed.
+@export("qb_gone")
+pub fn qb_gone(h: u64, from: [u8]) needs { Page, Programs } {
+    std.hot.with_box_mut<Engine, ()>(h) { e =>
+        if e.game.is_empty() { return }
+        let .Found { adr, .. } = q.NetAdr.parse(from, .Any, 3) else { return }
+        provide { Compiled, assets.PakSource.None } { let _ = stopped(try e.game[0].gone(adr)) }
+    }
+}
+
+/// Sets one of the Options by name, before qb_start. False if there is no such option, or it can't have this value.
+@export("qb_option")
+pub fn qb_option(h: u64, name: [u8], value: u32) -> bool {
+    std.hot.with_box_mut<Engine, bool>(h) { e =>
+        match q.text(name) {
+            "weapons" => { e.options.limits = q.Limits.new(value.to_u64()) catch { q.ComError { .. } => return false } }
+            "silent_missing" => { e.options.silent_missing = value != 0 }
+            "hide_missing_models" => { e.options.hide_missing_models = value != 0 }
+            _ => return false
+        }
+        true
     }
 }
 

@@ -117,7 +117,7 @@ fn Renderer.add_entity_surface<M: Materials>(mut r: Renderer, m: M, i: u64) {
         .Model => {
             if r.models.get(e.model).kind != ModelKind.Bad {
                 r.add_model(m, i, number, personal && !r.view.shadow_map && !r.view.depth_shadow)
-            } else if !personal {
+            } else if !personal && !r.config.hide_missing_models {
                 r.add_surf(m.info(0), number, 0, DrawSurf { shader: 0, kind: .Axis })
             }
         }

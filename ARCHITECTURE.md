@@ -6,7 +6,9 @@ A port of the Quake 3 engine (ioquake3) to Blood, running in the browser as WebA
 
 **Reference:** unmodified ioquake3 at `q.C_SOURCE` (upstream commit 2d3151f) is the specification. Match its behaviour exactly, including quirks that mods rely on. Built copies, including the native client and `ioq3ded`, are in `.reference/build/Release`.
 
-**No game-specific behaviour.** Where a mod could reasonably need different limits (for example 32 weapons instead of 16), put the number in one settings struct whose defaults are stock Quake 3, and never name a game in code.
+**No game-specific behaviour.** Where a mod could reasonably need different limits (for example 32 weapons instead of 16), put the number in one settings struct whose defaults are stock Quake 3, and never name a game in code. A page sets these with `qb_option` before `qb_start` (`Options` in `web/game.blood`): `weapons`, `silent_missing`, `hide_missing_models`. The native server takes `+set com_maxWeapons 32`.
+
+**Playing over the page's own network.** A page may host a match: `qb_packet` gives a datagram to the server if one runs there, otherwise to the client, and `qb_gone` drops the player at an address the page has lost.
 
 ## Packages
 

@@ -306,6 +306,16 @@ priv fn drop_client(mut s: Server, i: u64, reason: str) needs { vm.Native, asset
     if connected_clients(s) == 0 { s.next_heartbeat = -9999999 }
 }
 
+/// Drops whoever plays from this address: the host knows that the way there is gone.
+pub fn Server.drop_address(mut s: Server, from: q.NetAdr) needs { vm.Native, assets.PakSource } {
+    if s.com.stopped || !s.com.started || int_of(s, s.cv.server_running) == 0 { return }
+    for i in 0..max_clients(s) {
+        if s.clients[i].state == .Free || s.clients[i].state == .Zombie || s.clients[i].is_bot() || !from.same(s.clients[i].link.chan.remote) { continue }
+        guard(mut s, try drop_client(mut s, i, "disconnected"))
+        return
+    }
+}
+
 /// SV_UserinfoChanged: reads what the server itself needs from a client's settings.
 priv fn userinfo_changed(mut s: Server, i: u64) needs { vm.Native, assets.PakSource } fails { q.ComError } {
     let info = s.clients[i].userinfo.clone()

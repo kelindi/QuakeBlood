@@ -43,6 +43,8 @@ pub struct Config {
     pub sound_rate: u32 = 48000u32
     /// Play nothing for a missing sound file instead of the default sound (sound.Config).
     pub silent_missing: bool = false
+    /// Draw nothing for a missing model file instead of three coloured lines (world.Config).
+    pub hide_missing_models: bool = false
     /// The largest texture the host can upload, and what else its graphics can do.
     pub max_texture_size: u32 = 4096u32
     pub gpu: render.Gpu = render.Gpu {}

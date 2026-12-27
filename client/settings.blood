@@ -25,6 +25,7 @@ fn Client.world_config(c: Client) -> world.Config {
         cube_mapping: c.on("r_cubeMapping"), cubemap_size: std.num.max(v.integer("r_cubemapSize"), 1), stereo_separation: v.value("r_stereoSeparation"), face_plane_cull: c.on("r_facePlaneCull")
         dynamic_light: c.on("r_dynamiclight"), draw_entities: c.on("r_drawentities"), draw_world: c.on("r_drawworld")
         marks_on_triangle_meshes: c.on("r_marksOnTriangleMeshes"), screen_height: c.config.height.to_i32(), depth_clamp: c.config.gpu.depth_clamp
+        hide_missing_models: c.config.hide_missing_models
     }
 }
 

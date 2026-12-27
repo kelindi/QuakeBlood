@@ -12,6 +12,16 @@ pub struct GameSettings {
     pub height: u32 = 480u32
     pub gpu: render.Gpu = render.Gpu {}
     pub sound_rate: u32 = 48000u32
+    pub options: Options = Options {}
+}
+
+/// Where a game may differ from stock Quake 3. The page sets these with qb_option before the game starts.
+@derive(Copy, Eq)
+pub struct Options {
+    /// Sizes the game's programs were compiled with.
+    pub limits: q.Limits = q.Limits {}
+    pub silent_missing: bool = false
+    pub hide_missing_models: bool = false
 }
 
 const VERSION: str = "ioq3 1.36 blood"
@@ -54,7 +64,7 @@ priv fn player_vars() -> Vec<(str, str, u32)> {
 pub fn Game.start(settings: GameSettings, move fs: assets.Vfs, now: i32) -> Game needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     let seed: u64 = 1
     for i in 0..std.num.min(settings.random.len(), 8) { seed = (seed << 8) | settings.random[i].to_u64() }
-    let own = server.Settings { base_game: settings.base_game.clone(), version: VERSION, config_file: CONFIG_FILE, seed }
+    let own = server.Settings { base_game: settings.base_game.clone(), version: VERSION, config_file: CONFIG_FILE, limits: settings.options.limits, seed }
     let s = server.Server.new(move own, move fs)?
     s.net.now = now
     s.init(settings.command_line)
@@ -73,6 +83,7 @@ pub fn Game.start(settings: GameSettings, move fs: assets.Vfs, now: i32) -> Game
         base_game: settings.base_game.clone(), game_name: s.settings.game_name.clone(), version: VERSION, config_file: CONFIG_FILE
         width: settings.width, height: settings.height, sound_rate: settings.sound_rate, max_texture_size: settings.gpu.max_size, gpu: settings.gpu
         game_vars: player_vars(), loading_pictures: 1
+        limits: settings.options.limits, silent_missing: settings.options.silent_missing, hide_missing_models: settings.options.hide_missing_models
     }
     let none = assets.Vfs.new("none") catch { _ => fail q.ComError { fatal: true, message: "no file system" } }
     let spare = q.Cvars.new()
@@ -128,6 +139,26 @@ pub fn Game.trade(mut g: Game) {
 pub fn Game.kill_server(mut g: Game, why: str) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
     g.trade()
     g.s.shutdown_server(why)
+    g.trade()
+    g.answer_notes()?
+}
+
+/// A datagram from another machine. As in Com_EventLoop, it is the server's if one runs here.
+pub fn Game.receive(mut g: Game, from: q.NetAdr, data: [u8]) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
+    if g.c.vars.integer("sv_running") == 0 { return g.c.receive(from, data)? }
+    // the server stands still while the client loads; whoever sent this will send again
+    if g.c.is_loading() { return }
+    g.trade()
+    g.s.receive(from, data)
+    g.trade()
+    g.answer_notes()?
+}
+
+/// The page lost its connection to another player: the server need not wait for a timeout.
+pub fn Game.gone(mut g: Game, from: q.NetAdr) needs { Page, Programs, vm.Native, assets.PakSource } fails { q.ComError } {
+    if g.c.vars.integer("sv_running") == 0 { return }
+    g.trade()
+    g.s.drop_address(from)
     g.trade()
     g.answer_notes()?
 }

@@ -250,6 +250,8 @@ pub struct Config {
     pub cascade_bias: f32 = 0.0
     /// The graphics card can clamp depth (glRefConfig.depthClamp).
     pub depth_clamp: bool = true
+    /// Not in C, which draws three coloured lines where a model's file is missing: draw nothing.
+    pub hide_missing_models: bool = false
     pub force_auto_exposure: bool = false
     pub force_auto_exposure_range: [f32; 2] = [-2.0, 2.0]
     pub force_tone_map: bool = false

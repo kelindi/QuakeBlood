@@ -64,8 +64,10 @@ priv fn run() -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.
         for game in [base_game.clone(), startup_value(line, "fs_basegame") ?? "", startup_value(line, "fs_game") ?? ""] { disk.add_game(mut fs, game) }
         std.sys.Stdio.eprintln("${disk.log}\n----------------------")
         disk.log.clear()
+        // a mod may have been compiled with a larger MAX_WEAPONS
+        let weapons = if startup_value(line, "com_maxWeapons") is .Some(n) { q.atoi(n) } else { q.MAX_WEAPONS.to_i32() }
         let settings = server.Settings {
-            dedicated: 1, base_game: base_game.clone(), standalone: is_standalone(fs, base_game), version: "$VERSION ${system_name()}-${processor_name()}", product: PRODUCT, seed: random_seed(),
+            limits: q.Limits.new(std.num.max(weapons, 0).to_u64())?, dedicated: 1, base_game: base_game.clone(), standalone: is_standalone(fs, base_game), version: "$VERSION ${system_name()}-${processor_name()}", product: PRODUCT, seed: random_seed(),
         }
         server.Server.new(move settings, move fs)?
     } catch {

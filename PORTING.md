@@ -32,7 +32,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | tr_bsp, tr_world, tr_curve, tr_main, tr_scene, tr_light, tr_marks, tr_sky, tr_surface | world | done | draw lists equal gl2 on 29 frames; stereo and flares not compared with C |
 | tr_model, tr_mesh, tr_model_iqm, tr_animation (MDR) | world | done | MDR and IQM compared on synthetic models only |
 | common | server | done | journal byte-identical with C; meminfo, zone and hunk logs, CD keys left out; com_speeds accepted but not timed |
-| sv_* | server | done | equal to C on 45 scripts; compared with ioq3ded over UDP; heartbeats and authorization never tried against a master server; sv_rankings left out |
+| sv_* | server | done | `Server.drop_address` is new, for a host that knows a player's connection is gone; equal to C on 45 scripts; compared with ioq3ded over UDP; heartbeats and authorization never tried against a master server; sv_rankings left out |
 | sv_rankings | - | out | needs the closed GRank library, which no longer exists; not compiled by ioquake3 either |
 | cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | done | equal to C on 11 demos and one long key, console and chat session; minimize left out; stock ui.qvm opens its menus over OpenArena's files |
 | cl_cin (RoQ video, in-world video shaders) | client | done | |

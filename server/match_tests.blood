@@ -145,6 +145,24 @@ priv layer Failing(left: u64): assets.PakSource needs { std.sys.Fs } {
 }
 
 /// Plays a download, which begins at 7200, from an archive that can be read "reads" more times after "from".
+test "whoever plays from a lost address is dropped, and nobody else" {
+    provide { std.sys.Host, PakFiles, Interpreted } {
+        let m = play("server/oracle/scripts/more/second.txt", "server/oracle/fixtures/more/handles.txt", .None, [], .None, .None)?
+        let playing: Vec<u64> = []
+        for i in 0..m.s.clients.len() { if m.s.clients[i].state == .Active { playing.push(i) } }
+        let far: Vec<u64> = []
+        for i in playing { if !m.s.clients[i].is_bot() && !m.s.clients[i].link.chan.remote.is_local() { far.push(i) } }
+        assert far.len() == 1 && playing.len() > 1
+        let from = m.s.clients[far[0]].link.chan.remote
+        m.s.drop_address(from)
+        assert m.s.clients[far[0]].state == .Zombie
+        for i in playing { if i != far[0] { assert m.s.clients[i].state == .Active } }
+        // once is enough
+        m.s.drop_address(from)
+        assert m.s.clients[far[0]].state == .Zombie
+    }
+}
+
 priv fn cut_download(left: u64, from: i32, reads: u64) -> Match needs { std.sys.Fs, vm.Native, assets.PakSource }
     fails { std.sys.IoError, assets.FsError, assets.BadPak, q.ComError } {
     let script = std.text.join([

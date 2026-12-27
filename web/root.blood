@@ -8,6 +8,7 @@ pub struct Engine {
     pub video: Video
     pub viewer: Viewer = Viewer {}
     pub base_game: str
+    pub options: Options = Options {}
     /// None or one. It takes over the files from "files" when it starts.
     pub game: Vec<Game> = []
 }
