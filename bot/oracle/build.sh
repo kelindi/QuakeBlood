@@ -8,7 +8,7 @@
 # Sources are copied to a temporary folder first; nothing is written next to them.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-root=${REFERENCE:-.reference}
+root=${REFERENCE:-$here/../../.reference}
 engine=$root/ioq3
 arena=$root/openarena/data/openarena-0.8.8
 out=${OUT:-$here/fixtures}

@@ -4,7 +4,7 @@
 #   client/oracle/build.sh OUTDIR [fixture]
 set -e
 here=${0:A:h}; root=${here:h:h}; out=${1:?output directory}; mkdir -p $out/src; out=${out:A}
-code=.reference/ioq3/code
+code=$root/.reference/ioq3/code
 rm -rf $out/src; mkdir -p $out/src
 cp -R $code/{client,qcommon,sys,renderercommon,ui,cgame,game,botlib} $out/src/
 cp $here/*.c $here/*.h(N) $out/src/client/
@@ -17,12 +17,12 @@ if [[ $2 == fixture ]]; then
   python3 -I $here/keys.py > $here/keys.script; $out/keys_oracle $here/keys.script > $here/keys.txt
   $out/avi_oracle $here/jpeg.avi 1 1; $out/avi_oracle $here/raw.avi 0 0
   # zz-extra.pk3 is a made-up archive for the download tests: botfiles/rnd.c from OpenArena and two files of its own.
-  data=.reference/openarena/data/openarena-0.8.8
+  data=$root/.reference/openarena/data/openarena-0.8.8
   mkdir -p $out/demos
   for p in baseoa/pak6-misc baseoa/pak6-patch088 missionpack/mp-pak0; do unzip -oqj $data/$p.pk3 'demos/*' -d $out/demos; done
   for d in $out/demos/*.dm_*; do $out/parse_oracle $d > $here/${d:t}.txt; done
   for n in 1 2 3 4; do $out/cin_oracle make $n $here/random$n.roq; $out/cin_oracle run $here/random$n.roq > $here/random$n.txt; done
   mkdir -p $out/pak
-  unzip -oqj .reference/openarena/data/openarena-0.8.8/baseoa/pak6-misc.pk3 video/idlogo.RoQ -d $out/pak
+  unzip -oqj $root/.reference/openarena/data/openarena-0.8.8/baseoa/pak6-misc.pk3 video/idlogo.RoQ -d $out/pak
   $out/cin_oracle run $out/pak/idlogo.RoQ > $here/idlogo.txt
 fi

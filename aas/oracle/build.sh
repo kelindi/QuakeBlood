@@ -6,7 +6,7 @@
 # the maps that unpack.sh puts in out/aas-maps.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-src=${ENGINE_CODE:-.reference/ioq3/code}
+src=${ENGINE_CODE:-$here/../../.reference/ioq3/code}
 maps=${MAPS:-$here/../../out/aas-maps}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/aas-oracle.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT

@@ -18,7 +18,7 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | r_imageUpsample paths (tr_image) | assets | done | |
 | JPEG and PNG writing (screenshots, avi) | assets | done | |
 | snd_codec, _wav, _ogg, _opus | assets | done | |
-| snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | done | not yet run in a real browser; host must act on s_initsound and device choice; 8-bit, mono and multichannel device formats and s_alDriver dropped (Web Audio decides) |
+| snd_main, snd_dma, snd_mix, snd_mem, snd_openal | sound | done | 30 seconds of a demo recorded from the base mixer in the browser match stock (levels within 0.3 dB; no further from stock than stock is from itself when it starts recording later); the default OpenAL-style mixer is compared only on scripted scenes; 8-bit, mono and multichannel device formats and s_alDriver dropped (Web Audio decides) |
 | snd_adpcm, snd_wavelet (and mu-law) | sound | done | |
 | VoIP (client, server, Opus encode, mixing, targeting) | sound + client + server + web | done | voice packets byte-identical with libopus 1.5.2, no error correction; two Chromium pages heard each other through quake-ded with a made-up microphone; no real microphone, no voice in WebKit tried |
 | cm_* | cm | done | |
@@ -34,13 +34,13 @@ A row is `done` only when it is on `main`, tested, and has no known gaps. `part`
 | common | server | done | journal byte-identical with C; meminfo, zone and hunk logs, CD keys left out; com_speeds accepted but not timed |
 | sv_* | server | done | equal to C on 45 scripts; compared with ioq3ded over UDP; heartbeats and authorization never tried against a master server; sv_rankings left out |
 | sv_rankings | - | out | needs the closed GRank library, which no longer exists; not compiled by ioquake3 either |
-| cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | done | equal to C on 11 demos and one long key, console and chat session; minimize left out; stock ui.qvm not tried |
+| cl_main, cl_parse, cl_cgame, cl_ui, cl_input, cl_keys, cl_console, cl_scrn | client | done | equal to C on 11 demos and one long key, console and chat session; minimize left out; stock ui.qvm opens its menus over OpenArena's files |
 | cl_cin (RoQ video, in-world video shaders) | client | done | |
 | cl_avi (video recording) | client | done | files byte for byte equal to C; the page does not offer it yet |
 | cl_http_* | web | done | fetch; the download address must allow other origins |
 | libmumblelink | - | out | shares memory with a native Mumble app; a browser page cannot |
-| sdl_*, qal | web | part | plays in headless Chromium, WebKit and Firefox; pointer lock, real microphones, gamepads and touch screens not checked; 2 to 4 short sound dropouts around map loads; dropped files are kept between visits |
-| sys_main, sys_unix, con_tty, con_log, null_* | host | part | works on macOS arm64 and compared with ioq3ded; Linux only compiled, never linked or run; archives read on demand (25 MB with four bots and a player; ioq3ded 28 MB with four bots); heartbeats and downloads not tested over the network; host/socks.blood repeats q.Socks for want of a constructor |
+| sdl_*, qal | web | part | plays in headless Chromium, WebKit and Firefox; pointer lock checked in Chrome, gamepads only simulated, touch tried with system taps in Safari on a simulated iPhone (iOS 27.3), not on a real phone, real microphones not checked; 2 to 4 short sound dropouts while a map loads, none in 60 seconds of play over four maps; dropped files are kept between visits |
+| sys_main, sys_unix, con_tty, con_log, null_* | host | part | works on macOS arm64 and compared with ioq3ded; on Linux arm64 and x86-64 (Ubuntu 24.04 containers, x86-64 through Rosetta) it ran all 72 OpenArena maps, bot matches and browser players, and all tests pass on arm64; archives read on demand (25 MB with four bots and a player; ioq3ded 28 MB with four bots); map downloads to the page tested both through the game connection and over HTTP, on one machine; host/socks.blood repeats q.Socks for want of a constructor |
 | sys_win32, con_win32, sys_osx, sys_autoupdater, sys_loadlib, asm/* | - | out | platform glue with no counterpart; asm speedups are covered by ordinary code |
 | renderergl1 | render | done | its looks are settings: r_classicMipMaps, r_classicLights |
 

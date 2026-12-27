@@ -5,7 +5,7 @@
 # OpenArena's files stand in for the original game's data.
 set -eu
 out=$1 frames=$2 dest=$3
-ref=.reference
+ref=$(cd "$(dirname "$0")/../../.reference" && pwd)
 paks=$ref/openarena/data/openarena-0.8.8
 data=$out/data
 if [ ! -d "$data" ]; then

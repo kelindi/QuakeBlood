@@ -6,7 +6,7 @@ A port of the Quake 3 engine (ioquake3) to Blood, running in the browser as WebA
 
 **Reference:** unmodified ioquake3 at `q.C_SOURCE` (upstream commit 2d3151f) is the specification. Match its behaviour exactly, including quirks that mods rely on. Built copies, including the native client and `ioq3ded`, are in `.reference/build/Release`.
 
-**No game-specific behaviour.** The project began beside a mod called Eliminate Pro, whose engine copy at `eliminate-pro/engine` has local changes. That copy is not a reference: do not read it as one. Its data files are only sample content. Where a mod could reasonably need different limits (for example 32 weapons instead of 16), put the number in one settings struct whose defaults are stock Quake 3, and never name a game in code.
+**No game-specific behaviour.** Where a mod could reasonably need different limits (for example 32 weapons instead of 16), put the number in one settings struct whose defaults are stock Quake 3, and never name a game in code.
 
 ## Packages
 
@@ -29,7 +29,7 @@ A port of the Quake 3 engine (ioquake3) to Blood, running in the browser as WebA
 | `client` | cl_*, cl_cin, cl_avi | runs cgame and ui; input, console, demos, video |
 | `host` | sys_main, sys_unix, con_tty, con_log | native dedicated server; the only package besides `web` that may touch the operating system |
 
-**Test content:** OpenArena at `q.OPENARENA` is the main sample set. Read pk3 files through `assets`, or unpack what you need into the ignored `out/` folder of your worktree.
+**Test content:** OpenArena at `q.OPENARENA` is the main sample set. Read pk3 files through `assets`, or unpack what you need into the ignored `out/` folder.
 
 ## Rules
 

@@ -1,4 +1,5 @@
-/// Where tests find the reference engine and sample content. All of it is outside version control.
+/// Where tests find the reference engine and sample content, from the root of the repository. None of it is under
+/// version control; README.md says how to get it.
 namespace q
 
 /// Unmodified ioquake3 source: the specification for this port.
@@ -10,4 +11,4 @@ pub const TEAM_ARENA_QVM_DIR: str = ".reference/build/Release/missionpack/vm"
 /// 100 maps with bot data, models, shaders, sounds, Ogg music, QVMs and recorded demos.
 pub const OPENARENA: str = ".reference/openarena/data/openarena-0.8.8"
 /// Sample maps, models, textures and sounds from a third-party Quake 3 mod. Test content only.
-pub const GAME_DATA: str = "../eliminate-pro/gamedata/baseq3"
+pub const GAME_DATA: str = ".reference/sample/baseq3"

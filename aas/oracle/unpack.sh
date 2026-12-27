@@ -4,7 +4,7 @@
 #   sh aas/oracle/unpack.sh        from the repository root
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
-content=${CONTENT:-.reference/openarena/data/openarena-0.8.8}
+content=${CONTENT:-$root/.reference/openarena/data/openarena-0.8.8}
 mkdir -p "$root/out/aas-maps"
 for pak in "$content"/baseoa/*.pk3; do
 	/usr/bin/unzip -qqojC "$pak" 'maps/*.aas' 'maps/*.bsp' -d "$root/out/aas-maps" 2>/dev/null || [ $? -eq 11 ]

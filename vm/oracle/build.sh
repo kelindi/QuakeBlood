@@ -7,8 +7,8 @@
 # Q_ftol becomes a function of qb_round (see oracle.c): the x86 engine truncates, others round.
 # Fused multiply-add is off because neither x86 nor WebAssembly uses it here.
 set -eu
-src=.reference/ioq3/code
 here=$(cd "$(dirname "$0")" && pwd)
+src=$here/../../.reference/ioq3/code
 out=$1
 rm -rf "$out/src"
 mkdir -p "$out/src"

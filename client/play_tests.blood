@@ -2,7 +2,7 @@
 namespace client
 
 /// The C engine's own modules, whose version the older demos name.
-const STOCK_CGAME: str = ".reference/build/Release/baseq3/vm/cgame.qvm"
+const STOCK_CGAME: str = "${q.QVM_DIR}/cgame.qvm"
 
 /// A host that compiles no programs.
 layer Interpreted: vm.Native {
