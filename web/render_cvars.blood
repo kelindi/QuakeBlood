@@ -324,5 +324,6 @@ pub fn world_config(v: q.Cvars, gpu: render.Gpu, screen_height: u32) -> world.Co
         draw_world: on(v, "r_drawworld")
         marks_on_triangle_meshes: on(v, "r_marksOnTriangleMeshes")
         screen_height: screen_height.to_i32()
+        depth_clamp: gpu.depth_clamp
     }
 }

@@ -46,6 +46,9 @@ pub struct View {
     /// viewParms.projectionMatrix and viewParms.world.modelMatrix, column-major.
     pub projection: [f32; 16] = [0.0f32; 16]
     pub world: [f32; 16] = [0.0f32; 16]
+    /// refdef.vieworg and viewaxis: the viewer's own, also in a portal's view. Sun shadows are looked up with them.
+    pub viewer_origin: q.Vec3 = q.Vec3.ZERO
+    pub viewer_axis: [q.Vec3; 3] = [q.Vec3 { x: 1.0 }, q.Vec3 { y: 1.0 }, q.Vec3 { z: 1.0 }]
     /// refdef.sunShadowMvp
     pub sun_shadow_mvp: [[f32; 16]; 4] = [[0.0f32; 16]; 4]
     pub sun_direction: q.Vec3 = q.Vec3.ZERO
@@ -182,10 +185,10 @@ priv fn Targets.sun_shadow_mask(t: Targets, mut f: Frame, o: Settings, v: View) 
         set_many(mut f, U_SHADOW_MVP, v.sun_shadow_mvp[3])
     }
     let far = v.z_far
-    set_vec3(mut f, U_VIEW_ORIGIN, v.origin)
-    set_vec3(mut f, U_VIEW_FORWARD, v.axis[0].scale(far))
-    set_vec3(mut f, U_VIEW_LEFT, v.axis[1].scale((far.to_f64() * slope(v.fov_x)).to_f32()))
-    set_vec3(mut f, U_VIEW_UP, v.axis[2].scale((far.to_f64() * slope(v.fov_y)).to_f32()))
+    set_vec3(mut f, U_VIEW_ORIGIN, v.viewer_origin)
+    set_vec3(mut f, U_VIEW_FORWARD, v.viewer_axis[0].scale(far))
+    set_vec3(mut f, U_VIEW_LEFT, v.viewer_axis[1].scale((far.to_f64() * slope(v.fov_x)).to_f32()))
+    set_vec3(mut f, U_VIEW_UP, v.viewer_axis[2].scale((far.to_f64() * slope(v.fov_y)).to_f32()))
     set_vec4(mut f, U_VIEW_INFO, far / o.z_near, far, 0.0, 0.0)
     cover(mut f, st, p)
     if !o.shadow_blur || !t.has(TARGET_HDR_DEPTH) { return }

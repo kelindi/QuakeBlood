@@ -208,6 +208,8 @@ fn Renderer.scene_light(r: Renderer) -> SceneState {
     let s = SceneState {
         world
         sunlight: world && c.depth_prepass && (c.force_sun != 0 || sky.shadows)
+        origin: r.refdef.origin
+        axis: r.refdef.axis
         sun_direction: r.sun_direction
         auto_exposure: if c.force_auto_exposure { c.force_auto_exposure_range } else { r.auto_exposure }
     }

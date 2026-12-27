@@ -247,6 +247,8 @@ impl Materials for Painter {
         m.context.sun_ambient = scene.sun_ambient
         m.context.sun_shadow_image = m.targets.screen_shadow_image
         if scene.text.len() > 0 { m.context.text = scene.text.clone() } else { m.context.text.clear() }
+        m.view.viewer_origin = scene.origin
+        m.view.viewer_axis = rows(scene.axis)
         m.view.sun_shadow_mvp = scene.sun_matrix
         m.view.sun_direction = d
         m.view.blur = scene.blur

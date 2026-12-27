@@ -133,6 +133,9 @@ pub struct SceneState {
     pub world: bool = false
     /// The sun's shadow maps are in use (VPF_USESUNLIGHT).
     pub sunlight: bool = false
+    /// refdef.vieworg and viewaxis, which a portal's view does not change.
+    pub origin: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub axis: Axis = Axis {}
     pub sun_direction: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     pub sun_color: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     pub sun_ambient: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 0.0 }

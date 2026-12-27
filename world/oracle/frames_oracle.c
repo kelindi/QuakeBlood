@@ -27,7 +27,7 @@ void (APIENTRYP qglLockArraysEXT)(GLint, GLsizei);
 void (APIENTRYP qglUnlockArraysEXT)(void);
 
 static GLuint next_name = 1, bound[64];
-static int culling, cull_face = GL_BACK, recording, detail;
+static int culling, cull_face = GL_BACK, recording, detail, copies;
 static GLboolean mask[4] = { 1, 1, 1, 1 };
 static uint64_t nop(void) { return 0; }
 static void bind_multi(GLenum unit, GLenum target, GLuint texture) { bound[unit - GL_TEXTURE0] = texture; }
@@ -48,6 +48,7 @@ static void get_int(GLenum what, GLint *out) {
     switch (what) {
     case GL_MAX_TEXTURE_SIZE: case GL_MAX_RENDERBUFFER_SIZE: *out = 4096; break;
     case GL_MAX_TEXTURE_IMAGE_UNITS: case GL_MAX_VERTEX_ATTRIBS: case GL_MAX_COLOR_ATTACHMENTS: *out = 16; break;
+    case GL_MAX_SAMPLES: *out = 4; break;
     case GL_NUM_EXTENSIONS: case GL_MAX_VERTEX_UNIFORM_COMPONENTS: *out = 0; break;
     default: *out = 0;
     }
@@ -107,10 +108,27 @@ static void record(int count) {
         at += put_floats(key + at, p, UNIFORM_MODELVIEWPROJECTIONMATRIX, 16);
         if (tess.shader == tr.flareShader) at += sprintf(key + at, " %.8g %.8g %.8g %.8g %.6g %.6g %.6g", tess.xyz[0][0], tess.xyz[0][1], tess.xyz[2][0], tess.xyz[2][1], tess.color[0][0] / 65535.0, tess.color[0][1] / 65535.0, tess.color[0][2] / 65535.0);
     }
+    if (detail && p == &tr.shadowmaskShader) {
+        static const int names[] = { UNIFORM_VIEWORIGIN, UNIFORM_VIEWFORWARD, UNIFORM_VIEWLEFT, UNIFORM_VIEWUP };
+        for (int i = 0; i < 4; i++) { float *v = (float *)(p->uniformBuffer + p->uniformBufferOffsets[names[i]]); at += sprintf(key + at, " %.8g %.8g %.8g", v[0], v[1], v[2]); }
+    }
     if (strcmp(here, group) || !scene) { flush_group(); strcpy(group, here); }
     for (int i = 0; i < num_lines; i++) if (!strcmp(lines[i].key, key)) { lines[i].count += count; return; }
     strcpy(lines[num_lines].key, key);
     lines[num_lines++].count = count;
+}
+static GLuint draw_buffer, read_buffer;
+static void bind_buffer(GLenum target, GLuint buffer) { if (target != GL_READ_FRAMEBUFFER) draw_buffer = buffer; if (target != GL_DRAW_FRAMEBUFFER) read_buffer = buffer; }
+static const char *buffer_name(GLuint buffer) {
+    for (int i = 0; i < tr.numFBOs; i++) if (tr.fbos[i]->frameBuffer == buffer) return tr.fbos[i]->name;
+    return "canvas";
+}
+// with "copies": from where, what, how, and both rectangles
+static void copy_buffer(GLint x0, GLint y0, GLint x1, GLint y1, GLint tx0, GLint ty0, GLint tx1, GLint ty1, GLbitfield what, GLenum filter) {
+    if (!recording || !copies) return;
+    flush_group(); group[0] = 0;
+    printf("group %s copy\npass 1 %s %s%s %s - - - %d %d %d %d %d %d %d %d\n", buffer_name(draw_buffer), buffer_name(read_buffer), what & GL_COLOR_BUFFER_BIT ? "color" : "", what & GL_DEPTH_BUFFER_BIT ? "depth" : "",
+        filter == GL_LINEAR ? "linear" : "nearest", x0, y0, x1 - x0, y1 - y0, tx0, ty0, tx1 - tx0, ty1 - ty0);
 }
 static void draw_elements(GLenum mode, GLsizei count, GLenum type, const void *at) { record(count); }
 static void draw_arrays(GLenum mode, GLint first, GLsizei count) { record(count); }
@@ -122,7 +140,7 @@ void *SDL_GL_GetProcAddress(const char *name) {
         { "glCheckFramebufferStatus", complete }, { "glCheckNamedFramebufferStatusEXT", NULL }, { "glGetString", text }, { "glGetStringi", text }, { "glEnable", enable },
         { "glDisable", disable }, { "glUseProgram", use_program }, { "glCullFace", cull_side }, { "glGetIntegerv", get_int }, { "glGetShaderiv", get_object }, { "glGetProgramiv", get_object },
         { "glGetQueryObjectuiv", get_query }, { "glGetQueryObjectiv", get_query }, { "glDrawElements", draw_elements }, { "glDrawArrays", draw_arrays },
-        { "glColorMask", color_mask }, { "glReadPixels", read_pixels },
+        { "glColorMask", color_mask }, { "glReadPixels", read_pixels }, { "glBindFramebuffer", bind_buffer }, { "glBlitFramebuffer", copy_buffer },
     };
     if (!strcmp(name, "glCheckNamedFramebufferStatusEXT")) return complete;
     for (int i = 0; i < ARRAY_LEN(known); i++) if (!strcmp(name, known[i].name)) return known[i].f;
@@ -270,7 +288,7 @@ int main(int argc, char **argv) {
         listing = 1; R_Modellist_f(); R_SkinList_f(); listing = 0;
     }
     re->EndRegistration();
-    detail = p_cvar_int("detail");
+    detail = p_cvar_int("detail"); copies = p_cvar_int("copies");
     int frames = p_cvar_int("frames") ? p_cvar_int("frames") : 2, eyes = p_cvar_int("r_anaglyphMode") ? 2 : 1;
     vec3_t axis[3], level[3], origin = { ox, oy, oz };
     facing(yaw, pitch, axis); facing(yaw, 0, level);
@@ -299,6 +317,12 @@ int main(int argc, char **argv) {
         re->AddRefEntityToScene(&e);
         re->AddLightToScene(origin, 0, 1, 1, 1);
         if (p_cvar_int("light")) { vec3_t at; VectorMA(origin, 80, axis[0], at); re->AddLightToScene(at, 250, 1.0f, 0.6f, 0.3f); }
+        // a portal's surface, and where its picture is taken from and in which direction
+        float o[7];
+        if (sscanf(p_cvar("portal", "", 0)->string, "%f,%f,%f,%f,%f,%f,%f", o, o + 1, o + 2, o + 3, o + 4, o + 5, o + 6) == 7) {
+            memset(&e, 0, sizeof e); e.reType = RT_PORTALSURFACE; VectorCopy(o, e.origin); VectorCopy(o + 3, e.oldorigin); facing(o[6], 0, e.axis);
+            re->AddRefEntityToScene(&e);
+        }
         refdef_t def; memset(&def, 0, sizeof def);
         def.width = 640; def.height = 480; def.fov_x = 90; def.fov_y = 73.739795f; def.time = time - (frames - 1 - n) * 1000 * (frames > 2);
         VectorCopy(origin, def.vieworg); def.vieworg[2] += 26;

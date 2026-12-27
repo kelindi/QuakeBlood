@@ -31,7 +31,13 @@ pub fn Targets.post_process(mut t: Targets, mut f: Frame, r: Registry, v: View) 
     }
     if t.has(TARGET_SUN_RAYS) { t.sun_rays(mut f, v, from, box) }
     bokeh_blur(mut f, t, from, box, v.blur)
-    if from != TARGET_RENDER { copy(mut f, t, from, .Some(box), TARGET_RENDER, .Some(box), VIEW_COPY_COLOR) }
+    if from != TARGET_RENDER {
+        // WebGL cannot copy into a multisampled target, so the picture is drawn; like a copy it fills every channel
+        let keep = t.keep
+        t.keep = 0
+        blit(mut f, t, from, .Some(box), TARGET_RENDER, Blit { to: .Some(box) })
+        t.keep = keep
+    }
 }
 
 /// A rectangle of the canvas in another target's pixels.

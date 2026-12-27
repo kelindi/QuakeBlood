@@ -121,7 +121,7 @@ async function run() {
   await nextFrame();
   for (const [command, name, ...value] of commandLines(wanted.args)) if (/^set[asu]?$/i.test(command)) engine.call('qb_set', name, value.join(' '));
   const gpu = video.open(engine);
-  engine.call('qb_video', canvas.width, canvas.height, gpu.floatTargets, gpu.maxSamples, gpu.maxSize, gpu.blocks);
+  engine.call('qb_video', canvas.width, canvas.height, gpu.floatTargets, gpu.maxSamples, gpu.maxSize, gpu.blocks, gpu.depthClamp);
   engine.call('qb_maps');
   if (!maps.length) throw new Error('There are no maps in ' + wanted.game);
   $('map').append(...maps.map(name => new Option(name)));

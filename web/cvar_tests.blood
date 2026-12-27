@@ -7,6 +7,7 @@ test "stock variables give stock settings" {
     assert render_settings(v) == render.Settings {}
     let c = world_config(v, render.Gpu {}, 480)
     let d = world.Config {}
+    assert c.depth_clamp && !world_config(v, render.Gpu { depth_clamp: false }, 480).depth_clamp
     assert c.lod_curve_error == d.lod_curve_error && c.subdivisions == d.subdivisions && c.shadows == d.shadows
     assert c.cascade_near == d.cascade_near && c.cascade_far == d.cascade_far && c.max_texture_size == d.max_texture_size
     assert c.force_tone_map_levels == d.force_tone_map_levels && c.ambient_scale == d.ambient_scale

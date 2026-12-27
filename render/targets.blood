@@ -88,6 +88,8 @@ pub struct Gpu {
     pub max_size: u32 = 4096u32
     /// For Images.blocks: the compressed formats it reads, back.gpu.blocks in web/js/gl.js.
     pub blocks: u32 = 0u32
+    /// EXT_depth_clamp. Without it sun shadow maps reach farther back: give it to world.Config.depth_clamp.
+    pub depth_clamp: bool = true
 }
 
 pub struct Targets {

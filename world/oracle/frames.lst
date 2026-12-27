@@ -37,3 +37,11 @@ ps9ctf -4224.0 -128.0 288.0 0.0 5 12345 light=1 looks=256 r_flares=1 frames=4 de
 oa_dm7 688.0 -600.0 350.0 270.0 5 12345 light=1 looks=256 r_flares=1 r_flareSize=60 r_flareCoeff=90 frames=4 detail=1
 kaos 0.0 -336.0 -380.0 0.0 5 12345 light=0 looks=256 r_flares=1 frames=4 detail=1
 aggressor 300.0 100.0 100.0 0.0 5 12345 light=0 looks=256 r_flares=1 frames=4 detail=1
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 copies=1
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_ext_framebuffer_multisample=4 copies=1
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=256 r_ext_framebuffer_multisample=2 r_hdr=0 copies=1
+islanddm 464.0 16.0 672.0 0.0 5 777 light=1 r_ext_framebuffer_multisample=4 r_forceSun=1 r_drawSunRays=1 r_ssao=1 copies=1
+oa_dm1 280.0 1416.0 -120.0 180.0 5 2345 light=1 looks=4 r_ext_framebuffer_multisample=4 r_anaglyphMode=1 copies=1
+oa_dm1 380.0 1600.0 -100.0 180.0 5 2345 light=1 looks=256 r_forceSun=1 portal=272,1600,-80,272,1600,-80,0 detail=1
+oa_dm3 1300.0 -904.0 -20.0 180.0 5 2345 light=1 looks=256 r_forceSun=1 portal=1208,-904,8,1328,608,104,270 detail=1
+oa_dm3 1300.0 -904.0 -20.0 180.0 5 2345 light=1 looks=256 r_forceSun=1 r_ext_framebuffer_multisample=4 portal=1208,-904,8,1328,608,104,270 detail=1 copies=1

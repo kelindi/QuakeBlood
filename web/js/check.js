@@ -60,7 +60,7 @@ async function run() {
   for (const variant of VARIANTS) {
     setting = JSON.stringify(variant);
     for (const [name, value] of Object.entries({ ...STOCK, ...variant })) engine.call('qb_set', name, String(value));
-    engine.call('qb_video', 640, 480, back.gpu.floatTargets, back.gpu.maxSamples, back.gpu.maxSize, back.gpu.blocks);
+    engine.call('qb_video', 640, 480, back.gpu.floatTargets, back.gpu.maxSamples, back.gpu.maxSize, back.gpu.blocks, back.gpu.depthClamp);
     const words = what => new Uint32Array(said[what].buffer);
     back.setTargets(words(SAY.TARGET_IMAGES), words(SAY.TARGET_BUFFERS));
     for (let i = 0; i < BITS.length; i++) for (let defines = 0; defines < 1 << BITS[i]; defines++) {

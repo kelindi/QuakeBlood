@@ -154,6 +154,10 @@ test "sun shadows are compared after the depth pass, and blurred if asked" {
     assert p.lightmap == s.t.sun_shadow_images[2] && p.cube == s.t.sun_shadow_images[3]
     assert uniform(s.f, p, U_SHADOW_MVP4)[0] == 4.0
     assert uniform(s.f, p, U_VIEW_FORWARD) == [2048.0, 0.0, 0.0]
+    // a portal's view looks its shadows up from the viewer's place
+    s.f.clear()
+    draw_view(mut s, View { origin: q.Vec3.new(5.0, 6.0, 7.0), viewer_origin: q.Vec3.new(1.0, 2.0, 3.0), viewer_axis: [q.Vec3 { y: 1.0 }, q.Vec3 { x: -1.0 }, q.Vec3 { z: 1.0 }], ..s.v })
+    assert uniform(s.f, s.f.passes[2], U_VIEW_ORIGIN) == [1.0, 2.0, 3.0] && uniform(s.f, s.f.passes[2], U_VIEW_FORWARD) == [0.0, 2048.0, 0.0]
     // without cascades one map does everything
     let one = stage(Settings { shadow_cascade_z_far: 0.0 })
     one.v.flags = VPF_USESUNLIGHT
@@ -177,7 +181,9 @@ test "ambient occlusion and multisampling" {
     let text = steps(s.f)
     // depth is resolved, turned into distances, and shaded and blurred at half size
     assert text.starts_with("1:1\n1:1920 lightall\n2:32\n12:0 texturecolor\n10:0 ssao\n11:0 depthblur\n13:0 depthblur\n1:0 lightall\n2:48\n2:0 texturecolor\n")
-    assert text.ends_with("\n3:0 tonemap\n2:16\n1:16\n2:16\n0:16")
+    assert text.ends_with("\n3:0 tonemap\n2:16\n1:0 texturecolor\n2:16\n0:16")
+    // nothing is copied into a multisampled target, which browsers refuse
+    for v in s.f.views { assert (v.flags & (VIEW_COPY_COLOR | VIEW_COPY_DEPTH)) == 0 || s.t.buffers[v.target.to_u64()].samples == 0 }
     assert s.t.buffers[TARGET_RENDER.to_u64()].samples == 4 && s.t.buffers[TARGET_RENDER.to_u64()].color == NO_IMAGE
     assert s.t.buffers[TARGET_SSAO.to_u64()].width == 320
     // a machine without float targets has neither ambient occlusion nor r_hdr

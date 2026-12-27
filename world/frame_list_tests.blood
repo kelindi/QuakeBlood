@@ -92,13 +92,26 @@ fn Recorder.image_word(m: Recorder, image: u32) -> str {
 
 /// Without r_hdr C draws straight to the screen, where this port always has a render target. Its stencil
 /// shadows (r_shadows 2) are renderergl1's, because renderergl2 has none, so they are left out here.
-/// With `detail` the passes also tell their colour mask and matrix, and flares their corners and colour.
-fn Recorder.groups(m: Recorder, f: render.Frame, detail: bool) -> Vec<Group> {
+/// With `detail` the passes also tell their colour mask and matrix, flares their corners and colour, and the
+/// comparison with sun shadow maps whose eyes it looks through. With `copies` copies between targets count too.
+fn Recorder.groups(m: Recorder, f: render.Frame, detail: bool, copies: bool) -> Vec<Group> {
     let out: Vec<Group> = []
     let note: u64 = 0
+    let seen: u64 = 0
+    let straight = !m.p.registry.settings.hdr && m.p.targets.buffers[render.TARGET_RENDER.to_u64()].samples == 0
     for n in 0..f.draws.len() {
         while note + 1 < m.notes.len() && m.notes[note + 1].first <= n { note += 1 }
         let d = f.draws[n]
+        if copies {
+            while seen <= d.view.to_u64() {
+                add_copy(f.views[seen], mut out)
+                seen += 1
+            }
+            if m.drawn_copy(f, d) is .Some(g) {
+                out.push(move g)
+                continue
+            }
+        }
         for k in d.first_pass..d.first_pass + d.pass_count {
             let p = f.passes[k.to_u64()]
             let scene = p.program <= render.PROGRAM_DLIGHT || p.program == render.PROGRAM_SHADOW_FILL || p.program == render.PROGRAM_PSHADOW
@@ -110,7 +123,7 @@ fn Recorder.groups(m: Recorder, f: render.Frame, detail: bool) -> Vec<Group> {
             // C reads the depth where a flare is; this port asks with a pixel that nobody sees.
             if m.p.registry.settings.flares && p.program == render.PROGRAM_TEXTURE_COLOR && (step & render.VIEW_QUERY_BEGIN) != 0 { continue }
             let target = f.views[d.view.to_u64()].target
-            if target == render.TARGET_RENDER && !m.p.registry.settings.hdr { target = render.TARGET_CANVAS }
+            if target == render.TARGET_RENDER && straight { target = render.TARGET_CANVAS }
             let key = "${target_name(target)} $what"
             let words: Vec<str> = [if p.program == render.PROGRAM_DEPTH_BLUR { "depthBlur" } else { render.program_name(p.program) }, "${p.defines}", hex_word(p.state), "${d.cull}", m.image_word(p.image), m.image_word(p.lightmap)]
             // C draws the outer sky box with lightall, which without light is this program.
@@ -123,6 +136,13 @@ fn Recorder.groups(m: Recorder, f: render.Frame, detail: bool) -> Vec<Group> {
             for u in [if special { render.U_COLOR } else { render.U_BASE_COLOR }, render.U_VERT_COLOR, if special { render.U_BASE_COLOR } else { render.U_COLOR }, render.U_DIFFUSE_TEX_MATRIX0, render.U_DIFFUSE_TEX_MATRIX1] { uniform_words(f, p, u, mut words) }
             if out.len() == 0 || out[out.len() - 1].key != key || !scene { out.push(Group { key }) }
             let last = out.len() - 1
+            if detail && p.program == render.PROGRAM_SHADOW_MASK {
+                for u in [render.U_VIEW_ORIGIN, render.U_VIEW_FORWARD, render.U_VIEW_LEFT, render.U_VIEW_UP] {
+                    let four: Vec<str> = []
+                    uniform_words(f, p, u, mut four)
+                    for i in 0..3 { words.push(four[i].clone()) }
+                }
+            }
             if !detail || !scene {
                 out[last].add(d.index_count.to_u64(), words)
                 continue
@@ -139,7 +159,36 @@ fn Recorder.groups(m: Recorder, f: render.Frame, detail: bool) -> Vec<Group> {
             }
         }
     }
+    if copies { for i in seen..f.views.len() { add_copy(f.views[i], mut out) } }
     out
+}
+
+/// A copy between targets, as a group of its own.
+fn add_copy(v: render.ViewRect, mut out: Vec<Group>) {
+    if (v.flags & (render.VIEW_COPY_COLOR | render.VIEW_COPY_DEPTH)) == 0 { return }
+    let what = "${if (v.flags & render.VIEW_COPY_COLOR) != 0 { "color" } else { "" }}${if (v.flags & render.VIEW_COPY_DEPTH) != 0 { "depth" } else { "" }}"
+    let words: Vec<str> = [target_name(v.source), what, if (v.flags & render.VIEW_COPY_LINEAR) != 0 { "linear" } else { "nearest" }, "-", "-", "-"]
+    for x in [v.source_x, v.source_y, v.source_width, v.source_height, v.x, v.y, v.width, v.height] { words.push("$x") }
+    out.push(Group { key: "${target_name(v.target)} copy", passes: [PassLine { count: 1, words }] })
+}
+
+/// C ends post-processing by copying the picture back into the multisampled target. WebGL cannot, so this port
+/// draws it there; that is the same if it covers the same pixels, in every channel and unchanged.
+fn Recorder.drawn_copy(m: Recorder, f: render.Frame, d: render.Draw) -> Option<Group> {
+    let v = f.views[d.view.to_u64()]
+    let p = f.passes[d.first_pass.to_u64()]
+    if v.target != render.TARGET_RENDER || p.program != render.PROGRAM_TEXTURE_COLOR || m.image_word(p.image) != "_render" { return .None }
+    if (v.flags & render.VIEW_KEEP_COLOR) != 0 || p.state != render.GLS_DEPTHTEST_DISABLE { return .None }
+    let color: Vec<str> = []
+    uniform_words(f, p, render.U_COLOR, mut color)
+    for c in color { if c != "1" && c != "1.0" { return .None } }
+    // left, top, right and bottom, in pixels from the top
+    let (a, b) = (f.vertices[f.indices[d.first_index.to_u64()].to_u64()], f.vertices[f.indices[d.first_index.to_u64() + 2].to_u64()])
+    let (w, h) = (v.width, v.height)
+    let words: Vec<str> = ["_msaaResolve", "color", "nearest", "-", "-", "-"]
+    let low = std.f32.min(a.t, b.t)
+    for x in [a.s * w, low * h, (b.s - a.s) * w, std.f32.abs(b.t - a.t) * h, a.xyz.x, h - std.f32.max(a.xyz.y, b.xyz.y), b.xyz.x - a.xyz.x, std.f32.abs(b.xyz.y - a.xyz.y)] { words.push("$x") }
+    .Some(Group { key: "_render copy", passes: [PassLine { count: 1, words }] })
 }
 
 fn Group.add(mut g: Group, count: u64, words: Vec<str>) {
@@ -274,9 +323,16 @@ test "whole frames draw what the C renderer draws" {
             let want = read_groups(lines, mut at, mut listing)
             let c = Config {}
             let settings = render.Settings {}
-            let (light, looks, probes, probe_file, detail, rounds) = (false, 0i32, false, false, false, 2i32)
+            let (light, looks, probes, probe_file, detail, copies, rounds) = (false, 0i32, false, false, false, false, 2i32)
+            let portal: Option<RefEntity> = .None
             for w in words[8..] {
                 let pair = w.split("=")
+                if pair[0] == "portal" {
+                    let o: Vec<f32> = []
+                    for x in pair[1].split(",") { o.push(parse_float(std.bytes.of_str(x))) }
+                    portal = .Some(RefEntity { kind: .PortalSurface, origin: q.Vec3.new(o[0], o[1], o[2]), old_origin: q.Vec3.new(o[3], o[4], o[5]), axis: facing_axis(o[6], 0.0) })
+                    continue
+                }
                 let value = parse_float(std.bytes.of_str(pair[1]))
                 match pair[0] {
                     "light" => light = value != 0.0
@@ -284,6 +340,9 @@ test "whole frames draw what the C renderer draws" {
                     "probefile" => probe_file = true
                     "listing" => {}
                     "detail" => detail = true
+                    "copies" => copies = true
+                    "r_ext_framebuffer_multisample" => settings.samples = value.to_u32()
+                    "r_ssao" => settings.ssao = value != 0.0
                     "frames" => rounds = value.to_i32()
                     "r_anaglyphMode" => settings.anaglyph = value.to_i32()
                     "r_stereoSeparation" => c.stereo_separation = value
@@ -311,7 +370,7 @@ test "whole frames draw what the C renderer draws" {
             let f = render.Frame {}
             if probes {
                 r.render_probes(mut m, mut f)?
-                got = m.groups(f, detail)
+                got = m.groups(f, detail, copies)
                 assert m.p.probe_found(1) == probe_file && !m.p.probe_found(0)
             }
             let stage = Stage.new(mut r, mut files, mut m)
@@ -330,6 +389,7 @@ test "whole frames draw what the C renderer draws" {
                     r.begin_frame()
                     r.clear_scene()
                     stage.add_to(mut r)
+                    if portal is .Some(e) { r.add_entity(e) }
                     let view = stage.view(parse_float(std.bytes.of_str(words[7])).to_i32() - if rounds > 2 { (rounds - 1 - n) * 1000 } else { 0i32 })
                     view.eye = eye
                     r.render_scene(view, mut m, mut f)?
@@ -338,9 +398,22 @@ test "whole frames draw what the C renderer draws" {
                 // the page's answers: nothing hides anything
                 for v in f.views { if (v.flags & render.VIEW_QUERY_BEGIN) != 0 { m.p.targets.query_result(v.source, true) } }
             }
-            for g in m.groups(f, detail) { got.push(g.clone()) }
+            for g in m.groups(f, detail, copies) { got.push(g.clone()) }
             // C draws the light cubes first; nothing reads them, and this port leaves them out.
             if c.dlight_mode == 2 { while want.len() > got.len() { let _ = want.remove(0)? } }
+            // Without r_hdr C resolves the samples straight onto the canvas, where this port takes the usual two steps.
+            if copies && !c.hdr && settings.samples > 0 {
+                let last = got.len() - 1
+                assert got[last].key == "canvas copy" && got[last].passes[0].words[0] == "_msaaResolve" && got[last - 1].key == "_msaaResolve copy"
+                got[last].passes[0].words[0] = got[last - 1].passes[0].words[0].clone()
+                let _ = got.remove(last - 1)?
+            }
+            // SurfIsOffscreen leaves the portal's surface in C's batch. The first command flushes it to the canvas,
+            // where the finished picture covers it.
+            if portal.is_some() {
+                assert want[0].key.starts_with("canvas textures/")
+                let _ = want.remove(0)?
+            }
             frames += 1
             groups += want.len()
             let shown: u64 = 0
