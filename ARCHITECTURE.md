@@ -1,4 +1,4 @@
-# quake-blood
+# QuakeBlood
 
 A port of the Quake 3 engine (ioquake3) to Blood, running in the browser as WebAssembly. Derived from GPLv2 code, so it is GPLv2 (`COPYING.txt`).
 

@@ -50,7 +50,7 @@ reg sound/none/missing.wav 0
 p ^3WARNING: Tried to load player sound directly: *jump1.wav
 reg *jump1.wav 0
 p OpenAL info:
-p   Vendor:         quake-blood
+p   Vendor:         QuakeBlood
 p   Version:        1.1
 p   Renderer:       built-in mixer, 48000 Hz
 p   AL Extensions:  
@@ -236,7 +236,7 @@ p   5000 : synth/odd.wav[resident ]
 p      0 : sound/none/missing.wav[paged out]
 p Total resident: 968990
 p OpenAL info:
-p   Vendor:         quake-blood
+p   Vendor:         QuakeBlood
 p   Version:        1.1
 p   Renderer:       built-in mixer, 48000 Hz
 p   AL Extensions:  
@@ -388,7 +388,7 @@ p   5000 : synth/odd.wav[resident ]
 p      0 : sound/none/missing.wav[paged out]
 p Total resident: 968990
 p OpenAL info:
-p   Vendor:         quake-blood
+p   Vendor:         QuakeBlood
 p   Version:        1.1
 p   Renderer:       built-in mixer, 48000 Hz
 p   AL Extensions:  
@@ -541,7 +541,7 @@ p   5000 : synth/odd.wav[resident ]
 p      0 : sound/none/missing.wav[paged out]
 p Total resident: 968990
 p OpenAL info:
-p   Vendor:         quake-blood
+p   Vendor:         QuakeBlood
 p   Version:        1.1
 p   Renderer:       built-in mixer, 48000 Hz
 p   AL Extensions:  
@@ -701,7 +701,7 @@ p   5000 : synth/odd.wav[resident ]
 p      0 : sound/none/missing.wav[paged out]
 p Total resident: 968990
 p OpenAL info:
-p   Vendor:         quake-blood
+p   Vendor:         QuakeBlood
 p   Version:        1.1
 p   Renderer:       built-in mixer, 48000 Hz
 p   AL Extensions:  

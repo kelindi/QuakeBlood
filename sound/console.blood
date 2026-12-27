@@ -21,7 +21,7 @@ priv fn push_padded(mut b: Vec<u8>, n: i64, width: u64) {
 pub fn System.sound_info(mut s: System) {
     if s.backend == .OpenAl {
         s.log.push_str("OpenAL info:\n")
-        s.log.push_str("  Vendor:         quake-blood\n  Version:        1.1\n  Renderer:       built-in mixer, ${s.rate} Hz\n")
+        s.log.push_str("  Vendor:         QuakeBlood\n  Version:        1.1\n  Renderer:       built-in mixer, ${s.rate} Hz\n")
         s.log.push_str("  AL Extensions:  \n  ALC Extensions: \n")
         push_devices(mut s.log, "Device:       ", "Devices", s.devices.output, s.devices.outputs)
         push_devices(mut s.log, "Input Device: ", "Input Devices", s.devices.input, s.devices.inputs)

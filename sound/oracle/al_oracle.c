@@ -23,7 +23,7 @@ ALenum alGetError(void) { return AL_NO_ERROR; }
 const ALchar *alGetString(ALenum p) {
 	static char mixer[64];
 	sprintf(mixer, "built-in mixer, %d Hz", out_rate);
-	return p == AL_VENDOR ? "quake-blood" : p == AL_VERSION ? "1.1" : p == AL_RENDERER ? mixer : "";
+	return p == AL_VENDOR ? "QuakeBlood" : p == AL_VERSION ? "1.1" : p == AL_RENDERER ? mixer : "";
 }
 const ALCchar *alcGetString(ALCdevice *d, ALCenum p) { return ""; }
 ALCboolean alcIsExtensionPresent(ALCdevice *d, const ALCchar *n) { return 0; }

@@ -1,4 +1,4 @@
-# quake-blood
+# QuakeBlood
 
 The Quake 3 engine rewritten in [Blood](https://blood-lang.org/), for the browser, with a native dedicated server. The reference is ioquake3. It runs unmodified Quake 3 game programs (`qagame`, `cgame` and `ui` `.qvm` files).
 
