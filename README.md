@@ -6,8 +6,6 @@ The Quake 3 engine, rewritten in [Blood](https://blood-lang.org/) and running in
 
 QuakeBlood is a port of [ioquake3](https://ioquake3.org/), the community version of the Quake 3 engine. It loads the original file formats and runs Quake 3 game programs without changing them, so existing maps, mods and bots should work. A native server for macOS and Linux is included.
 
-"Blood" is the programming language. This is not a remake of the 1997 game *Blood*.
-
 ## What works
 
 - **Playing:** single player, bots, every OpenArena game mode, demos, menus, the console and saved settings
