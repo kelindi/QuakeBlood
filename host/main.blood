@@ -93,13 +93,22 @@ priv fn probe(args: [str]) -> u8 needs { std.sys.Host, Native } {
 }
 
 /// Runs the server beside the task that looks names up.
+///
+/// The signals are watched before that task starts: Linux blocks them thread by thread, and one that reached a
+/// thread started earlier would end the program at once.
 priv fn serve(mut h: Host, line: str) -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, std.tasks.Tasks, assets.PakSource } {
+    let signals = try { std.sys.Signals.open([.Int, .Term, .Hup, .Quit])? } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("can't watch for signals: ${kind.message()}")
+            return 3
+        }
+    }
     let asked = new_lookups()
     let answers = new_answers()
     let code: u8 = 0
     scope {
         let helper = fork { answer_lookups(asked, answers) }
-        code = live(mut h, line, asked, answers)
+        code = live(mut h, line, signals, asked, answers)
         // a lookup can take a minute to fail; nobody waits for it
         std.sys.Process.exit(code)
         std.sync.Channel.close(asked)
@@ -107,16 +116,11 @@ priv fn serve(mut h: Host, line: str) -> u8 needs { std.sys.Host, Native, std.Un
     }
     std.sync.Channel.release(move asked)
     std.sync.Channel.release(move answers)
+    let _ = try std.sys.Signals.close(move signals)
     code
 }
 
-priv fn live(mut h: Host, line: str, asked: std.sync.Channel<Lookup>, answers: std.sync.Channel<Answer>) -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, assets.PakSource } {
-    let signals = try { std.sys.Signals.open([.Int, .Term, .Hup, .Quit])? } catch {
-        std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("can't watch for signals: ${kind.message()}")
-            return 3
-        }
-    }
+priv fn live(mut h: Host, line: str, signals: std.sys.SignalWatcher, asked: std.sync.Channel<Lookup>, answers: std.sync.Channel<Answer>) -> u8 needs { std.sys.Host, Native, std.Unsafe, vm.Native, std.os.ExitCleanup, assets.PakSource } {
     let signal_fd = if std.sys.Signals.poll_fd(signals) is .Some(fd) { fd.raw_fd() } else { -1 }
     // gives the terminal back even if the program stops halfway
     let _ = try std.os.ExitCleanup.register(1, "", 0, 0)
@@ -143,6 +147,5 @@ priv fn live(mut h: Host, line: str, asked: std.sync.Channel<Lookup>, answers: s
     let code = h.ending ?? 3
     h.finish(code)
     let _ = std.os.ExitCleanup.finish()
-    let _ = try std.sys.Signals.close(move signals)
     code
 }
